@@ -43,6 +43,10 @@ describe("batch workspace allocation map", () => {
 
     await act(async () => { await result.current.openWorkspace(rows[0]); });
     expect(history).not.toHaveBeenCalled();
+    act(() => { result.current.setWorkspaceTab("operations"); });
+    const refreshAfterReissue = result.current.fetchWorkspaceHistory;
+    await act(async () => { await refreshAfterReissue(rows[0]); });
+    expect(history).not.toHaveBeenCalled();
     act(() => { result.current.setWorkspaceTab("audit"); });
     await waitFor(() => expect(result.current.workspaceHistoryLogs).toEqual([currentEvent]));
     expect(history).toHaveBeenCalledWith("child", "brand", undefined);
@@ -55,6 +59,10 @@ describe("batch workspace allocation map", () => {
     await act(async () => { await result.current.fetchWorkspaceHistory(rows[0]); });
     expect(result.current.workspaceHistoryError).toBe("Batch history could not be loaded.");
     expect(result.current.workspaceHistoryLogs).toEqual([currentEvent, olderEvent]);
+    const refreshAfterAudit = result.current.fetchWorkspaceHistory;
+    act(() => { result.current.setWorkspaceTab("operations"); });
+    await act(async () => { await refreshAfterAudit(rows[0]); });
+    expect(history).toHaveBeenCalledTimes(3);
   });
 
   it("uses the complete tenant-scoped map when a child is beyond the current page", async () => {

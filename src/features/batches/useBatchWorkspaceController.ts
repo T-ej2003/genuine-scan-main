@@ -154,8 +154,10 @@ export function useBatchWorkspaceController({
     if (!map?.sourceBatch) return null;
     return buildStableBatchOverviewRows([map.sourceBatch, ...map.allocations] as BatchRow[])[0] || null;
   }, [workspaceMapQuery.data]);
-  const historyContext = useRef({ completeWorkspace, scopeMatches });
-  useLayoutEffect(() => { historyContext.current = { completeWorkspace, scopeMatches }; }, [completeWorkspace, scopeMatches]);
+  const historyContext = useRef({ completeWorkspace, scopeMatches, workspaceTab });
+  useLayoutEffect(() => {
+    historyContext.current = { completeWorkspace, scopeMatches, workspaceTab };
+  }, [completeWorkspace, scopeMatches, workspaceTab]);
   const [workspaceHistoryLogs, setWorkspaceHistoryLogs] = useState<TraceEventRow[]>([]);
   const [workspaceHistoryLoading, setWorkspaceHistoryLoading] = useState(false);
   const [workspaceHistoryError, setWorkspaceHistoryError] = useState<string | null>(null);
@@ -168,7 +170,8 @@ export function useBatchWorkspaceController({
   useEffect(() => () => { historyRequest.current += 1; }, []);
 
   const fetchWorkspaceHistory = async (workspace: StableBatchOverviewRow, options?: { silent?: boolean; cursor?: string }) => {
-    const { completeWorkspace: currentWorkspace, scopeMatches: currentScopeMatches } = historyContext.current;
+    const { completeWorkspace: currentWorkspace, scopeMatches: currentScopeMatches, workspaceTab: currentTab } = historyContext.current;
+    if (isManufacturer && currentTab !== "audit") return;
     const selected = !isManufacturer && currentWorkspace?.sourceBatchId === workspace.sourceBatchId
       ? currentWorkspace : isManufacturer ? workspace : null;
     if (!selected || !currentScopeMatches || openWorkspaceSource.current !== selected.sourceBatchId) return;
