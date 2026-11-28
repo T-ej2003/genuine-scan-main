@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='85aa849395c3a5845a913d1f3685d82155ad21320757382dbbcca2334caa77b5'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:85aa849395c3a5845a913d1f3685d82155ad21320757382dbbcca2334caa77b5'
+    AND source_contract_sha256='bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:85aa849395c3a5845a913d1f3685d82155ad21320757382dbbcca2334caa77b5')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -12539,7 +12539,8 @@ BEGIN
       jsonb_build_object('id',id,'createdAt',"createdAt" AT TIME ZONE 'UTC','action',action,
         'actorLabel',"actorLabel",'details',details) ORDER BY "createdAt" DESC,id DESC),'[]'::jsonb),
     'incomplete',EXISTS (
-      SELECT 1 FROM unnest(batch_ids) child(id) WHERE NOT EXISTS (
+      SELECT 1 FROM unnest(batch_ids) child(id)
+      WHERE (child.id<>root_id OR cardinality(batch_ids)=1) AND NOT EXISTS (
         SELECT 1 FROM public."AuditLog" a WHERE a."licenseeId"=p_licensee_id
           AND a."entityType"='Batch' AND a."entityId"=child.id AND a.action='ALLOCATED'
       ) AND NOT EXISTS (

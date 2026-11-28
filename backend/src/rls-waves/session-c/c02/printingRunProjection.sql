@@ -276,7 +276,8 @@ BEGIN
       jsonb_build_object('id',id,'createdAt',"createdAt" AT TIME ZONE 'UTC','action',action,
         'actorLabel',"actorLabel",'details',details) ORDER BY "createdAt" DESC,id DESC),'[]'::jsonb),
     'incomplete',EXISTS (
-      SELECT 1 FROM unnest(batch_ids) child(id) WHERE NOT EXISTS (
+      SELECT 1 FROM unnest(batch_ids) child(id)
+      WHERE (child.id<>root_id OR cardinality(batch_ids)=1) AND NOT EXISTS (
         SELECT 1 FROM public."AuditLog" a WHERE a."licenseeId"=p_licensee_id
           AND a."entityType"='Batch' AND a."entityId"=child.id AND a.action='ALLOCATED'
       ) AND NOT EXISTS (

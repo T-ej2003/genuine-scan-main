@@ -267,6 +267,18 @@ async function main() {
   assert.deepEqual(json(app, batchHistory(caps.maker, ids.batch, ids.licenseeA, {
     beforeAt: boundaryEvent.createdAt, beforeId: boundaryEvent.id,
   })).events.map(event => event.action), ["PRINT_JOB_CREATED"]);
+  const historyRootId = randomUUID(), historySiblingId = randomUUID();
+  psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","updatedAt")
+    VALUES('${historyRootId}','History source','${ids.licenseeA}','${ids.maker}','LBL-0001','LBL-0002',2,now());
+    UPDATE public."Batch" SET "rootBatchId"='${historyRootId}' WHERE id='${ids.batch}'`);
+  assert.equal(json(app, batchHistory(caps.maker, ids.batch, ids.licenseeA)).incomplete, false,
+    "allocation evidence on the owned child is sufficient when its source has no allocation event");
+  psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","rootBatchId","startCode","endCode","totalCodes","updatedAt")
+    VALUES('${historySiblingId}','Second history allocation','${ids.licenseeA}','${ids.maker}','${historyRootId}','LBL-0002','LBL-0002',1,now())`);
+  assert.equal(json(app, batchHistory(caps.maker, ids.batch, ids.licenseeA)).incomplete, true,
+    "missing evidence on a sibling allocation still makes the history incomplete");
+  psql(admin, `UPDATE public."Batch" SET "rootBatchId"=NULL WHERE id='${ids.batch}';
+    DELETE FROM public."Batch" WHERE id IN ('${historySiblingId}','${historyRootId}')`);
   psql(admin, `DELETE FROM public."AuditLog" WHERE "entityId" IN ('${historyJobId}','${ids.batch}','${ids.raceBatch}');
     DELETE FROM public."TraceEvent" WHERE "batchId"='${ids.batch}';
     DELETE FROM public."PrintJob" WHERE id='${historyJobId}'`);
