@@ -7,6 +7,7 @@ import { promisify } from "util";
 
 import { guardWindowsSubmissionScript } from "./executionGenerationFence";
 import type { CalibrationProfile } from "./state";
+import { observeZebraLabel, type ZebraAttemptBinding, type ZebraCompletionObservation, type ZebraExchange } from "./zebraHostVerification";
 import {
   normalizeLabelCalibration,
   renderPdfLabelBuffer,
@@ -36,6 +37,7 @@ type PrintResult = {
   printPath: string;
   labelLanguage: string;
   bytesWritten?: number | null;
+  zebraObservation?: ZebraCompletionObservation;
 };
 
 type ZplPrinterValidationContext = {
@@ -403,6 +405,7 @@ export const printLabel = async (params: {
   calibrationProfile?: CalibrationProfile | null;
   printerLanguages?: string[];
   printerDpi?: number | null;
+  zebra?: { binding: ZebraAttemptBinding; exchange: ZebraExchange };
 }): Promise<PrintResult> => {
   const payloadHash = String(params.request.payloadHash || "").trim();
   const payloadContent = String(params.request.payloadContent || "");
@@ -416,6 +419,18 @@ export const printLabel = async (params: {
   const requestedPath = String(params.request.printPath || "auto").trim().toLowerCase();
   const requestedLanguage = String(params.request.labelLanguage || params.request.payloadType || "AUTO").trim().toUpperCase();
   const languages = Array.isArray(params.printerLanguages) ? params.printerLanguages.map((value) => String(value || "").trim().toUpperCase()) : [];
+  if (params.zebra) {
+    if (process.platform !== "win32" || !isRawWindowsZplPayload(params.request) || params.request.copies !== 1 ||
+        requestedLanguage !== "ZPL") {
+      throw new Error("Zebra host verification requires a single Windows ZPL label.");
+    }
+    validateZplPayloadForRawPrint(payloadContent, {
+      printerName: params.printerName || params.printerId, printerLanguages: languages, printerDpi: params.printerDpi,
+    });
+    const observation = await observeZebraLabel(params.printerId, payloadContent, params.zebra.binding, params.zebra.exchange);
+    return { printerName: params.printerName, jobRef: observation.deviceJobRef, printPath: "windows-zebra-usb",
+      labelLanguage: "ZPL", bytesWritten: observation.bytesWritten, zebraObservation: observation };
+  }
   const rawEligible =
     process.platform !== "win32" &&
     Boolean(payloadContent) &&

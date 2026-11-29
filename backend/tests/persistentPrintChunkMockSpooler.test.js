@@ -157,5 +157,28 @@ const run = async ({ print, wait } = {}) => {
     wait: async () => ({ confirmed: true }),
   }), { errorCode: "chunk_label_payload_hash_mismatch" });
   assert.equal(attempted, false);
+
+  const zebraSteps = [];
+  const observation = { binding: { attemptId: 'isolated-attempt', payloadHash }, deviceJobRef: 'zebra-hv:isolated' };
+  await runChunk({ ...session }, payload, {
+    send: async (_ws, _session, _printer, event) => { zebraSteps.push(event.type); },
+    print: async ({ zebra }) => {
+      zebraSteps.push('zebra-submit');
+      assert.equal(zebra.binding.attemptId, observation.binding.attemptId);
+      assert.equal(zebra.binding.payloadHash, payloadHash);
+      return { zebraObservation: observation };
+    },
+    wait: async () => assert.fail('qualified Zebra path consulted Windows queue completion'),
+    zebra: {
+      exchange: async () => assert.fail('the mock print owns exchange'),
+      persistCompletion: async (result) => {
+        assert.equal(result.sessionId, session.sessionId);
+        assert.equal(result.code, 'isolated-code');
+        assert.deepEqual(result.observation, observation);
+        zebraSteps.push('persist-original-receipt');
+      },
+    },
+  });
+  assert.deepEqual(zebraSteps, ['chunk_ack', 'zebra-submit', 'persist-original-receipt']);
   console.log("persistent print chunk mock spooler tests passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
