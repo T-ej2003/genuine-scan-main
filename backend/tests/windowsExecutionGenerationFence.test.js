@@ -41,6 +41,13 @@ test('a stopped generation blocks a competing Windows child and remains blocked 
     assert.notEqual(restarted.status, 0);
     assert.doesNotMatch(restarted.stdout, /SUBMITTED/);
     assert.match(restarted.stderr, /execution generation is stopped/);
+    const reconcile = (generation) => {
+      fs.writeFileSync(script, guardWindowsSubmissionScript(["Write-Output 'RECONCILING'"], generation).join(os.EOL));
+      return submit();
+    };
+    assert.match(reconcile('old-generation').stdout, /RECONCILING/);
+    assert.match(reconcile('stale-generation').stderr, /exact execution generation is not stopped/);
+    fs.writeFileSync(script, guardWindowsSubmissionScript(["Write-Output 'SUBMITTED'"]).join(os.EOL));
     fs.writeFileSync(path.join(fixture, 'windows-execution-stop.json'), '{torn');
     assert.match(submit().stderr, /execution generation is stopped/);
   } finally {

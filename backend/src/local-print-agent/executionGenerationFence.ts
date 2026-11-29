@@ -31,9 +31,18 @@ export const persistWindowsExecutionStop = (generation: string) => {
 // PowerShell may outlive the connector, so a Node-only counter cannot prove
 // that submission has drained. Queue/device reconciliation must take the
 // same mutex while the stop marker prevents any waiting child from submitting.
-export const guardWindowsSubmissionScript = (body: string[]) => {
+export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?: string) => {
   const file = stopFile();
   const mutexId = createHash("sha256").update(file.toLowerCase()).digest("hex");
+  const guard = stoppedGeneration === undefined ? [
+    "  try {",
+    "    [void][IO.File]::GetAttributes($stopFile)",
+    "    throw 'The Windows print execution generation is stopped.'",
+    "  } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }",
+  ] : [
+    "  $stop = Get-Content -LiteralPath $stopFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop",
+    `  if ($stop.version -ne 1 -or $stop.generation -cne '${stoppedGeneration.replace(/'/g, "''")}') { throw 'The exact execution generation is not stopped.' }`,
+  ];
   return [
     "$ErrorActionPreference = 'Stop'",
     `$submissionMutex = [Threading.Mutex]::new($false, 'Global\\MSCQR-Submission-${mutexId}')`,
@@ -43,10 +52,7 @@ export const guardWindowsSubmissionScript = (body: string[]) => {
     "  catch [Threading.AbandonedMutexException] { $ownsSubmissionMutex = $true; throw }",
     "  if (-not $ownsSubmissionMutex) { throw 'Another Windows print submission is in progress.' }",
     `  $stopFile = '${file.replace(/'/g, "''")}'`,
-    "  try {",
-    "    [void][IO.File]::GetAttributes($stopFile)",
-    "    throw 'The Windows print execution generation is stopped.'",
-    "  } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }",
+    ...guard,
     ...body,
     "} finally {",
     "  if ($ownsSubmissionMutex) { $submissionMutex.ReleaseMutex() }",

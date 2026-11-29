@@ -7,6 +7,7 @@ import { listLocalPrinters, resolveSelectedPrinter, waitForLocalPrintJobCompleti
 import { reserveAutomaticDispatch } from "./dispatchJournal";
 import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
 import { printLabel, validateZplPayloadForRawPrint } from "./render";
+import type { ZebraCompletionObservation, ZebraExchange } from "./zebraHostVerification";
 import { loadAgentState } from "./state";
 import { buildPrinterAgentActionPayload, buildPrinterAgentSessionPayload, signPrinterAgentPayload } from "../services/printerAgentSigningService";
 import {
@@ -1104,6 +1105,11 @@ export const runPersistentPrintChunk = async (
     print?: typeof printLabel;
     wait?: typeof waitForLocalPrintJobCompletion;
     evidence?: typeof recordDispatchEvidence;
+    zebra?: {
+      exchange: ZebraExchange;
+      persistCompletion: (input: { sessionId: string; printerId: string; code: string;
+        observation: ZebraCompletionObservation }) => Promise<void>;
+    };
   } = {}
 ) => {
   try {
@@ -1180,6 +1186,9 @@ export const runPersistentPrintChunk = async (
         printerLanguages: Array.isArray(printer.languages) ? printer.languages : [],
         printerDpi: Number(printer.dpi || 0) || null,
         calibrationProfile,
+        zebra: adapters.zebra && { exchange: adapters.zebra.exchange, binding: {
+          registrationId: session.registrationId, printJobId, printItemId, attemptId, payloadHash,
+        } },
         request: {
           code,
           scanUrl,
@@ -1192,6 +1201,14 @@ export const runPersistentPrintChunk = async (
           labelLanguage: label.commandLanguage || null,
         },
       });
+      if (adapters.zebra) {
+        if (!result.zebraObservation) throw new Error("Zebra transport returned no completion observation.");
+        await adapters.zebra.persistCompletion({ sessionId: session.sessionId, printerId: selectedPrinterId, code,
+          observation: result.zebraObservation });
+        // The durable receipt path owns confirmation. The session frame has
+        // insufficient bindings, even when the current WebSocket is healthy.
+        continue;
+      }
       await send(ws, session, selectedPrinterId, {
         type: "label_spooled",
         chunkId,
@@ -1248,6 +1265,7 @@ export const runPersistentPrintChunk = async (
     }
   }
 
+  if (adapters.zebra) return;
   await send(ws, session, selectedPrinterId, {
     type: "chunk_confirmed",
     chunkId,
