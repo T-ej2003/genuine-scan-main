@@ -202,16 +202,6 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'PRINTER_ATTESTATION_STALE'; END IF;
   END IF;
 
-  IF p_print_mode='LOCAL_AGENT' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('printing_printer_'||p_printer_id,0));
-    PERFORM set_config('app.printing_execution_key','connector-execution:'||printer_row."printerRegistrationId",true);
-    IF EXISTS (SELECT 1 FROM public."SystemCheckpoint" sc
-      WHERE sc.key='connector-execution:'||printer_row."printerRegistrationId"
-        AND (sc.value->>'state' IS DISTINCT FROM 'RELEASED' OR sc.value->>'activatedAt' IS NULL
-          OR sc.value->>'printerId' IS DISTINCT FROM p_printer_id))
-    THEN RAISE EXCEPTION 'RECOVERY_REQUIRED_BEFORE_NEW_PRINT'; END IF;
-  END IF;
-
   PERFORM set_config('app.printing_job_id',job_id,true),
           set_config('app.printing_session_row_id',session_id,true),
           set_config('app.printing_printer_id',p_printer_id,true);
