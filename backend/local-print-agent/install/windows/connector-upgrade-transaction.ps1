@@ -512,6 +512,7 @@ function Assert-MscqrJournalBinding($Journal,[string]$JournalPath) {
   Assert-MscqrPlainPath $expected
   Assert-MscqrPlainPath $backup
   Assert-MscqrDispatchJournalBackup $Journal.dispatchJournal
+  Assert-MscqrExecutionRecoveryBackup $Journal.executionRecovery $Journal.stateFile $expected (Join-Path ([IO.Path]::GetDirectoryName($JournalPath)) 'backup\execution-recovery')
 }
 function Restore-MscqrTransaction($Journal, [string]$JournalPath) {
   if ($Journal.phase -in @('AUTHORIZED','STAGED','ABORTED')) {
@@ -520,6 +521,8 @@ function Restore-MscqrTransaction($Journal, [string]$JournalPath) {
   }
   if ($Journal.phase -in @('COMMITTED','COMMITTED_FENCED')) { return }
   Assert-MscqrJournalBinding $Journal $JournalPath
+  $executionMarker = Join-Path ([IO.Path]::GetDirectoryName($Journal.stateFile)) 'windows-execution-stop.json'
+  if (Test-Path -LiteralPath $executionMarker) { throw 'A generation-aware recovery is required before restoring the prior runtime.' }
   if ($Journal.phase -eq 'RESTORATION_VERIFIED') {
     Assert-MscqrDispatchJournalLive $Journal.dispatchJournal
     Assert-MscqrStateDiscovery $Journal.stateDiscovery
@@ -717,6 +720,7 @@ function Invoke-MscqrUpgradeTransaction {
       $journalDirectory = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.mscqr\dispatch-journal'))
       Assert-MscqrPlainPath $journalDirectory
       $journal.dispatchJournal = New-MscqrDispatchJournalBackup $journalDirectory (Join-Path $root 'backup\dispatch-journal')
+      $journal | Add-Member -NotePropertyName executionRecovery -NotePropertyValue (New-MscqrExecutionRecoveryBackup $StateFile $journalDirectory (Join-Path $root 'backup\execution-recovery'))
       Assert-MscqrBackupBindings $journal
       Assert-MscqrStateDiscovery $journal.stateDiscovery
       Write-MscqrTransaction $journalPath $journal 'BACKED_UP'

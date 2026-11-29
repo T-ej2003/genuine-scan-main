@@ -7,6 +7,64 @@ function Flush-MscqrUpgradeSnapshot([IO.FileStream]$Stream) {
   # persistence of every newly created parent directory on every filesystem.
   $Stream.Flush($true)
 }
+
+function Get-MscqrExecutionRecoveryInventory([string]$StateFile, [string]$DispatchDirectory) {
+  $marker = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StateFile))) 'windows-execution-stop.json'
+  $outbox = [IO.Path]::GetFullPath($DispatchDirectory) + '.completion-receipts-v1'
+  $items = @()
+  if (Test-Path -LiteralPath $marker) { $items += Get-Item -LiteralPath $marker -Force -ErrorAction Stop }
+  if (Test-Path -LiteralPath $outbox) {
+    $directory = Get-Item -LiteralPath $outbox -Force -ErrorAction Stop
+    if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid receipt outbox directory.' }
+    foreach ($item in (Get-ChildItem -LiteralPath $directory.FullName -Force -ErrorAction Stop | Sort-Object Name)) {
+      if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid receipt outbox entry.' }
+      if ($item.Name -cmatch '^[a-f0-9-]{36}\.part$') { continue }
+      if ($item.Name -cnotmatch '^[a-f0-9]{64}\.receipt(\.ack)?$') { throw 'Unrecognized receipt outbox entry.' }
+      $items += $item
+    }
+  }
+  if ($items.Count -gt 20001) { throw 'Execution recovery inventory is too large.' }
+  foreach ($item in $items) {
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 131072) { throw 'Invalid execution recovery file.' }
+    [pscustomobject]@{ path = $item.FullName; sha256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash }
+  }
+}
+
+function New-MscqrExecutionRecoveryBackup([string]$StateFile, [string]$DispatchDirectory, [string]$BackupDirectory) {
+  $records = @(Get-MscqrExecutionRecoveryInventory $StateFile $DispatchDirectory)
+  [void](New-Item -ItemType Directory -Path $BackupDirectory -ErrorAction Stop)
+  for ($index = 0; $index -lt $records.Count; $index++) {
+    $copy = Join-Path $BackupDirectory "$index.bak"
+    $inputStream = [IO.File]::Open($records[$index].path, 'Open', 'Read', 'Read')
+    try {
+      $stream = New-Object IO.FileStream($copy,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough)
+      try { $inputStream.CopyTo($stream); Flush-MscqrUpgradeSnapshot $stream } finally { $stream.Dispose() }
+    } finally { $inputStream.Dispose() }
+  }
+  $snapshot = [pscustomobject]@{ records = $records }
+  Assert-MscqrExecutionRecoveryBackup $snapshot $StateFile $DispatchDirectory $BackupDirectory
+  return $snapshot
+}
+
+function Assert-MscqrExecutionRecoveryBackup($Snapshot, [string]$StateFile, [string]$DispatchDirectory, [string]$BackupDirectory) {
+  $live = @(Get-MscqrExecutionRecoveryInventory $StateFile $DispatchDirectory)
+  if (!$Snapshot) {
+    if ($live.Count) { throw 'Execution recovery evidence appeared during a legacy upgrade.' }
+    return
+  }
+  $records = @($Snapshot.records)
+  if ($live.Count -ne $records.Count) { throw 'Execution recovery inventory changed during upgrade.' }
+  $directory = Get-Item -LiteralPath $BackupDirectory -Force -ErrorAction Stop
+  if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid execution recovery backup directory.' }
+  for ($index = 0; $index -lt $records.Count; $index++) {
+    $copy = Get-Item -LiteralPath (Join-Path $BackupDirectory "$index.bak") -Force -ErrorAction Stop
+    if ($copy.PSIsContainer -or ($copy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $live[$index].path -cne $records[$index].path -or $live[$index].sha256 -cne $records[$index].sha256 -or
+        (Get-FileHash -LiteralPath $copy.FullName -Algorithm SHA256).Hash -cne $records[$index].sha256) {
+      throw 'Execution recovery evidence or its backup changed during upgrade.'
+    }
+  }
+}
 function New-MscqrUpgradeBackup {
   [CmdletBinding()]
   param(

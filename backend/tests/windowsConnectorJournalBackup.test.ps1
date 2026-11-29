@@ -50,6 +50,25 @@ try {
   $failed = $false
   try { New-MscqrDispatchJournalBackup $nested (Join-Path $fixture 'nested-backup') | Out-Null } catch { $failed = $true }
   if (-not $failed) { throw 'Unknown journal layout was accepted.' }
+  $state = Join-Path $fixture 'agent-state.json'
+  $stop = Join-Path $fixture 'windows-execution-stop.json'
+  $outbox = "$journal.completion-receipts-v1"
+  $recoveryBackup = Join-Path $fixture 'backup\execution-recovery'
+  [void](New-Item -ItemType Directory -Path $outbox)
+  $receipt = Join-Path $outbox (('c' * 64) + '.receipt')
+  [IO.File]::WriteAllText($stop,'{"version":1,"generation":"8"}')
+  [IO.File]::WriteAllText($receipt,'original receipt')
+  [IO.File]::WriteAllText("$receipt.ack",('d' * 64))
+  $recovery = New-MscqrExecutionRecoveryBackup $state $journal $recoveryBackup
+  if ($recovery.records.Count -ne 3) { throw 'The stop, signed receipt and acknowledgement were not preserved.' }
+  Assert-MscqrExecutionRecoveryBackup $recovery $state $journal $recoveryBackup
+  $failed = $false
+  try { Assert-MscqrExecutionRecoveryBackup $null $state $journal $recoveryBackup } catch { $failed = $true }
+  if (!$failed) { throw 'A pre-recovery transaction accepted the active marker and outbox.' }
+  [IO.File]::WriteAllText("$receipt.ack",'changed during activation')
+  $failed = $false
+  try { Assert-MscqrExecutionRecoveryBackup $recovery $state $journal $recoveryBackup } catch { $failed = $true }
+  if (!$failed -or [IO.File]::ReadAllText((Join-Path $recoveryBackup '2.bak')) -ne ('d' * 64)) { throw 'Changed evidence was accepted or its backup was overwritten.' }
   Write-Host 'Windows connector dispatch journal backup tests passed.'
 } finally {
   Remove-Item -LiteralPath $fixture -Recurse -Force
