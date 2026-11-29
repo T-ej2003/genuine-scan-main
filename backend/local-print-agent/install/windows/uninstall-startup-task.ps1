@@ -122,6 +122,7 @@ function Invoke-MscqrUninstallPreflight {
   $environmentFile=Join-Path $live 'agent.env'
   $stateFile=if($failedInitialization){Get-MscqrFailedInstallStateFile $environmentFile}
     else {(Resolve-MscqrUpgradeState $env:USERPROFILE $live $runtime).selectedPath}
+  if($stateFile) {Assert-MscqrNoTemporaryMaintenanceHold $stateFile}
   $hash=if(Test-Path -LiteralPath $runtime -PathType Leaf){(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash}else{''}
   if(-not $failedInitialization) {Assert-MscqrSignedFile $runtime $hash}
   Assert-MscqrPlainPath $wrapper

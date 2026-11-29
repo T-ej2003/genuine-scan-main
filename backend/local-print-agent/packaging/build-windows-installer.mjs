@@ -196,7 +196,21 @@ const buildWindowsBinary = (binariesDir) => {
   }
 
   const outputBase = path.join(binariesDir, "mscqr-local-print-agent");
-  run(pkgBinary, ["--targets", windowsPkgTarget, "--fallback-to-source", "--output", outputBase, entry]);
+  const packageBinary = () => run(pkgBinary, ["--targets", windowsPkgTarget, "--fallback-to-source", "--output", outputBase, entry]);
+  const originsPath = path.join(path.dirname(entry), "maintenanceOrigins.js");
+  if (buildMode.productionEligible) {
+    const origins = fs.readFileSync(originsPath, "utf8");
+    const pinnedOrigins = origins
+      .replace('"__MSCQR_PINNED_MAINTENANCE_API_ORIGIN__"', JSON.stringify(buildMode.maintenanceOrigin))
+      .replace('"__MSCQR_PINNED_MAINTENANCE_UI_ORIGIN__"', JSON.stringify(new URL(webAppBaseUrl).origin));
+    if (pinnedOrigins.includes("__MSCQR_PINNED_") || pinnedOrigins === origins) throw new Error("Windows maintenance origins could not be pinned.");
+    try {
+      fs.writeFileSync(originsPath, pinnedOrigins);
+      packageBinary();
+    } finally {
+      fs.writeFileSync(originsPath, origins);
+    }
+  } else packageBinary();
 
   const expectedOutput = `${outputBase}.exe`;
   if (fs.existsSync(expectedOutput)) {

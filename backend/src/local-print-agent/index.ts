@@ -41,7 +41,11 @@ import {
 import { randomOpaqueToken } from "./crypto";
 import { postInstallStatementSchema, signMaintenanceCheckpoint, signUpgradeDeviceChallenge, upgradeChallengeSchema } from "../services/connectorUpgradeDeviceProof";
 import { createHash } from "crypto";
-import { enterMaintenanceFence, maintenanceCheckpoint } from "./maintenanceFence";
+import { spawn } from "node:child_process";
+import { blockMaintenanceWork, completeMaintenanceFenceRelease, enterMaintenanceFence, maintenanceCheckpoint, maintenanceHoldPendingPath } from "./maintenanceFence";
+import { createMaintenanceHold, maintenanceHoldStatus, readMaintenanceHoldTicket } from "./maintenanceHold";
+import { maintenanceApiOrigin, maintenanceUiOrigin } from "./maintenanceOrigins";
+import { windowsMaintenanceDrain } from "./windowsMaintenanceDrain";
 import { inspectDispatchJournal } from "./dispatchJournal";
 import { resolveLocalPrintAgentBuildVersion, resolveLocalPrintAgentVersion } from "./version";
 
@@ -58,6 +62,35 @@ const INVENTORY_TTL_MS = Math.max(1500, Number(String(process.env.PRINT_AGENT_IN
 const cliArgs = new Set(process.argv.slice(2).map((arg) => String(arg || "").trim()));
 const offlineUpgrade = cliArgs.has("--offline-existing-install");
 const offlineSourceVersion = offlineUpgrade ? String(process.env.MSCQR_OFFLINE_SOURCE_VERSION || "") : "";
+const maintenanceLauncher = path.join(path.dirname(process.execPath), "start-local-print-agent.cmd");
+const runtimeFile = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "MSCQR", "local-print-agent", "bin", "mscqr-local-print-agent.exe");
+const installedBridge = process.platform === "win32" && !offlineUpgrade && !!runtimeFile &&
+  path.resolve(runtimeFile).toLowerCase() === path.resolve(process.execPath).toLowerCase() &&
+  maintenanceApiOrigin.startsWith("https://") && maintenanceUiOrigin.startsWith("https://");
+const bridgeCapable = (queue: string | null) => installedBridge && fs.existsSync(maintenanceLauncher) && !!windowsMaintenanceDrain(queue);
+
+const bridge = createMaintenanceHold({
+  identity: async () => {
+    const state = await loadAgentState({ initialize: false });
+    if (!state.selectedPrinterId || !bridgeCapable(state.selectedPrinterId) || !state.backendUrl ||
+        new URL(state.backendUrl).origin !== maintenanceApiOrigin) throw new Error("The configured Windows hold is unavailable.");
+    const [runtime, launcher] = await Promise.all([process.execPath, maintenanceLauncher].map(async file => {
+      if (!(await fs.promises.lstat(file)).isFile()) throw new Error("The installed runtime path changed.");
+      return createHash("sha256").update(await fs.promises.readFile(file)).digest("hex");
+    }));
+    return { ...state, queue: state.selectedPrinterId, version: AGENT_BUILD_VERSION, runtimeSha256: runtime, launcherSha256: launcher };
+  },
+  session: getPersistentPrintSessionStatus, origin: maintenanceApiOrigin, status: maintenanceHoldStatus,
+  fence: () => { enterMaintenanceFence(); stopDirectPrintAcquisition(); },
+  checkpoint: () => ({ ...maintenanceCheckpoint(), socketClosed: directPrintSocketClosed() }),
+  drain: async queue => {
+    const observe = windowsMaintenanceDrain(queue);
+    if (!observe) throw new Error("A supported device drain is unavailable.");
+    await observe();
+  },
+  journal: inspectDispatchJournal, release: completeMaintenanceFenceRelease,
+  localReleasePending: () => fs.existsSync(maintenanceHoldPendingPath()),
+});
 if (offlineUpgrade && (cliArgs.size !== 1 || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(offlineSourceVersion))) {
   throw new Error("Unsupported offline connector upgrade source.");
 }
@@ -323,6 +356,14 @@ app.use((req, res, next) => {
   if (req.method === "POST" && !isAuthorizedConnectorUiOrigin(req.get("origin"))) {
     return res.status(403).json({ success: false, error: "This site is not authorized to change connector settings." });
   }
+  if (req.method === "POST" && /^\/(printer[s]?\/(select|calibration)|backend\/config|wake)$/.test(req.path)) {
+    try {
+      const ticket = readMaintenanceHoldTicket();
+      if (ticket?.binding && ticket.phase !== "released") throw new Error("Maintenance hold is active.");
+    } catch {
+      return res.status(409).json({ success: false, error: "Connector settings are frozen during maintenance." });
+    }
+  }
   next();
 });
 if (offlineUpgrade) app.use((req, res, next) => {
@@ -353,6 +394,8 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
   const selection = resolveSelectedPrinter(printers, state.selectedPrinterId);
   const resolvedSelectedId = selection.printerId;
   if (resolvedSelectedId !== state.selectedPrinterId) {
+    const ticket = readMaintenanceHoldTicket();
+    if (ticket?.binding && ticket.phase !== "released") throw new Error("The maintenance printer must retain its local identity.");
     state = {
       ...state,
       selectedPrinterId: resolvedSelectedId,
@@ -389,7 +432,9 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
     protocolVersion: LOCAL_AGENT_DIRECT_PROTOCOL_VERSION,
     buildVersion: AGENT_BUILD_VERSION,
     transportDiagnosticsVersion: LOCAL_AGENT_TRANSPORT_DIAGNOSTICS_VERSION,
-    capabilities: LOCAL_AGENT_CAPABILITIES,
+    capabilities: { ...LOCAL_AGENT_CAPABILITIES,
+      ...(bridgeCapable(selectedPrinter?.printerId || null) && state.backendUrl && new URL(state.backendUrl).origin === maintenanceApiOrigin
+        ? { supportsTemporaryMaintenanceHold: true } : {}) },
     error,
     agentId: state.agentId,
     deviceFingerprint: state.deviceFingerprint,
@@ -513,6 +558,37 @@ app.get("/maintenance/checkpoint", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   return res.json({ ...maintenanceCheckpoint(), socketClosed: directPrintSocketClosed() });
 });
+
+let bridgeRestartScheduled = false;
+for (const [operation, handler] of [["hold-ticket", bridge.ticket], ["hold-proof", bridge.proof], ["hold-finish", bridge.finish]] as const) {
+  app.post(`/maintenance/${operation}`, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!installedBridge || req.get("origin") !== maintenanceUiOrigin) {
+      return res.status(403).json({ success: false, error: "The maintenance bridge is unavailable for this origin." });
+    }
+    try {
+      const result = await handler(req.body);
+      if ("restart" in result && result.restart) {
+        if (bridgeRestartScheduled) return res.json({ success: true, data: { restarting: true } });
+        bridgeRestartScheduled = true;
+        const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+        const script = `$ErrorActionPreference='Stop'; Wait-Process -Id ${process.pid} -Timeout 20; ` +
+          `if ((Get-FileHash -LiteralPath ${quote(maintenanceLauncher)} -Algorithm SHA256).Hash -ine ${quote(result.launcherSha256!)}) { throw 'The launcher changed.' }; ` +
+          `Start-Process -FilePath ${quote(maintenanceLauncher)} -WindowStyle Hidden`;
+        const launcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+          { detached: true, windowsHide: true, stdio: "ignore" });
+        try { await new Promise<void>((resolve, reject) => { launcher.once("spawn", resolve); launcher.once("error", reject); }); }
+        catch (error) { bridgeRestartScheduled = false; throw error; }
+        launcher.unref();
+        res.once("finish", () => setImmediate(() => process.exit(0)));
+        return res.json({ success: true, data: { restarting: true } });
+      }
+      return res.json({ success: true, data: result });
+    } catch {
+      return res.status(409).json({ success: false, error: "The exact Windows maintenance hold could not be verified." });
+    }
+  });
+}
 
 app.post("/maintenance/shutdown", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -764,11 +840,27 @@ if (!cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.
       if (!maintenanceCheckpoint().fenced) throw new Error("Offline upgrade requires a persistent maintenance fence.");
       await inspectDispatchJournal();
     }
+    let holdStartup = "normal";
+    if (!offlineUpgrade) {
+      try { holdStartup = await bridge.recoverAtStartup(); }
+      catch { holdStartup = "blocked"; blockMaintenanceWork(); stopDirectPrintAcquisition(); }
+    }
     app.listen(PORT, HOST, () => {
       console.log(`MSCQR local print agent listening on http://${HOST}:${PORT}`);
-      if (!offlineUpgrade) {
+      if (!offlineUpgrade && holdStartup === "normal") {
         startGatewayWorker();
         startDirectPrintWorker();
+      }
+      if (holdStartup === "verify-restart") {
+        let verified = false;
+        startDirectPrintWorker(() => !verified);
+        const until = Date.now() + 20_000;
+        const timer = setInterval(() => {
+          if (Date.now() >= until) { clearInterval(timer); stopDirectPrintAcquisition(); return; }
+          if (!getPersistentPrintSessionStatus().connected) return;
+          clearInterval(timer);
+          void bridge.verifyRestart().then(() => { verified = true; startGatewayWorker(); }).catch(() => stopDirectPrintAcquisition());
+        }, 250);
       }
     });
   }).catch(() => { console.error("Existing connector identity is unavailable; startup refused."); process.exit(1); });

@@ -1600,7 +1600,7 @@ export const requestDirectPrintWake = (reason = "user_print_job_created") => {
   };
 };
 
-const startPersistentPrintSessionWorker = () => {
+const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
   let stopped = false;
   let activeSocket: WebSocket | null = null;
   let reconnectAttempt = 0;
@@ -1758,7 +1758,7 @@ const startPersistentPrintSessionWorker = () => {
               }
               reconnectAttempt = 0;
               heartbeatTimer = startPersistentHeartbeatLoop(() => {
-                if (!session || ws.readyState !== WebSocket.OPEN) return;
+                if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.()) return;
                 const activeSession = session;
                 return runPersistentSelectionHeartbeat(selection.selectedPrinterId,
                   async () => (await loadAgentState()).selectedPrinterId || null,
@@ -1910,10 +1910,10 @@ const startPersistentPrintSessionWorker = () => {
   return activeDirectPrintWorkerStop;
 };
 
-export const startDirectPrintWorker = () => {
+export const startDirectPrintWorker = (deferHeartbeat?: () => boolean) => {
   if (activeDirectPrintWorkerStop) return activeDirectPrintWorkerStop;
   if (PRINT_AGENT_SESSION_MODE === "rest" || PRINT_AGENT_SESSION_MODE === "polling") {
     console.warn("PRINT_AGENT_SESSION_MODE legacy value ignored; persistent WebSocket session is required.");
   }
-  return startPersistentPrintSessionWorker();
+  return startPersistentPrintSessionWorker(deferHeartbeat);
 };
