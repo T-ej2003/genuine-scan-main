@@ -28,7 +28,24 @@ const {spawnSync}=require('node:child_process');
     fs.mkdirSync(path.join(backend,'node_modules/.bin'),{recursive:true});
     fs.writeFileSync(path.join(backend,'node_modules/.bin',process.platform==='win32'?'pkg.cmd':'pkg'),'fixture');
     const preload=path.join(root,'toolchain.cjs');
-    fs.writeFileSync(preload,`const fs=require('fs');require('child_process').spawnSync=(cmd,args,options)=>{if(args.includes('--output'))fs.writeFileSync(args[args.indexOf('--output')+1]+'.exe',Buffer.alloc(1000001));return {status:0,stdout:JSON.stringify({ok:true,buildVersion:options?.env?.PRINT_AGENT_BUILD_VERSION})};};require('module').syncBuiltinESMExports();`);
+    fs.writeFileSync(preload,`const fs = require('node:fs');
+const path = require('node:path');
+const childProcess = require('node:child_process');
+childProcess.spawnSync = (_cmd, args, options) => {
+  const outputFlag = args.indexOf('--output');
+  if (outputFlag !== -1) {
+    if (process.env.MSCQR_TEST_PINNED_ORIGINS === '1') {
+      const origins = fs.readFileSync(path.join(process.cwd(), 'dist/local-print-agent/maintenanceOrigins.js'), 'utf8');
+      if (!origins.includes(process.env.MSCQR_MAINTENANCE_API_ORIGIN) ||
+          !origins.includes(process.env.WEB_APP_BASE_URL) || origins.includes('__MSCQR_PINNED_')) {
+        throw new Error('Candidate package did not pin both maintenance origins');
+      }
+    }
+    fs.writeFileSync(args[outputFlag + 1] + '.exe', Buffer.alloc(1000001));
+  }
+  return { status: 0, stdout: JSON.stringify({ ok: true, buildVersion: options?.env?.PRINT_AGENT_BUILD_VERSION }) };
+};
+require('node:module').syncBuiltinESMExports();`);
     const script=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../package.json'))).scripts['connector:windows:build-installer'];
     assert(script.endsWith('--mode=development'));
     const result=spawnSync(process.execPath,['--require',preload,...script.split(' ').slice(1)],{cwd:backend,encoding:'utf8',env:{...process.env,WEB_APP_BASE_URL:'http://127.0.0.1:1',MSCQR_MAINTENANCE_API_ORIGIN:'',MSCQR_APPROVED_MAINTENANCE_API_ORIGIN:'',INNO_SETUP_COMPILER_PATH:path.join(root,'unavailable.exe')}});
@@ -50,8 +67,7 @@ const {spawnSync}=require('node:child_process');
     const originTemplate='exports.api = "__MSCQR_PINNED_MAINTENANCE_API_ORIGIN__"; exports.ui = "__MSCQR_PINNED_MAINTENANCE_UI_ORIGIN__";';
     fs.writeFileSync(compiledOrigins,originTemplate);
     const ui='https://ui.example.invalid';
-    fs.appendFileSync(preload,`const spawn=require('child_process').spawnSync;require('child_process').spawnSync=(cmd,args,options)=>{if(args.includes('--output')){const origins=fs.readFileSync(${JSON.stringify(compiledOrigins)},'utf8');if(!origins.includes(${JSON.stringify(approved)})||!origins.includes(${JSON.stringify(ui)})||origins.includes('__MSCQR_PINNED_'))throw new Error('Candidate package did not pin both maintenance origins');}return spawn(cmd,args,options);};require('module').syncBuiltinESMExports();`);
-    const scaffold=spawnSync(process.execPath,['--require',preload,'local-print-agent/packaging/build-windows-installer.mjs','--mode=signed-candidate'],{cwd:backend,encoding:'utf8',env:{...process.env,CONNECTOR_RELEASE_VERSION:metadata.version,WEB_APP_BASE_URL:ui,MSCQR_MAINTENANCE_API_ORIGIN:approved,MSCQR_APPROVED_MAINTENANCE_API_ORIGIN:approved,INNO_SETUP_COMPILER_PATH:path.join(root,'unavailable.exe')}});
+    const scaffold=spawnSync(process.execPath,['--require',preload,'local-print-agent/packaging/build-windows-installer.mjs','--mode=signed-candidate'],{cwd:backend,encoding:'utf8',env:{...process.env,CONNECTOR_RELEASE_VERSION:metadata.version,MSCQR_TEST_PINNED_ORIGINS:'1',WEB_APP_BASE_URL:ui,MSCQR_MAINTENANCE_API_ORIGIN:approved,MSCQR_APPROVED_MAINTENANCE_API_ORIGIN:approved,INNO_SETUP_COMPILER_PATH:path.join(root,'unavailable.exe')}});
     assert.equal(scaffold.status,0,scaffold.stderr);
     assert.equal(fs.readFileSync(compiledOrigins,'utf8'),originTemplate);
     const publish=spawnSync(process.execPath,[path.join(packaging,'publish-windows-connector-release.mjs')],{encoding:'utf8',env:{...process.env,WINDOWS_CONNECTOR_SIGNED_INSTALLER_PATH:path.join(stage,'output','DEVELOPMENT.exe')}});
