@@ -219,6 +219,7 @@ export const persistOriginalCompletionReceipt = async (attempt: ReceiptAttempt, 
 export const deliverPendingCompletionReceipts = async (
   deliveryScope: string,
   deliver: (signedEnvelope: Buffer) => Promise<{ committedReceiptDigest: string }>,
+  maxDeliveries = Number.POSITIVE_INFINITY,
 ) => {
   const directory = completionReceiptRoot();
   let entries: string[];
@@ -231,7 +232,9 @@ export const deliverPendingCompletionReceipts = async (
   }
   if (process.platform !== "win32") await syncDirectory(directory);
   const errors: unknown[] = [];
+  let deliveries = 0;
   for (const entry of entries.filter(name => /^[a-f0-9]{64}\.receipt$/.test(name)).sort()) {
+    if (deliveries >= maxDeliveries) break;
     try {
       const file = path.join(directory, entry);
       const bytes = await readOutboxFile(file);
@@ -247,6 +250,7 @@ export const deliverPendingCompletionReceipts = async (
         if (!previous.equals(acknowledgement)) throw dispatchReconciliationError();
         continue;
       }
+      deliveries++;
       const result = await deliver(envelope);
       if (result.committedReceiptDigest !== record.digest) throw dispatchReconciliationError();
       await publishOutboxFile(ackFile, acknowledgement);
