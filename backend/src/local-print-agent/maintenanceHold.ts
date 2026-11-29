@@ -102,7 +102,9 @@ export const createMaintenanceHold = (deps: {
       let state: Identity | undefined;
       if (create && ticket?.phase === "prepared" && !ticket.binding) {
         state = await deps.identity();
-        if (ticket.runtimeSha256 !== state.runtimeSha256 || ticket.launcherSha256 !== state.launcherSha256) ticket = null;
+        if (ticket.runtimeSha256 !== state.runtimeSha256 || ticket.launcherSha256 !== state.launcherSha256 ||
+            ticket.queue !== state.queue || ticket.printerId !== printerId ||
+            ticket.registrationId !== deps.session().registrationId) ticket = null;
       }
       if (!ticket || (create && ticket.phase === "released")) {
         if (!create) throw new Error("No maintenance ticket exists.");

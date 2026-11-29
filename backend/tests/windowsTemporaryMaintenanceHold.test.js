@@ -27,7 +27,7 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
       privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
     const origin = 'https://fixture.invalid';
     const printerId = randomUUID();
-    const registrationId = randomUUID();
+    let registrationId = randomUUID();
     let session = { registrationId, selectedPrinterId: identity.queue, connected: true };
     let backend = 'unset';
     let deviceReady = false;
@@ -50,8 +50,20 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     const abandoned = await manager.ticket({ printerId, create: true });
     identity.runtimeSha256 = '9'.repeat(64);
     await assert.rejects(manager.ticket({ printerId, create: false }), /no longer identifies/);
+    const newRuntime = await manager.ticket({ printerId, create: true });
+    assert.notEqual(newRuntime.attemptId, abandoned.attemptId);
+    identity.queue = 'New isolated queue';
+    session.selectedPrinterId = identity.queue;
+    const newQueue = await manager.ticket({ printerId, create: true });
+    assert.notEqual(newQueue.attemptId, newRuntime.attemptId);
+    registrationId = randomUUID();
+    session.registrationId = registrationId;
+    const newRegistration = await manager.ticket({ printerId, create: true });
+    assert.notEqual(newRegistration.attemptId, newQueue.attemptId);
+    const otherPrinter = await manager.ticket({ printerId: randomUUID(), create: true });
+    assert.notEqual(otherPrinter.attemptId, newRegistration.attemptId);
     const ticket = await manager.ticket({ printerId, create: true });
-    assert.notEqual(ticket.attemptId, abandoned.attemptId);
+    assert.notEqual(ticket.attemptId, otherPrinter.attemptId);
     assert.deepEqual(Object.keys(ticket).sort(), ['attemptId', 'tokenHash']);
     const binding = { ...ticket, printerId, registrationId, agentId: identity.agentId, deviceFingerprint: identity.deviceFingerprint,
       manufacturerId: 'fixture-manufacturer', tenantId: null, version: identity.version, runtimeSha256: identity.runtimeSha256 };
