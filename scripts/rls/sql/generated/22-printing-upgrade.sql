@@ -62,8 +62,8 @@ BEGIN
         IF current_value->'hold'->>'workDigest' IS DISTINCT FROM p_details->>'workDigest'
            OR current_value->'hold'->>'journalSha256' IS DISTINCT FROM p_details->>'journalSha256'
         THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_WORK_CHANGED' USING ERRCODE='55000'; END IF;
-        current_value:=jsonb_build_object('state','ACTIVE','scope',p_scope,
-          'history',coalesce(current_value->'history','[]'::jsonb)||jsonb_build_array(
+        current_value:=(current_value-'hold'-'requestId'-'requestedBy'-'requestedAt')||jsonb_build_object(
+          'state','ACTIVE','history',coalesce(current_value->'history','[]'::jsonb)||jsonb_build_array(
             jsonb_build_object('hold',current_value->'hold','releasedBy',p_actor,'releasedAt',clock_timestamp())));
       END IF;
     END IF;

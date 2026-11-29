@@ -395,6 +395,12 @@ async function main() {
       'MAINTENANCE_HOLD_${operation}','${ids.discoveredPrinter}','${JSON.stringify({ binding, windowsDrain: drain })}'::jsonb)`;
   const holdStatus = (hash = holdTokenHash) =>
     `SELECT app_rls.printing_upgrade_handoff('HOLD_STATUS','${hash}','${JSON.stringify(holdBinding)}'::jsonb)`;
+  const holdDiagnosticId = requestId();
+  const holdDiagnostic = (operation, id = holdDiagnosticId) =>
+    `SELECT app_rls.printing_printer_administration('${caps.maker}','printing-printer-admin','${id}',
+      'DIAGNOSTIC_${operation}','${ids.discoveredPrinter}',
+      '${operation === "COMPLETE" ? '{"outcome":"confirmed","deviceJobRef":"synthetic-hold"}' : "{}"}'::jsonb)`;
+  json(app, holdDiagnostic("LEASE"));
   denied(app, hold("REQUEST", holdBinding, caps.outsider), /PRINTING_BOUNDARY_DENIED|query returned no rows/);
   assert.equal(json(app, hold("REQUEST")).dispatchFenced, true);
   assert.equal(json(app, hold("REQUEST")).idempotent, true);
@@ -402,13 +408,18 @@ async function main() {
   assert.equal(json(app, holdStatus()).ready, false);
   denied(app, socketClaim(sessionB), /CONNECTOR_MAINTENANCE_FENCED/);
   denied(app, socketTestClaim(sessionB), /CONNECTOR_MAINTENANCE_FENCED/);
-  denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_WORK_CHANGED/);
+  denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
   denied(app, hold("READY", holdBinding, caps.maker, { ...windowsDrain, deviceIdle: false }), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
+  denied(app, holdDiagnostic("LEASE", requestId()), /CONNECTOR_MAINTENANCE_FENCED/);
+  denied(app, hold("READY"), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
+  json(app, holdDiagnostic("COMPLETE"));
+  denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_WORK_CHANGED/);
   assert.equal(json(app, hold("READY")).ready, true);
   assert.equal(json(app, holdStatus()).ready, true);
   denied(app, hold("RELEASE", { ...holdBinding, attemptId: requestId() }), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, hold("RELEASE")).released, true);
   assert.equal(json(app, holdStatus()).released, true);
+  denied(app, holdDiagnostic("LEASE"), /DIAGNOSTIC_RECONCILIATION_REQUIRED/);
   assert.equal(json(app, hold("RELEASE")).idempotent, true);
   denied(app, hold("REQUEST"), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, socketClaim(sessionB)).available, false);

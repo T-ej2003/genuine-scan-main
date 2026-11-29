@@ -713,7 +713,7 @@
       "fileChecksums": {
         "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
         "20-context-helpers.sql": "e12d0dbfa0caa7e7722a66140dddb8af9ec7b8ec05aadd0321cbbb109a9581ea",
-        "22-printing-upgrade.sql": "e933a19de5fdb6c9bfdffbaeec730f516f70a99731d3d013d17de5a56c3f5e20",
+        "22-printing-upgrade.sql": "4da17087df029656b645353606c49fa4978d301c4c284ebb5e734ad665858d8c",
         "21-runtime-grants.sql": "e5fcb02f55245f3b47069de58dfa58a4aa5d1589ce7bc160a3ab0914e9e24d86",
         "30-policies.sql": "7ec839b908f1ac3f83976f8e4cf081e344a879fda8cda596f7ecf6aad59ef0e1"
       }
