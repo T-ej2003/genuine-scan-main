@@ -1,0 +1,12 @@
+# Connector maintenance bridge Windows handoff
+
+Bridge version `2026.11.29.3`. Reserve `2026.11.29.4` or later for the recovery connector. Start from protected main `fd70d95aafa1eee645e873b988bd9ff85ddf7046`. The signed `2026.11.24.1` source installer is from run `45599607765`. Compare the real installed executable SHA-256 and Authenticode identity to the runtime extracted by the existing `qualify_upgrade` workflow. The installer digest cannot substitute for the runtime digest. The compatibility allowlist admits this source version into qualification only. It does not certify or publish it.
+
+The Windows-owned changes belong on `handoff/connector-maintenance-bridge-windows`. Keep PR #891 commits, receipt capture and print-execution generation functionality out of this bridge. Coordinate changes to the shared maintenance evidence schemas before changing their wire shape.
+
+## Local behavior
+
+- The authenticated server must fence the exact registered device before the local connector enters hold. Reuse the existing maintenance marker and guarded worker drain. Retain a separate attempt binding and the private handoff token in the existing lifecycle area. Persist before acknowledging the hold. A reboot, interrupted shutdown, ambiguous state or mismatched device keeps work fenced.
+- Use the existing signed maintenance checkpoint for process idleness, stopped acquisition, the closed print socket and complete journal. Windows must also prove that no previously accepted work can still reach the printer. Use exact queue and device identity. An empty queue, elapsed time or an operator assertion alone is insufficient. Previously unresolved identities and journals must remain intact. Fail closed if the supported device readback cannot resolve current execution safety.
+- For release, obtain the authenticated receipt from the existing pinned HTTPS maintenance handoff. Check the exact attempt, registration, agent, device, printer and runtime digest. Reuse the guarded release-pending transition and normal launcher verification. If restart or receipt validation fails, retain the fence and durable state. Never clear historical dispatch records.
+- Use synthetic jobs and the existing Windows fixture and signing pipeline. Cover an active accepted job, attempted diagnostics during hold, restart while fenced, receipt tampering and replay, interruption during release, and recovery with the unchanged binary and registration. Device testing and actual source-to-bridge upgrade require separate execution approval on the one Zebra.
