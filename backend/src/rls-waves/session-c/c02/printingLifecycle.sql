@@ -1608,7 +1608,6 @@ DECLARE
   issued_at timestamp without time zone;
   expires_at timestamp without time zone;
   fingerprint jsonb;
-  execution_state jsonb;
 BEGIN
   IF p_operation NOT IN ('QUEUE','CLAIM','ACK','CONFIRM','FAIL')
      OR p_request_id !~* '^[0-9a-f-]{36}$'
@@ -1738,14 +1737,6 @@ BEGIN
   ),false) THEN RAISE EXCEPTION 'PRINTER_ATTESTATION_STALE' USING ERRCODE='42501'; END IF;
   IF p_operation='CLAIM' THEN
     PERFORM app_rls.printing_maintenance_gate(jsonb_build_array('local',registration.id)::text,'CHECK',NULL,'{}'::jsonb);
-    PERFORM set_config('app.printing_execution_key','connector-execution:'||registration.id,true);
-    SELECT sc.value INTO execution_state FROM public."SystemCheckpoint" sc
-      WHERE sc.key='connector-execution:'||registration.id;
-    IF execution_state IS NOT NULL AND (execution_state->>'state' IS DISTINCT FROM 'RELEASED'
-      OR execution_state->>'activatedAt' IS NULL OR execution_state->>'printerId' IS DISTINCT FROM printer_row.id
-      OR nullif(p_connector->>'sessionId','') IS NULL
-      OR p_connector->>'executionGeneration' IS DISTINCT FROM execution_state->>'generation')
-    THEN RETURN jsonb_build_object('available',false); END IF;
     IF EXISTS (SELECT 1 FROM public."PrintItem" pi JOIN public."PrintSession" ps ON ps.id=pi."printSessionId"
       WHERE ps."printerId"=printer_row.id AND (pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') OR
         (pi."printConfirmedAt" IS NULL AND (pi."dispatchedAt" IS NOT NULL OR
@@ -1828,7 +1819,7 @@ BEGIN
     );
   END IF;
   RETURN CASE WHEN p_operation='CLAIM'
-    THEN next_job||jsonb_build_object('available',true,'executionGeneration',execution_state->>'generation')
+    THEN next_job||jsonb_build_object('available',true)
     ELSE jsonb_build_object('matched',true,'idempotent',false,'status',next_job->>'status') END;
 END
 $fn$;
@@ -1961,16 +1952,6 @@ BEGIN
         AND pr."trustStatus"='TRUSTED' AND pr."revokedAt" IS NULL
       FOR SHARE;
     IF NOT FOUND THEN RAISE EXCEPTION 'PRINTER_ATTESTATION_STALE'; END IF;
-  END IF;
-
-  IF p_print_mode='LOCAL_AGENT' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('printing_printer_'||p_printer_id,0));
-    PERFORM set_config('app.printing_execution_key','connector-execution:'||printer_row."printerRegistrationId",true);
-    IF EXISTS (SELECT 1 FROM public."SystemCheckpoint" sc
-      WHERE sc.key='connector-execution:'||printer_row."printerRegistrationId"
-        AND (sc.value->>'state' IS DISTINCT FROM 'RELEASED' OR sc.value->>'activatedAt' IS NULL
-          OR sc.value->>'printerId' IS DISTINCT FROM p_printer_id))
-    THEN RAISE EXCEPTION 'RECOVERY_REQUIRED_BEFORE_NEW_PRINT'; END IF;
   END IF;
 
   PERFORM set_config('app.printing_job_id',job_id,true),
@@ -2213,13 +2194,9 @@ SET search_path=pg_catalog,public
 AS $fn$
 DECLARE registration record; printer_row record; job_row record; session_row record; item_row record;
   now_at timestamp without time zone:=transaction_timestamp(); remaining integer; audit_actor text; activated_count integer;
-  evidence_claim boolean; claim_attempt_id text; receipt_challenge record;
-  recovering_receipt boolean:=p_operation='RECOVER_RECEIPT';
-  completion_correlation text;
-  execution_key text; execution_state jsonb; current_generation text; windows_jobs jsonb; activation_job_id text;
+  evidence_claim boolean; claim_attempt_id text;
 BEGIN
-  IF p_operation NOT IN ('CLAIM','ACK','CONFIRM','FAIL','INTENT','ABORT','BIND_RECOVERY_PAYLOAD','RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT',
-      'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT')
+  IF p_operation NOT IN ('CLAIM','ACK','CONFIRM','FAIL','INTENT','ABORT')
      OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_registration_id !~* '^[0-9a-f-]{36}$'
      OR (p_operation<>'CLAIM' AND p_job_id !~* '^[0-9a-f-]{36}$')
      OR (p_item_id IS NOT NULL AND p_item_id !~* '^[0-9a-f-]{36}$')
@@ -2229,10 +2206,7 @@ BEGIN
   THEN RAISE EXCEPTION 'CONNECTOR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
   IF session_user<>{{APP_ROLE}} THEN RAISE EXCEPTION 'CONNECTOR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
 
-  PERFORM set_config('app.printing_operation','printing-connector-'||
-            CASE WHEN p_operation LIKE 'QUIESCENCE_%' OR p_operation='BIND_RECOVERY_PAYLOAD' THEN 'claim'
-                 WHEN p_operation IN ('RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT') THEN 'confirm'
-                 ELSE lower(p_operation) END,true),
+  PERFORM set_config('app.printing_operation','printing-connector-'||lower(p_operation),true),
           set_config('app.printing_request_id',p_request_id,true),
           set_config('app.printing_registration_id',p_registration_id,true),
           set_config('app.printing_job_id',coalesce(p_job_id,''),true),
@@ -2241,8 +2215,6 @@ BEGIN
    WHERE pr.id=p_registration_id AND pr."agentId"=p_agent_id
      AND pr."deviceFingerprint"=p_device_fingerprint
      AND pr."trustStatus"='TRUSTED' AND pr."revokedAt" IS NULL FOR UPDATE;
-  IF p_operation NOT IN ('BIND_RECOVERY_PAYLOAD','RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT',
-      'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT') THEN
   INSERT INTO public."PrinterAttestation"(
     id,"printerRegistrationId","signedPayloadHash","heartbeatNonce","attestedAt","expiresAt",
     "signatureValid","trustValid",metadata,"createdAt"
@@ -2251,7 +2223,6 @@ BEGIN
     p_issued_at,p_issued_at+interval '2 minutes',true,true,
     jsonb_build_object('operation',p_operation,'requestId',p_request_id),now_at
   );
-  END IF;
   SELECT p.id,p.name,p."connectionType",p."commandLanguage",p."nativePrinterId",
     p."ipAddress",p.port,p."calibrationProfile",p."capabilitySummary",p.metadata,
     p."orgId",p."licenseeId",p."assignedUserId"
@@ -2264,20 +2235,6 @@ BEGIN
      OR printer_row."assignedUserId" IS DISTINCT FROM registration."userId"
   THEN RAISE EXCEPTION 'CONNECTOR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.printing_printer_id',printer_row.id,true);
-  IF p_operation IN ('BIND_RECOVERY_PAYLOAD','RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT',
-      'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT')
-  THEN
-    PERFORM set_config('app.printing_user_id',registration."userId",true),
-      set_config('app.printing_licensee_id',coalesce(registration."licenseeId",''),true),
-      set_config('app.printing_organization_id',coalesce(registration."orgId",''),true);
-    IF p_details->>'sessionId' IS NULL OR printer_row.id<>p_printer_id OR printer_row."connectionType"<>'LOCAL_AGENT'
-       OR NOT EXISTS (SELECT 1 FROM public."User" u WHERE u.id=registration."userId" AND u."isActive" AND u."deletedAt" IS NULL)
-       OR NOT EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId"
-         JOIN public."Organization" o ON o.id=l."orgId"
-         WHERE ml."manufacturerId"=registration."userId" AND ml."licenseeId"=registration."licenseeId"
-           AND l."orgId"=registration."orgId" AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive")
-    THEN RAISE EXCEPTION 'CONNECTOR_SESSION_DENIED' USING ERRCODE='42501'; END IF;
-  END IF;
   IF p_details->>'deliveryMode'='PERSISTENT_SESSION' OR p_details ? 'sessionId' THEN
     IF nullif(p_details->>'sessionId','') IS NULL
     THEN RAISE EXCEPTION 'CONNECTOR_SESSION_DENIED' USING ERRCODE='42501'; END IF;
@@ -2301,129 +2258,6 @@ BEGIN
       FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'CONNECTOR_SESSION_NOT_ACTIVE' USING ERRCODE='42501'; END IF;
   END IF;
-  IF p_operation='CLAIM' OR p_operation LIKE 'QUIESCENCE_%' THEN
-    PERFORM app_rls.printing_maintenance_gate(jsonb_build_array('local',p_registration_id)::text,'CHECK',NULL,jsonb_build_object('printerId',printer_row.id));
-  END IF;
-  IF p_operation IN ('CLAIM','INTENT','QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT') THEN
-    IF p_operation='CLAIM' THEN
-      IF NOT pg_try_advisory_xact_lock(hashtextextended('printing_printer_'||printer_row.id,0))
-      THEN RETURN jsonb_build_object('available',false,'reconciliationRequired',true); END IF;
-    ELSE
-      PERFORM pg_advisory_xact_lock(hashtextextended('printing_printer_'||printer_row.id,0));
-    END IF;
-    execution_key:='connector-execution:'||p_registration_id;
-    PERFORM set_config('app.printing_execution_key',execution_key,true);
-    SELECT sc.value INTO execution_state FROM public."SystemCheckpoint" sc WHERE sc.key=execution_key FOR UPDATE;
-    current_generation:=coalesce(execution_state->>'generation','0');
-  END IF;
-  IF p_operation LIKE 'QUIESCENCE_%' THEN
-    IF execution_state->>'printerId' IS NOT NULL AND execution_state->>'printerId'<>printer_row.id
-    THEN RAISE EXCEPTION 'CONNECTOR_SESSION_DENIED' USING ERRCODE='42501'; END IF;
-    IF EXISTS (SELECT 1 FROM public."Printer" p WHERE p."printerRegistrationId"=p_registration_id AND p."isActive" AND p.id<>printer_row.id)
-    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    IF printer_row.metadata->'pendingLocalAgentTestLabel'->>'status' IN ('CLAIMED','ACKED')
-    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    IF p_operation='QUIESCENCE_DISCOVER' THEN
-      RETURN jsonb_build_object('printJobId',(
-        SELECT j.id FROM public."PrintJob" j WHERE j."printerId"=printer_row.id
-          AND j."manufacturerId"=registration."userId" AND j."printMode"='LOCAL_AGENT'
-          AND j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION'
-          AND NOT coalesce((execution_state->'clearedJobs') ? j.id,false)
-        ORDER BY j."updatedAt" DESC,j.id LIMIT 1));
-    END IF;
-    IF p_operation='QUIESCENCE_CHALLENGE' AND execution_state->>'state'='RELEASED'
-       AND execution_state->>'jobId'=p_job_id
-    THEN RETURN jsonb_build_object('release',execution_state->'release'); END IF;
-    IF NOT EXISTS (SELECT 1 FROM public."PrintJob" j WHERE j.id=p_job_id AND j."printerId"=printer_row.id
-        AND j."manufacturerId"=registration."userId" AND j."printMode"='LOCAL_AGENT'
-        AND j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION')
-       OR EXISTS (SELECT 1 FROM public."PrintJob" j WHERE j."printerId"=printer_row.id
-         AND (j.status IN ('PENDING','SENT','PAUSED') OR
-           (j.id<>p_job_id AND j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION'
-            AND NOT coalesce((execution_state->'clearedJobs') ? j.id,false))))
-    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    SELECT ps.id INTO STRICT session_row FROM public."PrintSession" ps
-     WHERE ps."printJobId"=p_job_id AND ps."printerId"=printer_row.id
-       AND ps."printerRegistrationId"=p_registration_id AND ps.status='STOPPED';
-    PERFORM set_config('app.printing_session_row_id',session_row.id,true);
-    IF EXISTS (SELECT 1 FROM public."PrintItem" pi WHERE pi."printSessionId"=session_row.id
-      AND pi.state IN ('ISSUED','AGENT_ACKED','FROZEN')
-      AND pi."dispatchedAt" IS NOT NULL AND pi."deviceJobRef" IS NULL
-      AND pi."dispatchMetadata"->>'completionCorrelation' IS NULL)
-    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    SELECT coalesce(jsonb_agg(work.job ORDER BY work.job->>'jobRef'),'[]'::jsonb) INTO windows_jobs
-    FROM (
-      SELECT DISTINCT jsonb_build_object('jobRef',pi."deviceJobRef")
-        || coalesce(pi."dispatchMetadata"->'spoolIdentity','{}'::jsonb) AS job
-      FROM public."PrintItem" pi WHERE pi."printSessionId"=session_row.id
-        AND pi.state IN ('ISSUED','AGENT_ACKED','FROZEN')
-        AND pi."deviceJobRef" IS NOT NULL AND pi."deviceJobRef" NOT LIKE 'zebra-hv:%'
-    ) work;
-    IF jsonb_array_length(windows_jobs)>128 THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    IF p_operation='QUIESCENCE_CHALLENGE' THEN
-      IF coalesce((execution_state->'clearedJobs') ? p_job_id,false)
-         OR jsonb_array_length(coalesce(execution_state->'clearedJobs','[]'::jsonb))>=128
-      THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-      IF execution_state->>'state' IS DISTINCT FROM 'FENCED'
-         OR execution_state->>'jobId' IS DISTINCT FROM p_job_id
-         OR execution_state->>'sessionId' IS DISTINCT FROM p_details->>'sessionId'
-         OR (execution_state->>'expiresAt')::timestamp<=clock_timestamp()
-         OR execution_state->'windowsJobs' IS DISTINCT FROM windows_jobs
-      THEN
-        execution_state:=jsonb_build_object('state','FENCED','generation',current_generation,
-          'registrationId',p_registration_id,'printerId',printer_row.id,'jobId',p_job_id,'sessionId',p_details->>'sessionId',
-          'challengeId',p_request_id,'nonce',p_nonce,'issuedAt',to_char(now_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'expiresAt',to_char(now_at+interval '120 seconds','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'windowsJobs',windows_jobs,'clearedJobs',coalesce(execution_state->'clearedJobs','[]'::jsonb));
-        UPDATE public."SystemCheckpoint" SET value=execution_state,"updatedAt"=now_at WHERE key=execution_key;
-        IF NOT FOUND THEN
-          INSERT INTO public."SystemCheckpoint"(key,value,"createdAt","updatedAt") VALUES(execution_key,execution_state,now_at,now_at);
-        END IF;
-      END IF;
-      RETURN execution_state;
-    END IF;
-    IF execution_state->>'state' IS DISTINCT FROM 'FENCED' OR execution_state->>'jobId' IS DISTINCT FROM p_job_id
-       OR execution_state->>'sessionId' IS DISTINCT FROM p_details->>'sessionId'
-       OR execution_state->>'challengeId' IS DISTINCT FROM p_details->>'challengeId'
-       OR (execution_state->>'expiresAt')::timestamp<=clock_timestamp()
-       OR execution_state->'windowsJobs' IS DISTINCT FROM windows_jobs
-    THEN RAISE EXCEPTION 'CONNECTOR_SESSION_REPLAY' USING ERRCODE='42501'; END IF;
-    IF p_operation='QUIESCENCE_CONTEXT' THEN RETURN execution_state; END IF;
-    IF p_details->>'generation' IS DISTINCT FROM current_generation OR p_details->>'nonce' IS DISTINCT FROM execution_state->>'nonce'
-       OR p_details->'windowsJobs' IS DISTINCT FROM windows_jobs OR coalesce(p_details->>'evidenceDigest','') !~ '^[a-f0-9]{64}$'
-    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    execution_state:=execution_state||jsonb_build_object('state','RELEASED','generation',(current_generation::bigint+1)::text,
-      'clearedJobs',coalesce(execution_state->'clearedJobs','[]'::jsonb)||jsonb_build_array(p_job_id),
-      'releaseChallengeId',p_details->>'challengeId','release',jsonb_build_array('mscqr.print.generation-release.v1',
-        p_registration_id,p_agent_id,p_device_fingerprint,printer_row.id,current_generation,p_details->>'challengeId',
-        p_details->>'evidenceDigest',(current_generation::bigint+1)::text));
-    UPDATE public."SystemCheckpoint" SET value=execution_state,"updatedAt"=now_at WHERE key=execution_key;
-    PERFORM set_config('app.printing_batch_id',(SELECT j."batchId" FROM public."PrintJob" j WHERE j.id=p_job_id),true);
-    INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","eventType","actorId",metadata,"createdAt")
-      SELECT gen_random_uuid()::text,j."batchId",j.id,'CONNECTOR_EXECUTION_QUIESCENT',registration."userId",
-        jsonb_build_object('challengeId',p_details->>'challengeId','evidenceDigest',p_details->>'evidenceDigest'),now_at
-      FROM public."PrintJob" j WHERE j.id=p_job_id;
-    RETURN jsonb_build_object('release',execution_state->'release');
-  END IF;
-  IF p_operation='RECEIPT_CHALLENGE' THEN
-    -- Keep one outstanding challenge per authenticated session.
-    SELECT pa.id,pa."heartbeatNonce",pa."expiresAt" INTO receipt_challenge FROM public."PrinterAttestation" pa
-    WHERE pa."printerRegistrationId"=p_registration_id AND pa.metadata->>'operation'='RECEIPT_CHALLENGE'
-      AND pa.metadata->>'sessionId'=p_details->>'sessionId' AND pa."expiresAt">clock_timestamp()
-      AND NOT EXISTS (SELECT 1 FROM public."PrinterAttestation" consumed
-        WHERE consumed."printerRegistrationId"=p_registration_id AND consumed."heartbeatNonce"='receipt:'||pa.id)
-    ORDER BY pa."createdAt" DESC LIMIT 1;
-    IF FOUND THEN RETURN jsonb_build_object('challengeId',receipt_challenge.id,'nonce',receipt_challenge."heartbeatNonce",
-      'expiresAt',to_char(receipt_challenge."expiresAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')); END IF;
-    INSERT INTO public."PrinterAttestation"(
-      id,"printerRegistrationId","signedPayloadHash","heartbeatNonce","attestedAt","expiresAt",
-      "signatureValid","trustValid",metadata,"createdAt"
-    ) VALUES (p_request_id,p_registration_id,repeat('0',64),p_nonce,now_at,date_trunc('milliseconds',now_at)+interval '60 seconds',
-      false,false,jsonb_build_object('operation','RECEIPT_CHALLENGE','sessionId',p_details->>'sessionId',
-         'printerId',printer_row.id),now_at);
-    RETURN jsonb_build_object('challengeId',p_request_id,'nonce',p_nonce,'expiresAt',
-      to_char(now_at+interval '60 seconds','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
-  END IF;
   IF p_operation='CLAIM' AND p_details ? 'sessionId' AND NOT coalesce((
     SELECT pa.metadata->>'sessionId'=p_details->>'sessionId'
       AND pa.metadata->>'selectedPrinterId' IN (printer_row.id,coalesce(printer_row."nativePrinterId",''))
@@ -2439,26 +2273,18 @@ BEGIN
       AND s."registrationId"=p_registration_id AND s.metadata->>'dispatchEvidenceVersion'='1'
   ) THEN RAISE EXCEPTION 'CONNECTOR_DISPATCH_EVIDENCE_DENIED' USING ERRCODE='42501'; END IF;
   IF p_operation='CLAIM' THEN
-    IF execution_state IS NOT NULL AND (execution_state->>'state'<>'RELEASED'
-        OR execution_state->>'registrationId' IS DISTINCT FROM p_registration_id
-        OR execution_state->>'printerId' IS DISTINCT FROM printer_row.id
-        OR p_details->>'executionGeneration' IS DISTINCT FROM current_generation)
+    PERFORM app_rls.printing_maintenance_gate(jsonb_build_array('local',p_registration_id)::text,'CHECK',NULL,jsonb_build_object('printerId',printer_row.id));
+    IF NOT pg_try_advisory_xact_lock(hashtextextended('printing_printer_'||printer_row.id,0))
     THEN RETURN jsonb_build_object('available',false,'reconciliationRequired',true); END IF;
-    IF execution_state IS NOT NULL AND execution_state->>'activatedAt' IS NULL THEN
-      UPDATE public."SystemCheckpoint"
-      SET value=value||jsonb_build_object('activatedAt',clock_timestamp()),"updatedAt"=now_at WHERE key=execution_key;
-      activation_job_id:=execution_state->>'jobId';
-    END IF;
     SELECT j.id,j."batchId",j."manufacturerId",j."jobNumber",j."reprintOfJobId",j.status,j."pipelineState"
       INTO job_row FROM public."PrintJob" j
      WHERE j."printerId"=printer_row.id AND j."manufacturerId"=registration."userId"
        AND j."printMode"='LOCAL_AGENT' AND j.status IN ('PENDING','SENT')
      ORDER BY j."createdAt",j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1;
-    IF NOT FOUND THEN RETURN jsonb_build_object('available',false,'executionActivatedJobId',activation_job_id); END IF;
+    IF NOT FOUND THEN RETURN jsonb_build_object('available',false); END IF;
     IF EXISTS (SELECT 1 FROM public."PrintJob" prior_job
       WHERE prior_job."printerId"=printer_row.id AND prior_job.id<>job_row.id
-        AND prior_job.status IN ('PAUSED','STOPPED') AND prior_job."pipelineState"='NEEDS_OPERATOR_ACTION'
-        AND NOT (prior_job.status='STOPPED' AND coalesce((execution_state->'clearedJobs') ? prior_job.id,false)))
+        AND prior_job.status IN ('PAUSED','STOPPED') AND prior_job."pipelineState"='NEEDS_OPERATOR_ACTION')
     THEN RETURN jsonb_build_object('available',false,'reconciliationRequired',true); END IF;
   ELSE
     PERFORM pg_advisory_xact_lock(hashtextextended('printing_printer_'||printer_row.id,0));
@@ -2477,9 +2303,9 @@ BEGIN
      WHERE ps."printJobId"=job_row.id AND ps."printerRegistrationId"=p_registration_id
        AND (ps.status='ACTIVE'
          OR (p_operation='CLAIM' AND ps.status='RESUME_PENDING' AND job_row."pipelineState"='RESUME_PENDING')
-         OR (ps.status='PAUSED' AND job_row.status='PAUSED' AND p_operation IN ('ACK','CONFIRM','FAIL','RECEIPT_CONTEXT','RECOVER_RECEIPT'))
-         OR (ps.status='STOPPED' AND job_row.status='STOPPED' AND p_operation IN ('ACK','CONFIRM','FAIL','RECEIPT_CONTEXT','RECOVER_RECEIPT'))
-         OR (ps.status='COMPLETED' AND job_row.status='CONFIRMED' AND p_operation IN ('ACK','CONFIRM','RECEIPT_CONTEXT','RECOVER_RECEIPT'))
+         OR (ps.status='PAUSED' AND job_row.status='PAUSED' AND p_operation IN ('ACK','CONFIRM','FAIL'))
+         OR (ps.status='STOPPED' AND job_row.status='STOPPED' AND p_operation IN ('ACK','CONFIRM','FAIL'))
+         OR (ps.status='COMPLETED' AND job_row.status='CONFIRMED' AND p_operation IN ('ACK','CONFIRM'))
          OR (ps.status='FAILED' AND job_row.status='FAILED' AND p_operation='FAIL')) FOR UPDATE;
   audit_actor:=registration."userId";
   PERFORM set_config('app.printing_session_row_id',session_row.id,true),
@@ -2494,16 +2320,12 @@ BEGIN
     IF NOT FOUND THEN RETURN jsonb_build_object('available',false); END IF;
     PERFORM set_config('app.printing_item_id',item_row.id,true);
     claim_attempt_id:=CASE WHEN evidence_claim THEN gen_random_uuid()::text ELSE NULL END;
-    IF evidence_claim AND p_details->>'receiptRecoveryVersion'='1' THEN
-      completion_correlation:=encode(sha256(convert_to('mscqr.print.hv-token.v1:'||claim_attempt_id,'UTF8')),'hex');
-    END IF;
     UPDATE public."PrintItem" SET state='ISSUED',"pipelineState"='SENT_TO_PRINTER',
       "issuedAt"=now_at,"dispatchedAt"=CASE WHEN evidence_claim THEN NULL ELSE now_at END,
       "dispatchMetadata"=CASE WHEN evidence_claim THEN jsonb_build_object(
         'dispatchEvidenceVersion',1,'attemptId',claim_attempt_id,'registrationId',p_registration_id,
         'sessionId',p_details->>'sessionId','journalState','NOT_RESERVED',
-        'claimExpiresAt',now_at+interval '2 minutes','completionCorrelation',completion_correlation,
-        'executionGeneration',current_generation) ELSE "dispatchMetadata" END,
+        'claimExpiresAt',now_at+interval '2 minutes') ELSE "dispatchMetadata" END,
       "issueSequence"=coalesce(item_row."issueSequence",session_row."issuedItems"+1),
       "attemptCount"="attemptCount"+1,"updatedAt"=now_at
       WHERE id=item_row.id;
@@ -2519,11 +2341,9 @@ BEGIN
     RETURN (
       SELECT jsonb_build_object(
         'available',true,'printJobId',job_row.id,'printSessionId',session_row.id,
-        'executionActivatedJobId',activation_job_id,
         'printItemId',item_row.id,'qrCodeId',item_row."qrCodeId",'code',item_row.code,
         'issueSequence',item_row."issueSequence",'issuedAt',now_at,
-        'registrationId',p_registration_id,'attemptId',claim_attempt_id,'completionCorrelation',completion_correlation,
-        'executionGeneration',CASE WHEN execution_state IS NOT NULL THEN current_generation ELSE NULL END,
+        'registrationId',p_registration_id,'attemptId',claim_attempt_id,
         'jobNumber',job_row."jobNumber",'manufacturerId',job_row."manufacturerId",
         'reprintOfJobId',job_row."reprintOfJobId",
         'qrCode',jsonb_build_object(
@@ -2553,69 +2373,8 @@ BEGIN
     );
   END IF;
 
-  SELECT pi.id,pi."qrCodeId",pi.state,pi."dispatchedAt",pi."agentAckedAt",pi."dispatchMetadata",pi."confirmationEvidence"
-    INTO STRICT item_row FROM public."PrintItem" pi
+  SELECT pi.id,pi."qrCodeId",pi.state,pi."dispatchedAt",pi."agentAckedAt",pi."dispatchMetadata" INTO STRICT item_row FROM public."PrintItem" pi
    WHERE pi.id=p_item_id AND pi."printSessionId"=session_row.id FOR UPDATE;
-  IF p_operation='BIND_RECOVERY_PAYLOAD' THEN
-    IF job_row.status<>'SENT' OR session_row.status<>'ACTIVE' OR item_row.state<>'ISSUED'
-       OR item_row."dispatchedAt" IS NOT NULL OR item_row."dispatchMetadata"->>'completionCorrelation' IS NULL
-       OR item_row."dispatchMetadata"->>'sessionId' IS DISTINCT FROM p_details->>'sessionId'
-       OR item_row."dispatchMetadata"->>'attemptId' IS DISTINCT FROM p_details->>'attemptId'
-       OR coalesce(p_payload_hash,'') !~ '^[a-f0-9]{64}$'
-       OR (item_row."dispatchMetadata" ? 'approvedRecoveryPayloadHash'
-           AND item_row."dispatchMetadata"->>'approvedRecoveryPayloadHash' IS DISTINCT FROM p_payload_hash)
-    THEN RAISE EXCEPTION 'CONNECTOR_ATTEMPT_MISMATCH' USING ERRCODE='42501'; END IF;
-    UPDATE public."PrintItem" SET "dispatchMetadata"="dispatchMetadata"||jsonb_build_object('approvedRecoveryPayloadHash',p_payload_hash),
-      "updatedAt"=now_at WHERE id=item_row.id;
-    RETURN jsonb_build_object('bound',true);
-  END IF;
-  IF p_operation IN ('RECEIPT_CONTEXT','RECOVER_RECEIPT') THEN
-    completion_correlation:=item_row."dispatchMetadata"->>'completionCorrelation';
-    IF completion_correlation IS NULL OR item_row."dispatchedAt" IS NULL
-       OR p_payload_hash IS DISTINCT FROM item_row."dispatchMetadata"->>'payloadHash'
-       OR p_payload_hash IS DISTINCT FROM item_row."dispatchMetadata"->>'approvedRecoveryPayloadHash'
-       OR p_details->>'attemptId' IS DISTINCT FROM item_row."dispatchMetadata"->>'attemptId'
-       OR p_details->>'originalSessionId' IS DISTINCT FROM session_row.id
-       OR p_details->>'qrIdentity' IS DISTINCT FROM item_row."qrCodeId"
-       OR p_device_job_ref IS DISTINCT FROM 'zebra-hv:'||completion_correlation
-    THEN RAISE EXCEPTION 'CONNECTOR_ATTEMPT_MISMATCH' USING ERRCODE='42501'; END IF;
-    IF p_operation='RECEIPT_CONTEXT' THEN
-      RETURN jsonb_build_object('expectedTokenHash',encode(sha256(convert_to(
-        'MSCQR['||completion_correlation||':AUTHENTICITY CHECK]','UTF8')),'hex'));
-    END IF;
-    SELECT pa.id,pa."heartbeatNonce",pa."expiresAt" INTO STRICT receipt_challenge FROM public."PrinterAttestation" pa
-    WHERE pa.id=p_details->>'challengeId' AND pa."printerRegistrationId"=p_registration_id
-      AND pa.metadata->>'operation'='RECEIPT_CHALLENGE' AND pa.metadata->>'sessionId'=p_details->>'sessionId'
-      AND pa.metadata->>'printerId'=printer_row.id AND pa."expiresAt">clock_timestamp();
-    IF p_details->>'challengeNonce' IS DISTINCT FROM receipt_challenge."heartbeatNonce"
-       OR p_details->>'challengeExpiresAt' IS DISTINCT FROM to_char(receipt_challenge."expiresAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-       OR p_details->>'receiptDigest' IS NULL OR p_details->>'receiptDigest' !~ '^[a-f0-9]{64}$'
-       OR p_details->>'observedAt' IS NULL
-       OR (p_details->>'observedAt')::timestamptz AT TIME ZONE 'UTC' < item_row."dispatchedAt"
-       OR (p_details->>'observedAt')::timestamptz > clock_timestamp()
-    THEN RAISE EXCEPTION 'CONNECTOR_DISPATCH_EVIDENCE_DENIED' USING ERRCODE='42501'; END IF;
-    INSERT INTO public."PrinterAttestation"(
-      id,"printerRegistrationId","signedPayloadHash","heartbeatNonce","attestedAt","expiresAt",
-      "signatureValid","trustValid",metadata,"createdAt"
-    ) VALUES (gen_random_uuid()::text,p_registration_id,p_details->>'receiptDigest','receipt:'||receipt_challenge.id,
-      now_at,receipt_challenge."expiresAt",false,false,jsonb_build_object('operation','RECEIPT_CONSUMED'),now_at)
-    ON CONFLICT ("printerRegistrationId","heartbeatNonce") DO NOTHING;
-    IF NOT FOUND THEN RAISE EXCEPTION 'CONNECTOR_SESSION_REPLAY' USING ERRCODE='42501'; END IF;
-    IF item_row.state IN ('PRINT_CONFIRMED','CLOSED') THEN
-      IF item_row."confirmationEvidence"->>'receiptDigest'=p_details->>'receiptDigest' THEN
-        RETURN jsonb_build_object('committedReceiptDigest',p_details->>'receiptDigest','idempotent',true);
-      END IF;
-      INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","qrCodeId","eventType","actorId",metadata,"createdAt")
-      VALUES (gen_random_uuid()::text,job_row."batchId",job_row.id,item_row."qrCodeId",
-        'CONNECTOR_RECEIPT_CONFLICT',audit_actor,jsonb_build_object('attemptId',p_details->>'attemptId'),now_at);
-      RETURN jsonb_build_object('conflict',true);
-    END IF;
-    IF item_row.state NOT IN ('ISSUED','AGENT_ACKED','FROZEN') OR NOT EXISTS (
-      SELECT 1 FROM public."QRCode" q WHERE q.id=item_row."qrCodeId" AND q."printJobId"=job_row.id
-        AND q."batchId"=job_row."batchId" AND q.status IN ('ACTIVATED','ALLOCATED')
-    ) THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    p_operation:='CONFIRM';
-  END IF;
   IF p_operation IN ('ACK','CONFIRM','FAIL')
      AND item_row."dispatchMetadata"->>'dispatchEvidenceVersion'='1'
      AND p_details->>'attemptId' IS DISTINCT FROM item_row."dispatchMetadata"->>'attemptId'
@@ -2630,14 +2389,6 @@ BEGIN
        OR p_payload_hash !~ '^[a-f0-9]{64}$'
     THEN RAISE EXCEPTION 'CONNECTOR_DISPATCH_EVIDENCE_DENIED' USING ERRCODE='42501'; END IF;
     IF p_operation='INTENT' THEN
-      IF item_row."dispatchMetadata"->>'completionCorrelation' IS NOT NULL
-         AND p_payload_hash IS DISTINCT FROM item_row."dispatchMetadata"->>'approvedRecoveryPayloadHash'
-      THEN RAISE EXCEPTION 'CONNECTOR_ATTEMPT_MISMATCH' USING ERRCODE='42501'; END IF;
-      IF execution_state IS NOT NULL AND (execution_state->>'state'<>'RELEASED'
-         OR execution_state->>'registrationId' IS DISTINCT FROM p_registration_id
-         OR execution_state->>'printerId' IS DISTINCT FROM printer_row.id
-         OR item_row."dispatchMetadata"->>'executionGeneration' IS DISTINCT FROM current_generation)
-      THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
       IF p_details->>'journalState'<>'ATTEMPT_RESERVED' THEN RAISE EXCEPTION 'CONNECTOR_DISPATCH_EVIDENCE_DENIED' USING ERRCODE='42501'; END IF;
       -- A lost response is uncertain: never authorize the same physical attempt twice.
       IF job_row.status NOT IN ('PENDING','SENT') OR session_row.status<>'ACTIVE'
@@ -2681,19 +2432,6 @@ BEGIN
       'operation',p_operation,'idempotent',false,'authorized',p_operation='INTENT');
   END IF;
   IF p_operation='ACK' THEN
-    IF item_row.state IN ('AGENT_ACKED','FROZEN') AND nullif(p_device_job_ref,'') IS NOT NULL THEN
-      -- The transport ACK comes before Windows submission. Retain the first
-      -- spool identity only, once the same attempt reports its real spool ID.
-      UPDATE public."PrintItem" SET "deviceJobRef"=p_device_job_ref,
-        "dispatchMetadata"=coalesce("dispatchMetadata",'{}'::jsonb)
-          || CASE WHEN p_details ? 'spoolIdentity' THEN jsonb_build_object('spoolIdentity',p_details->'spoolIdentity') ELSE '{}'::jsonb END,
-        "updatedAt"=now_at
-      WHERE id=item_row.id AND "deviceJobRef" IS NULL
-        AND "dispatchMetadata"->>'attemptId'=p_details->>'attemptId'
-        AND "dispatchMetadata"->>'sessionId'=p_details->>'sessionId'
-        AND "dispatchMetadata"->>'payloadHash'=p_payload_hash;
-      IF FOUND THEN RETURN jsonb_build_object('printItemId',item_row.id,'acknowledged',true,'idempotent',false); END IF;
-    END IF;
     IF item_row.state IN ('AGENT_ACKED','PRINT_CONFIRMED','CLOSED') THEN
       RETURN jsonb_build_object('printItemId',item_row.id,'acknowledged',true,'idempotent',true);
     END IF;
@@ -2710,7 +2448,7 @@ BEGIN
     IF item_row.state IN ('PRINT_CONFIRMED','CLOSED') THEN
       RETURN jsonb_build_object('printItemId',item_row.id,'confirmed',true,'idempotent',true);
     END IF;
-    IF NOT recovering_receipt AND item_row.state<>'AGENT_ACKED' AND NOT (
+    IF item_row.state<>'AGENT_ACKED' AND NOT (
       item_row.state='FROZEN' AND item_row."agentAckedAt" IS NOT NULL
       AND item_row."dispatchMetadata"->>'dispatchEvidenceVersion'='1'
     ) THEN RAISE EXCEPTION 'PRINT_ACK_REQUIRED'; END IF;
@@ -2817,7 +2555,6 @@ BEGIN
   VALUES(gen_random_uuid()::text,job_row."batchId",job_row.id,item_row."qrCodeId",
     'CONNECTOR_'||p_operation,audit_actor,
     jsonb_build_object('registrationId',p_registration_id,'printerId',p_printer_id,'deviceJobRef',p_device_job_ref),now_at);
-  IF recovering_receipt THEN RETURN jsonb_build_object('committedReceiptDigest',p_details->>'receiptDigest','idempotent',false); END IF;
   RETURN jsonb_build_object('printJobId',job_row.id,'printSessionId',session_row.id,
     'printItemId',item_row.id,'operation',p_operation,'idempotent',false,
     'remainingToPrint',CASE WHEN p_operation='CONFIRM' THEN remaining ELSE NULL END);
