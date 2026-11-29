@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { constants, promises as fs } from "fs";
 import os from "os";
 import path from "path";
@@ -144,4 +144,116 @@ export const reserveAutomaticDispatch = async (input: {
     });
   }
   return true;
+};
+
+type ReceiptAttempt = {
+  printJobId: string;
+  printItemId: string;
+  attemptId: string;
+  printerId: string;
+  payloadHash: string;
+};
+
+// The local format stores the agreed signed wire envelope verbatim. Keep this
+// outbox beside the flat reservation journal so existing reservation scans
+// retain their meaning. The runtime must scope delivery to the current backend
+// and registered identity before calling the delivery adapter.
+const completionReceiptRoot = () => `${path.resolve(dispatchJournalRoot())}.completion-receipts-v1`;
+const maxReceiptBytes = 64 * 1024;
+const sha256 = (value: Buffer) => createHash("sha256").update(value).digest("hex");
+
+const readOutboxFile = async (file: string): Promise<Buffer | null> => {
+  try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.size > 2 * maxReceiptBytes) throw dispatchReconciliationError();
+    const bytes = await fs.readFile(file);
+    if (bytes.length !== stat.size) throw dispatchReconciliationError();
+    return bytes;
+  } catch (error: unknown) {
+    if (fileErrorCode(error) === "ENOENT") return null;
+    throw error;
+  }
+};
+
+const publishOutboxFile = async (file: string, bytes: Buffer) => {
+  const directory = path.dirname(file);
+  const stage = path.join(directory, `${randomUUID()}.part`);
+  const handle = await fs.open(stage, "wx", 0o600);
+  try {
+    try { await handle.writeFile(bytes); await handle.sync(); }
+    finally { await handle.close(); }
+    try { await fs.link(stage, file); }
+    catch (error: unknown) {
+      if (fileErrorCode(error) !== "EEXIST") throw error;
+      if (!(await readOutboxFile(file))?.equals(bytes)) throw dispatchReconciliationError();
+    }
+    if (process.platform !== "win32") await syncDirectory(directory);
+  } finally { await fs.unlink(stage).catch(() => undefined); }
+};
+
+export const persistOriginalCompletionReceipt = async (attempt: ReceiptAttempt, deliveryScope: string, signedEnvelope: Buffer) => {
+  if (!attempt.attemptId || !deliveryScope || !/^[a-f0-9]{64}$/.test(deliveryScope) ||
+      signedEnvelope.length === 0 || signedEnvelope.length > maxReceiptBytes) throw dispatchReconciliationError();
+  const envelope = Buffer.from(signedEnvelope);
+  const key = dispatchReservationKey(attempt.printJobId, attempt.printItemId, attempt.attemptId);
+  const original = await readOutboxFile(path.join(dispatchJournalRoot(), `${key}.json`));
+  if (!original) throw dispatchReconciliationError();
+  const reservation = JSON.parse(original.toString("utf8"));
+  if (reservation.journalVersion !== 3 || reservation.state !== "ATTEMPT_RESERVED" ||
+      Object.entries(attempt).some(([field, value]) => !value || reservation[field] !== value))
+    throw dispatchReconciliationError();
+
+  const directory = completionReceiptRoot();
+  await fs.mkdir(directory, { mode: 0o700 }).catch(error => {
+    if (fileErrorCode(error) !== "EEXIST") throw error;
+  });
+  if (!(await fs.lstat(directory)).isDirectory()) throw dispatchReconciliationError();
+  if (process.platform !== "win32") await syncDirectory(path.dirname(directory));
+  const digest = sha256(envelope);
+  await publishOutboxFile(path.join(directory, `${key}.receipt`), Buffer.from(JSON.stringify({
+    deliveryScope, digest, envelope: envelope.toString("base64"),
+  })));
+  return digest;
+};
+
+export const deliverPendingCompletionReceipts = async (
+  deliveryScope: string,
+  deliver: (signedEnvelope: Buffer) => Promise<{ committedReceiptDigest: string }>,
+) => {
+  const directory = completionReceiptRoot();
+  let entries: string[];
+  try {
+    if (!(await fs.lstat(directory)).isDirectory()) throw dispatchReconciliationError();
+    entries = await fs.readdir(directory);
+  } catch (error: unknown) {
+    if (fileErrorCode(error) === "ENOENT") return;
+    throw error;
+  }
+  if (process.platform !== "win32") await syncDirectory(directory);
+  const errors: unknown[] = [];
+  for (const entry of entries.filter(name => /^[a-f0-9]{64}\.receipt$/.test(name)).sort()) {
+    try {
+      const file = path.join(directory, entry);
+      const bytes = await readOutboxFile(file);
+      if (!bytes) throw dispatchReconciliationError();
+      const record = JSON.parse(bytes.toString("utf8"));
+      if (record.deliveryScope !== deliveryScope) continue;
+      const envelope = Buffer.from(record.envelope, "base64");
+      if (!envelope.length || sha256(envelope) !== record.digest) throw dispatchReconciliationError();
+      const acknowledgement = Buffer.from(record.digest);
+      const ackFile = `${file}.ack`;
+      const previous = await readOutboxFile(ackFile);
+      if (previous) {
+        if (!previous.equals(acknowledgement)) throw dispatchReconciliationError();
+        continue;
+      }
+      const result = await deliver(envelope);
+      if (result.committedReceiptDigest !== record.digest) throw dispatchReconciliationError();
+      await publishOutboxFile(ackFile, acknowledgement);
+    } catch (error: unknown) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, "Completion receipt delivery remains pending.");
 };
