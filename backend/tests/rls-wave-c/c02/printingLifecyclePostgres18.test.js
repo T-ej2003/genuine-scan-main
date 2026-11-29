@@ -63,11 +63,11 @@ const connection = (raw) => {
 };
 const psql = (raw, sql, expectFailure = false, verbose = false) => {
   const target = connection(raw);
-  const large = Buffer.byteLength(sql) > 100_000;
+  const useStdin = sql.startsWith("\\set ") || Buffer.byteLength(sql) > 100_000;
   const result = spawnSync("psql", [target.url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
-    ...(verbose ? ["-v", "VERBOSITY=verbose"] : []), ...(large ? [] : ["-c", sql])], {
+    ...(verbose ? ["-v", "VERBOSITY=verbose"] : []), ...(useStdin ? [] : ["-c", sql])], {
     encoding: "utf8",
-    ...(large ? { input: sql } : {}),
+    ...(useStdin ? { input: sql } : {}),
     env: { ...process.env, PGPASSWORD: target.password },
   });
   const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
@@ -165,6 +165,7 @@ async function main() {
   denied(app, `SELECT "printItemId", "eventType" FROM public."PrintItemEvent" LIMIT 1`, /permission denied/);
   assert.equal(psql(admin, `SELECT has_function_privilege('mscqr_rls_cert_app',
     'app_rls.printing_upgrade_handoff(text,text,jsonb)', 'EXECUTE')`), 't');
+  const bridgeTransition = require("./maintenanceBridgeTransitionFixture")({ admin, psql, json, denied });
   const idempotencyKeyHash = hash("printing-idempotency-key");
   const idempotencyRequestHash = hash("printing-idempotency-request");
   const abortedKeyHash = hash("printing-idempotency-aborted-key");
@@ -416,11 +417,13 @@ async function main() {
   denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_WORK_CHANGED/);
   assert.equal(json(app, hold("READY")).ready, true);
   assert.equal(json(app, holdStatus()).ready, true);
+  bridgeTransition.rejectActiveRollback();
   denied(app, hold("RELEASE", { ...holdBinding, attemptId: requestId() }), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, hold("RELEASE")).released, true);
   assert.equal(json(app, holdStatus()).released, true);
   denied(app, holdDiagnostic("LEASE"), /DIAGNOSTIC_RECONCILIATION_REQUIRED/);
   assert.equal(json(app, hold("RELEASE")).idempotent, true);
+  bridgeTransition.verifyReleasedRollback();
   denied(app, hold("REQUEST"), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, socketClaim(sessionB)).available, false);
 
