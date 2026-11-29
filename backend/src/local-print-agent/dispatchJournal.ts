@@ -220,6 +220,7 @@ export const deliverPendingCompletionReceipts = async (
   deliveryScope: string,
   deliver: (signedEnvelope: Buffer) => Promise<{ committedReceiptDigest: string }>,
   maxDeliveries = Number.POSITIVE_INFINITY,
+  preview = false,
 ) => {
   const directory = completionReceiptRoot();
   let entries: string[];
@@ -227,7 +228,7 @@ export const deliverPendingCompletionReceipts = async (
     if (!(await fs.lstat(directory)).isDirectory()) throw dispatchReconciliationError();
     entries = await fs.readdir(directory);
   } catch (error: unknown) {
-    if (fileErrorCode(error) === "ENOENT") return;
+    if (fileErrorCode(error) === "ENOENT") return 0;
     throw error;
   }
   if (process.platform !== "win32") await syncDirectory(directory);
@@ -251,6 +252,7 @@ export const deliverPendingCompletionReceipts = async (
         continue;
       }
       deliveries++;
+      if (preview) continue;
       const result = await deliver(envelope);
       if (result.committedReceiptDigest !== record.digest) throw dispatchReconciliationError();
       await publishOutboxFile(ackFile, acknowledgement);
@@ -260,4 +262,8 @@ export const deliverPendingCompletionReceipts = async (
   }
   if (errors.length === 1) throw errors[0];
   if (errors.length) throw new AggregateError(errors, "Completion receipt delivery remains pending.");
+  return deliveries;
 };
+
+export const hasPendingCompletionReceipt = async (deliveryScope: string) =>
+  (await deliverPendingCompletionReceipts(deliveryScope, async () => { throw new Error("Receipt preview cannot deliver."); }, 1, true)) > 0;

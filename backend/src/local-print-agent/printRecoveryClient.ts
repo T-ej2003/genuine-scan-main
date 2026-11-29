@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { deliverPendingCompletionReceipts, persistOriginalCompletionReceipt } from "./dispatchJournal";
+import { deliverPendingCompletionReceipts, hasPendingCompletionReceipt, persistOriginalCompletionReceipt } from "./dispatchJournal";
 import { persistWindowsQuiescenceProof, reserveWindowsQuiescenceChallenge } from "./executionGenerationFence";
 import { clearStoppedWindowsZebraBuffer, type WindowsWork, type ZebraUsbRuntime } from "./zebraWindowsUsb";
 import { signPrinterAgentPayload } from "../services/printerAgentSigningService";
@@ -9,7 +9,7 @@ import {
 } from "../services/printRecoveryWire";
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-type Binding = readonly [registrationId: string, agentId: string, deviceFingerprint: string, printerId: string];
+export type RecoveryBinding = readonly [registrationId: string, agentId: string, deviceFingerprint: string, printerId: string];
 type Device = { serial: string; port: string; firmware: string; driverVersion: string };
 type HostStatus = readonly [paused: boolean, formats: number, partial: number, remaining: number];
 type SpoolDisposition = readonly [jobRef: string, disposition: "cancelled" | "already-terminal"];
@@ -17,7 +17,9 @@ type SpoolDisposition = readonly [jobRef: string, disposition: "cancelled" | "al
 const sign = (statement: readonly unknown[], privateKeyPem: string) =>
   signPrinterAgentPayload(privateKeyPem, recoveryWireBytes(statement).toString("utf8"));
 
-const scope = (backendUrl: string, binding: Binding) => digest(recoveryWireBytes([new URL(backendUrl).toString(), ...binding]));
+const scope = (backendUrl: string, binding: RecoveryBinding) => digest(recoveryWireBytes([new URL(backendUrl).toString(), ...binding]));
+export const hasPendingPrintReceipt = (backendUrl: string, binding: RecoveryBinding) =>
+  hasPendingCompletionReceipt(scope(backendUrl, binding));
 
 export const persistSignedPrintCompletion = async (input: {
   backendUrl: string;
@@ -90,7 +92,7 @@ type ReceiptAck = { challengeId: string; committedReceiptDigest: string };
 // wait for an acknowledgement from that socket and reject when it disconnects.
 export const createReceiptRecoverySession = (input: {
   backendUrl: string;
-  binding: Binding;
+  binding: RecoveryBinding;
   currentAgentSessionId: string;
   privateKeyPem: string;
   exchange: (delivery: {

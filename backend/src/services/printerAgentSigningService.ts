@@ -104,6 +104,9 @@ export const buildPrinterAgentSessionPayload = (input: {
   issuedAt: string;
   printerHealth?: Record<string, unknown> | null;
   dispatchEvidenceVersion?: number | null;
+  receiptRecoveryVersion?: number | null;
+  executionGeneration?: string | null;
+  executionDeviceSerial?: string | null;
 }) =>
   [
     "v1",
@@ -127,6 +130,10 @@ export const buildPrinterAgentSessionPayload = (input: {
       input.printerHealth.discovered, input.printerHealth.queueAvailable, input.printerHealth.online,
     ])] : []),
     ...(input.dispatchEvidenceVersion === 1 ? ["dispatch-evidence-v1"] : []),
+    ...(input.receiptRecoveryVersion === 1 ? ["receipt-recovery-v1"] : []),
+    ...(input.executionGeneration != null ? [
+      "execution-generation-v1", input.executionGeneration, input.executionDeviceSerial || "",
+    ] : []),
   ].join("|");
 
 export const signPrinterAgentPayload = (privateKeyPem: string, payload: string) => {
