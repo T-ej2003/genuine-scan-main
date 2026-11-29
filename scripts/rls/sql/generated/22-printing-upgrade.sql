@@ -8,6 +8,7 @@ GRANT USAGE,CREATE ON SCHEMA app_rls TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("parentBatchId", "rootBatchId") ON TABLE public."Batch" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "createdAt") ON TABLE public."AuditLog" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "createdAt", "batchId", "licenseeId", "qrCodeId", "eventType", "details") ON TABLE public."TraceEvent" TO "mscqr_rls_cert_auth_owner";
+GRANT SELECT ("isActive", "deletedAt") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("eventType", "previousState", "nextState", "details") ON TABLE public."PrintItemEvent" TO "mscqr_rls_cert_auth_owner";
 RESET ROLE;
 DO $$ BEGIN
@@ -2108,6 +2109,7 @@ BEGIN
     ELSE jsonb_build_object('matched',true,'idempotent',false,'status',next_job->>'status') END;
 END
 $fn$;
+GRANT EXECUTE ON FUNCTION app_rls.printing_connector_event(text,text,text,text,timestamp without time zone,text,text,text,text,text,text,text,jsonb) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.printing_printer_administration(text,text,text,text,text,jsonb) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.printing_reissue_request(text,text,text,text,text,text,integer,text,text,text,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.printing_upgrade_handoff(text,text,jsonb) TO "mscqr_rls_cert_app";

@@ -49,23 +49,23 @@ DO $$ DECLARE database_owner text; BEGIN
   EXECUTE 'CREATE ROLE "mscqr_rls_cert_migration" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
 END $$;
 GRANT "mscqr_rls_cert_owner" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_owner" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_owner" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_auth_owner" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_auth_owner" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_auth_owner" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_app" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_app" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_app" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_read" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_read" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_read" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_preauth" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_preauth" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_preauth" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_worker" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_worker" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_worker" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_scheduled" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_scheduled" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_scheduled" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_operator" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_operator" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_operator" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 GRANT "mscqr_rls_cert_migration" TO "certification-administrator" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
-COMMENT ON ROLE "mscqr_rls_cert_migration" IS 'mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f';
+COMMENT ON ROLE "mscqr_rls_cert_migration" IS 'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f';
 CREATE SCHEMA mscqr_rls_install AUTHORIZATION "certification-administrator";
 REVOKE ALL ON SCHEMA mscqr_rls_install FROM PUBLIC;
 CREATE TABLE mscqr_rls_install.state (
@@ -122,7 +122,7 @@ INSERT INTO mscqr_rls_install.state(
   release_sha,migration_set_digest,approval_contract_sha256,approval_id,ticket_id,independent_checker_identity,approval_expires_at,phase
 )
 VALUES (
-  'certification','cert',current_database(),'9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f','mscqr-full-rls-clean-room:certification:9bc1fa3cbd442b37778b95cbdcb7e0d56f20c756f47ca643dec862010b633f5f',current_user,
+  'certification','cert',current_database(),'56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f','mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f',current_user,
   NULL,
   NULL,
   NULL,

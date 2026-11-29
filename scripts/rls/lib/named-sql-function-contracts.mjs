@@ -951,7 +951,7 @@ const printingOwnerPrivileges = [
   ["PrinterAgentSession","SELECT",["id","registrationId","agentId","deviceFingerprint","publicKeyFingerprint","selectedPrinterId","connectionState","expiresAt","revokedAt","lastMessageSeq","lastSignedHeartbeatAt","metadata"]],
   ["PrinterAgentSession","INSERT",["id","connectionId","registrationId","agentId","deviceFingerprint","publicKeyFingerprint","selectedPrinterId","selectedPrinterName","connectorVersion","connectionState","lastMessageSeq","connectedAt","lastSeenAt","lastSignedHeartbeatAt","expiresAt","metadata","createdAt","updatedAt"]],
   ["PrinterAgentSession","UPDATE",["connectionState","revokedAt","disconnectedAt","closeReason","lastMessageSeq","lastSeenAt","lastSignedHeartbeatAt","updatedAt"]],
-  ["User","SELECT",["id","name","email","role","location","metadata","isActive","deletedAt"]],
+  ["User","SELECT",["id","name","email","role","location","metadata"]],
   ["PrinterAttestation","SELECT",["id","printerRegistrationId","heartbeatNonce","attestedAt","expiresAt","signatureValid","trustValid","rejectionReason","metadata","createdAt"]],
   ["PrinterAttestation","INSERT",["id","printerRegistrationId","signedPayloadHash","heartbeatNonce","attestedAt","expiresAt","sourceIpHash","userAgentHash","mtlsFingerprint","signatureValid","trustValid","rejectionReason","metadata","createdAt"]],
   ["ManufacturerLicenseeLink","SELECT",["manufacturerId","licenseeId"]],
@@ -1496,9 +1496,12 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:mutatePrintingReissueRequest"]],
   ].map(([id,name,signature,identityArguments,returnType,tableCommands,repositoryCallers]) => ({
     id:`release-fix-5-${id}`,schema:"app_rls",name,signature,returnType,identityArguments,
-    definitionLocation:["printing_printer_administration","printing_reissue_request","printing_upgrade_protect_unknown","printing_upgrade_handoff"].includes(name)
+    definitionLocation:["printing_printer_administration","printing_reissue_request","printing_upgrade_protect_unknown","printing_upgrade_handoff","printing_connector_event"].includes(name)
       ? printingUpgradeNoReplaySource : printingLifecycleSource,definitionKind:"checked-in-production-package",
-    definitionStatus:"production-reviewed",security:name==="printing_upgrade_protect_unknown" ? printingUpgradeSecurity : printingLifecycleSecurity,tableCommands,
+    definitionStatus:"production-reviewed",security:name==="printing_upgrade_protect_unknown" ? printingUpgradeSecurity
+      : name==="printing_connector_event" ? { ...printingLifecycleSecurity,
+        ownerPrivileges: [...printingLifecycleSecurity.ownerPrivileges, ["User","SELECT",["isActive","deletedAt"]]] }
+      : printingLifecycleSecurity,tableCommands,
     context:"Uses the authenticated database-session capability or the exact connector evidence boundary, derives live tenant and manufacturer scope, and validates one fixed printing lifecycle operation under FORCE RLS.",
     canonicalWorkflowIds:[`workflow-release-fix-5-${id}`],repositoryCallers,
     inputAuthority:"database-verified session or reviewed connector evidence; record identifiers are selectors only",
