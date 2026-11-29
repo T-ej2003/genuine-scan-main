@@ -41,7 +41,7 @@ DECLARE
 BEGIN
   IF p_purpose<>'printing-printer-admin'
      OR p_operation NOT IN (
-       'CREATE','UPDATE','DELETE','RELINK','RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE',
+       'CREATE','UPDATE','DELETE','RELINK','RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE',
        'AUDIT_TEST','AUDIT_TEST_LABEL_ATTENTION','AUDIT_TEST_LABEL_CONFIRMED',
        'AUDIT_TEST_LABEL_QUEUED','AUDIT_DISCOVERY'
      )
@@ -51,7 +51,8 @@ BEGIN
 
   SELECT * INTO STRICT actor
     FROM app_rls.printing_bind_actor(p_capability,p_purpose,p_request_id,NULL);
-  PERFORM set_config('app.printing_operation','printing-printer-admin-'||lower(p_operation),true),
+  PERFORM set_config('app.printing_operation', 'printing-printer-admin-'||lower(CASE WHEN p_operation IN ('MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE')
+      THEN 'MAINTENANCE_INVENTORY' WHEN p_operation='MAINTENANCE_HOLD_REQUEST' THEN 'MAINTENANCE_REQUEST' ELSE p_operation END),true),
           set_config('app.printing_printer_id',new_id,true);
 
   IF p_operation='CREATE' THEN
@@ -91,7 +92,7 @@ BEGIN
         ))
       )
       OR (
-        (p_operation LIKE 'AUDIT_%' OR p_operation IN ('RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE')) AND printer_row."assignedUserId"=actor."userId"
+        (p_operation LIKE 'AUDIT_%' OR p_operation IN ('RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE')) AND printer_row."assignedUserId"=actor."userId"
         AND EXISTS (
           SELECT 1 FROM public."ManufacturerLicenseeLink" ml
           WHERE ml."manufacturerId"=actor."userId" AND ml."licenseeId"=printer_row."licenseeId"
@@ -104,7 +105,7 @@ BEGIN
 
   PERFORM set_config('app.printing_licensee_id',coalesce(scope_licensee,''),true),
           set_config('app.printing_organization_id',coalesce(scope_org,''),true);
-  IF p_operation IN ('MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE') THEN
+  IF p_operation IN ('MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
     IF printer_row."printerRegistrationId" IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM public."PrinterRegistration" pr WHERE pr.id=printer_row."printerRegistrationId"
         AND pr."userId" IS NOT DISTINCT FROM printer_row."assignedUserId"
@@ -112,7 +113,36 @@ BEGIN
     ) THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
     maintenance_scope:=CASE WHEN printer_row."printerRegistrationId" IS NOT NULL THEN jsonb_build_array('local',printer_row."printerRegistrationId")::text WHEN printer_row."gatewayId" IS NOT NULL THEN jsonb_build_array('gateway',printer_row."gatewayId",printer_row."orgId",printer_row."licenseeId",printer_row."assignedUserId")::text ELSE jsonb_build_array('printer',printer_row.id)::text END;
     maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,'STATUS',actor."userId",'{}'::jsonb);
-    IF p_operation IN ('MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE') THEN
+    IF p_operation IN ('MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+      maintenance_binding:=p_payload->'binding';
+      IF actor.role<>'MANUFACTURER_ADMIN' OR printer_row."connectionType"<>'LOCAL_AGENT'
+         OR printer_row."printerRegistrationId" IS NULL
+         OR NOT EXISTS (SELECT 1 FROM public."Printer" p WHERE p.id=printer_row.id AND p."isActive")
+         OR EXISTS (SELECT 1 FROM public."Printer" p WHERE p.id<>printer_row.id AND p."isActive"
+           AND p."printerRegistrationId"=printer_row."printerRegistrationId")
+         OR maintenance_binding->>'registrationId' IS DISTINCT FROM printer_row."printerRegistrationId"
+         OR maintenance_binding->>'printerId' IS DISTINCT FROM printer_row.id
+         OR maintenance_binding->>'manufacturerId' IS DISTINCT FROM actor."userId"
+         OR maintenance_binding->>'tenantId' IS DISTINCT FROM scope_org
+         OR coalesce(maintenance_binding->>'attemptId','') !~* '^[0-9a-f-]{36}$'
+         OR coalesce(maintenance_binding->>'tokenHash','') !~ '^[a-f0-9]{64}$'
+         OR coalesce(maintenance_binding->>'runtimeSha256','') !~ '^[a-f0-9]{64}$'
+         OR NOT EXISTS (SELECT 1 FROM public."PrinterRegistration" pr
+           WHERE pr.id=printer_row."printerRegistrationId" AND pr."trustStatus"='TRUSTED' AND pr."revokedAt" IS NULL
+             AND pr."agentId"=maintenance_binding->>'agentId' AND pr."deviceFingerprint"=maintenance_binding->>'deviceFingerprint')
+      THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DENIED' USING ERRCODE='42501'; END IF;
+      IF p_operation='MAINTENANCE_HOLD_REQUEST' THEN
+        maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,'HOLD_REQUEST',actor."userId",
+          jsonb_build_object('binding',maintenance_binding,'requestId',p_request_id));
+        IF maintenance_snapshot->>'idempotent'='false' THEN
+          PERFORM app_rls.printing_write_audit(actor."userId",actor.role,scope_org,scope_licensee,
+            'CONNECTOR_MAINTENANCE_HOLD_REQUESTED','Printer',printer_row.id,
+            jsonb_build_object('attemptId',maintenance_binding->>'attemptId'));
+        END IF;
+        RETURN maintenance_snapshot;
+      END IF;
+    END IF;
+    IF p_operation IN ('MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
       SELECT array_agg(p.id ORDER BY p.id) INTO maintenance_printers FROM public."Printer" p
         WHERE CASE WHEN printer_row."printerRegistrationId" IS NOT NULL THEN p."printerRegistrationId"=printer_row."printerRegistrationId"
           WHEN printer_row."gatewayId" IS NOT NULL THEN p."gatewayId"=printer_row."gatewayId"
@@ -158,6 +188,33 @@ BEGIN
       IF jsonb_array_length(maintenance_inventory->'items')>512 OR octet_length(maintenance_inventory::text)>1000000
       THEN RAISE EXCEPTION 'MAINTENANCE_WORKSET_TOO_LARGE' USING ERRCODE='54000',
         HINT='Keep dispatch fenced. Reconcile accepted work through its authenticated confirmation lifecycle. Do not split evidence, discard records or reset uncertain items; larger unresolved sets require a separately governed bounded reconciliation protocol.';
+      END IF;
+      IF p_operation IN ('MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+        IF p_payload->'windowsDrain'->>'localWorkIdle' IS DISTINCT FROM 'true'
+           OR p_payload->'windowsDrain'->>'socketClosed' IS DISTINCT FROM 'true'
+           OR p_payload->'windowsDrain'->>'deviceIdle' IS DISTINCT FROM 'true'
+           OR coalesce(p_payload->'windowsDrain'->>'journalSha256','') !~ '^[a-f0-9]{64}$'
+           OR maintenance_inventory->'diagnostics'<>'{}'::jsonb
+           OR maintenance_inventory->'localDiagnostics'<>'[]'::jsonb
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
+             WHERE NOT coalesce((item->>'state'='RESERVED' AND item->>'attemptCount'='0'
+                 AND item->>'issuedAt' IS NULL AND item->>'dispatchedAt' IS NULL
+                 AND item->>'agentAckedAt' IS NULL AND item->>'deviceJobRef' IS NULL)
+               OR (item->>'state'='FROZEN' AND item->>'pipelineState'='NEEDS_OPERATOR_ACTION'
+                 AND item->'dispatchMetadata'->'upgradeNoReplay'->>'journalSha256'=p_payload->'windowsDrain'->>'journalSha256'),false))
+        THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' USING ERRCODE='55000'; END IF;
+        maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,
+          CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'HOLD_READY' ELSE 'HOLD_RELEASE' END,
+          actor."userId",jsonb_build_object('binding',maintenance_binding,
+            'journalSha256',p_payload->'windowsDrain'->>'journalSha256',
+            'workDigest',encode(sha256(convert_to(maintenance_inventory::text,'UTF8')),'hex')));
+        IF maintenance_snapshot->>'idempotent'='false' THEN
+          PERFORM app_rls.printing_write_audit(actor."userId",actor.role,scope_org,scope_licensee,
+            CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'CONNECTOR_MAINTENANCE_HOLD_READY'
+              ELSE 'CONNECTOR_MAINTENANCE_HOLD_RELEASED' END,'Printer',printer_row.id,
+            jsonb_build_object('attemptId',maintenance_binding->>'attemptId'));
+        END IF;
+        RETURN maintenance_snapshot;
       END IF;
       IF p_operation='MAINTENANCE_INVENTORY' THEN
         RETURN maintenance_snapshot||jsonb_build_object('inventory',maintenance_inventory,
@@ -958,7 +1015,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
 AS $fn$
 DECLARE scope text; checkpoint_key text; checkpoint jsonb; actor_id text; receipt jsonb;
 BEGIN
-  IF session_user <> 'mscqr_rls_cert_app' OR p_operation NOT IN ('CONSUME','VERIFY','REVOKE','RELEASE_STATUS') OR
+  IF session_user <> 'mscqr_rls_cert_app' OR p_operation NOT IN ('CONSUME','VERIFY','REVOKE','RELEASE_STATUS','HOLD_STATUS') OR
      coalesce(p_token_hash,'') !~ '^[a-f0-9]{64}$' OR jsonb_typeof(p_binding) IS DISTINCT FROM 'object' OR
      coalesce(p_binding->>'registrationId','') !~* '^[0-9a-f-]{36}$' OR
      coalesce(p_binding->>'attemptId','') !~* '^[0-9a-f-]{36}$' OR
@@ -971,6 +1028,18 @@ BEGIN
   PERFORM set_config('app.printing_maintenance_key',checkpoint_key,true);
   PERFORM pg_advisory_xact_lock(hashtextextended(checkpoint_key,0));
   SELECT value INTO STRICT checkpoint FROM public."SystemCheckpoint" WHERE key=checkpoint_key FOR UPDATE;
+  IF p_operation='HOLD_STATUS' THEN
+    IF p_binding->>'tokenHash' IS DISTINCT FROM p_token_hash
+    THEN RAISE EXCEPTION 'UPGRADE_HANDOFF_DENIED' USING ERRCODE='42501'; END IF;
+    IF checkpoint->>'state'='DISPATCH_FENCED' AND checkpoint->'hold'->'binding'=p_binding THEN
+      RETURN jsonb_build_object('authorized',true,'dispatchFenced',true,'released',false,
+        'ready',checkpoint->'hold' ? 'workDigest','binding',p_binding);
+    END IF;
+    IF checkpoint->>'state'='ACTIVE' AND checkpoint->'history'->(-1)->'hold'->'binding'=p_binding THEN
+      RETURN jsonb_build_object('authorized',true,'dispatchFenced',false,'released',true,'binding',p_binding);
+    END IF;
+    RAISE EXCEPTION 'UPGRADE_HANDOFF_DENIED' USING ERRCODE='42501';
+  END IF;
   IF p_operation='RELEASE_STATUS' THEN
     IF checkpoint->>'state' IS DISTINCT FROM 'ACTIVE' OR jsonb_typeof(checkpoint->'history') IS DISTINCT FROM 'array' OR
        jsonb_array_length(checkpoint->'history')=0
