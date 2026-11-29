@@ -5,6 +5,7 @@ import os from "os";
 import path from "path";
 import { promisify } from "util";
 
+import { guardWindowsSubmissionScript } from "./executionGenerationFence";
 import type { CalibrationProfile } from "./state";
 import {
   normalizeLabelCalibration,
@@ -196,7 +197,7 @@ const printRawWithWindowsSpooler = async (params: {
       "  [string]$PayloadPath,",
       "  [int]$Copies = 1",
       ")",
-      "$ErrorActionPreference = 'Stop'",
+    ].concat(guardWindowsSubmissionScript([
       "$source = @'",
       "using System;",
       "using System.Runtime.InteropServices;",
@@ -251,7 +252,7 @@ const printRawWithWindowsSpooler = async (params: {
       "} finally {",
       "  if ($handle -ne [IntPtr]::Zero) { [void][MscqrRawPrinter]::ClosePrinter($handle) }",
       "}",
-    ].join(os.EOL)
+    ])).join(os.EOL)
   );
 
   try {
@@ -312,7 +313,7 @@ const printWithWindowsSpooler = async (params: {
       "  [double]$OffsetXmm = 0,",
       "  [double]$OffsetYmm = 0",
       ")",
-      "$ErrorActionPreference = 'Stop'",
+    ].concat(guardWindowsSubmissionScript([
       "Add-Type -AssemblyName System.Drawing",
       "$doc = New-Object System.Drawing.Printing.PrintDocument",
       "$doc.PrinterSettings.PrinterName = $PrinterName",
@@ -355,7 +356,7 @@ const printWithWindowsSpooler = async (params: {
       "if (-not $newJob) { $newJob = $afterJobs | Select-Object -First 1 }",
       "$qrImage.Dispose()",
       "if ($newJob) { Write-Output ('JOB_ID=' + $newJob.ID) } else { Write-Output 'PRINTED' }",
-    ].join(os.EOL)
+    ])).join(os.EOL)
   );
 
   try {
