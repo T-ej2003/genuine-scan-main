@@ -183,6 +183,7 @@ const printRawWithWindowsSpooler = async (params: {
   printerDpi?: number | null;
   copies: number;
   payloadContent: string;
+  generation?: string;
 }) => {
   const payloadContent = validateZplPayloadForRawPrint(params.payloadContent, {
     printerName: params.printerName || params.printerId,
@@ -254,7 +255,7 @@ const printRawWithWindowsSpooler = async (params: {
       "} finally {",
       "  if ($handle -ne [IntPtr]::Zero) { [void][MscqrRawPrinter]::ClosePrinter($handle) }",
       "}",
-    ])).join(os.EOL)
+    ], undefined, params.generation)).join(os.EOL)
   );
 
   try {
@@ -297,6 +298,7 @@ const printWithWindowsSpooler = async (params: {
   scanUrl: string;
   previewLabel: string;
   calibrationProfile?: CalibrationProfile | null;
+  generation?: string;
 }) => {
   const calibration = normalizeLabelCalibration(params.calibrationProfile || null);
   const qrPath = await renderQrImage({
@@ -358,7 +360,7 @@ const printWithWindowsSpooler = async (params: {
       "if (-not $newJob) { $newJob = $afterJobs | Select-Object -First 1 }",
       "$qrImage.Dispose()",
       "if ($newJob) { Write-Output ('JOB_ID=' + $newJob.ID) } else { Write-Output 'PRINTED' }",
-    ])).join(os.EOL)
+    ], undefined, params.generation)).join(os.EOL)
   );
 
   try {
@@ -406,6 +408,7 @@ export const printLabel = async (params: {
   printerLanguages?: string[];
   printerDpi?: number | null;
   zebra?: { binding: ZebraAttemptBinding; exchange: ZebraExchange };
+  windowsSubmissionGeneration?: string;
 }): Promise<PrintResult> => {
   const payloadHash = String(params.request.payloadHash || "").trim();
   const payloadContent = String(params.request.payloadContent || "");
@@ -468,6 +471,7 @@ export const printLabel = async (params: {
         printerDpi: params.printerDpi ?? null,
         copies: Math.max(1, Number(params.request.copies || 1) || 1),
         payloadContent,
+        generation: params.windowsSubmissionGeneration,
       });
       return {
         printerName: params.printerName,
@@ -485,6 +489,7 @@ export const printLabel = async (params: {
       scanUrl: params.request.scanUrl,
       previewLabel: String(params.request.previewLabel || "MSCQR Secure Label"),
       calibrationProfile: params.calibrationProfile || null,
+      generation: params.windowsSubmissionGeneration,
     });
     return {
       printerName: params.printerName,

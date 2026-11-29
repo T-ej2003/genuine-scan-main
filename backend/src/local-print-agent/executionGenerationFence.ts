@@ -11,11 +11,21 @@ const stopFile = () => path.join(stateDirectory(), "windows-execution-stop.json"
 type Proof = ReturnType<typeof quiescenceStatement.parse>;
 type Release = ReturnType<typeof matchGenerationRelease>;
 type Stop = { version: 1; generation: string; proof?: Proof; proofSession?: string; release?: Release;
-  challengeId?: string; challengeExpiry?: string; usedChallenges?: string[] };
+  stoppedJobId?: string; challengeId?: string; challengeExpiry?: string; usedChallenges?: string[] };
 const readStop = (): Stop => {
   const current = JSON.parse(fs.readFileSync(stopFile(), "utf8"));
   if (current?.version !== 1 || typeof current.generation !== "string" || !current.generation) throw new Error("Invalid execution stop.");
   return current;
+};
+export const readWindowsExecutionState = () => {
+  try {
+    const stop = readStop();
+    return { fenced: !stop.release, stoppedJobId: stop.stoppedJobId, generation: stop.release?.[8],
+      registrationId: stop.release?.[1], printerId: stop.release?.[4] };
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 };
 
 const replaceStop = (value: Stop) => {
@@ -54,6 +64,22 @@ export const persistWindowsExecutionStop = (generation: string) => {
   } finally { fs.closeSync(handle); }
 };
 
+export const persistAuthenticatedWindowsStopNotice = (printJobId: string) => {
+  const current = readWindowsExecutionState();
+  if (current?.stoppedJobId === printJobId) return current.fenced;
+  if (current?.fenced) throw new Error("Another print job already owns the execution fence.");
+  fs.mkdirSync(stateDirectory(), { recursive: true, mode: 0o700 });
+  replaceStop({ version: 1, generation: current?.generation || "pending", stoppedJobId: printJobId });
+  return true;
+};
+
+export const bindWindowsStoppedGeneration = (printJobId: string, generation: string) => {
+  const stop = readStop();
+  if (stop.stoppedJobId !== printJobId || stop.release || !/^(0|[1-9][0-9]{0,17})$/.test(generation) ||
+      (stop.generation !== "pending" && stop.generation !== generation)) throw new Error("The challenge does not match the stopped job.");
+  if (stop.generation === "pending") replaceStop({ ...stop, generation });
+};
+
 export const reserveWindowsQuiescenceChallenge = (generation: string, challengeId: string, expiresAt: string,
   currentSession: string, now = new Date()) => {
   const stop = readStop();
@@ -63,7 +89,7 @@ export const reserveWindowsQuiescenceChallenge = (generation: string, challengeI
   }
   const usedChallenges = [...(stop.usedChallenges || []), challengeId];
   if (usedChallenges.length > 1024) throw new Error("Quiescence challenge history requires reconciliation.");
-  replaceStop({ version: 1, generation, proofSession: currentSession, challengeId, challengeExpiry: expiresAt, usedChallenges });
+  replaceStop({ version: 1, generation, stoppedJobId: stop.stoppedJobId, proofSession: currentSession, challengeId, challengeExpiry: expiresAt, usedChallenges });
 };
 
 export const persistWindowsQuiescenceProof = (statement: Proof, currentSession: string, now = new Date()) => {
@@ -77,9 +103,10 @@ export const persistWindowsQuiescenceProof = (statement: Proof, currentSession: 
   replaceStop({ ...stop, proof });
 };
 
-export const persistAuthenticatedWindowsRelease = (candidate: unknown, currentSession: string) => {
+export const persistAuthenticatedWindowsRelease = (candidate: unknown, currentSession: string, recoveredJobId?: string) => {
   const stop = readStop();
-  if (!currentSession || stop.proofSession !== currentSession || !stop.proof) {
+  if (!currentSession || !stop.proof || (stop.proofSession !== currentSession &&
+      (!recoveredJobId || stop.stoppedJobId !== recoveredJobId))) {
     throw new Error("The release must match the authenticated session holding the persisted proof.");
   }
   const release = matchGenerationRelease(candidate, quiescenceStatement.parse(stop.proof), stop.generation);

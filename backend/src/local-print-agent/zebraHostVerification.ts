@@ -6,6 +6,7 @@ export type ZebraAttemptBinding = {
   printItemId: string;
   attemptId: string;
   payloadHash: string;
+  completionCorrelation?: string;
 };
 
 export type ZebraExchange = (printerId: string, payload: Buffer) => Promise<Buffer>;
@@ -32,7 +33,10 @@ export const prepareZebraHostVerification = (approvedPayload: string, binding: Z
 
   // Only the existing visible text field is numbered. The attempt marker is
   // sent back in the response header and adds no printed content to the label.
-  const correlation = sha256(JSON.stringify([binding.registrationId, binding.printJobId,
+  if (binding.completionCorrelation !== undefined && !/^[a-f0-9]{64}$/.test(binding.completionCorrelation)) {
+    throw new Error("Invalid server Zebra completion correlation.");
+  }
+  const correlation = binding.completionCorrelation ?? sha256(JSON.stringify([binding.registrationId, binding.printJobId,
     binding.printItemId, binding.attemptId, binding.payloadHash, randomBytes(16).toString("hex")]));
   const header = `MSCQR[${correlation}:`;
   const payload = Buffer.from(format.replace(existingField, `^FN9999${existingField}`).slice(0, -3) +

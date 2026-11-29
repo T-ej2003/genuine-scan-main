@@ -13,6 +13,9 @@ test('Zebra host verification binds one fresh response and the exact approved pa
   const first = prepareZebraHostVerification(payload, attempt);
   const second = prepareZebraHostVerification(payload, attempt);
   assert.notEqual(first.correlation, second.correlation);
+  const authoritative = 'a'.repeat(64);
+  assert.equal(prepareZebraHostVerification(payload, { ...attempt, completionCorrelation: authoritative }).expected.toString(),
+    `MSCQR[${authoritative}:AUTHENTICITY CHECK]`);
   assert.equal(first.payload.toString().replace('^FN9999', '').replace(/\^HV9999[^\^]+\^FS/, ''), payload);
   assert.equal(first.submittedPayloadHash, sha256(first.payload));
   assert.throws(() => prepareZebraHostVerification(payload, { ...attempt, payloadHash: 'wrong' }), /matching approved/);

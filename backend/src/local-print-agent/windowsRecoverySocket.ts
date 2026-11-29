@@ -1,0 +1,123 @@
+import { z } from "zod";
+import { bindWindowsStoppedGeneration, persistAuthenticatedWindowsRelease, persistAuthenticatedWindowsStopNotice,
+  readWindowsExecutionState } from "./executionGenerationFence";
+import { createReceiptRecoverySession, hasPendingPrintReceipt, reconcileWindowsQuiescenceChallenge,
+  type RecoveryBinding } from "./printRecoveryClient";
+import type { ZebraUsbRuntime } from "./zebraWindowsUsb";
+import { runUnfencedWork } from "./maintenanceFence";
+
+const uuid = z.string().uuid();
+const challenge = z.object({ currentAgentSessionId: uuid, challengeId: uuid, nonce: z.string().length(43),
+  expiresAt: z.string().datetime({ precision: 3 }) });
+const config = z.object({ printerId: uuid, printerQueue: z.string().min(1), powershell: z.string().min(1),
+  zebraLibraryDirectory: z.string().min(1), windowsRuntimeDirectory: z.string().min(1), serial: z.string().min(1),
+  firmware: z.string().min(1), driverVersion: z.string().min(1) }).strict();
+
+export const readWindowsRecoveryConfig = (queue: string) => {
+  const value = process.env.PRINT_AGENT_WINDOWS_RECOVERY;
+  if (process.platform !== "win32" || !value) return null;
+  const parsed = config.parse(JSON.parse(value));
+  if (parsed.printerQueue !== queue) return null;
+  return { printerId: parsed.printerId, runtime: { ...parsed, printerId: queue, portName: "USB001" } };
+};
+
+export const createWindowsRecoverySocket = (input: {
+  backendUrl: string; binding: RecoveryBinding; sessionId: string; privateKeyPem: string; runtime: ZebraUsbRuntime;
+  send: (message: Record<string, unknown>) => void; sendHeartbeat: () => Promise<void>;
+}) => {
+  type Ack = { challengeId: string; committedReceiptDigest: string };
+  let open = true;
+  let receiptRequested = false;
+  let requestedStop: string | undefined;
+  let ack: { challengeId: string; resolve: (response: Ack) => void; reject: (error: Error) => void } | undefined;
+  const receiveReceiptChallenge = createReceiptRecoverySession({ backendUrl: input.backendUrl, binding: input.binding,
+    currentAgentSessionId: input.sessionId, privateKeyPem: input.privateKeyPem, exchange: delivery => new Promise<Ack>((resolve, reject) => {
+      if (!open || ack) { reject(new Error("The receipt socket is unavailable.")); return; }
+      const timer = setTimeout(() => { ack = undefined; reject(new Error("Receipt acknowledgement timed out.")); }, 10_000);
+      ack = { challengeId: delivery.statement[6], resolve: reply => { clearTimeout(timer); resolve(reply); },
+        reject: error => { clearTimeout(timer); reject(error); } };
+      try { input.send({ type: "recover_print_receipt", ...delivery }); }
+      catch (error) { ack.reject(error as Error); ack = undefined; }
+    }) });
+
+  const heartbeatFields = () => {
+    const execution = readWindowsExecutionState();
+    if (!execution?.generation || execution.registrationId !== input.binding[0] || execution.printerId !== input.binding[3]) return {};
+    return { executionGeneration: execution.generation, executionDeviceSerial: input.runtime.serial };
+  };
+  const assertChunkGeneration = (generation?: string | null) => {
+    const execution = readWindowsExecutionState();
+    const released = heartbeatFields().executionGeneration;
+    if (execution?.fenced || (generation ?? undefined) !== released || (execution && !released)) {
+      throw new Error("The print chunk does not match the durable Windows execution generation.");
+    }
+  };
+  const requestReceipt = async () => {
+    if (open && !receiptRequested && await hasPendingPrintReceipt(input.backendUrl, input.binding) && open && !receiptRequested) {
+      receiptRequested = true;
+      input.send({ type: "request_receipt_recovery" });
+    }
+  };
+  const requestQuiescence = () => {
+    const execution = readWindowsExecutionState();
+    if (!open || !execution?.fenced || !execution.stoppedJobId || requestedStop) return;
+    requestedStop = execution.stoppedJobId;
+    input.send({ type: "request_print_quiescence", printJobId: requestedStop });
+  };
+
+  return {
+    heartbeatFields, assertChunkGeneration, requestReceipt, requestQuiescence,
+    close: () => { open = false; ack?.reject(new Error("Receipt socket disconnected.")); ack = undefined; },
+    onError: (code: string) => {
+      if (code === "print_receipt_recovery_denied" || code === "print_receipt_conflict") {
+        ack?.reject(new Error("The server declined receipt recovery."));
+        ack = undefined;
+        receiptRequested = false;
+      }
+      if (code === "print_quiescence_denied") requestedStop = undefined;
+    },
+    handle: async (frame: Record<string, unknown>) => {
+      if (!open) return false;
+      switch (frame.type) {
+        case "receipt_recovery_challenge": {
+          if (!receiptRequested) throw new Error("Unsolicited receipt challenge.");
+          try { await receiveReceiptChallenge(challenge.parse(frame)); }
+          finally { receiptRequested = false; }
+          await requestReceipt();
+          return true;
+        }
+        case "print_receipt_committed": {
+          const reply = z.object({ challengeId: uuid, committedReceiptDigest: z.string().regex(/^[a-f0-9]{64}$/) }).parse(frame);
+          if (ack?.challengeId === reply.challengeId) { const pending = ack; ack = undefined; pending.resolve(reply); }
+          return true;
+        }
+        case "print_execution_stopped": {
+          persistAuthenticatedWindowsStopNotice(uuid.parse(frame.printJobId));
+          return true;
+        }
+        case "print_quiescence_challenge": {
+          const details = challenge.extend({ printJobId: uuid, fencedGeneration: z.string(),
+            issuedAt: z.string().datetime({ precision: 3 }), windowsJobs: z.array(z.string()).max(128) }).parse(frame);
+          if (details.printJobId !== requestedStop || details.currentAgentSessionId !== input.sessionId ||
+              Date.parse(details.issuedAt) > Date.now()) throw new Error("Quiescence challenge is outside the current request.");
+          bindWindowsStoppedGeneration(details.printJobId, details.fencedGeneration);
+          const envelopeBase64url = await runUnfencedWork(() => reconcileWindowsQuiescenceChallenge({ binding: [...input.binding,
+            details.fencedGeneration, details.challengeId, details.nonce, details.expiresAt], currentAgentSessionId: input.sessionId,
+            runtime: input.runtime, work: details.windowsJobs.map(jobRef => ({ jobRef })), privateKeyPem: input.privateKeyPem }));
+          if (open) input.send({ type: "print_quiescence_proof", printJobId: details.printJobId,
+            challengeId: details.challengeId, envelopeBase64url });
+          return true;
+        }
+        case "print_generation_release": {
+          const job = uuid.parse(frame.printJobId);
+          if (job !== requestedStop) throw new Error("Release does not belong to the stopped job requested on this socket.");
+          persistAuthenticatedWindowsRelease(frame.release, input.sessionId, job);
+          requestedStop = undefined;
+          await input.sendHeartbeat();
+          return true;
+        }
+        default: return false;
+      }
+    },
+  };
+};

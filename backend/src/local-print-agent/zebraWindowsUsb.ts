@@ -17,7 +17,7 @@ export type ZebraUsbRuntime = {
   driverVersion: string;
 };
 
-export type WindowsWork = { jobRef: string; documentName: string; submittedAt: string };
+export type WindowsWork = { jobRef: string; documentName?: string; submittedAt?: string };
 type HostReadback = { paused: number; formats: number; partial: number; remaining: number };
 
 const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, payload: Buffer,
@@ -128,7 +128,8 @@ export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, s
   const prefix = `winspool-id:${runtime.printerId}:`;
   if (!stoppedGeneration || work.length > 128 || new Set(work.map(item => item.jobRef)).size !== work.length ||
       work.some(item => !item.jobRef.startsWith(prefix) || !/^[1-9][0-9]{0,9}$/.test(item.jobRef.slice(prefix.length)) ||
-        !item.documentName || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(item.submittedAt))) {
+        ((item.documentName !== undefined || item.submittedAt !== undefined) &&
+          (!item.documentName || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(item.submittedAt ?? ""))))) {
     throw new Error("The exact stopped generation and Windows work set are required.");
   }
   const reply: { before: HostReadback; after: HostReadback; resumed: HostReadback;
