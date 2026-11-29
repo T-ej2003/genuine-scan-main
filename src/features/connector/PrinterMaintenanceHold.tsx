@@ -1,27 +1,17 @@
 import { useState } from "react";
+import { postLocalConnectorMaintenance } from "./authorizeInstallerUpgrade";
 import { Button } from "@/components/ui/button";
 import apiClient from "@/lib/api-client";
 import type { RegisteredPrinterRow } from "@/lib/printer-diagnostics";
 
-const connectorOrigin = String(import.meta.env.VITE_PRINT_AGENT_URL || "http://127.0.0.1:17866").replace(/\/+$/, "");
 type Operation = "hold-request" | "hold-ready" | "hold-release";
-
-async function localPost(path: string, body: unknown) {
-  const response = await fetch(`${connectorOrigin}/maintenance/${path}`, {
-    method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const result = await response.json();
-  if (!response.ok || result?.success !== true) throw new Error("The connector could not verify this maintenance step.");
-  return result.data;
-}
 
 async function submitProof(printerId: string, operation: Operation, ticket: { attemptId: string; tokenHash: string }) {
   const response = await apiClient.connectorMaintenance(printerId, {
     action: "hold-challenge", operation, attemptId: ticket.attemptId, tokenHash: ticket.tokenHash,
   });
   if (!response.success || !response.data?.challenge) throw new Error("Printer maintenance authorization is unavailable.");
-  const proof = await localPost("hold-proof", response.data.challenge);
+  const { data: proof } = await postLocalConnectorMaintenance("/maintenance/hold-proof", response.data.challenge);
   const result = await apiClient.connectorMaintenance(printerId, { action: operation,
     statement: proof.statement, signature: proof.signature });
   if (!result.success || !result.data) throw new Error("The server could not verify this maintenance step.");
@@ -46,13 +36,13 @@ function MaintenanceActions({ printerId }: { printerId: string }) {
     setBusy(true);
     setMessage("");
     try {
-      const ticket = await localPost("hold-ticket", { printerId, create: !release });
+      const { data: ticket } = await postLocalConnectorMaintenance("/maintenance/hold-ticket", { printerId, create: !release });
       if (release) {
         if (ticket.released !== true) {
           const result = await submitProof(printerId, "hold-release", ticket);
           if (result.released !== true || result.dispatchFenced !== false) throw new Error("The maintenance hold remains active.");
         }
-        await localPost("hold-finish", { printerId });
+        await postLocalConnectorMaintenance("/maintenance/hold-finish", { printerId });
         setMessage("Release accepted. Refresh printer status after the connector restarts.");
       } else {
         if (ticket.dispatchFenced !== true) {
