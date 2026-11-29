@@ -137,6 +137,8 @@ const verifyMessage = (
     receiptRecoveryVersion: message.type === "hello" ? message.receiptRecoveryVersion : null,
     executionGeneration: message.type === "heartbeat" ? message.executionGeneration : null,
     executionDeviceSerial: message.type === "heartbeat" ? message.executionDeviceSerial : null,
+    spoolIdentity: "spoolIdentity" in message ? message.spoolIdentity : undefined,
+    deviceJobRef: "deviceJobRef" in message ? message.deviceJobRef : undefined,
     sessionId: "sessionId" in message ? message.sessionId : null,
     chunkId: "chunkId" in message ? message.chunkId : null,
     printJobId: "printJobId" in message ? message.printJobId : null,
@@ -343,6 +345,7 @@ export const buildNextPrintChunkForSession = async (
     printerIds: [session.printerId],
     connectorBoundary: {
       sessionId: session.id,
+      executionGeneration: session.executionGeneration,
       registrationId: session.registrationId,
       agentId: session.agentId,
       deviceFingerprint: session.deviceFingerprint,
@@ -421,6 +424,7 @@ export const buildNextPrintChunkForSession = async (
     printSessionId: claimed.printSessionId,
     ...(claimed.completionCorrelation ? { completionCorrelation: claimed.completionCorrelation, qrIdentity: claimed.qrCode.id } : {}),
     ...(claimed.executionGeneration ? { executionGeneration: claimed.executionGeneration } : {}),
+    ...(session.receiptRecoveryVersion === 1 ? { reportWindowsSpoolIdentity: true } : {}),
     range: {
       startSequence: claimed.issueSequence,
       endSequence: claimed.issueSequence,
@@ -533,6 +537,7 @@ export const handleTrustedSessionProgressMessage = async (
         chunkId: message.chunkId,
         messageSeq: message.messageSeq,
         bytesWritten: message.bytesWritten || null,
+        ...(message.type === "label_spooled" && message.spoolIdentity ? { spoolIdentity: message.spoolIdentity } : {}),
         reason: message.error || null,
         attemptId: chunk.attemptId,
         outcomeIndeterminate: message.type === "label_failed" && message.error === "physical_outcome_unconfirmed",

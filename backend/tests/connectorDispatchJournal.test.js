@@ -171,10 +171,14 @@ const modulePath = require.resolve('../dist/local-print-agent/dispatchJournal');
     for (const stage of ['before-intent', 'after-ack', 'during-windows']) await crashCase(stage);
     let testSpools = 0;
     const diagnosticEvents = [];
-    const diagnostic = { testJobId: 'diagnostic-item', payloadContent: zpl, payloadHash, payloadType: 'ZPL', printer: { languages: ['ZPL'], dpi: 300 } };
+    const diagnostic = { testJobId: 'diagnostic-item', executionGeneration: '7', payloadContent: zpl, payloadHash, payloadType: 'ZPL', printer: { languages: ['ZPL'], dpi: 300 } };
     const diagnosticAdapters = {
       send: async (_ws, _session, _printer, event) => diagnosticEvents.push(event.type),
-      print: async () => { testSpools++; return { printPath: 'USB_RAW', labelLanguage: 'ZPL', jobRef: 'simulated' }; },
+      print: async ({ windowsSubmissionGeneration }) => {
+        assert.equal(windowsSubmissionGeneration, '7', 'the approved generation must reach the Windows submission guard');
+        testSpools++;
+        return { printPath: 'USB_RAW', labelLanguage: 'ZPL', jobRef: 'simulated' };
+      },
       wait: async () => ({ confirmed: false, confirmationUnavailable: true }),
     };
     await assert.rejects(runPersistentDiagnosticTestJob({}, session(), diagnostic, 'simulator', diagnosticAdapters),

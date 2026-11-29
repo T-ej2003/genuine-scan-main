@@ -1608,6 +1608,7 @@ DECLARE
   issued_at timestamp without time zone;
   expires_at timestamp without time zone;
   fingerprint jsonb;
+  execution_state jsonb;
 BEGIN
   IF p_operation NOT IN ('QUEUE','CLAIM','ACK','CONFIRM','FAIL')
      OR p_request_id !~* '^[0-9a-f-]{36}$'
@@ -1738,8 +1739,12 @@ BEGIN
   IF p_operation='CLAIM' THEN
     PERFORM app_rls.printing_maintenance_gate(jsonb_build_array('local',registration.id)::text,'CHECK',NULL,'{}'::jsonb);
     PERFORM set_config('app.printing_execution_key','connector-execution:'||registration.id,true);
-    IF EXISTS (SELECT 1 FROM public."SystemCheckpoint" sc
-      WHERE sc.key='connector-execution:'||registration.id AND sc.value->>'state'='FENCED')
+    SELECT sc.value INTO execution_state FROM public."SystemCheckpoint" sc
+      WHERE sc.key='connector-execution:'||registration.id;
+    IF execution_state IS NOT NULL AND (execution_state->>'state' IS DISTINCT FROM 'RELEASED'
+      OR execution_state->>'activatedAt' IS NULL OR execution_state->>'printerId' IS DISTINCT FROM printer_row.id
+      OR nullif(p_connector->>'sessionId','') IS NULL
+      OR p_connector->>'executionGeneration' IS DISTINCT FROM execution_state->>'generation')
     THEN RETURN jsonb_build_object('available',false); END IF;
     IF EXISTS (SELECT 1 FROM public."PrintItem" pi JOIN public."PrintSession" ps ON ps.id=pi."printSessionId"
       WHERE ps."printerId"=printer_row.id AND (pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') OR
@@ -1823,7 +1828,7 @@ BEGIN
     );
   END IF;
   RETURN CASE WHEN p_operation='CLAIM'
-    THEN next_job||jsonb_build_object('available',true)
+    THEN next_job||jsonb_build_object('available',true,'executionGeneration',execution_state->>'generation')
     ELSE jsonb_build_object('matched',true,'idempotent',false,'status',next_job->>'status') END;
 END
 $fn$;
@@ -2346,10 +2351,14 @@ BEGIN
       AND pi."dispatchedAt" IS NOT NULL AND pi."deviceJobRef" IS NULL
       AND pi."dispatchMetadata"->>'completionCorrelation' IS NULL)
     THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    SELECT coalesce(jsonb_agg(DISTINCT pi."deviceJobRef" ORDER BY pi."deviceJobRef"),'[]'::jsonb) INTO windows_jobs
-    FROM public."PrintItem" pi WHERE pi."printSessionId"=session_row.id
-      AND pi.state IN ('ISSUED','AGENT_ACKED','FROZEN')
-      AND pi."deviceJobRef" IS NOT NULL AND pi."deviceJobRef" NOT LIKE 'zebra-hv:%';
+    SELECT coalesce(jsonb_agg(work.job ORDER BY work.job->>'jobRef'),'[]'::jsonb) INTO windows_jobs
+    FROM (
+      SELECT DISTINCT jsonb_build_object('jobRef',pi."deviceJobRef")
+        || coalesce(pi."dispatchMetadata"->'spoolIdentity','{}'::jsonb) AS job
+      FROM public."PrintItem" pi WHERE pi."printSessionId"=session_row.id
+        AND pi.state IN ('ISSUED','AGENT_ACKED','FROZEN')
+        AND pi."deviceJobRef" IS NOT NULL AND pi."deviceJobRef" NOT LIKE 'zebra-hv:%'
+    ) work;
     IF jsonb_array_length(windows_jobs)>128 THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
     IF p_operation='QUIESCENCE_CHALLENGE' THEN
       IF coalesce((execution_state->'clearedJobs') ? p_job_id,false)
@@ -2672,6 +2681,19 @@ BEGIN
       'operation',p_operation,'idempotent',false,'authorized',p_operation='INTENT');
   END IF;
   IF p_operation='ACK' THEN
+    IF item_row.state IN ('AGENT_ACKED','FROZEN') AND nullif(p_device_job_ref,'') IS NOT NULL THEN
+      -- The transport ACK comes before Windows submission. Retain the first
+      -- spool identity only, once the same attempt reports its real spool ID.
+      UPDATE public."PrintItem" SET "deviceJobRef"=p_device_job_ref,
+        "dispatchMetadata"=coalesce("dispatchMetadata",'{}'::jsonb)
+          || CASE WHEN p_details ? 'spoolIdentity' THEN jsonb_build_object('spoolIdentity',p_details->'spoolIdentity') ELSE '{}'::jsonb END,
+        "updatedAt"=now_at
+      WHERE id=item_row.id AND "deviceJobRef" IS NULL
+        AND "dispatchMetadata"->>'attemptId'=p_details->>'attemptId'
+        AND "dispatchMetadata"->>'sessionId'=p_details->>'sessionId'
+        AND "dispatchMetadata"->>'payloadHash'=p_payload_hash;
+      IF FOUND THEN RETURN jsonb_build_object('printItemId',item_row.id,'acknowledged',true,'idempotent',false); END IF;
+    END IF;
     IF item_row.state IN ('AGENT_ACKED','PRINT_CONFIRMED','CLOSED') THEN
       RETURN jsonb_build_object('printItemId',item_row.id,'acknowledged',true,'idempotent',true);
     END IF;

@@ -107,6 +107,8 @@ export const buildPrinterAgentSessionPayload = (input: {
   receiptRecoveryVersion?: number | null;
   executionGeneration?: string | null;
   executionDeviceSerial?: string | null;
+  deviceJobRef?: string | null;
+  spoolIdentity?: { documentName: string; submittedAt: string };
 }) =>
   [
     "v1",
@@ -131,6 +133,9 @@ export const buildPrinterAgentSessionPayload = (input: {
     ])] : []),
     ...(input.dispatchEvidenceVersion === 1 ? ["dispatch-evidence-v1"] : []),
     ...(input.receiptRecoveryVersion === 1 ? ["receipt-recovery-v1"] : []),
+    ...(input.spoolIdentity ? ["windows-spool-identity-v1", JSON.stringify([
+      input.deviceJobRef, input.spoolIdentity.documentName, input.spoolIdentity.submittedAt,
+    ])] : []),
     ...(input.executionGeneration != null ? [
       "execution-generation-v1", input.executionGeneration, input.executionDeviceSerial || "",
     ] : []),

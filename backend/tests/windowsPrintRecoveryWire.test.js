@@ -10,6 +10,7 @@ const { persistSignedPrintCompletion, createReceiptRecoverySession, signWindowsQ
 const { verifyCompletionEnvelope, verifyReceiptDelivery, verifyQuiescenceEnvelope } = require('../dist/services/printRecoveryWire');
 const { bindWindowsStoppedGeneration, guardWindowsSubmissionScript, persistWindowsExecutionStop, reserveWindowsQuiescenceChallenge, persistWindowsQuiescenceProof, persistAuthenticatedWindowsRelease } = require('../dist/local-print-agent/executionGenerationFence');
 const { createWindowsRecoverySocket } = require('../dist/local-print-agent/windowsRecoverySocket');
+const { buildPrinterAgentSessionPayload, signPrinterAgentPayload, verifyPrinterAgentPayloadSignature } = require('../dist/services/printerAgentSigningService');
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -24,6 +25,23 @@ const now = new Date('2026-11-29T20:05:01.000Z');
 const nonce = Buffer.alloc(32, 7).toString('base64url');
 const expiresAt = '2026-11-29T20:05:30.000Z';
 const runtime = { ...device, portName: device.port, printerId: selectedQueue };
+
+test('the signed spool acknowledgement binds the Windows job reference and submission time', () => {
+  const fields = { messageType: 'label_spooled', registrationId: binding[0], agentId: binding[1],
+    deviceFingerprint: binding[2], selectedPrinterId: selectedQueue, sessionId: randomUUID(),
+    chunkId: randomUUID(), printJobId: original[4], printItemId: original[6], messageSeq: 3,
+    nonce, issuedAt: now.toISOString(), deviceJobRef: 'winspool-id:queue:4',
+    spoolIdentity: { documentName: 'MSCQR Label', submittedAt: now.toISOString() } };
+  const bytes = buildPrinterAgentSessionPayload(fields);
+  const signature = signPrinterAgentPayload(privateKeyPem, bytes);
+  const verifies = input => verifyPrinterAgentPayloadSignature({
+    publicKeyPem, payload: buildPrinterAgentSessionPayload(input), signature,
+  });
+  assert.equal(verifies(fields), true);
+  assert.equal(verifies({ ...fields, deviceJobRef: 'winspool-id:queue:5' }), false);
+  assert.equal(verifies({ ...fields, spoolIdentity: { ...fields.spoolIdentity, submittedAt: expiresAt } }), false);
+  assert.equal(verifies({ ...fields, spoolIdentity: undefined }), false);
+});
 
 test('Mac verifies the original receipt and fresh session authorization, exact ack survives restart', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mscqr-wire-receipt-'));

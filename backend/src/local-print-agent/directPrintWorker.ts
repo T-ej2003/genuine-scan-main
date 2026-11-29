@@ -30,6 +30,7 @@ interface ConnectorWorkPayload {
   completionCorrelation?: string | null;
   qrIdentity?: string | null;
   executionGeneration?: string | null;
+  reportWindowsSpoolIdentity?: boolean;
   printItemId?: string | null;
   attemptId?: string | null;
   testJobId?: string | null;
@@ -515,6 +516,7 @@ export const buildSignedSessionMessage = async (params: {
   printItemId?: string | null;
   testJobId?: string | null;
   deviceJobRef?: string | null;
+  spoolIdentity?: { documentName: string; submittedAt: string };
   payloadHash?: string | null;
   bytesWritten?: number | null;
   printPath?: string | null;
@@ -547,6 +549,8 @@ export const buildSignedSessionMessage = async (params: {
     connectorVersion,
     dispatchEvidenceVersion: params.type === "hello" && params.printerHealth?.dispatchEvidenceVersion === 1 ? 1 : null,
     receiptRecoveryVersion: params.type === "hello" ? params.receiptRecoveryVersion : undefined,
+    spoolIdentity: params.spoolIdentity,
+    deviceJobRef: params.deviceJobRef,
     executionGeneration: params.type === "heartbeat" ? params.executionGeneration : undefined,
     executionDeviceSerial: params.type === "heartbeat" ? params.executionDeviceSerial : undefined,
     sessionId: params.session?.sessionId || null,
@@ -586,6 +590,7 @@ export const buildSignedSessionMessage = async (params: {
     testJobId: params.testJobId || null,
     messageSeq,
     ...(params.deviceJobRef ? { deviceJobRef: params.deviceJobRef } : {}),
+    ...(params.spoolIdentity ? { spoolIdentity: params.spoolIdentity } : {}),
     ...(params.payloadHash ? { payloadHash: params.payloadHash } : {}),
     ...(params.bytesWritten ? { bytesWritten: Math.floor(params.bytesWritten) } : {}),
     ...(params.printPath ? { printPath: params.printPath } : {}),
@@ -1065,6 +1070,7 @@ export const runPersistentDiagnosticTestJob = async (
       printerLanguages: Array.isArray(payload.printer?.languages) ? payload.printer.languages : [],
       printerDpi: Number(payload.printer?.dpi || 0) || null,
       calibrationProfile: null,
+      windowsSubmissionGeneration: payload.executionGeneration ?? undefined,
       request: {
         code: String(payload.code || "MSCQR-TEST").trim(),
         scanUrl: String(payload.scanUrl || "MSCQR-DIAGNOSTIC-TEST").trim(),
@@ -1233,6 +1239,7 @@ export const runPersistentPrintChunk = async (
         printJobId,
         printItemId,
         payloadHash,
+        spoolIdentity: payload.reportWindowsSpoolIdentity === true ? result.spoolIdentity : undefined,
         printPath: result.printPath,
         labelLanguage: result.labelLanguage,
         deviceJobRef: result.jobRef,
@@ -1884,6 +1891,8 @@ const startPersistentPrintSessionWorker = () => {
             if (payload?.type === "test_label") {
               processing = true;
               try {
+                recovery?.assertChunkGeneration(payload.executionGeneration);
+                if (payload.executionGeneration != null && !recovery) throw new Error("Windows execution generation is unsupported.");
                 await runUnfencedWork(() => runPersistentDiagnosticTestJob(ws, workSession, payload, selection.selectedPrinterId));
               } catch (error: unknown) {
                 console.error("persistent printer session test failed", { error: errorInfo(error).message || error });

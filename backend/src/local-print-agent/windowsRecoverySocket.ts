@@ -5,6 +5,7 @@ import { createReceiptRecoverySession, hasPendingPrintReceipt, reconcileWindowsQ
   type RecoveryBinding } from "./printRecoveryClient";
 import type { ZebraUsbRuntime } from "./zebraWindowsUsb";
 import { runUnfencedWork } from "./maintenanceFence";
+import { windowsSpoolWork } from "../services/printRecoveryWire";
 
 const uuid = z.string().uuid();
 const challenge = z.object({ currentAgentSessionId: uuid, challengeId: uuid, nonce: z.string().length(43),
@@ -97,13 +98,18 @@ export const createWindowsRecoverySocket = (input: {
         }
         case "print_quiescence_challenge": {
           const details = challenge.extend({ printJobId: uuid, fencedGeneration: z.string(),
-            issuedAt: z.string().datetime({ precision: 3 }), windowsJobs: z.array(z.string()).max(128) }).parse(frame);
+            issuedAt: z.string().datetime({ precision: 3 }), windowsJobs: z.array(z.string()).max(128),
+            windowsSpoolWork: z.array(windowsSpoolWork).max(128).optional() }).parse(frame);
+          const work = details.windowsSpoolWork ?? details.windowsJobs.map(jobRef => ({ jobRef }));
+          if (work.length !== details.windowsJobs.length || work.some((entry, index) => entry.jobRef !== details.windowsJobs[index])) {
+            throw new Error("The Windows spool reconciliation set does not match the challenge.");
+          }
           if (details.printJobId !== requestedStop || details.currentAgentSessionId !== input.sessionId ||
               Date.parse(details.issuedAt) > Date.now()) throw new Error("Quiescence challenge is outside the current request.");
           bindWindowsStoppedGeneration(details.printJobId, details.fencedGeneration);
           const envelopeBase64url = await runUnfencedWork(() => reconcileWindowsQuiescenceChallenge({ binding: [...input.binding,
             details.fencedGeneration, details.challengeId, details.nonce, details.expiresAt], currentAgentSessionId: input.sessionId,
-            runtime: input.runtime, work: details.windowsJobs.map(jobRef => ({ jobRef })), privateKeyPem: input.privateKeyPem }));
+            runtime: input.runtime, work, privateKeyPem: input.privateKeyPem }));
           if (open) input.send({ type: "print_quiescence_proof", printJobId: details.printJobId,
             challengeId: details.challengeId, envelopeBase64url });
           return true;

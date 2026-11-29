@@ -428,7 +428,7 @@ async function main() {
     INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","issuedAt","dispatchedAt","dispatchMetadata","updatedAt")
     VALUES('${uncertainItem}','${stoppedSession}','${uncertainQr}','${uncertainQr}','ISSUED','NEEDS_OPERATOR_ACTION',now(),now(),
       jsonb_build_object('dispatchEvidenceVersion',1,'attemptId','${originalAttempt}','intentAt',now(),'completionCorrelation','${correlation}',
-        'payloadHash','${approvedHash}','approvedRecoveryPayloadHash','${approvedHash}','sessionId','${sessionB}'),now());
+        'payloadHash','${approvedHash}','approvedRecoveryPayloadHash','${approvedHash}','sessionId','${sessionA}'),now());
     INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","printConfirmedAt","updatedAt")
     VALUES('${knownPrintedItem}','${stoppedSession}','${knownPrintedQr}','${knownPrintedQr}','PRINT_CONFIRMED','PRINT_CONFIRMED',now(),now())`);
   const recoveryCall = (operation, params = {}) => {
@@ -459,6 +459,15 @@ async function main() {
     ...deviceProfile, registrationId: ids.registration, printerId: ids.discoveredPrinter,
     receiptQualified: true, quiescenceQualified: true,
   }]);
+  const spool = { jobRef: "winspool-id:fixture-queue:12", documentName: "MSCQR Label",
+    submittedAt: new Date().toISOString() };
+  const spoolAck = { itemId: uncertainItem, payloadHash: approvedHash, details: { attemptId: originalAttempt } };
+  assert.equal(json(app, recoveryCall("ACK", spoolAck)).idempotent, false);
+  const { jobRef: deviceRef, ...spoolIdentity } = spool;
+  assert.equal(json(app, recoveryCall("ACK", { ...spoolAck, deviceRef,
+    details: { ...spoolAck.details, spoolIdentity } })).idempotent, false);
+  assert.equal(json(app, recoveryCall("ACK", { ...spoolAck, deviceRef: "winspool-id:fixture-queue:13",
+    details: { ...spoolAck.details, spoolIdentity } })).idempotent, true);
   denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
   assert.equal(json(app, `SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
     '${stoppedRun}','STOP','Stop uncertain device execution')`).status, "STOPPED");
@@ -469,15 +478,16 @@ async function main() {
     type: "request_print_quiescence", printJobId: stoppedRun,
   });
   assert.equal(executionChallenge.fencedGeneration, "0");
-  assert.deepEqual(executionChallenge.windowsJobs, []);
+  assert.deepEqual(executionChallenge.windowsJobs, [spool.jobRef]);
+  assert.deepEqual(executionChallenge.windowsSpoolWork, [spool]);
   const signedQuiescence = signWindowsQuiescence({
     binding: [...socketBinding, "0", executionChallenge.challengeId, executionChallenge.nonce, executionChallenge.expiresAt],
-    device: governedDevice, observedAt: new Date().toISOString(), windowsJobs: [],
+    device: governedDevice, observedAt: new Date().toISOString(), windowsJobs: [[spool.jobRef, "cancelled"]],
     beforeClear: [true, 1, 0, 1], pausedAfterClear: [true, 0, 0, 0], afterResume: [false, 0, 0, 0],
     privateKeyPem: signingPrivateKey,
   });
   const proof = { challengeId: executionChallenge.challengeId, nonce: executionChallenge.nonce,
-    generation: executionChallenge.fencedGeneration, windowsJobs: [], evidenceDigest: signedQuiescence.statement[11] };
+    generation: executionChallenge.fencedGeneration, windowsJobs: [spool], evidenceDigest: signedQuiescence.statement[11] };
   denied(app, recoveryCall("QUIESCENCE_COMMIT", { details: { ...proof, generation: "1" } }), /PHYSICAL_OUTCOME_UNCONFIRMED/);
   denied(app, recoveryCall("QUIESCENCE_CONTEXT", { details: { ...proof, sessionId: sessionB } }), /CONNECTOR_SESSION_NOT_ACTIVE/);
   const release = (await releaseQuiescentPrintGeneration(recoverySocket, {

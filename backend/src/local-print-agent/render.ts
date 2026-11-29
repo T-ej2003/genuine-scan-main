@@ -37,6 +37,7 @@ type PrintResult = {
   printPath: string;
   labelLanguage: string;
   bytesWritten?: number | null;
+  spoolIdentity?: { documentName: string; submittedAt: string };
   zebraObservation?: ZebraCompletionObservation;
 };
 
@@ -240,6 +241,12 @@ const printRawWithWindowsSpooler = async (params: {
       "  $jobId = [MscqrRawPrinter]::StartDocPrinter($handle, 1, $doc)",
       "  if ($jobId -le 0) { throw 'StartDocPrinter failed.' }",
       "  try {",
+      "    try {",
+      "      $job = Get-PrintJob -PrinterName $PrinterName -ID $jobId -ErrorAction Stop",
+      "      if ($job.DocumentName -ceq $doc.pDocName -and $job.SubmittedTime) {",
+      "        Write-Output ('SUBMITTED_AT=' + $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))",
+      "      }",
+      "    } catch { Write-Verbose 'Windows spool identity was unavailable.' }",
       "    for ($i = 0; $i -lt $copiesClamped; $i++) {",
       "      if (-not [MscqrRawPrinter]::StartPagePrinter($handle)) { throw 'StartPagePrinter failed.' }",
       "      $written = 0",
@@ -281,8 +288,10 @@ const printRawWithWindowsSpooler = async (params: {
       }
     );
     const combinedOutput = `${result.stdout || ""} ${result.stderr || ""}`;
+    const submittedAt = /^SUBMITTED_AT=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\r?$/m.exec(combinedOutput)?.[1];
     return {
       jobRef: parseWindowsJobRef(combinedOutput, params.printerId),
+      spoolIdentity: submittedAt ? { documentName: "MSCQR Label", submittedAt } : undefined,
       bytesWritten: payloadBytes.length * Math.max(1, Math.min(5, params.copies || 1)),
     };
   } finally {
@@ -479,6 +488,7 @@ export const printLabel = async (params: {
         printPath: "windows-raw-zpl",
         labelLanguage: requestedLanguage || "ZPL",
         bytesWritten: result.bytesWritten,
+        spoolIdentity: result.spoolIdentity,
       };
     }
 

@@ -95,6 +95,7 @@ export const sessionClientMessageSchema = z.object({
   issuedAt: z.string().trim().min(10).max(80),
   signature: z.string().trim().min(16).max(4096),
   deviceJobRef: z.string().trim().max(240).optional().nullable(),
+  spoolIdentity: z.object({ documentName: z.literal("MSCQR Label"), submittedAt: z.string().datetime({ precision: 3 }) }).strict().optional(),
   executionGeneration: z.string().regex(/^(0|[1-9][0-9]{0,17})$/).optional(),
   executionDeviceSerial: z.string().min(1).max(240).optional(),
   payloadHash: z.string().trim().max(256).optional().nullable(),

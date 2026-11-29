@@ -4,7 +4,7 @@ import prisma from "../config/database";
 import { recordConnectorEvent } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import type { TrustedPrinterAgentSession } from "./printerAgentSessionService";
 import {
-  completionReceipt, generationRelease, receiptDelivery, verifyCompletionEnvelope, verifyQuiescenceEnvelope, verifyReceiptDelivery,
+  completionReceipt, generationRelease, receiptDelivery, windowsSpoolWork, verifyCompletionEnvelope, verifyQuiescenceEnvelope, verifyReceiptDelivery,
 } from "./printRecoveryWire";
 
 const profileSchema = z.array(z.object({
@@ -61,7 +61,7 @@ const quiescenceRequestFrame = z.object({
 const quiescenceContextSchema = challengeSchema.extend({
   generation: z.string().regex(/^(0|[1-9][0-9]{0,17})$/),
   issuedAt: z.string().datetime({ precision: 3 }),
-  windowsJobs: z.array(z.string()).max(128),
+  windowsJobs: z.array(windowsSpoolWork).max(128),
 });
 const decodeEnvelope = (envelope: string) => {
   const bytes = Buffer.from(envelope, "base64url");
@@ -120,9 +120,9 @@ export const issuePrintQuiescenceChallenge = async (session: TrustedPrinterAgent
   const response = await recordConnectorEvent({ ...scope(session), operation: "QUIESCENCE_CHALLENGE",
     jobId: printJobId, details: { sessionId: session.id } });
   if (response.release) return { type: "print_generation_release", printJobId, release: generationRelease.parse(response.release) };
-  const { generation, ...challenge } = quiescenceContextSchema.parse(response);
+  const { generation, windowsJobs: windowsSpoolWork, ...challenge } = quiescenceContextSchema.parse(response);
   return { type: "print_quiescence_challenge", currentAgentSessionId: session.id, printJobId,
-    fencedGeneration: generation, ...challenge };
+    fencedGeneration: generation, ...challenge, windowsJobs: windowsSpoolWork.map(work => work.jobRef), windowsSpoolWork };
 };
 
 export const findStoppedPrintExecution = async (session: TrustedPrinterAgentSession) => {
@@ -149,10 +149,10 @@ export const releaseQuiescentPrintGeneration = async (session: TrustedPrinterAge
     // Match the database work set in addition to validating the signed readbacks.
     const windowsJobs = evidence[6].map(([id]) => id);
     if (windowsJobs.length !== challenge.windowsJobs.length ||
-        windowsJobs.some((id, index) => id !== challenge.windowsJobs[index])) throw denied();
+        windowsJobs.some((id, index) => id !== challenge.windowsJobs[index].jobRef)) throw denied();
     return recordConnectorEvent({ ...request, operation: "QUIESCENCE_COMMIT", client,
       details: { ...request.details, generation: challenge.generation, nonce: challenge.nonce,
-        windowsJobs, evidenceDigest: statement[11] } });
+        windowsJobs: challenge.windowsJobs, evidenceDigest: statement[11] } });
   });
   return { type: "print_generation_release", printJobId, release: generationRelease.parse(response.release) };
 };

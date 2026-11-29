@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+
+export const windowsSpoolWork = z.object({
+  jobRef: z.string().min(1).max(240),
+  documentName: z.literal("MSCQR Label").optional(),
+  submittedAt: z.string().datetime({ precision: 3 }).optional(),
+}).strict().refine(work => (work.documentName === undefined) === (work.submittedAt === undefined));
 import { verifyPrinterAgentPayloadSignature } from "./printerAgentSigningService";
 
 const uuid = z.string().uuid();
