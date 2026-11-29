@@ -32,7 +32,7 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     let backend = 'unset';
     let deviceReady = false;
     let interruptRelease = false;
-    const dependencies = { origin, identity: async () => identity, session: () => session, fence: enterMaintenanceFence,
+    const dependencies = { origin, identity: async () => identity, session: () => session, pause: enterMaintenanceFence, fence: enterMaintenanceFence,
       checkpoint: () => ({ ...maintenanceCheckpoint(), socketClosed: !session.connected }), journal: inspectDispatchJournal,
       drain: async queue => { assert.equal(queue, identity.queue); if (!deviceReady) throw Error('accepted device work'); },
       localReleasePending: () => require('node:fs').existsSync(maintenanceHoldPendingPath()),
@@ -47,7 +47,11 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
       }),
     };
     let manager = createMaintenanceHold(dependencies);
+    const abandoned = await manager.ticket({ printerId, create: true });
+    identity.runtimeSha256 = '9'.repeat(64);
+    await assert.rejects(manager.ticket({ printerId, create: false }), /no longer identifies/);
     const ticket = await manager.ticket({ printerId, create: true });
+    assert.notEqual(ticket.attemptId, abandoned.attemptId);
     assert.deepEqual(Object.keys(ticket).sort(), ['attemptId', 'tokenHash']);
     const binding = { ...ticket, printerId, registrationId, agentId: identity.agentId, deviceFingerprint: identity.deviceFingerprint,
       manufacturerId: 'fixture-manufacturer', tenantId: null, version: identity.version, runtimeSha256: identity.runtimeSha256 };
@@ -55,6 +59,10 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
       challengeId: randomUUID(), nonce: randomBytes(32).toString('base64url'), expiresAt: new Date(Date.now() + 60_000).toISOString() });
     const request = await manager.proof(challenge('hold-request'));
     assert.equal(JSON.parse(request.statement).windowsDrain, null);
+    identity.runtimeSha256 = '8'.repeat(64);
+    await assert.rejects(manager.ticket({ printerId, create: true }), /no longer identifies/);
+    assert.equal(readMaintenanceHoldTicket().attemptId, ticket.attemptId);
+    identity.runtimeSha256 = binding.runtimeSha256;
     assert.equal(verifyPrinterAgentPayloadSignature({ publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
       payload: request.statement, signature: request.signature }), true);
     const stale = { ...challenge('hold-ready'), expiresAt: '2000-01-01T00:00:00.000Z' };
@@ -65,6 +73,11 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     const saved = await inspectDispatchJournal();
     let complete;
     const accepted = runUnfencedWork(() => new Promise(resolve => { complete = resolve; }));
+    manager = createMaintenanceHold(dependencies);
+    assert.equal(await manager.recoverAtStartup(), 'retry-request');
+    assert.equal(maintenanceCheckpoint().fenced, true);
+    const retry = await manager.proof(challenge('hold-request'));
+    assert.equal(JSON.parse(retry.statement).challenge.binding.attemptId, ticket.attemptId);
     backend = 'fenced';
     await assert.rejects(manager.proof(challenge('hold-ready')), /draining/);
     await assert.rejects(runUnfencedWork(async () => assert.fail('maintenance diagnostic executed')), /maintenance fence/);

@@ -65,18 +65,19 @@ type Identity = { agentId: string; deviceFingerprint: string; privateKeyPem: str
 type Session = { registrationId: string | null; selectedPrinterId: string | null; connected: boolean };
 export const createMaintenanceHold = (deps: {
   identity: () => Promise<Identity>; session: () => Session; status: typeof maintenanceHoldStatus;
-  origin: string; fence: () => void; checkpoint: () => { fenced: boolean; active: number; idle: boolean; socketClosed: boolean };
+  origin: string; pause: () => void; fence: () => void; checkpoint: () => { fenced: boolean; active: number; idle: boolean; socketClosed: boolean };
   drain: (queue: string) => Promise<void>; journal: () => Promise<{ sha256: string }>;
   release: (commit: () => void) => void; localReleasePending: () => boolean; now?: () => number;
 }) => {
   let sequence: Promise<unknown> = Promise.resolve();
+  let retryingRequest = false;
   const run = <T>(work: () => Promise<T>) => {
     const next = sequence.then(work);
     sequence = next.catch(() => undefined);
     return next;
   };
-  const validate = async (ticket: Ticket) => {
-    const state = await deps.identity();
+  const validate = async (ticket: Ticket, state?: Identity) => {
+    state ??= await deps.identity();
     if (ticket.queue !== state.queue || ticket.runtimeSha256 !== state.runtimeSha256 || ticket.launcherSha256 !== state.launcherSha256 ||
         (ticket.binding && (ticket.binding.registrationId !== ticket.registrationId || ticket.binding.agentId !== state.agentId ||
           ticket.binding.deviceFingerprint !== state.deviceFingerprint || ticket.binding.version !== state.version ||
@@ -98,9 +99,14 @@ export const createMaintenanceHold = (deps: {
     ticket: (input: unknown) => run(async () => {
       const { printerId, create } = z.object({ printerId: uuid, create: z.boolean() }).strict().parse(input);
       let ticket = readMaintenanceHoldTicket();
+      let state: Identity | undefined;
+      if (create && ticket?.phase === "prepared" && !ticket.binding) {
+        state = await deps.identity();
+        if (ticket.runtimeSha256 !== state.runtimeSha256 || ticket.launcherSha256 !== state.launcherSha256) ticket = null;
+      }
       if (!ticket || (create && ticket.phase === "released")) {
         if (!create) throw new Error("No maintenance ticket exists.");
-        const state = await deps.identity();
+        state ??= await deps.identity();
         const session = deps.session();
         if (deps.checkpoint().fenced || !session.connected || !session.registrationId || state.queue !== session.selectedPrinterId) throw new Error("A trusted printer session is required.");
         ticket = ticketSchema.parse({ attemptId: randomUUID(), printerId, registrationId: session.registrationId,
@@ -109,7 +115,7 @@ export const createMaintenanceHold = (deps: {
         saveTicket(ticket);
       }
       if (ticket.printerId !== printerId) throw new Error("Maintenance ticket belongs to another printer.");
-      await validate(ticket);
+      await validate(ticket, state);
       const receipt = ticket.binding ? await status(ticket).catch(() => null) : null;
       return { attemptId: ticket.attemptId, tokenHash: hash(ticket.token), ...receipt };
     }),
@@ -124,7 +130,8 @@ export const createMaintenanceHold = (deps: {
       if (ticket.binding && JSON.stringify(ticket.binding) !== JSON.stringify(challenge.binding)) throw new Error("Maintenance challenge differs from the retained binding.");
       let windowsDrain = null;
       if (challenge.action === "hold-request") {
-        if (ticket.phase !== "prepared" || !sameSession(ticket) || deps.checkpoint().fenced) throw new Error("Maintenance hold cannot be requested in this state.");
+        if (ticket.phase !== "prepared" || !sameSession(ticket) ||
+          (deps.checkpoint().fenced && !(retryingRequest && ticket.binding))) throw new Error("Maintenance hold cannot be requested in this state.");
         saveTicket(bound);
       } else {
         if (!(await status(bound)).dispatchFenced || !ticket.binding) throw new Error("The backend has not fenced the exact printer.");
@@ -163,7 +170,13 @@ export const createMaintenanceHold = (deps: {
       const ticket = readMaintenanceHoldTicket();
       if (!ticket || (ticket.phase === "released" && !deps.localReleasePending()) || (ticket.phase === "prepared" && !ticket.binding)) return "normal";
       await validate(ticket);
-      const receipt = await status(ticket);
+      const receipt = await status(ticket).catch(error => {
+        if (ticket.phase !== "prepared") throw error;
+        deps.pause();
+        retryingRequest = true;
+        return null;
+      });
+      if (!receipt) return "retry-request";
       if (receipt.dispatchFenced) {
         saveTicket({ ...ticket, phase: "held" });
         deps.fence();

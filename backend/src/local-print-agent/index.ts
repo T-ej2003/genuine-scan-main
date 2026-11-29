@@ -81,6 +81,7 @@ const bridge = createMaintenanceHold({
     return { ...state, queue: state.selectedPrinterId, version: AGENT_BUILD_VERSION, runtimeSha256: runtime, launcherSha256: launcher };
   },
   session: getPersistentPrintSessionStatus, origin: maintenanceApiOrigin, status: maintenanceHoldStatus,
+  pause: enterMaintenanceFence,
   fence: () => { enterMaintenanceFence(); stopDirectPrintAcquisition(); },
   checkpoint: () => ({ ...maintenanceCheckpoint(), socketClosed: directPrintSocketClosed() }),
   drain: async queue => {
@@ -851,6 +852,7 @@ if (!cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.
         startGatewayWorker();
         startDirectPrintWorker();
       }
+      if (holdStartup === "retry-request") startDirectPrintWorker();
       if (holdStartup === "verify-restart") {
         let verified = false;
         startDirectPrintWorker(() => !verified);

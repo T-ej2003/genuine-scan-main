@@ -482,7 +482,7 @@ export const buildSelectedPrinterHealth = (
     // its own observation time; never restamp an older source observation.
     observedAt: inventory.observedAt ?? now().toISOString(),
     discovered: Boolean(selected && persistedSelectedPrinterId === selectedPrinterId),
-    queueAvailable: Boolean(selected && !inventory.error && (!command || command.exitCode === 0) && !selected.queueHasErrors
+    queueAvailable: Boolean(!maintenanceFenced() && selected && !inventory.error && (!command || command.exitCode === 0) && !selected.queueHasErrors
       && !(selected.stuckJobCount && selected.stuckJobCount > 0)
       && !(selected.retainedJobCount && selected.retainedJobCount > 0)
       && (process.platform !== "win32" || /^(normal|idle|printing|warmup|warming up|PrinterStatus (0|3|4|5)|0|3|4|5)$/i.test(selected.queueStatus || ""))
