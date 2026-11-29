@@ -65,7 +65,7 @@ type Identity = { agentId: string; deviceFingerprint: string; privateKeyPem: str
 type Session = { registrationId: string | null; selectedPrinterId: string | null; connected: boolean };
 export const createMaintenanceHold = (deps: {
   identity: () => Promise<Identity>; session: () => Session; status: typeof maintenanceHoldStatus;
-  origin: string; pause: () => void; fence: () => void; checkpoint: () => { fenced: boolean; active: number; idle: boolean; socketClosed: boolean };
+  origin: string; pause: () => void; fence: () => Promise<void> | void; checkpoint: () => { fenced: boolean; active: number; idle: boolean; socketClosed: boolean };
   drain: (queue: string) => Promise<void>; journal: () => Promise<{ sha256: string }>;
   release: (commit: () => void) => void; localReleasePending: () => boolean; now?: () => number;
 }) => {
@@ -138,7 +138,17 @@ export const createMaintenanceHold = (deps: {
       } else {
         if (!(await status(bound)).dispatchFenced || !ticket.binding) throw new Error("The backend has not fenced the exact printer.");
         saveTicket({ ...bound, phase: "held" });
-        deps.fence();
+        const socketClosed = deps.fence();
+        if (socketClosed) {
+          let timeout: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([socketClosed, new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error("Connector socket is still draining.")),
+                Math.min(20_000, Math.max(0, expiry - now())));
+            })]);
+          } finally { clearTimeout(timeout); }
+        }
+        if (expiry <= now()) throw new Error("The maintenance challenge expired while draining.");
         const checkpoint = () => {
           const evidence = deps.checkpoint();
           if (!evidence.fenced || evidence.active !== 0 || !evidence.idle || !evidence.socketClosed) throw new Error("Connector work is still draining.");

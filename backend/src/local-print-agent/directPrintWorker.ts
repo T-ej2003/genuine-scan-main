@@ -1558,13 +1558,14 @@ const runOnce = async (timing?: TimingContext): Promise<DirectPrintCycleResult> 
 
 let activeDirectPrintWorkerStop: (() => void) | null = null;
 let activeDirectPrintWorkerWake: ((reason?: string) => void) | null = null;
-let activeMaintenanceClose: (() => void) | null = null;
+let activeMaintenanceClose: (() => Promise<void>) | null = null;
 let maintenanceCloseRequested = false;
 
 export const stopDirectPrintAcquisition = () => {
   maintenanceCloseRequested = true;
-  activeMaintenanceClose?.();
+  const closed = activeMaintenanceClose?.();
   activeDirectPrintWorkerWake?.();
+  return closed;
 };
 export const directPrintSocketClosed = () => !activeMaintenanceClose;
 
@@ -1677,10 +1678,13 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       );
       const ws = createPersistentSessionSocket(sessionUrl);
       activeSocket = ws;
+      const socketClosed = new Promise<void>(resolve => ws.once("close", () => resolve()));
       activeMaintenanceClose = () => {
-        if (processing) return;
-        if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
-        else ws.close();
+        if (!processing) {
+          if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
+          else ws.close();
+        }
+        return socketClosed;
       };
 
       const closeSession = () => {

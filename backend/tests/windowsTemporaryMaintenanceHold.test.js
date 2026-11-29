@@ -32,7 +32,9 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     let backend = 'unset';
     let deviceReady = false;
     let interruptRelease = false;
-    const dependencies = { origin, identity: async () => identity, session: () => session, pause: enterMaintenanceFence, fence: enterMaintenanceFence,
+    let socketClose, fenceObserved;
+    const dependencies = { origin, identity: async () => identity, session: () => session, pause: enterMaintenanceFence,
+      fence: () => { enterMaintenanceFence(); fenceObserved?.(); return socketClose; },
       checkpoint: () => ({ ...maintenanceCheckpoint(), socketClosed: !session.connected }), journal: inspectDispatchJournal,
       drain: async queue => { assert.equal(queue, identity.queue); if (!deviceReady) throw Error('accepted device work'); },
       localReleasePending: () => require('node:fs').existsSync(maintenanceHoldPendingPath()),
@@ -100,7 +102,15 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     assert.equal(await manager.recoverAtStartup(), 'held');
     await assert.rejects(manager.proof(challenge('hold-ready')), /device work/);
     deviceReady = true;
-    const ready = await manager.proof(challenge('hold-ready'));
+    session = { ...session, connected: true };
+    let completeSocketClose;
+    socketClose = new Promise(resolve => { completeSocketClose = resolve; });
+    const fenceStarted = new Promise(resolve => { fenceObserved = resolve; });
+    const draining = manager.proof(challenge('hold-ready'));
+    await fenceStarted;
+    session = { ...session, connected: false };
+    completeSocketClose();
+    const ready = await draining;
     assert.equal(JSON.parse(ready.statement).windowsDrain.journalSha256, saved.sha256);
     await manager.proof(challenge('hold-release'));
     await assert.rejects(manager.finish({ printerId }), /not released/);

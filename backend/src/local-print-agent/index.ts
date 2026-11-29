@@ -82,7 +82,7 @@ const bridge = createMaintenanceHold({
   },
   session: getPersistentPrintSessionStatus, origin: maintenanceApiOrigin, status: maintenanceHoldStatus,
   pause: enterMaintenanceFence,
-  fence: () => { enterMaintenanceFence(); stopDirectPrintAcquisition(); },
+  fence: () => { enterMaintenanceFence(); return stopDirectPrintAcquisition(); },
   checkpoint: () => ({ ...maintenanceCheckpoint(), socketClosed: directPrintSocketClosed() }),
   drain: async queue => {
     const observe = windowsMaintenanceDrain(queue);
