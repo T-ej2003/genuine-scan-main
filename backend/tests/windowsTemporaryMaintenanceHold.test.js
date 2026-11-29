@@ -4,9 +4,9 @@ const { generateKeyPairSync, randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const { test } = require('node:test');
-const { createMaintenanceHold, readMaintenanceHoldTicket, maintenanceHoldStatus } = require('../dist/local-print-agent/maintenanceHold');
+const { afterMaintenanceResponse, createMaintenanceHold, readMaintenanceHoldTicket, maintenanceHoldStatus } = require('../dist/local-print-agent/maintenanceHold');
 const { completeMaintenanceFenceRelease, enterMaintenanceFence, maintenanceCheckpoint, maintenanceHoldPendingPath,
   runUnfencedWork } = require('../dist/local-print-agent/maintenanceFence');
 const { inspectDispatchJournal, reserveAutomaticDispatch } = require('../dist/local-print-agent/dispatchJournal');
@@ -138,6 +138,21 @@ test('same-registration hold drains, survives restart, and rejects stale or inte
     if (oldState === undefined) delete process.env.PRINT_AGENT_STATE_FILE; else process.env.PRINT_AGENT_STATE_FILE = oldState;
     if (oldJournal === undefined) delete process.env.PRINT_AGENT_DISPATCH_JOURNAL_DIR; else process.env.PRINT_AGENT_DISPATCH_JOURNAL_DIR = oldJournal;
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a committed release requests one restart even when its response is aborted', () => {
+  for (const event of ['finish', 'close', null]) {
+    const response = Object.assign(new EventEmitter(), { destroyed: event === null, writableFinished: false });
+    let restarts = 0;
+    afterMaintenanceResponse(response, () => restarts++);
+    if (event) {
+      assert.equal(restarts, 0);
+      response.emit(event);
+      response.emit('finish');
+      response.emit('close');
+    }
+    assert.equal(restarts, 1);
   }
 });
 

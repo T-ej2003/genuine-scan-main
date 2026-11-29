@@ -43,7 +43,7 @@ import { postInstallStatementSchema, signMaintenanceCheckpoint, signUpgradeDevic
 import { createHash } from "crypto";
 import { spawn } from "node:child_process";
 import { blockMaintenanceWork, completeMaintenanceFenceRelease, enterMaintenanceFence, maintenanceCheckpoint, maintenanceHoldPendingPath } from "./maintenanceFence";
-import { createMaintenanceHold, maintenanceHoldStatus, readMaintenanceHoldTicket } from "./maintenanceHold";
+import { afterMaintenanceResponse, createMaintenanceHold, maintenanceHoldStatus, readMaintenanceHoldTicket } from "./maintenanceHold";
 import { maintenanceApiOrigin, maintenanceUiOrigin } from "./maintenanceOrigins";
 import { windowsMaintenanceDrain } from "./windowsMaintenanceDrain";
 import { inspectDispatchJournal } from "./dispatchJournal";
@@ -573,7 +573,8 @@ for (const [operation, handler] of [["hold-ticket", bridge.ticket], ["hold-proof
         if (bridgeRestartScheduled) return res.json({ success: true, data: { restarting: true } });
         bridgeRestartScheduled = true;
         const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-        const script = `$ErrorActionPreference='Stop'; Wait-Process -Id ${process.pid} -Timeout 20; ` +
+        const script = `$ErrorActionPreference='Stop'; $parent=Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue; ` +
+          `if ($parent) { Wait-Process -InputObject $parent -Timeout 20 }; ` +
           `if ((Get-FileHash -LiteralPath ${quote(maintenanceLauncher)} -Algorithm SHA256).Hash -ine ${quote(result.launcherSha256!)}) { throw 'The launcher changed.' }; ` +
           `Start-Process -FilePath ${quote(maintenanceLauncher)} -WindowStyle Hidden`;
         const launcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
@@ -581,7 +582,8 @@ for (const [operation, handler] of [["hold-ticket", bridge.ticket], ["hold-proof
         try { await new Promise<void>((resolve, reject) => { launcher.once("spawn", resolve); launcher.once("error", reject); }); }
         catch (error) { bridgeRestartScheduled = false; throw error; }
         launcher.unref();
-        res.once("finish", () => setImmediate(() => process.exit(0)));
+        afterMaintenanceResponse(res, () => setImmediate(() => process.exit(0)));
+        if (res.destroyed || res.writableFinished) return;
         return res.json({ success: true, data: { restarting: true } });
       }
       return res.json({ success: true, data: result });

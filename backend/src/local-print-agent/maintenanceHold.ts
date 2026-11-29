@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { z } from "zod";
 import { maintenanceHoldBindingSchema, maintenanceHoldChallengeSchema, maintenanceHoldSigningBytes } from "../services/connectorUpgradeDeviceProof";
@@ -58,6 +59,20 @@ export const maintenanceHoldStatus = async (origin: string, token: string, bindi
   if (JSON.stringify(data.binding) !== JSON.stringify(maintenanceHoldBindingSchema.parse(binding)) ||
       data.dispatchFenced === data.released) throw new Error("Maintenance receipt binding or status differs.");
   return { dispatchFenced: data.dispatchFenced, released: data.released };
+};
+
+export const afterMaintenanceResponse = (response: ServerResponse, restart: () => void) => {
+  if (response.destroyed || response.writableFinished) {
+    restart();
+    return;
+  }
+  const done = () => {
+    response.off("finish", done);
+    response.off("close", done);
+    restart();
+  };
+  response.once("finish", done);
+  response.once("close", done);
 };
 
 type Identity = { agentId: string; deviceFingerprint: string; privateKeyPem: string; queue: string;
