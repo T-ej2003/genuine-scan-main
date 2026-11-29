@@ -251,7 +251,8 @@ export const recordConnectorEvent = async (input: {
   nonce: string;
   issuedAt: Date | string;
   requestId: string;
-  operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT";
+  operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT" | "BIND_RECOVERY_PAYLOAD" | "RECEIPT_CHALLENGE" | "RECEIPT_CONTEXT" |
+    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT";
   jobId: string;
   itemId?: string | null;
   printerId: string;

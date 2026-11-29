@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526",
+  "sourceContractSha256": "3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -50,11 +50,11 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
-      "sha256": "050ec9a7e916e6f14a6c515a46fa0fef611f05c18073c1b4f28259f79d0daa0a"
+      "sha256": "45722f7c56a8657674d2da1f2abed3fc4e2e22f99df609105ac53626b13a8021"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
-      "sha256": "982e8bf1b56b888bc46057d8a34bacf5e144bbf369530b093cdb2820a94c74f9"
+      "sha256": "8c36a0dd8b44e8d3c3e361bc6235aacee0a44a6fced84bceed4f246227f88c37"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
@@ -102,7 +102,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "d0829113c8bbb0974d50c5a05a7f3797cc8fe46a991b3264beceed035c73bd17"
+      "sha256": "44eea24c5b5bda5ccc05ebd48fc96c959c78863bf6198f306377a93dccbeba4b"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -6134,6 +6134,7 @@
         "contract:manufacturer-batch-history:Licensee:SELECT",
         "contract:manufacturer-print-run-projection:Licensee:SELECT",
         "contract:print-qr-retirement:Licensee:SELECT",
+        "contract:release-fix-5-connector-event:Licensee:SELECT",
         "contract:release-fix-5-connector-registration:Licensee:SELECT",
         "contract:release-fix-5-control-job:Licensee:SELECT",
         "contract:release-fix-5-create-job:Licensee:SELECT",
@@ -6677,12 +6678,13 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>''",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%'\n    AND \"manufacturerId\"=current_setting('app.printing_user_id',true) AND \"licenseeId\"=current_setting('app.printing_licensee_id',true))",
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-batch-history:ManufacturerLicenseeLink:SELECT",
         "contract:manufacturer-print-run-projection:ManufacturerLicenseeLink:SELECT",
         "contract:print-qr-retirement:ManufacturerLicenseeLink:SELECT",
+        "contract:release-fix-5-connector-event:ManufacturerLicenseeLink:SELECT",
         "contract:release-fix-5-connector-registration:ManufacturerLicenseeLink:SELECT",
         "contract:release-fix-5-control-job:ManufacturerLicenseeLink:SELECT",
         "contract:release-fix-5-create-job:ManufacturerLicenseeLink:SELECT",
@@ -7365,12 +7367,13 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>''",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND id=current_setting('app.printing_organization_id',true))",
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-batch-history:Organization:SELECT",
         "contract:manufacturer-print-run-projection:Organization:SELECT",
         "contract:print-qr-retirement:Organization:SELECT",
+        "contract:release-fix-5-connector-event:Organization:SELECT",
         "contract:release-fix-5-connector-registration:Organization:SELECT",
         "contract:release-fix-5-control-job:Organization:SELECT",
         "contract:release-fix-5-create-job:Organization:SELECT",
@@ -8375,6 +8378,7 @@
       "scopePredicate": "(current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%') AND \"printerRegistrationId\"=current_setting('app.printing_registration_id',true)",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:PrinterAttestation:SELECT",
         "contract:release-fix-5-connector-registration:PrinterAttestation:SELECT",
         "contract:release-fix-5-connector-session:PrinterAttestation:SELECT",
         "contract:release-fix-5-create-job:PrinterAttestation:SELECT",
@@ -9557,6 +9561,7 @@
       "sourceCommandRuleIds": [
         "contract:manufacturer-print-run-projection:QRCode:SELECT",
         "contract:print-qr-retirement:QRCode:SELECT",
+        "contract:release-fix-5-connector-event:QRCode:SELECT",
         "contract:release-fix-5-control-job:QRCode:SELECT",
         "contract:release-fix-5-create-job:QRCode:SELECT",
         "contract:release-fix-5-gateway-job:QRCode:SELECT",
@@ -11773,9 +11778,10 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%'",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND ((session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%') OR (session_user='mscqr_rls_cert_app' AND \"key\"=current_setting('app.printing_execution_key',true) AND \"key\"='connector-execution:'||current_setting('app.printing_registration_id',true) AND ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-intent')))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:SystemCheckpoint:INSERT",
         "contract:release-fix-5-maintenance-gate:SystemCheckpoint:INSERT"
       ],
       "workflowId": null,
@@ -11800,10 +11806,14 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%'",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND ((session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%') OR (session_user='mscqr_rls_cert_app' AND \"key\"=current_setting('app.printing_execution_key',true) AND \"key\"='connector-execution:'||current_setting('app.printing_registration_id',true) AND ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-intent','printing-connector-test-label-claim')) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true)='printing-create-job'))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:manufacturer-print-run-projection:SystemCheckpoint:SELECT",
+        "contract:release-fix-5-connector-event:SystemCheckpoint:SELECT",
+        "contract:release-fix-5-create-job:SystemCheckpoint:SELECT",
         "contract:release-fix-5-maintenance-gate:SystemCheckpoint:SELECT",
+        "contract:release-fix-5-test-label-job:SystemCheckpoint:SELECT",
         "contract:release-fix-5-upgrade-handoff:SystemCheckpoint:SELECT"
       ],
       "workflowId": null,
@@ -11828,14 +11838,38 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%'",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND ((session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%') OR (session_user='mscqr_rls_cert_app' AND \"key\"=current_setting('app.printing_execution_key',true) AND \"key\"='connector-execution:'||current_setting('app.printing_registration_id',true) AND ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-intent')))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:SystemCheckpoint:UPDATE",
         "contract:release-fix-5-maintenance-gate:SystemCheckpoint:UPDATE",
         "contract:release-fix-5-upgrade-handoff:SystemCheckpoint:UPDATE"
       ],
       "workflowId": null,
       "route": "Release Fix 5 exact printing boundary",
+      "certificationStatus": "pending",
+      "internalHelperOnly": true
+    },
+    {
+      "tableId": "table-system-checkpoint",
+      "table": "SystemCheckpoint",
+      "policyName": "printing_run_projection_systemcheckpoint_select",
+      "command": "SELECT",
+      "actors": [
+        "manufacturer"
+      ],
+      "assurance": "source-rule-specific",
+      "purpose": [
+        "printing-readiness"
+      ],
+      "scopeType": "verified-manufacturer-print-run-ids",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true)='printing-manufacturer-run-projection' AND current_setting('app.printing_role',true)='MANUFACTURER_ADMIN' AND key IN (\n    SELECT 'connector-execution:'||ps.\"printerRegistrationId\" FROM public.\"PrintSession\" ps\n    WHERE ps.\"printJobId\" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_run_projection_job_ids',true),'')::jsonb,'[]'::jsonb))) AND ps.\"manufacturerId\"=current_setting('app.printing_user_id',true)\n  )",
+      "columns": [],
+      "sourceCommandRuleIds": [
+        "contract:manufacturer-print-run-projection:SystemCheckpoint:SELECT"
+      ],
+      "workflowId": null,
+      "route": "Manufacturer print run projection",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -12748,6 +12782,7 @@
         "contract:manufacturer-batch-history:User:SELECT",
         "contract:manufacturer-print-run-projection:User:SELECT",
         "contract:print-qr-retirement:User:SELECT",
+        "contract:release-fix-5-connector-event:User:SELECT",
         "contract:release-fix-5-connector-registration:User:SELECT",
         "contract:release-fix-5-control-job:User:SELECT",
         "contract:release-fix-5-create-job:User:SELECT",
@@ -13414,55 +13449,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526"
+      "marker": "mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb"
     }
   ]
 }

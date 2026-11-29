@@ -1119,6 +1119,21 @@ describe("dialog recovery states", () => {
     expect(onDiagnostic).toHaveBeenCalled();
   });
 
+  it("keeps an unresolved label separate from verified printer recovery", () => {
+    renderPrintDialog({
+      recentPrintJobs: [{
+        id: "stopped-verified", status: "STOPPED", pipelineState: "NEEDS_OPERATOR_ACTION",
+        printMode: "LOCAL_AGENT", quantity: 1, createdAt: new Date().toISOString(),
+        runSummary: runSummary("stopped-verified", "NEEDS_OPERATOR_ACTION", 1, {
+          uncertainCount: 1, executionSafety: "VERIFIED", allowedActions: [],
+        }),
+      }],
+    });
+    expect(screen.getByText("Uncertain 1")).toBeInTheDocument();
+    expect(screen.getByText("Printer recovery verified. Other eligible labels can be printed.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume printing" })).not.toBeInTheDocument();
+  });
+
   it("lets users close the rename dialog when batch context is missing", () => {
     const onOpenChange = vi.fn();
 

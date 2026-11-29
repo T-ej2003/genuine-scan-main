@@ -19,6 +19,8 @@ export function ManufacturerPrintRunFacts({ job }: { job: PrintJobRow }) {
         <div>Operator {summary?.operator?.name || summary?.operator?.id || "Not recorded"}</div>
       </div>
       {summary?.recoveryReason ? <p>{summary.recoveryReason}</p> : null}
+      {summary?.executionSafety === "VERIFIED" ? <p>Printer recovery verified. Other eligible labels can be printed.</p> : null}
+      {summary?.executionSafety === "VERIFICATION_PENDING" ? <p>Waiting for the connector to verify printer recovery.</p> : null}
       {!summary?.complete ? <p>Some print-run details could not be verified.</p> : null}
     </div>
   );

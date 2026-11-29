@@ -105,6 +105,14 @@ assert.strictEqual(staleAttestationFailure.payload.code, "PRINTER_ATTESTATION_ST
 assert.strictEqual(staleAttestationFailure.payload.requestId, "req-stale");
 assert.doesNotMatch(JSON.stringify(staleAttestationFailure.payload), /P2010|P0001|Prisma|queryRaw/i);
 
+const recoveryPending = describePrintJobCreateFailure({
+  code: "P2010",
+  meta: { code: "P0001", message: "ERROR: RECOVERY_REQUIRED_BEFORE_NEW_PRINT" },
+});
+assert.strictEqual(recoveryPending.status, 409);
+assert.strictEqual(recoveryPending.payload.code, "RECOVERY_REQUIRED_BEFORE_NEW_PRINT");
+assert.match(recoveryPending.payload.message, /verify printer recovery/i);
+
 const activeJobFailure = describePrintJobCreateFailure(
   Object.assign(new Error("Prisma raw query failed"), {
     code: "P2010",

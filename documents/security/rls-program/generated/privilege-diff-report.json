@@ -3878,7 +3878,9 @@
         "email",
         "role",
         "location",
-        "metadata"
+        "metadata",
+        "isActive",
+        "deletedAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"

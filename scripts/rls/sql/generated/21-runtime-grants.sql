@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526'
+    AND source_contract_sha256='3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb'
     AND administrator_role='certification-administrator'
 
     AND phase='context-helpers-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:bf16abea29efb70de35881af89fbb93928a07798c8438793b4eace5d23930526')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:3c074a91ebabb1bc11ce74a5235eb189c3361267be29d513e871e64902e2c8fb')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -282,7 +282,7 @@ GRANT UPDATE ("orgId", "licenseeId", "agentId", "publicKeyPem", "certFingerprint
 GRANT SELECT ("id", "registrationId", "agentId", "deviceFingerprint", "publicKeyFingerprint", "selectedPrinterId", "connectionState", "expiresAt", "revokedAt", "lastMessageSeq", "lastSignedHeartbeatAt", "metadata") ON TABLE public."PrinterAgentSession" TO "mscqr_rls_cert_auth_owner";
 GRANT INSERT ("id", "connectionId", "registrationId", "agentId", "deviceFingerprint", "publicKeyFingerprint", "selectedPrinterId", "selectedPrinterName", "connectorVersion", "connectionState", "lastMessageSeq", "connectedAt", "lastSeenAt", "lastSignedHeartbeatAt", "expiresAt", "metadata", "createdAt", "updatedAt") ON TABLE public."PrinterAgentSession" TO "mscqr_rls_cert_auth_owner";
 GRANT UPDATE ("connectionState", "revokedAt", "disconnectedAt", "closeReason", "lastMessageSeq", "lastSeenAt", "lastSignedHeartbeatAt", "updatedAt") ON TABLE public."PrinterAgentSession" TO "mscqr_rls_cert_auth_owner";
-GRANT SELECT ("id", "name", "email", "role", "location", "metadata") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
+GRANT SELECT ("id", "name", "email", "role", "location", "metadata", "isActive", "deletedAt") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "printerRegistrationId", "heartbeatNonce", "attestedAt", "expiresAt", "signatureValid", "trustValid", "rejectionReason", "metadata", "createdAt") ON TABLE public."PrinterAttestation" TO "mscqr_rls_cert_auth_owner";
 GRANT INSERT ("id", "printerRegistrationId", "signedPayloadHash", "heartbeatNonce", "attestedAt", "expiresAt", "sourceIpHash", "userAgentHash", "mtlsFingerprint", "signatureValid", "trustValid", "rejectionReason", "metadata", "createdAt") ON TABLE public."PrinterAttestation" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("manufacturerId", "licenseeId") ON TABLE public."ManufacturerLicenseeLink" TO "mscqr_rls_cert_auth_owner";

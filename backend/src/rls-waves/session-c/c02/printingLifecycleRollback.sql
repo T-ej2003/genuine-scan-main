@@ -12,6 +12,7 @@ DROP POLICY IF EXISTS printing_run_projection_printsession_select ON public."Pri
 DROP POLICY IF EXISTS printing_run_projection_printitemevent_select ON public."PrintItemEvent";
 DROP POLICY IF EXISTS printing_run_projection_printjobchunk_select ON public."PrintJobChunk";
 DROP POLICY IF EXISTS printing_run_projection_printauditevent_select ON public."PrintAuditEvent";
+DROP POLICY IF EXISTS printing_run_projection_systemcheckpoint_select ON public."SystemCheckpoint";
 DROP POLICY IF EXISTS printing_lifecycle_notification_insert ON public."Notification";
 DROP POLICY IF EXISTS printing_lifecycle_actionidempotencykey_insert ON public."ActionIdempotencyKey";
 DROP POLICY IF EXISTS printing_lifecycle_actionidempotencykey_select ON public."ActionIdempotencyKey";

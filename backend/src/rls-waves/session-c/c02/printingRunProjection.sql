@@ -65,7 +65,14 @@ BEGIN
         b."lifecycleState",b."releasedAt",b."suspendedAt",b."licenseeId",
         ps.id AS session_id,ps.status AS session_status,ps."completedAt" AS session_completed,
         ps."totalItems",ps."issuedItems",ps."confirmedItems",ps."frozenItems",
-        pr.name AS printer_name
+        pr.name AS printer_name,
+        CASE WHEN j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION' THEN (
+          SELECT CASE WHEN sc.value->>'state'='RELEASED' AND sc.value->>'activatedAt' IS NOT NULL
+            AND (sc.value->'clearedJobs') ? j.id THEN 'VERIFIED'
+            WHEN sc.value->>'jobId'=j.id THEN 'VERIFICATION_PENDING' END
+          FROM public."SystemCheckpoint" sc
+          WHERE sc.key='connector-execution:'||ps."printerRegistrationId" AND sc.value->>'printerId'=j."printerId"
+        ) END AS execution_safety
       FROM public."PrintJob" j
       JOIN public."Batch" b ON b.id=j."batchId"
       LEFT JOIN public."PrintSession" ps ON ps."printJobId"=j.id AND ps."batchId"=b.id AND ps."manufacturerId"=j."manufacturerId"
@@ -133,6 +140,7 @@ BEGIN
       'printer',CASE WHEN "printerId" IS NOT NULL THEN jsonb_build_object('id',"printerId",'name',printer_name) END,
       'operator',NULL::jsonb,
       'operationalStatus',CASE WHEN "pipelineState"='NEEDS_OPERATOR_ACTION' OR uncertain>0 THEN 'NEEDS_OPERATOR_ACTION' ELSE status::text END,
+      'executionSafety',execution_safety,
       'recoveryReason',CASE
         WHEN "failureReason"='historical_physical_outcome_unknown_qr_retired' THEN 'QR retired. Historical physical output remains unknown.'
         WHEN "pipelineState"='NEEDS_OPERATOR_ACTION' OR uncertain>0 THEN 'The outcome of a previous print attempt is unresolved.'
@@ -249,7 +257,8 @@ BEGIN
     WHERE e."batchId"=ANY(batch_ids) AND j."manufacturerId"=actor."userId"
       AND e."eventType" IN ('CONNECTOR_ACK','CONNECTOR_CONFIRM','CONNECTOR_FAIL','CONNECTOR_ABORT',
         'GATEWAY_ACK','GATEWAY_CONFIRM','GATEWAY_FAIL','WORKER_NETWORK_CONFIRM','WORKER_NETWORK_FAIL',
-        'WORKER_RECOVER_UNSUBMITTED','WORKER_DISPATCH_OUTCOME_UNCERTAIN','SAMPLE_SCAN_PASSED','sample_scan_verified')
+        'WORKER_RECOVER_UNSUBMITTED','WORKER_DISPATCH_OUTCOME_UNCERTAIN','CONNECTOR_EXECUTION_QUIESCENT',
+        'SAMPLE_SCAN_PASSED','sample_scan_verified')
       AND (before_at IS NULL OR (e."createdAt",'p:'||e.id)<(before_at,before_id))
     ORDER BY e."createdAt" DESC,e.id DESC LIMIT (page_size+1)
   ), trace_rows AS (

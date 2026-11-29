@@ -13,12 +13,26 @@ const mock = (name, exports) => {
 const entered = [], finished = [];
 let releaseFirst;
 const firstCommit = new Promise((resolve) => { releaseFirst = resolve; });
+let releaseRecovery;
+const recoveryCommit = new Promise(resolve => { releaseRecovery = resolve; });
+let startedRecovery;
+const recoveryStarted = new Promise(resolve => { startedRecovery = resolve; });
+const recovered = [];
+mock("services/printReceiptRecoveryService", {
+  issuePrintReceiptChallenge: async () => ({ type: "receipt_recovery_challenge", challengeId: "recovery-challenge" }),
+  recoverPrintReceipt: async () => {
+    startedRecovery();
+    await recoveryCommit;
+    return { printJobId: "original-job", printItemId: "original-item", challengeId: "recovery-challenge", committedReceiptDigest: "a".repeat(64) };
+  },
+});
 mock("utils/mtlsFingerprintHeader", { getTrustedMtlsFingerprintHeader: () => null });
 mock("services/printerAgentSessionBoundaryService", {
   sessionHelloSchema: { safeParse: (data) => ({ success: true, data }) },
   sessionClientMessageSchema: { safeParse: (data) => ({ success: true, data }) },
   openTrustedPrinterAgentSession: async () => ({ id: "session", registrationId: "registration", connectionId: "connection" }),
   closeTrustedPrinterAgentSession: async () => {},
+  closeRecoveredPrintChunk: (...args) => recovered.push(args),
   buildNextPrintChunkForSession: async () => null,
   logPrinterSessionResolverOutcome: () => {},
   handleTrustedSessionProgressMessage: async (_session, message) => {
@@ -118,6 +132,41 @@ test("socket serializes receipts until the preceding commit completes", { timeou
     assert.deepEqual(acknowledgements, [1, 2, 3]);
   } finally {
     releaseFirst(); ws.terminate();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("socket acknowledges recovered receipt only after the durable backend commit", { timeout: 5_000 }, async () => {
+  const server = createServer();
+  const wss = attachPrinterAgentSessionWebSocket(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/api/printer-agent/session`);
+  try {
+    await once(ws, "open");
+    const ready = once(ws, "message");
+    ws.send(JSON.stringify({ type: "hello" }));
+    assert.equal(JSON.parse(String((await ready)[0])).type, "session_ready");
+    const challenge = once(ws, "message");
+    ws.send(JSON.stringify({ type: "request_receipt_recovery" }));
+    assert.equal(JSON.parse(String((await challenge)[0])).type, "receipt_recovery_challenge");
+    const messages = [];
+    ws.on("message", raw => messages.push(JSON.parse(String(raw))));
+    const acknowledgment = once(ws, "message");
+    ws.send(JSON.stringify({ type: "recover_print_receipt" }));
+    await recoveryStarted;
+    const pong = once(ws, "pong"); ws.ping(); await pong;
+    assert.deepEqual(messages, []);
+    assert.deepEqual(recovered, []);
+    releaseRecovery();
+    assert.deepEqual(JSON.parse(String((await acknowledgment)[0])), {
+      type: "print_receipt_committed", challengeId: "recovery-challenge", committedReceiptDigest: "a".repeat(64),
+    });
+    assert.deepEqual(recovered, [["session", "original-job", "original-item"]]);
+  } finally {
+    releaseRecovery(); ws.terminate();
     for (const socket of wss.clients) socket.terminate();
     await new Promise((resolve) => wss.close(resolve));
     await new Promise((resolve) => server.close(resolve));

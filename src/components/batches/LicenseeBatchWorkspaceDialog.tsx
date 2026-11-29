@@ -213,7 +213,11 @@ const getRecoveryInstruction = (job: PrintJobRow) => {
   if (job.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION") {
     return {
       firstLine: "The previous run has labels with unknown output.",
-      secondLine: "If a job is stuck, cancel it in the Windows print queue. Keep any printed labels separate. MSCQR still needs to verify that the printer can safely continue.",
+      secondLine: job.runSummary.executionSafety === "VERIFIED"
+        ? "The printer can start a new run with other eligible labels. Keep any printed labels from the stopped run separate."
+        : job.runSummary.executionSafety === "VERIFICATION_PENDING"
+          ? "Waiting for the connector to verify the printer. Keep any printed labels from the stopped run separate."
+          : "Stop the run and follow the connector's printer recovery steps. Keep any printed labels separate.",
     };
   }
   const recoveryRange = job.session?.recoveryRange;
@@ -421,7 +425,8 @@ export function LicenseeBatchWorkspaceDialog({
   const manufacturerOps = workspace?.manufacturerOperational || null;
   const printAccounting = workspace ? aggregateBatchPrintAccounting(workspace.allocations) : undefined;
   const blockingRecoveryJob = recentPrintJobs.find((job) => isManufacturerMode
-    ? job.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION" || job.pipelineState === "NEEDS_OPERATOR_ACTION"
+    ? job.runSummary?.executionSafety !== "VERIFIED" &&
+      (job.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION" || job.pipelineState === "NEEDS_OPERATOR_ACTION")
     : needsRecovery(job)) || null;
   const confirmedPrintJobs = React.useMemo(
     () => recentPrintJobs.filter((job) => isConfirmedPrintRun(job) && !isStoppedPrintRun(job)),

@@ -28,6 +28,7 @@ import {
 import { buildApprovedPrintPayload, type PrinterPayloadProfile, type PrintPayloadQr } from "./printPayloadService";
 import { publishPrintJobViewEvent } from "./printJobRealtimeService";
 import { publishPrinterConnectionChangeForUser } from "./printerConnectionService";
+import { qualifiedZebraRecoveryDevice } from "./printReceiptRecoveryService";
 import {
   acknowledgeLocalAgentPrinterTestJob,
   claimLocalAgentPrinterTestJob,
@@ -40,7 +41,7 @@ export type { TrustedPrinterAgentSession };
 
 type SessionState = {
   session: TrustedPrinterAgentSession;
-  chunks: Map<string, { jobId: string; itemId: string; attemptId: string | null; licenseeId: string; batchId: string; payloadHash: string | null; acknowledged: boolean; terminal?: "CONFIRM" | "FAIL" }>;
+  chunks: Map<string, { jobId: string; itemId: string; attemptId: string | null; licenseeId: string; batchId: string; payloadHash: string | null; acknowledged: boolean; executionStopped?: boolean; terminal?: "CONFIRM" | "FAIL" }>;
 };
 
 type ConnectorIdentityProjection = {
@@ -60,6 +61,9 @@ type ClaimedChunkProjection = {
   printSessionId: string;
   printItemId: string;
   attemptId?: string | null;
+  completionCorrelation?: string | null;
+  executionGeneration?: string | null;
+  executionActivatedJobId?: string | null;
   jobNumber: string | null;
   reprintOfJobId: string | null;
   issueSequence: number;
@@ -70,6 +74,18 @@ type ClaimedChunkProjection = {
 };
 
 const sessions = new Map<string, SessionState>();
+export const closeRecoveredPrintChunk = (sessionId: string, jobId: string, itemId: string) => {
+  const chunks = sessions.get(sessionId)?.chunks;
+  if (!chunks) return;
+  for (const [key, chunk] of chunks) {
+    if (chunk.jobId === jobId && chunk.itemId === itemId) chunks.delete(key);
+  }
+};
+export const markRecoveredExecutionStopped = (sessionId: string, jobId: string) => {
+  for (const chunk of sessions.get(sessionId)?.chunks.values() ?? []) {
+    if (chunk.jobId === jobId) chunk.executionStopped = true;
+  }
+};
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const nonce = (value: string) => hash(value).slice(0, 32);
 
@@ -118,6 +134,9 @@ const verifyMessage = (
     selectedPrinterId: message.type === "hello" ? message.selectedPrinterId : session.selectedPrinterId,
     connectorVersion: session.connectorVersion,
     dispatchEvidenceVersion: message.type === "hello" && message.printerHealth?.dispatchEvidenceVersion === 1 ? 1 : null,
+    receiptRecoveryVersion: message.type === "hello" ? message.receiptRecoveryVersion : null,
+    executionGeneration: message.type === "heartbeat" ? message.executionGeneration : null,
+    executionDeviceSerial: message.type === "heartbeat" ? message.executionDeviceSerial : null,
     sessionId: "sessionId" in message ? message.sessionId : null,
     chunkId: "chunkId" in message ? message.chunkId : null,
     printJobId: "printJobId" in message ? message.printJobId : null,
@@ -207,6 +226,7 @@ export const openTrustedPrinterAgentSession = async (
     publicKeyFingerprint: hash(registration.publicKeyPem),
     manufacturerId: registration.userId,
     dispatchEvidenceVersion: hello.printerHealth?.dispatchEvidenceVersion === 1 ? 1 : null,
+    receiptRecoveryVersion: hello.receiptRecoveryVersion,
   };
   verifyMessage(session, hello);
   await sessionMutation({
@@ -285,6 +305,9 @@ export const recordTrustedSessionHeartbeat = async (
   active(session);
   const signedPayload = verifyMessage(session, message);
   const accepted = await mutateActiveSession(session, "ADVANCE", message, signedPayload);
+  const recoveryDevice = qualifiedZebraRecoveryDevice(session, "quiescence");
+  session.executionGeneration = recoveryDevice && message.executionDeviceSerial === recoveryDevice.serial
+    ? message.executionGeneration : undefined;
   try {
     await resolvePrintingConnectorIdentity({
       kind: "LOCAL_AGENT",
@@ -307,7 +330,7 @@ export const buildNextPrintChunkForSession = async (
   session: TrustedPrinterAgentSession
 ) => {
   const state = active(session);
-  if ([...state.chunks.values()].some((chunk) => !chunk.terminal)) return null;
+  if ([...state.chunks.values()].some((chunk) => !chunk.terminal && !chunk.executionStopped)) return null;
   try {
     await mutateActiveSession(session, "CHECK");
   } catch (error) {
@@ -341,8 +364,16 @@ export const buildNextPrintChunkForSession = async (
     jobId: randomUUID(),
     printerId: session.printerId,
     details: { sessionId: session.id, deliveryMode: "PERSISTENT_SESSION",
-      ...(session.dispatchEvidenceVersion === 1 ? { dispatchEvidenceVersion: 1 } : {}) },
+      ...(session.dispatchEvidenceVersion === 1 ? { dispatchEvidenceVersion: 1 } : {}),
+      ...(qualifiedZebraRecoveryDevice(session) ? { receiptRecoveryVersion: 1 } : {}),
+      ...(qualifiedZebraRecoveryDevice(session, "quiescence") ? { executionGeneration: session.executionGeneration } : {}) },
   }) as ClaimedChunkProjection;
+  if (claimed?.executionActivatedJobId) {
+    await publishPrintJobViewEvent({
+      printJobId: claimed.executionActivatedJobId, manufacturerId: session.manufacturerId,
+      type: "execution_safety_verified", reason: "printer_execution_generation_activated",
+    });
+  }
   if (!claimed?.available) return null;
 
   const chunkId = randomUUID();
@@ -363,6 +394,15 @@ export const buildNextPrintChunkForSession = async (
       printer: claimed.printer,
     },
   });
+  if (claimed.completionCorrelation) {
+    const binding = await recordConnectorEvent({
+      registrationId: session.registrationId, agentId: session.agentId, deviceFingerprint: session.deviceFingerprint,
+      printerId: session.printerId, nonce: nonce(randomUUID()), issuedAt: new Date(), requestId: randomUUID(),
+      operation: "BIND_RECOVERY_PAYLOAD", jobId: claimed.printJobId, itemId: claimed.printItemId,
+      payloadHash: payload.payloadHash, details: { sessionId: session.id, attemptId: claimed.attemptId },
+    });
+    if (binding?.bound !== true) throw new Error("The approved recovery payload could not be bound to its attempt.");
+  }
   state.chunks.set(chunkId, {
     jobId: claimed.printJobId,
     itemId: claimed.printItemId,
@@ -379,6 +419,8 @@ export const buildNextPrintChunkForSession = async (
     idempotencyKey: hash(`${claimed.printJobId}:${claimed.printItemId}`),
     printJobId: claimed.printJobId,
     printSessionId: claimed.printSessionId,
+    ...(claimed.completionCorrelation ? { completionCorrelation: claimed.completionCorrelation, qrIdentity: claimed.qrCode.id } : {}),
+    ...(claimed.executionGeneration ? { executionGeneration: claimed.executionGeneration } : {}),
     range: {
       startSequence: claimed.issueSequence,
       endSequence: claimed.issueSequence,

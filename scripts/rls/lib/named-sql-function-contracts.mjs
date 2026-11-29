@@ -951,7 +951,7 @@ const printingOwnerPrivileges = [
   ["PrinterAgentSession","SELECT",["id","registrationId","agentId","deviceFingerprint","publicKeyFingerprint","selectedPrinterId","connectionState","expiresAt","revokedAt","lastMessageSeq","lastSignedHeartbeatAt","metadata"]],
   ["PrinterAgentSession","INSERT",["id","connectionId","registrationId","agentId","deviceFingerprint","publicKeyFingerprint","selectedPrinterId","selectedPrinterName","connectorVersion","connectionState","lastMessageSeq","connectedAt","lastSeenAt","lastSignedHeartbeatAt","expiresAt","metadata","createdAt","updatedAt"]],
   ["PrinterAgentSession","UPDATE",["connectionState","revokedAt","disconnectedAt","closeReason","lastMessageSeq","lastSeenAt","lastSignedHeartbeatAt","updatedAt"]],
-  ["User","SELECT",["id","name","email","role","location","metadata"]],
+  ["User","SELECT",["id","name","email","role","location","metadata","isActive","deletedAt"]],
   ["PrinterAttestation","SELECT",["id","printerRegistrationId","heartbeatNonce","attestedAt","expiresAt","signatureValid","trustValid","rejectionReason","metadata","createdAt"]],
   ["PrinterAttestation","INSERT",["id","printerRegistrationId","signedPayloadHash","heartbeatNonce","attestedAt","expiresAt","sourceIpHash","userAgentHash","mtlsFingerprint","signatureValid","trustValid","rejectionReason","metadata","createdAt"]],
   ["ManufacturerLicenseeLink","SELECT",["manufacturerId","licenseeId"]],
@@ -966,7 +966,7 @@ const printingOwnerPrivileges = [
 ];
 const printingOwnerPolicies = [
   ...["SELECT","INSERT","UPDATE"].map(command => ["SystemCheckpoint",command,
-    `current_user={{AUTH_OWNER}} AND session_user IN ({{APP_ROLE}},{{WORKER_ROLE}}) AND "key"=current_setting('app.printing_maintenance_key',true) AND "key" LIKE 'connector-maintenance:%'`]),
+    `current_user={{AUTH_OWNER}} AND ((session_user IN ({{APP_ROLE}},{{WORKER_ROLE}}) AND "key"=current_setting('app.printing_maintenance_key',true) AND "key" LIKE 'connector-maintenance:%') OR (session_user={{APP_ROLE}} AND "key"=current_setting('app.printing_execution_key',true) AND "key"='connector-execution:'||${printingRegistrationId} AND ((${printingConnector} AND ${printingOperation} IN ('printing-connector-claim','printing-connector-intent'${command === 'SELECT' ? ",'printing-connector-test-label-claim'" : ""}))${command === 'SELECT' ? ` OR (${printingSession} AND ${printingOperation}='printing-create-job')` : ""})))`]),
   ["Batch","SELECT",`(${printingSession} AND (id=${printingBatchId} OR ${printingOperation}='printing-readiness')) OR (${printingConnector} AND id=${printingBatchId}) OR ${printingWorker}`],
   ["Batch","UPDATE",`(${printingSession} AND id=${printingBatchId} AND ${printingOperation} IN ('printing-create-job','printing-sample-scan','printing-release','printing-reissue')) OR ${printingConnector} OR ${printingWorker}`],
   ["QRCode","SELECT",`(${printingSession} AND "batchId"=${printingBatchId}) OR (${printingConnector} AND "printJobId"=${printingJobId}) OR (${printingWorker} AND ${printingOperation}='printing-worker-network' AND "printJobId"=${printingJobId})`],
@@ -1014,9 +1014,10 @@ const printingOwnerPolicies = [
     AND EXISTS (SELECT 1 FROM public."User" recipient WHERE recipient.id="userId" AND recipient.role='SUPER_ADMIN')
     AND EXISTS (SELECT 1 FROM public."SensitiveActionApproval" approval WHERE approval.id=${printingRetirementId}
       AND approval.status='EXECUTED' AND approval."reviewedByUserId"=current_setting('app.printing_user_id',true))`],
-  ["ManufacturerLicenseeLink","SELECT",printingSession],
+  ["ManufacturerLicenseeLink","SELECT",`${printingSession} OR (${printingConnector}
+    AND "manufacturerId"=current_setting('app.printing_user_id',true) AND "licenseeId"=current_setting('app.printing_licensee_id',true))`],
   ["Licensee","SELECT",`${printingSession} OR (${printingConnector} AND id=current_setting('app.printing_licensee_id',true))`],
-  ["Organization","SELECT",printingSession],
+  ["Organization","SELECT",`${printingSession} OR (${printingConnector} AND id=current_setting('app.printing_organization_id',true))`],
   ["AuditLog","INSERT",`(${printingSession} OR (${printingConnectorEvidence})) AND id=current_setting('app.printing_audit_id',true)`],
   ["AuditLog","SELECT",`${printingSession} AND ${printingOperation}='printing-connector-upgrade-protect' AND "userId"=current_setting('app.printing_user_id',true) AND "orgId" IS NOT DISTINCT FROM nullif(current_setting('app.printing_organization_id',true),'') AND "licenseeId" IS NOT DISTINCT FROM nullif(current_setting('app.printing_licensee_id',true),'') AND action='PRINTER_TEST_LABEL_CONFIRMED' AND "entityType"='Printer' AND "entityId"=${printingPrinterId}`],
   ["SecurityEventOutbox","INSERT",`(${printingSession} OR (${printingConnectorEvidence})) AND id=current_setting('app.printing_outbox_id',true)`],
@@ -1025,6 +1026,10 @@ const printingOwnerPolicies = [
   ["ActionIdempotencyKey","UPDATE",`${printingSession} AND ${printingOperation} IN ('printing-idempotency-begin','printing-idempotency-complete','printing-idempotency-abort') AND "keyHash"=${printingIdempotencyKeyHash}`],
 ];
 const printingRunOwnerPolicies = [
+  ["SystemCheckpoint","SELECT",`${printingRunRead} AND key IN (
+    SELECT 'connector-execution:'||ps."printerRegistrationId" FROM public."PrintSession" ps
+    WHERE ps."printJobId" IN (${printingRunJobs}) AND ps."manufacturerId"=current_setting('app.printing_user_id',true)
+  )`],
   ["Batch","SELECT",`${printingRunRead} AND id IN (${printingRunBatches})`],
   ["PrintJob","SELECT",`${printingRunRead} AND "manufacturerId"=current_setting('app.printing_user_id',true) AND "batchId" IN (${printingRunBatches})`],
   ["PrintItem","SELECT",`${printingRunRead} AND "printSessionId" IN (SELECT ps.id FROM public."PrintSession" ps WHERE ps."printJobId" IN (${printingRunJobs}))`],
@@ -1445,7 +1450,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
       [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Batch","SELECT"],["QRCode","SELECT"],["PrinterAgentSession","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],["PrintItem","SELECT"],["PrintAuditEvent","SELECT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:readPrintingProjection"]],
     ["create-job","printing_create_job","text,text,text,text,text,integer,text,text,text,text,text,jsonb","p_capability text, p_purpose text, p_request_id text, p_batch_id text, p_printer_id text, p_quantity integer, p_range_start text, p_range_end text, p_print_mode text, p_payload_type text, p_print_lock_token_hash text, p_items jsonb","jsonb",
-      [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Batch","SELECT"],["Batch","UPDATE"],["QRCode","SELECT"],["QRCode","UPDATE"],["Printer","SELECT"],["PrinterRegistration","SELECT"],["PrinterRegistration","UPDATE"],["PrinterAttestation","SELECT"],["PrinterAgentSession","SELECT"],["PrintJob","SELECT"],["PrintJob","INSERT"],["PrintSession","SELECT"],["PrintSession","INSERT"],["PrintItem","SELECT"],["PrintItem","INSERT"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
+      [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Batch","SELECT"],["Batch","UPDATE"],["QRCode","SELECT"],["QRCode","UPDATE"],["Printer","SELECT"],["PrinterRegistration","SELECT"],["PrinterRegistration","UPDATE"],["PrinterAttestation","SELECT"],["PrinterAgentSession","SELECT"],["SystemCheckpoint","SELECT"],["PrintJob","SELECT"],["PrintJob","INSERT"],["PrintSession","SELECT"],["PrintSession","INSERT"],["PrintItem","SELECT"],["PrintItem","INSERT"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:createPrintingJob"]],
     ["control-job","printing_control_job","text,text,text,text,text,text","p_capability text, p_purpose text, p_request_id text, p_job_id text, p_operation text, p_reason text","jsonb",
       [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Batch","SELECT"],["QRCode","SELECT"],["QRCode","UPDATE"],["PrintJob","SELECT"],["PrintJob","UPDATE"],["PrintSession","SELECT"],["PrintSession","UPDATE"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintAuditEvent","SELECT"],["PrintAuditEvent","INSERT"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
@@ -1466,10 +1471,10 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
       [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["PrinterRegistration","SELECT"],["PrinterRegistration","INSERT"],["PrinterRegistration","UPDATE"],["PrinterAttestation","SELECT"],["PrinterAttestation","INSERT"],["Printer","SELECT"],["Printer","INSERT"],["Printer","UPDATE"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:registerPrintingConnector"]],
     ["test-label-job","printing_test_label_job","text,text,text,text,jsonb,jsonb","p_capability text, p_request_id text, p_operation text, p_printer_id text, p_connector jsonb, p_job jsonb","jsonb",
-      [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["PrinterRegistration","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["Printer","SELECT"],["Printer","UPDATE"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
+      [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["PrinterRegistration","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["SystemCheckpoint","SELECT"],["Printer","SELECT"],["Printer","UPDATE"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:mutatePrintingTestLabelJob"]],
     ["connector-event","printing_connector_event","text,text,text,text,timestamp without time zone,text,text,text,text,text,text,text,jsonb","p_registration_id text, p_agent_id text, p_device_fingerprint text, p_nonce text, p_issued_at timestamp without time zone, p_request_id text, p_operation text, p_job_id text, p_item_id text, p_printer_id text, p_payload_hash text, p_device_job_ref text, p_details jsonb","jsonb",
-      [["PrinterRegistration","SELECT"],["Printer","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","INSERT"],["Batch","UPDATE"],["QRCode","UPDATE"],["PrintJob","SELECT"],["PrintJob","UPDATE"],["PrintSession","SELECT"],["PrintSession","UPDATE"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintItemEvent","INSERT"],["PrintAuditEvent","INSERT"]],
+      [["User","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Licensee","SELECT"],["Organization","SELECT"],["PrinterRegistration","SELECT"],["Printer","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["PrinterAttestation","INSERT"],["SystemCheckpoint","SELECT"],["SystemCheckpoint","INSERT"],["SystemCheckpoint","UPDATE"],["Batch","UPDATE"],["QRCode","SELECT"],["QRCode","UPDATE"],["PrintJob","SELECT"],["PrintJob","UPDATE"],["PrintSession","SELECT"],["PrintSession","UPDATE"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintItemEvent","INSERT"],["PrintAuditEvent","INSERT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:recordConnectorEvent"]],
     ["connector-identity","printing_connector_identity","text,text,text,text,text,text,text","p_kind text, p_agent_id text, p_device_fingerprint text, p_printer_selector text, p_gateway_id text, p_gateway_secret_hash text, p_operation text","jsonb",
       [["PrinterRegistration","SELECT"],["PrinterRegistration","UPDATE"],["Printer","SELECT"],["Printer","UPDATE"]],
@@ -1524,7 +1529,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
       ownerPolicies:printingRunOwnerPolicies,ownerPrivileges:[]},
     tableCommands:[["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],
       ["Batch","SELECT"],["QRCode","SELECT"],["Printer","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],
-      ["PrintItem","SELECT"],["PrintItemEvent","SELECT"],["PrintJobChunk","SELECT"],["PrintAuditEvent","SELECT"],["PrintReissueRequest","SELECT"]],
+      ["PrintItem","SELECT"],["PrintItemEvent","SELECT"],["PrintJobChunk","SELECT"],["PrintAuditEvent","SELECT"],["PrintReissueRequest","SELECT"],["SystemCheckpoint","SELECT"]],
     context:"Uses the existing printing readiness boundary and limits additional reads to its bounded manufacturer job set.",
     canonicalWorkflowIds:["workflow-release-fix-5-readiness"],
     repositoryCallers:["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:readPrintingProjection"],
