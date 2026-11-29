@@ -136,7 +136,7 @@ async function main() {
       .replaceAll("{{WORKER_ROLE}}", "'mscqr_rls_cert_worker'");
   };
   const currentMaintenance = [
-    definition("printingLifecycle.sql", "printing_maintenance_gate"),
+    definition("printingUpgradeNoReplayDefinitions.sql", "printing_maintenance_gate"),
     definition("printingUpgradeNoReplayDefinitions.sql", "printing_printer_administration"),
   ].join("\n");
   const retirementBody = retirementArtifact.replace(/^\\set ON_ERROR_STOP on\s*/m, "")
