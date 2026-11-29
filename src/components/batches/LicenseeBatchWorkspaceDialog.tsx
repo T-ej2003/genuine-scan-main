@@ -213,7 +213,7 @@ const getRecoveryInstruction = (job: PrintJobRow) => {
   if (job.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION") {
     return {
       firstLine: "The previous run has labels with unknown output.",
-      secondLine: "If a print job is stuck, cancel it in the Windows print queue. Keep printed labels separate and check the run status again.",
+      secondLine: "If a job is stuck, cancel it in the Windows print queue. Keep any printed labels separate. MSCQR still needs to verify that the printer can safely continue.",
     };
   }
   const recoveryRange = job.session?.recoveryRange;
