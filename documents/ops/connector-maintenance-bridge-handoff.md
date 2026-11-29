@@ -2,6 +2,16 @@
 
 Bridge version `2026.11.29.3`. Reserve `2026.11.29.4` or later for the recovery connector. Start from protected main `fd70d95aafa1eee645e873b988bd9ff85ddf7046`. The signed `2026.11.24.1` source installer is from run `45599607765`. Compare the real installed executable SHA-256 and Authenticode identity to the runtime extracted by the existing `qualify_upgrade` workflow. Fresh-install certification run `45601340299` measured runtime SHA-256 `b1441b8b618645d36311e5ec9d02727c9e643f9618a2365e10ca94bcb001e704` with valid Authenticode from L&D Health Ltd. Read the real installed executable to establish that it matches this exact predecessor. The installer digest cannot substitute for the runtime digest. The compatibility allowlist admits this source version into qualification only. It does not certify or publish it.
 
+Run this read-only check as the user who installed the existing connector:
+
+```powershell
+$runtime = Join-Path $env:LOCALAPPDATA 'MSCQR\local-print-agent\bin\mscqr-local-print-agent.exe'
+Get-FileHash -LiteralPath $runtime -Algorithm SHA256
+$signature = Get-AuthenticodeSignature -LiteralPath $runtime
+$signature.Status
+$signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+```
+
 The Windows-owned changes belong on `handoff/connector-maintenance-bridge-windows`. Keep PR #891 commits, receipt capture and print-execution generation functionality out of this bridge. Coordinate changes to the shared maintenance evidence schemas before changing their wire shape.
 
 ## Local behavior
@@ -25,7 +35,7 @@ Do not use browser response flags as local release authority. Do not advertise t
 
 ## Independent release order
 
-1. Certify and sign the bridge from the final bridge PR head. Use the existing upgrade qualification workflow with the pinned source installer and verified runtime digest. Qualify the upgrade, interrupted hold, and same-version release in the isolated environment.
+1. Run pre-merge Windows fixture and isolated integration tests against the final bridge PR head. The existing signed upgrade qualification requires protected main, so formal qualification follows a separately authorized merge. Pin the existing source installer and executable digest to test upgrade, interrupted hold and same-version release.
 2. Authenticate the live catalogue and certify the three-function maintenance SQL transition against that exact predecessor. The backend and database contracts must both be available before enabling the hold on a signed connector.
 3. A separately approved rollout must install the bridge on the existing registration through the signed upgrade path. The older connector cannot do a standalone authenticated maintenance release. The bridge runs with its own hold and release only.
 4. Use the qualified bridge hold for exclusive access during separately authorized PR #891 testing. Any eventual PR #891 database transition must authenticate the catalogue that is live at that point, including any deployed bridge routines.
