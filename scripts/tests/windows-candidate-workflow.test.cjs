@@ -39,21 +39,79 @@ test('historical isolated candidates stay on protected first-parent history and 
   assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_API \$env:ISOLATED_API/);
   assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_UI \$env:ISOLATED_UI/);
   assert.match(pin.run, /mscqr-windows-qualification-candidate/);
-  assert.match(pin.run, /An alternate build source is supported for isolated qualification only/);
+  assert.match(pin.run, /Candidate source inputs must match their signing scope/);
   const signingProof = sign.steps.find(step => step.id === 'qualification_proof');
   assert.match(signingProof.run, /sourceTree=.*HEAD\^\{tree\}/);
   assert.match(signingProof.run, /runtimeSha256=.*Get-FileHash/);
   assert(sign.steps.some(step => step.uses === 'actions/attest@v4' && step.with['predicate-path']));
   const verify = workflow.jobs['upgrade-qualification'].steps.find(step => step.id === 'target');
   for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
-    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $env:ISOLATED_API',
-    '$claim.uiOrigin -ceq $env:ISOLATED_UI', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
+    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $apiOrigin',
+    '$claim.uiOrigin -ceq $uiOrigin', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
     '--source-digest $run.head_sha', '--signer-workflow', 'Source version is not approved by the exact target']) {
     assert(verify.run.includes(required), required);
   }
   const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
   assert.match(fresh.run, /mscqr-windows-candidate-/);
   assert(!fresh.run.includes('mscqr-windows-qualification-candidate-'));
+});
+
+test('historical production candidates require exact protected source and origins without entering publication', (t) => {
+  const pwsh = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion'], { encoding: 'utf8' });
+  if (pwsh.error?.code === 'ENOENT') return t.skip('PowerShell is unavailable');
+  assert.equal(pwsh.status, 0, pwsh.stderr);
+  const sign = workflow.jobs['build-sign-windows'];
+  const pin = sign.steps.find(step => step.id === 'build_source');
+  const source = 'a'.repeat(40);
+  const main = 'b'.repeat(40);
+  const origin = 'https://mscqr.com';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'historical-connector-source-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'pin.ps1');
+  fs.writeFileSync(script, String.raw`
+$script:head = $env:GITHUB_SHA
+function git {
+  $global:LASTEXITCODE = 0
+  switch ($args[0]) {
+    'rev-parse' { $script:head }
+    'rev-list' { $env:GITHUB_SHA; $env:ANCESTOR }
+    'checkout' { $script:head = $args[2] }
+  }
+}
+` + pin.run);
+  for (const [label, overrides, allowed] of [
+    ['exact source and production origins', {}, true],
+    ['branch other than main', { GITHUB_REF: 'refs/heads/topic' }, false],
+    ['source outside first-parent history', { PRODUCTION_SOURCE: 'c'.repeat(40) }, false],
+    ['mixed origin modes', { QUALIFICATION_ONLY: 'true' }, false],
+    ['mixed source inputs', { REQUESTED_SOURCE: source }, false],
+    ['unapproved configured origin', { PRODUCTION_API: 'https://other.example' }, false],
+    ['loopback backend', { REQUESTED_API: 'https://127.0.0.1:18443' }, false],
+    ['different browser origin', { REQUESTED_UI: 'https://www.mscqr.com' }, false],
+    ['publish', { MODE: 'publish' }, false],
+  ]) {
+    const output = path.join(dir, 'output');
+    fs.rmSync(output, { force: true });
+    const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_SHA: main, GITHUB_REF: 'refs/heads/main', GITHUB_OUTPUT: output,
+        ANCESTOR: source, PRODUCTION_SOURCE: source, REQUESTED_SOURCE: '', QUALIFICATION_ONLY: 'false',
+        MODE: 'build_verify_only', PRODUCTION_API: origin, REQUESTED_API: origin, REQUESTED_UI: origin, ...overrides },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, allowed, label + result.stderr);
+    if (allowed) {
+      assert.deepEqual(fs.readFileSync(output, 'utf8').trim().split(/\r?\n/),
+        [`source_sha=${source}`, 'artifact_prefix=mscqr-windows-historical-production-candidate']);
+    } else {
+      assert(!fs.existsSync(output), label);
+    }
+  }
+  const proof = sign.steps.find(step => step.id === 'qualification_proof');
+  assert.match(proof.run, /production-origin-build-only/);
+  const attestation = sign.steps.find(step => step.with?.['predicate-type'] === 'https://mscqr.com/attestations/windows-production-candidate/v1');
+  assert.equal(attestation.with['subject-path'], '${{ steps.qualification_proof.outputs.installer_path }}');
+  assert(!JSON.stringify(workflow.jobs['fresh-install']).includes('mscqr-windows-historical-production-candidate'));
 });
 
 test('fresh-install publication reuses only the attested signed candidate after a real clean-host install', () => {
@@ -150,10 +208,15 @@ function git {
 }
 function gh {
   $global:LASTEXITCODE = 0
+  $historical = [bool]$env:PRODUCTION_SOURCE
   if ($args[0] -eq 'api') {
     $id = if ($args[1] -match '/11(?:/|$)') { 11 } else { 22 }
     if ($args[1].EndsWith('/artifacts')) {
-      $prefix = if ($env:QUALIFICATION_ONLY -eq 'true' -and $id -eq 11) { 'mscqr-windows-qualification-candidate' } else { 'mscqr-windows-candidate' }
+      $prefix = 'mscqr-windows-candidate'
+      if ($id -eq 11) {
+        if ($env:QUALIFICATION_ONLY -eq 'true' -or $env:CROSS_ORIGIN_PROOF) { $prefix = 'mscqr-windows-qualification-candidate' }
+        elseif ($historical) { $prefix = 'mscqr-windows-historical-production-candidate' }
+      }
       $version = if ($id -eq 11) { '2026.11.29.3' } else { '2026.11.24.1' }
       return @{ artifacts=@(@{ name="$prefix-$version-$env:GITHUB_SHA"; expired=$false; workflow_run=@{id=$id} }) } | ConvertTo-Json -Depth 5
     }
@@ -166,9 +229,12 @@ function gh {
   }
   $subject = @(@{name=(Split-Path -Leaf $args[2]); digest=@{sha256=$env:TARGET_SHA256}})
   if ($args -contains '--predicate-type') {
+    $scope = if ($historical) { 'production-origin-build-only' } else { 'upgrade-qualification-only' }
+    $origin = if ($historical) { 'https://mscqr.com' } else { $env:ISOLATED_API }
+    if ($env:WRONG_ATTESTED_ORIGIN) { $origin = $env:ISOLATED_API }
     $statement = @{ predicateType=$args[($args.IndexOf('--predicate-type') + 1)]; subject=$subject; predicate=@{
-      scope='upgrade-qualification-only'; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
-      runId='11'; version='2026.11.29.3'; apiOrigin=$env:ISOLATED_API; uiOrigin=$env:ISOLATED_UI; runtimeSha256=('b' * 64)
+      scope=$scope; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
+      runId='11'; version='2026.11.29.3'; apiOrigin=$origin; uiOrigin=$origin; runtimeSha256=('b' * 64)
     } }
   } else {
     $statement = @{ predicateType='https://slsa.dev/provenance/v1'; subject=$subject; predicate=@{buildDefinition=@{
@@ -188,7 +254,7 @@ function Get-AuthenticodeSignature {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mscqr-runtime-evidence-'));
   const sha = 'a'.repeat(40), installer = 'c'.repeat(64), runtime = 'b'.repeat(64), wrong = 'd'.repeat(64);
   try {
-    for (const [label, isolated, supplied, expected, record] of [
+    for (const [label, isolated, supplied, expected, record, extraEnv] of [
       ['standard verified', false, runtime, runtime, true],
       ['standard omitted input derives digest', false, '', runtime, true],
       ['standard malformed', false, 'invalid', null, true],
@@ -200,6 +266,10 @@ function Get-AuthenticodeSignature {
       ['isolated missing', true, '', null, false],
       ['isolated malformed', true, 'invalid', null, false],
       ['isolated conflicting', true, wrong, null, false],
+      ['historical production attestation', false, '', runtime, false, { PRODUCTION_SOURCE: sha }],
+      ['historical conflicting', false, wrong, null, false, { PRODUCTION_SOURCE: sha }],
+      ['historical incorrect attested origin', false, '', null, false, { PRODUCTION_SOURCE: sha, WRONG_ATTESTED_ORIGIN: 'true' }],
+      ['isolated artifact cannot serve as production target', false, '', null, false, { PRODUCTION_SOURCE: sha, CROSS_ORIGIN_PROOF: 'true' }],
     ]) {
       const dir = fs.mkdtempSync(path.join(root, 'case-'));
       const packaging = path.join(dir, 'backend/local-print-agent/packaging');
@@ -221,9 +291,10 @@ $env:TARGET_VERSION = $output.target_version
           ...process.env, GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/repository',
           GITHUB_OUTPUT: path.join(dir, 'outputs'), GITHUB_ENV: path.join(dir, 'env'), RUNNER_TEMP: dir,
           TARGET_RUN_ID: '11', SOURCE_RUN_ID: '22', TARGET_SHA256: installer, SOURCE_SHA256: installer,
-          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: sha,
+          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: isolated ? sha : '',
           ISOLATED_API: 'https://127.0.0.1:18443', ISOLATED_UI: 'https://127.0.0.1:18443',
-          REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
+          PRODUCTION_API: 'https://mscqr.com', PRODUCTION_SOURCE: '', REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
+          ...extraEnv,
         },
       });
       assert.ifError(output.error);
@@ -231,7 +302,7 @@ $env:TARGET_VERSION = $output.target_version
       if (expected === null) {
         assert.notEqual(output.status, 0, label);
         assert(!fs.existsSync(evidence), label);
-        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime/, label);
+        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime|installer provenance mismatch/, label);
       } else {
         assert.equal(output.status, 0, label + ': ' + output.stderr);
         const result = JSON.parse(fs.readFileSync(evidence, 'utf8'));

@@ -356,15 +356,19 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const context = { repositoryRoot: root, sourceSha,
         candidateSourceSha: process.env.MSCQR_APP_ONLY_CANDIDATE_SOURCE_SHA || sourceSha };
       assertAppOnlyCandidateAncestor(context);
-      const requirements = createAppOnlyRequirements({ ...context, catalogue,
-        packageChecksums: JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8")) });
+      const packageChecksums = JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8"));
+      const requirements = createAppOnlyRequirements({ ...context, catalogue, packageChecksums });
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
-        catalogue, repositoryRoot: root, packageChecksums: JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8")) });
+        catalogue, repositoryRoot: root, packageChecksums });
       assert.equal(securityRebaselineCanonical.protectedMainSha, sourceSha);
       assert.equal(securityRebaselineCanonical.candidateSourceSha, context.candidateSourceSha);
       assert.equal(securityRebaselineCanonical.appOnlyRequirementsSha256, requirements.requirementsSha256);
-      const restorationInputs = { sourceSha, requirements,
-        securityInventory: securityRebaselineCanonical, repositoryRoot: root,
+      // The frozen mutation packages require a same-source candidate even when the probe targets an older deployment.
+      const frozenRequirements = createAppOnlyRequirements({ ...context, candidateSourceSha: sourceSha, catalogue, packageChecksums });
+      const frozenInventory = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha,
+        candidateSourceSha: sourceSha, catalogue, repositoryRoot: root, packageChecksums });
+      const restorationInputs = { sourceSha, requirements: frozenRequirements,
+        securityInventory: frozenInventory, repositoryRoot: root,
         databaseIdentity: { DBInstanceIdentifier: "mscqr-production-rls-green-phase2",
           DbiResourceId: "db-3C27FYJOJ2IY27X7QGQG5YB4IM", EngineVersion: "18.4",
           DBInstanceStatus: "available", Endpoint: { Port: 5432, Address: "disposable.rds.amazonaws.com" } } };
@@ -448,7 +452,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
           "frozen historical restoration must reject changed current-source printing SQL");
       }
       const sevenScope = JSON.parse(fs.readFileSync(path.join(root, "scripts/aws/production-seven-routine-scope.json"), "utf8"));
-      const sevenInputs = { sourceSha, requirements, securityInventory: securityRebaselineCanonical, repositoryRoot: root,
+      const sevenInputs = { sourceSha, requirements: frozenRequirements, securityInventory: frozenInventory, repositoryRoot: root,
         databaseIdentity: { DBInstanceIdentifier: sevenScope.databaseInstance, DbiResourceId: sevenScope.databaseResourceId,
           EngineVersion: "18.4", DBInstanceStatus: "available", Endpoint: { Port: 5432, Address: "disposable.rds.amazonaws.com" } } };
       const currentCatalogueDigest = Object.fromEntries(Object.keys(sevenScope.successorCatalogue)

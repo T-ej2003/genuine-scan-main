@@ -168,7 +168,9 @@ jobs:
         env:
           MSCQR_PRODUCTION_PACKAGE_POSTGRES18_TEST: "true"
           MSCQR_PRODUCTION_PACKAGE_POSTGRES18_ADMIN_URL: postgresql://mscqr_p2_test@127.0.0.1:55432/mscqr_p2_admin_test
-        run: node --test scripts/tests/production-full-rls-package-postgres18.test.mjs
+        run: |
+          export MSCQR_APP_ONLY_CANDIDATE_SOURCE_SHA="$(git rev-parse HEAD^)"
+          node --test scripts/tests/production-full-rls-package-postgres18.test.mjs
       - name: Verify Support transition and rollback on disposable PostgreSQL
         env:
           MSCQR_SUPPORT_TRANSITION_POSTGRES18_ADMIN_URL: postgresql://mscqr_p2_test@127.0.0.1:55432/mscqr_p2_admin_test
