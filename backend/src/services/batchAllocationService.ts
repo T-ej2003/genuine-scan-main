@@ -377,8 +377,22 @@ const buildCountMaps = async (
   }
 
   const missingBatchIds = batches.filter((batch) => {
+    const expected = batch._count?.qrCodes ?? batch.totalCodes;
     const counts = countsMap.get(batch.id);
-    return !counts || Object.values(counts).reduce((total, value) => total + value, 0) !== (batch._count?.qrCodes ?? batch.totalCodes);
+    if (counts && Object.values(counts).reduce((total, value) => total + value, 0) === expected) return false;
+
+    // The print accounting scan already inspected each identity in the child batch.
+    const projected = reservableSummaryMap.get(batch.id)?.statusCounts;
+    if (!projected) return true;
+    const live = emptyCounts();
+    let total = 0;
+    for (const status of Object.keys(live) as Array<keyof BatchInventoryCounts>) {
+      live[status] = safeCount(projected[status], status);
+      total += live[status];
+    }
+    if (total !== expected) return true;
+    countsMap.set(batch.id, live);
+    return false;
   }).map((batch) => batch.id);
   if (missingBatchIds.length > 0) {
     for (const batchId of missingBatchIds) countsMap.delete(batchId);

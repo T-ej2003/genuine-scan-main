@@ -446,10 +446,11 @@ const main = async () => {
       `, ids.licenseeA, ids.childA, previousTotal, total);
       await bootstrap.$executeRawUnsafe('ANALYZE public."QRCode"');
       const startedAt = performance.now();
-      const owned = expectSuccess(await invoke(getBatches, {
+      const ownedBatch = expectSuccess(await invoke(getBatches, {
         user: manufacturerClaims(), requestId: `batch-pg-owned-${total}`, query: { licenseeId: ids.licenseeA },
         originalUrl: "/api/qr/batches",
-      }), "large manufacturer batch").data.find((row) => row.id === ids.childA).printAccounting;
+      }), "large manufacturer batch").data.find((row) => row.id === ids.childA);
+      const owned = ownedBatch.printAccounting;
       const elapsedMs = Math.round(performance.now() - startedAt);
       assert.equal(owned.totalAllocated, total);
       assert.equal(owned.confirmedPrinted, 1);
@@ -458,6 +459,12 @@ const main = async () => {
       assert.equal(owned.needsReconciliation, total / 100 - 1);
       assert.equal(owned.available, total - 2 - owned.retiredBlocked - owned.needsReconciliation);
       assert.equal(owned.complete, false);
+      assert.equal(ownedBatch._count.qrCodes, total);
+      assert.deepEqual(ownedBatch.inventoryCounts, {
+        dormant: 0, active: 0, activated: 1, allocated: total - 2 * (total / 100) - 1,
+        printed: total / 100, redeemed: 0, blocked: total / 100, scanned: 0,
+      });
+      assert.equal(Object.hasOwn(owned, "statusCounts"), false, "internal status counts stay outside six-bucket accounting");
       console.log(`${total} owned identities via manufacturer batch application path ${elapsedMs}ms`);
       previousTotal = total;
     }
