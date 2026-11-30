@@ -463,14 +463,15 @@ async function main() {
     submittedAt: new Date().toISOString() };
   const spoolAck = { itemId: uncertainItem, payloadHash: approvedHash, details: { attemptId: originalAttempt } };
   assert.equal(json(app, recoveryCall("ACK", spoolAck)).idempotent, false);
+  denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  assert.equal(json(app, `SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
+    '${stoppedRun}','STOP','Stop uncertain device execution')`).status, "STOPPED");
+  // An in-flight spool lookup can finish after Stop freezes the original item.
   const { jobRef: deviceRef, ...spoolIdentity } = spool;
   assert.equal(json(app, recoveryCall("ACK", { ...spoolAck, deviceRef,
     details: { ...spoolAck.details, spoolIdentity } })).idempotent, false);
   assert.equal(json(app, recoveryCall("ACK", { ...spoolAck, deviceRef: "winspool-id:fixture-queue:13",
     details: { ...spoolAck.details, spoolIdentity } })).idempotent, true);
-  denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
-  assert.equal(json(app, `SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
-    '${stoppedRun}','STOP','Stop uncertain device execution')`).status, "STOPPED");
   const selection = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
     'PRINTABLE_ITEMS','${recoveryBatch}','{"limit":20}'::jsonb)`);
   assert.deepEqual(selection.printableItems.map(qr => qr.id).sort(), [...availableQrs].sort());

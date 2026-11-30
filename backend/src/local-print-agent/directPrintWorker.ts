@@ -1209,6 +1209,7 @@ export const runPersistentPrintChunk = async (
         printerDpi: Number(printer.dpi || 0) || null,
         calibrationProfile,
         windowsSubmissionGeneration: adapters.windowsSubmissionGeneration,
+        captureWindowsSpoolIdentity: payload.reportWindowsSpoolIdentity === true,
         zebra: adapters.zebra && { exchange: adapters.zebra.exchange, binding: {
           registrationId: session.registrationId, printJobId, printItemId, attemptId, payloadHash,
           ...(payload.completionCorrelation ? { completionCorrelation: payload.completionCorrelation } : {}),
@@ -1245,6 +1246,11 @@ export const runPersistentPrintChunk = async (
         deviceJobRef: result.jobRef,
         bytesWritten: result.bytesWritten ?? payloadDiagnostics.payloadByteLength,
       });
+
+      // The ACK keeps the original job reference. Missing identity leaves the outcome uncertain.
+      if (payload.reportWindowsSpoolIdentity && result.printPath === "windows-raw-zpl" && !result.spoolIdentity) {
+        throw new Error("Windows accepted the print job, but its spool identity could not be verified.");
+      }
 
       const completion = await wait({
         printerId: selectedPrinterId,

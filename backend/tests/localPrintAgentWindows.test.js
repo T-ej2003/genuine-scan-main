@@ -447,6 +447,8 @@ const run = async () => {
   if (process.platform !== "win32") {
     const fakeTools = fs.mkdtempSync(path.join(os.tmpdir(), "mscqr-windows-raw-capture-"));
     const capturePath = path.join(fakeTools, "captured.zpl");
+    const captureScript = path.join(fakeTools, "captured.ps1");
+    const originalStateFile = process.env.PRINT_AGENT_STATE_FILE;
     const originalPath = process.env.PATH;
     const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
     try {
@@ -454,18 +456,22 @@ const run = async () => {
         "#!/bin/sh",
         "while [ \"$#\" -gt 0 ]; do",
         "  if [ \"$1\" = \"-PayloadPath\" ]; then shift; cp \"$1\" \"$MSCQR_TEST_CAPTURE_PATH\"; fi",
+        "  if [ \"$1\" = \"-File\" ]; then shift; cp \"$1\" \"$MSCQR_TEST_CAPTURE_SCRIPT\"; fi",
         "  shift",
         "done",
-        "printf 'JOB_ID=42\\nRAW_WRITTEN=1\\n'",
+        "printf 'SPOOL_IDENTITY=42|MSCQR Label|2026-11-29T00:00:00.000Z\\nJOB_ID=42\\nRAW_WRITTEN=1\\n'",
       ].join("\n"), { mode: 0o700 });
       process.env.PATH = `${fakeTools}:${originalPath}`;
       process.env.MSCQR_TEST_CAPTURE_PATH = capturePath;
+      process.env.MSCQR_TEST_CAPTURE_SCRIPT = captureScript;
+      process.env.PRINT_AGENT_STATE_FILE = path.join(fakeTools, "connector-state.json");
       Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
       const result = await printLabel({
         printerId: "ZDesigner ZT410-300dpi ZPL",
         printerName: "ZDesigner ZT410-300dpi ZPL",
         printerLanguages: ["ZPL"],
         printerDpi: 300,
+        captureWindowsSpoolIdentity: true,
         request: {
           code: productionPayload.publicVerifyCode,
           scanUrl: productionPayload.scanUrl,
@@ -478,6 +484,14 @@ const run = async () => {
         },
       });
       assert(result.printPath === "windows-raw-zpl", "Production ZPL must select the Windows RAW spooler");
+      assert(result.jobRef === "winspool-id:ZDesigner ZT410-300dpi ZPL:42", "Result must keep the original spool job reference");
+      assert(result.spoolIdentity?.documentName === "MSCQR Label" &&
+        result.spoolIdentity.submittedAt === "2026-11-29T00:00:00.000Z", "Result must keep the verified spool identity");
+      const fixtureShell = process.env.MSCQR_TEST_WINDOWS_SPOOL_POWERSHELL || (process.env.GITHUB_ACTIONS === "true" ? "pwsh" : null);
+      if (fixtureShell) {
+        execFileSync(fixtureShell, ["-NoProfile", "-NonInteractive", "-File",
+          path.join(__dirname, "fixtures/windowsRawSpoolIdentityHarness.ps1"), captureScript, fakeTools], { stdio: "inherit" });
+      }
       const approvedBytes = Buffer.from(validZpl, "utf8");
       const assertApprovedBytes = (bytes) => assert(bytes.equals(approvedBytes),
         "The final spooler input must contain the exact approved ZPL bytes");
@@ -515,6 +529,9 @@ const run = async () => {
       Object.defineProperty(process, "platform", originalPlatform);
       process.env.PATH = originalPath;
       delete process.env.MSCQR_TEST_CAPTURE_PATH;
+      delete process.env.MSCQR_TEST_CAPTURE_SCRIPT;
+      if (originalStateFile === undefined) delete process.env.PRINT_AGENT_STATE_FILE;
+      else process.env.PRINT_AGENT_STATE_FILE = originalStateFile;
       fs.rmSync(fakeTools, { recursive: true, force: true });
     }
   }

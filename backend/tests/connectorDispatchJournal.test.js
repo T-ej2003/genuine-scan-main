@@ -169,6 +169,41 @@ const modulePath = require.resolve('../dist/local-print-agent/dispatchJournal');
         'restart must not repeat a possibly submitted physical attempt');
     };
     for (const stage of ['before-intent', 'after-ack', 'during-windows']) await crashCase(stage);
+    const missingSpoolIdentity = { ...payload, reportWindowsSpoolIdentity: true, chunkId: 'missing-spool-identity',
+      labels: [{ ...payload.labels[0], printItemId: 'missing-spool-identity-item' }] };
+    const submission = { printJobId: payload.printJobId, printItemId: missingSpoolIdentity.labels[0].printItemId,
+      attemptId: missingSpoolIdentity.labels[0].attemptId, printerId: 'simulator', payloadHash };
+    const acceptedEvents = [];
+    let acceptedSubmissions = 0;
+    let queueChecks = 0;
+    const missingIdentityAdapters = {
+      print: async ({ captureWindowsSpoolIdentity }) => {
+        assert.equal(captureWindowsSpoolIdentity, true);
+        acceptedSubmissions++;
+        return { printPath: 'windows-raw-zpl', labelLanguage: 'ZPL', jobRef: 'winspool-id:simulator:42' };
+      },
+      send: async (_ws, _session, _printer, event) => acceptedEvents.push(event),
+      evidence: async ({ action }) => assert.equal(action, 'dispatch_intent'),
+      wait: async () => { queueChecks++; return { confirmed: true }; },
+    };
+    await assert.rejects(runPersistentPrintChunk(socket, session(), missingSpoolIdentity, 'simulator', missingIdentityAdapters),
+      /accepted the print job, but its spool identity could not be verified/);
+    assert.deepEqual(acceptedEvents.map(({ type }) => type), ['chunk_ack', 'label_spooled', 'label_failed']);
+    assert.equal(acceptedEvents[1].deviceJobRef, 'winspool-id:simulator:42');
+    assert.equal(acceptedEvents[1].spoolIdentity, undefined);
+    assert.equal(acceptedEvents[2].error, 'physical_outcome_unconfirmed');
+    assert.equal(queueChecks, 0, 'queue status cannot resolve a submission whose spool identity is unknown');
+    const restart = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', `require(${JSON.stringify(modulePath)}).reserveAutomaticDispatch(${JSON.stringify(submission)}).then(x=>process.exit(x?0:2)).catch(()=>process.exit(3))`], {
+        env: { ...process.env, PRINT_AGENT_DISPATCH_JOURNAL_DIR: root }, stdio: 'ignore',
+      });
+      child.on('error', reject); child.on('exit', resolve);
+    });
+    assert.equal(restart, 2, 'an accepted submission with missing identity must remain fenced after restart');
+    await assert.rejects(runPersistentPrintChunk(socket, session(), missingSpoolIdentity, 'simulator', missingIdentityAdapters),
+      { errorCode: 'dispatch_reconciliation_required' });
+    assert.equal(acceptedSubmissions, 1, 'identity recovery must never repeat the physical submission');
+
     let testSpools = 0;
     const diagnosticEvents = [];
     const diagnostic = { testJobId: 'diagnostic-item', executionGeneration: '7', payloadContent: zpl, payloadHash, payloadType: 'ZPL', printer: { languages: ['ZPL'], dpi: 300 } };

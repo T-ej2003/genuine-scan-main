@@ -50,6 +50,7 @@ type ZplPrinterValidationContext = {
 const TMP_DIR = path.join(os.tmpdir(), "mscqr-local-print-agent");
 const PDF_TIMEOUT_MS = 7000;
 const WINDOWS_PRINT_TIMEOUT_MS = 15000;
+const WINDOWS_RAW_DOCUMENT_NAME = "MSCQR Label";
 
 const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -185,6 +186,7 @@ const printRawWithWindowsSpooler = async (params: {
   copies: number;
   payloadContent: string;
   generation?: string;
+  captureSpoolIdentity?: boolean;
 }) => {
   const payloadContent = validateZplPayloadForRawPrint(params.payloadContent, {
     printerName: params.printerName || params.printerId,
@@ -235,18 +237,29 @@ const printRawWithWindowsSpooler = async (params: {
       "if (-not [MscqrRawPrinter]::OpenPrinter($PrinterName, [ref]$handle, [IntPtr]::Zero)) { throw \"OpenPrinter failed for '$PrinterName'.\" }",
       "try {",
       "  $doc = New-Object 'MscqrRawPrinter+DOC_INFO_1'",
-      "  $doc.pDocName = 'MSCQR Label'",
+      `  $doc.pDocName = '${WINDOWS_RAW_DOCUMENT_NAME}'`,
       "  $doc.pOutputFile = $null",
       "  $doc.pDatatype = 'RAW'",
+      "  $submissionStart = [DateTime]::UtcNow",
       "  $jobId = [MscqrRawPrinter]::StartDocPrinter($handle, 1, $doc)",
       "  if ($jobId -le 0) { throw 'StartDocPrinter failed.' }",
-      "  try {",
+      // Read before releasing the document because fast jobs can disappear after EndDocPrinter.
+      "  function Read-MscqrSpoolIdentity([DateTime]$latest) {",
       "    try {",
       "      $job = Get-PrintJob -PrinterName $PrinterName -ID $jobId -ErrorAction Stop",
-      "      if ($job.DocumentName -ceq $doc.pDocName -and $job.SubmittedTime) {",
-      "        Write-Output ('SUBMITTED_AT=' + $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))",
+      "      if ($job.ID -eq $jobId -and $job.DocumentName -ceq $doc.pDocName -and $job.SubmittedTime -is [DateTime]) {",
+      "        $time = $job.SubmittedTime.ToUniversalTime()",
+      "        if ($time -ge $submissionStart.AddSeconds(-1) -and $time -le $latest) {",
+      "          return ('SPOOL_IDENTITY=' + $jobId + '|' + $job.DocumentName + '|' + $time.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture))",
+      "        }",
       "      }",
       "    } catch { Write-Verbose 'Windows spool identity was unavailable.' }",
+      "  }",
+      "  $spoolIdentity = $null",
+      "  try {",
+      ...(params.captureSpoolIdentity ? [
+        "    $spoolIdentity = Read-MscqrSpoolIdentity ([DateTime]::UtcNow)",
+      ] : []),
       "    for ($i = 0; $i -lt $copiesClamped; $i++) {",
       "      if (-not [MscqrRawPrinter]::StartPagePrinter($handle)) { throw 'StartPagePrinter failed.' }",
       "      $written = 0",
@@ -257,6 +270,15 @@ const printRawWithWindowsSpooler = async (params: {
       "  } finally {",
       "    [void][MscqrRawPrinter]::EndDocPrinter($handle)",
       "  }",
+      // Retry only the lookup under the submission mutex and existing process timeout.
+      ...(params.captureSpoolIdentity ? [
+        "  $submissionEnd = [DateTime]::UtcNow",
+        "  for ($retry = 0; !$spoolIdentity -and $retry -lt 3; $retry++) {",
+        "    Start-Sleep -Milliseconds 100",
+        "    $spoolIdentity = Read-MscqrSpoolIdentity $submissionEnd",
+        "  }",
+        "  if ($spoolIdentity) { Write-Output $spoolIdentity }",
+      ] : []),
       "  Write-Output ('JOB_ID=' + $jobId)",
       "  Write-Output ('RAW_WRITTEN=' + ($bytes.Length * $copiesClamped))",
       "} finally {",
@@ -287,11 +309,17 @@ const printRawWithWindowsSpooler = async (params: {
         maxBuffer: 1024 * 1024,
       }
     );
-    const combinedOutput = `${result.stdout || ""} ${result.stderr || ""}`;
-    const submittedAt = /^SUBMITTED_AT=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\r?$/m.exec(combinedOutput)?.[1];
+    const stdout = result.stdout || "";
+    const jobRef = parseWindowsJobRef(stdout, params.printerId);
+    const identity = /^SPOOL_IDENTITY=(\d+)\|([^|\r\n]+)\|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\r?$/m.exec(stdout);
+    const timestamp = identity ? Date.parse(identity[3]) : NaN;
+    const spoolIdentity = identity && identity[2] === WINDOWS_RAW_DOCUMENT_NAME &&
+      jobRef === `winspool-id:${params.printerId}:${identity[1]}` &&
+      Number.isFinite(timestamp) && new Date(timestamp).toISOString() === identity[3]
+      ? { documentName: identity[2], submittedAt: identity[3] } : undefined;
     return {
-      jobRef: parseWindowsJobRef(combinedOutput, params.printerId),
-      spoolIdentity: submittedAt ? { documentName: "MSCQR Label", submittedAt } : undefined,
+      jobRef,
+      spoolIdentity,
       bytesWritten: payloadBytes.length * Math.max(1, Math.min(5, params.copies || 1)),
     };
   } finally {
@@ -418,6 +446,7 @@ export const printLabel = async (params: {
   printerDpi?: number | null;
   zebra?: { binding: ZebraAttemptBinding; exchange: ZebraExchange };
   windowsSubmissionGeneration?: string;
+  captureWindowsSpoolIdentity?: boolean;
 }): Promise<PrintResult> => {
   const payloadHash = String(params.request.payloadHash || "").trim();
   const payloadContent = String(params.request.payloadContent || "");
@@ -481,6 +510,7 @@ export const printLabel = async (params: {
         copies: Math.max(1, Number(params.request.copies || 1) || 1),
         payloadContent,
         generation: params.windowsSubmissionGeneration,
+        captureSpoolIdentity: params.captureWindowsSpoolIdentity,
       });
       return {
         printerName: params.printerName,
