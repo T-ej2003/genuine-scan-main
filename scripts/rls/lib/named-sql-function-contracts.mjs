@@ -677,8 +677,6 @@ const requestAccessReviewSecurity = Object.freeze({
       "monthlyGarmentVolume","message","sourcePage","referrer","status","internalNote","assignedToUserId",
       "reviewedByUserId","reviewedAt","createdAt","updatedAt","adminEmailDeliveryStatus","acknowledgementEmailDeliveryStatus"]],
     ["RequestAccess","UPDATE",["status","internalNote","assignedToUserId","reviewedByUserId","reviewedAt","updatedAt"]],
-    ["User","SELECT",["id","name"]],
-    ["AuditLog","INSERT",["id","userId","orgId","action","entityType","entityId","details","createdAt"]],
   ],
   ownerPolicies: [
     ["RequestAccess","SELECT",`${requestAccessReviewContext} AND (${requestAccessReviewOperation}='request-access-read' OR (${requestAccessReviewOperation}='request-access-update' AND id=${requestAccessReviewId}))`],

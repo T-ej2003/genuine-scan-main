@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8",
+  "sourceContractSha256": "41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "86c94849e4654583eae513ddb4e4cf11d370001c4812a5170f6c3712b24f44ff"
+      "sha256": "6656186113b5782b2a6248f88e2997762956482b0cced82e393a2dd50fd68db5"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -116,7 +116,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "87906f4f34012f87aeeb535f10a6a39f050ee88636be6c25001c2e4832d850fc"
+      "sha256": "5995f74d21997294d6dd12ab26887baa157e9eedf521dcdfb05d0174824c3d7a"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -414,7 +414,7 @@
     "migrationOnly": 2,
     "certificationCandidateWorkflows": 14,
     "directPolicySlices": 18,
-    "generatedPolicies": 409,
+    "generatedPolicies": 411,
     "columnPrivilegeCells": 60,
     "prismaMigrations": 57,
     "prismaEnums": 58,
@@ -432,7 +432,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

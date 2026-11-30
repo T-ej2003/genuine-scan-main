@@ -6031,32 +6031,6 @@
       "command": "SELECT",
       "columns": [
         "id",
-        "name"
-      ],
-      "grantee": "mscqr_rls_cert_auth_owner",
-      "ownerIdentity": "identity-auth-function-owner"
-    },
-    {
-      "table": "AuditLog",
-      "command": "INSERT",
-      "columns": [
-        "id",
-        "userId",
-        "orgId",
-        "action",
-        "entityType",
-        "entityId",
-        "details",
-        "createdAt"
-      ],
-      "grantee": "mscqr_rls_cert_auth_owner",
-      "ownerIdentity": "identity-auth-function-owner"
-    },
-    {
-      "table": "User",
-      "command": "SELECT",
-      "columns": [
-        "id",
         "email",
         "name",
         "role",

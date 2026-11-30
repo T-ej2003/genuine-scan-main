@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8'
+    AND source_contract_sha256='41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460'
     AND administrator_role='certification-administrator'
 
     AND phase='context-helpers-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -406,8 +406,6 @@ GRANT INSERT ("id", "keyHash", "action", "scope", "requestHash", "responsePayloa
 GRANT UPDATE ("statusCode", "responsePayload", "completedAt") ON TABLE public."ActionIdempotencyKey" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "referenceCode", "fullName", "workEmail", "companyName", "roleTitle", "country", "monthlyGarmentVolume", "message", "sourcePage", "referrer", "status", "internalNote", "assignedToUserId", "reviewedByUserId", "reviewedAt", "createdAt", "updatedAt", "adminEmailDeliveryStatus", "acknowledgementEmailDeliveryStatus") ON TABLE public."RequestAccess" TO "mscqr_rls_cert_auth_owner";
 GRANT UPDATE ("status", "internalNote", "assignedToUserId", "reviewedByUserId", "reviewedAt", "updatedAt") ON TABLE public."RequestAccess" TO "mscqr_rls_cert_auth_owner";
-GRANT SELECT ("id", "name") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
-GRANT INSERT ("id", "userId", "orgId", "action", "entityType", "entityId", "details", "createdAt") ON TABLE public."AuditLog" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "email", "name", "role", "orgId", "licenseeId", "status", "isActive", "disabledAt", "deletedAt") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "orgId", "name", "prefix", "brandName", "isActive", "suspendedAt") ON TABLE public."Licensee" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "isActive") ON TABLE public."Organization" TO "mscqr_rls_cert_auth_owner";
