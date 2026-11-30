@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import yaml from "js-yaml";
 import { compareProductionSecurityRebaseline } from "../aws/compare-production-security-rebaseline.mjs";
 import { assertSemanticallyEmptyRlsProbeOverrides, authenticateCompleteRlsProbeObservation, buildProductionRlsProbeCommand, collectCompleteRlsProbeLogEvents, waitForCompleteRlsProbeObservation } from "../aws/probe-production-rls-catalogue.mjs";
 import { APP_ONLY_VERIFIER } from "../aws/production-app-only-policy.mjs";
@@ -251,6 +252,20 @@ test("signing environment and purpose-specific OIDC/KMS source contracts fail cl
   assert.match(preparationWorkflow, /publish-image:[\s\S]*?permissions:\s*\n\s*contents: read\n\s*actions: read\n\s*id-token: write/);
   assert.match(preparationWorkflow, /sign-and-manifest:[\s\S]*?permissions:\s*\n\s*contents: read\n\s*actions: read\n\s*id-token: write/);
   assert.match(signingWorkflow, /role-to-assume: \$\{\{ vars\.PRODUCTION_SECURITY_REBASELINE_SIGNER_ROLE_ARN \}\}/);
+  const steps = yaml.load(signingWorkflow).jobs["sign-and-manifest"].steps;
+  const manifestStep = steps.find(({ id }) => id === "manifest");
+  for (const [input, directory, envKey, filename] of [
+    ["requirements_artifact_id", "requirements", "REQUIREMENTS_FILE", "app-only-requirements.json"],
+    ["canonical_artifact_id", "canonical", "CANONICAL_FILE", "security-rebaseline-canonical.json"],
+    ["publish_artifact_id", "publication", "PUBLICATION_FILE", "production-green-backend-image.jsonl"],
+  ]) {
+    const artifactId = "${{ inputs." + input + " }}";
+    const destination = "${{ runner.temp }}/" + directory;
+    const downloads = steps.filter(step => step.uses === "actions/download-artifact@v4" && step.with["artifact-ids"] === artifactId);
+    assert.equal(downloads.length, 1);
+    assert.deepEqual(downloads[0].with, { "artifact-ids": artifactId, path: destination, "merge-multiple": true });
+    assert.equal(manifestStep.env[envKey], destination + "/" + filename);
+  }
   const trust = JSON.parse(fs.readFileSync("infra/aws/terraform/production-security-rebaseline-signer/trust-policy.json", "utf8"));
   const condition = trust.Statement[0].Condition.StringEquals;
   assert.equal(trust.Statement[0].Principal.Federated, "arn:aws:iam::368992683803:oidc-provider/token.actions.githubusercontent.com");
