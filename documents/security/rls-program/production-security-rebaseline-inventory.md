@@ -52,6 +52,8 @@ After the infrastructure apply, Terraform `plan -detailed-exitcode` is the drift
 
 Preparation and later probe invocation shape (do not run without separate production authorization):
 
+Pin active verifier revision `:71` for this production probe. The current latest revision `:75` uses a legacy command that the catalogue probe rejects. The runner authenticates the pinned revision's readback and builds a new task definition with its fixed read-only probe command.
+
 ```sh
 gh workflow run prepare-production-security-rebaseline.yml \
   --ref main \
@@ -61,6 +63,7 @@ gh workflow run prepare-production-security-rebaseline.yml \
 node scripts/aws/probe-production-rls-catalogue.mjs \
   --source-sha "$PROTECTED_MAIN_SHA" \
   --preparation-reference "$PREPARATION_MANIFEST_REFERENCE" \
+  --verifier-base-task-definition-arn arn:aws:ecs:eu-west-2:368992683803:task-definition/mscqr-production-app-only-compatibility-verifier:71 \
   --security-rebaseline-canonical-out "$PRIVATE_CANONICAL_PATH" \
   --security-rebaseline-live-out "$PRIVATE_LIVE_PATH" \
   --aws-profile mscqr-production-root
