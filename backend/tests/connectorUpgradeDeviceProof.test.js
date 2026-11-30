@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { createHash, generateKeyPairSync, randomUUID } = require('node:crypto');
+const { createHash, generateKeyPairSync, randomUUID, sign } = require('node:crypto');
 const path = require('node:path');
 const dist = path.resolve(__dirname, '../dist');
 const mock = (name, exports) => { const filename = require.resolve(path.join(dist, name)); require.cache[filename] = { id: filename, filename, loaded: true, exports }; };
@@ -64,11 +64,15 @@ let installationScope = 'certified-upgrade';
 let publishedFreshOnly = false;
 let candidateAvailable = true;
 let candidateProvenance = null;
+const bridgeVersion = '2026.11.29.3';
+const bridgeDigest = 'd'.repeat(64);
+let bridgeCertified = false;
 mock('services/connectorReleaseService.js', { getConnectorReleaseManifest: () => ({ releases: [{ version: binding.targetVersion,
   publishedAt: installationScope === 'certified-upgrade' || publishedFreshOnly ? '2026-11-22T00:00:00.000Z' : null,
   productionSignedAvailable: installationScope === 'certified-upgrade' || publishedFreshOnly,
   platforms: { windows: installationScope === 'certified-upgrade' || publishedFreshOnly ? { installationScope } : null },
-  certification: candidateAvailable ? candidateProvenance : null }] }) });
+  certification: candidateAvailable ? candidateProvenance : null },
+  { version: bridgeVersion, certification: bridgeCertified ? { runtimeSha256: bridgeDigest } : null }] }) });
 mock('services/redisService.js', { getRedisClient: async () => redis });
 const controller = require(path.join(dist, 'controllers/connectorUpgradeDeviceProofController'));
 const request = (body) => ({ body, params: { id: printerId }, user: { userId: binding.manufacturerId }, databaseSessionCapability: 'fixture-capability', requestId: 'fixture-request' });
@@ -203,5 +207,44 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
   await controller.issueConnectorUpgradeChallenge(request({ targetVersion: binding.targetVersion }), expired);
   assert.equal(expired.code, 409);
   delete process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT;
+  const { requestConnectorMaintenanceHold } = require(path.join(dist, 'controllers/connectorMaintenanceHoldController'));
+  const holdChallenge = { action: 'hold-challenge', operation: 'hold-ready', attemptId: randomUUID(), tokenHash: 'e'.repeat(64) };
+  activeVersion = binding.sourceVersion;
+  const wrongVersion = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), wrongVersion);
+  assert.equal(wrongVersion.code, 409);
+  activeVersion = bridgeVersion;
+  const uncertifiedBridge = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), uncertifiedBridge);
+  assert.equal(uncertifiedBridge.code, 409);
+  bridgeCertified = true;
+  const certifiedBridge = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), certifiedBridge);
+  assert.equal(certifiedBridge.code, 200);
+  assert.equal(certifiedBridge.body.data.challenge.binding.runtimeSha256, bridgeDigest);
+  assert.equal(certifiedBridge.body.data.challenge.binding.version, bridgeVersion);
+  activeVersion = binding.targetVersion;
+  const holdIssued = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), holdIssued);
+  assert.equal(holdIssued.code, 200);
+  const windowsDrain = { journalSha256: 'f'.repeat(64), localWorkIdle: true, socketClosed: true, deviceIdle: true };
+  const holdProof = { challenge: holdIssued.body.data.challenge, windowsDrain };
+  const statement = proof.maintenanceHoldSigningBytes(holdProof);
+  const envelope = { action: 'hold-ready', statement,
+    signature: sign(null, Buffer.from(statement), privateKeyPem).toString('base64url') };
+  assert.throws(() => proof.maintenanceHoldSigningBytes({ ...holdProof, windowsDrain: { ...windowsDrain, deviceIdle: false } }));
+  const mismatchedAction = response();
+  await requestConnectorMaintenanceHold(request({ ...envelope, action: 'hold-release' }), mismatchedAction);
+  assert.equal(mismatchedAction.code, 409);
+  tenantId = 'other-tenant';
+  const mismatchedTenant = response();
+  await requestConnectorMaintenanceHold(request(envelope), mismatchedTenant);
+  assert.equal(mismatchedTenant.code, 409);
+  tenantId = binding.tenantId;
+  const holdAccepted = response(), holdReplay = response();
+  await requestConnectorMaintenanceHold(request(envelope), holdAccepted);
+  assert.equal(holdAccepted.code, 200);
+  await requestConnectorMaintenanceHold(request(envelope), holdReplay);
+  assert.equal(holdReplay.code, 409);
   console.log('connector upgrade device proof tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -196,16 +196,34 @@ test('signed quiescence and durable successor release reject stale sessions and 
     assert.throws(() => persistAuthenticatedWindowsRelease([...release.slice(0, 7), 'b'.repeat(64), '9'], session), /outstanding proof/);
     assert.equal(persistAuthenticatedWindowsRelease(release, session), '9');
     assert.equal(persistAuthenticatedWindowsRelease(release, session), '9');
-    if (process.platform === 'win32') {
-      const submit = async (generation) => {
+    const shell = process.platform === 'win32' ? 'powershell.exe' :
+      process.env.MSCQR_TEST_WINDOWS_SPOOL_POWERSHELL || (process.env.GITHUB_ACTIONS === 'true' ? 'pwsh' : null);
+    if (shell) {
+      const invoke = async (source) => {
         const script = path.join(directory, 'submit.ps1');
-        await fs.writeFile(script, guardWindowsSubmissionScript(["Write-Output 'SUBMITTED'"], undefined, generation).join(os.EOL));
-        return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', script],
-          { encoding: 'utf8', timeout: 5000 });
+        await fs.writeFile(script, source.join(os.EOL));
+        const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-File', script],
+          { encoding: 'utf8', timeout: 10000 });
+        assert.ifError(result.error);
+        return result;
       };
+      const submit = generation => invoke(guardWindowsSubmissionScript(["Write-Output 'SUBMITTED'"], undefined, generation));
+      const marker = path.join(directory, 'maintenance-fence.json');
+      const pending = marker + '.hold-release-pending';
       assert.doesNotMatch((await submit('8')).stdout, /SUBMITTED/);
       assert.doesNotMatch((await submit(undefined)).stdout, /SUBMITTED/);
       assert.match((await submit('9')).stdout, /SUBMITTED/);
+      await fs.writeFile(marker, '{}');
+      assert.match((await submit('9')).stderr, /Connector maintenance prevents Windows submission/);
+      await fs.rename(marker, pending);
+      assert.match((await submit('9')).stderr, /Connector maintenance prevents Windows submission/);
+      await fs.unlink(pending);
+      persistWindowsExecutionStop('9');
+      assert.match((await submit('9')).stderr, /execution generation is stopped or superseded/);
+      assert.match((await invoke(guardWindowsSubmissionScript(["Write-Output 'CLEARED'"], '9'))).stdout, /CLEARED/);
+      await fs.writeFile(marker, '{}');
+      assert.match((await invoke(guardWindowsSubmissionScript(["Write-Output 'CLEARED'"], '9'))).stderr,
+        /Connector maintenance prevents Windows submission/);
     }
     assert.throws(() => persistWindowsExecutionStop('8'), /already stopped or released/);
     persistWindowsExecutionStop('9');

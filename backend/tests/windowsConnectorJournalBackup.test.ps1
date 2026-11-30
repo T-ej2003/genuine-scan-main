@@ -69,7 +69,22 @@ try {
   $failed = $false
   try { Assert-MscqrExecutionRecoveryBackup $recovery $state $journal $recoveryBackup } catch { $failed = $true }
   if (!$failed -or [IO.File]::ReadAllText((Join-Path $recoveryBackup '2.bak')) -ne ('d' * 64)) { throw 'Changed evidence was accepted or its backup was overwritten.' }
-  Write-Host 'Windows connector dispatch journal backup tests passed.'
+  $ticket = Join-Path $fixture 'maintenance-hold.json'
+  $pending = Join-Path $fixture 'maintenance-fence.json.hold-release-pending'
+  Assert-MscqrNoTemporaryMaintenanceHold $state
+  [IO.File]::WriteAllText($ticket,'{"phase":"held"}')
+  $blocked = $false
+  try { Assert-MscqrNoTemporaryMaintenanceHold $state } catch { $blocked = $true }
+  if (!$blocked -or [IO.File]::ReadAllText($ticket) -ne '{"phase":"held"}') { throw 'Installer may overwrite a held ticket.' }
+  [IO.File]::WriteAllText($ticket,'{"phase":"released"}')
+  [IO.File]::WriteAllText($pending,'{"state":"FENCED"}')
+  $blocked = $false
+  try { Assert-MscqrNoTemporaryMaintenanceHold $state } catch { $blocked = $true }
+  if (!$blocked -or !(Test-Path -LiteralPath $pending)) { throw 'Interrupted release is not preserved by the installer.' }
+  Remove-Item -LiteralPath $pending
+  Assert-MscqrNoTemporaryMaintenanceHold $state
+  if (!(Test-Path -LiteralPath $ticket)) { throw 'Installer discarded the released ticket.' }
+  Write-Host 'Windows connector dispatch journal and maintenance preservation tests passed.'
 } finally {
   Remove-Item -LiteralPath $fixture -Recurse -Force
 }

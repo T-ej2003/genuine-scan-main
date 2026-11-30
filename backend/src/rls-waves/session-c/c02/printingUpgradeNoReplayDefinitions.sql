@@ -1,3 +1,195 @@
+CREATE OR REPLACE FUNCTION app_rls.printing_maintenance_gate(
+  p_scope text, p_operation text, p_actor text, p_details jsonb
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,public
+AS $fn$
+DECLARE checkpoint_key text; current_value jsonb;
+BEGIN
+  IF session_user NOT IN ({{APP_ROLE}},{{WORKER_ROLE}})
+     OR p_operation NOT IN ('CHECK','REQUEST','STATUS','LEASE','COMPLETE','ABORT','AUTHORIZE','CONSUME','VERIFY','RELEASE','HOLD_REQUEST','HOLD_READY','HOLD_RELEASE') OR length(coalesce(p_scope,'')) NOT BETWEEN 1 AND 2048
+     OR (p_operation IN ('REQUEST','LEASE','COMPLETE','ABORT','AUTHORIZE','CONSUME','VERIFY','RELEASE','HOLD_REQUEST','HOLD_READY','HOLD_RELEASE') AND nullif(p_actor,'') IS NULL)
+  THEN RAISE EXCEPTION 'PRINTING_MAINTENANCE_DENIED' USING ERRCODE='42501'; END IF;
+  checkpoint_key:='connector-maintenance:'||encode(sha256(convert_to(p_scope,'UTF8')),'hex');
+  PERFORM set_config('app.printing_maintenance_key',checkpoint_key,true);
+  PERFORM pg_advisory_xact_lock(hashtextextended(checkpoint_key,0));
+  INSERT INTO public."SystemCheckpoint"(key,value,"createdAt","updatedAt")
+    VALUES(checkpoint_key,jsonb_build_object('state','ACTIVE','scope',p_scope),clock_timestamp(),clock_timestamp())
+    ON CONFLICT(key) DO NOTHING;
+  SELECT value INTO STRICT current_value FROM public."SystemCheckpoint" WHERE key=checkpoint_key FOR UPDATE;
+  IF current_value->>'scope' IS DISTINCT FROM p_scope OR
+     coalesce(current_value->>'state','') NOT IN ('ACTIVE','DISPATCH_FENCED')
+  THEN RAISE EXCEPTION 'PRINTING_MAINTENANCE_STATE_INVALID' USING ERRCODE='55000'; END IF;
+  IF p_operation IN ('HOLD_REQUEST','HOLD_READY','HOLD_RELEASE') THEN
+    IF p_operation='HOLD_RELEASE' AND current_value->>'state'='ACTIVE'
+       AND current_value->'history'->(-1)->'hold'->'binding'=p_details->'binding'
+    THEN RETURN jsonb_build_object('idempotent',true,'released',true,'dispatchFenced',false); END IF;
+    IF p_operation='HOLD_REQUEST' AND current_value->>'state'='ACTIVE' THEN
+      IF EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(current_value->'history','[]'::jsonb)) record
+        WHERE record->'hold'->'binding'->>'attemptId'=p_details->'binding'->>'attemptId')
+      THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DENIED' USING ERRCODE='42501'; END IF;
+      current_value:=current_value||jsonb_build_object('state','DISPATCH_FENCED','requestedBy',p_actor,
+        'requestId',p_details->>'requestId','requestedAt',clock_timestamp(),
+        'hold',jsonb_build_object('binding',p_details->'binding'));
+    ELSE
+      IF current_value->>'state' IS DISTINCT FROM 'DISPATCH_FENCED' OR current_value ? 'upgrade'
+         OR current_value->'hold'->'binding' IS DISTINCT FROM p_details->'binding'
+      THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DENIED' USING ERRCODE='42501'; END IF;
+      IF p_operation='HOLD_REQUEST' THEN
+        RETURN jsonb_build_object('idempotent',true,'dispatchFenced',true);
+      ELSIF p_operation='HOLD_READY' THEN
+        IF current_value->'hold'->>'workDigest'=p_details->>'workDigest' AND
+           current_value->'hold'->>'journalSha256'=p_details->>'journalSha256'
+        THEN RETURN jsonb_build_object('idempotent',true,'ready',true,'dispatchFenced',true); END IF;
+        IF current_value->'hold' ? 'workDigest'
+        THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_WORK_CHANGED' USING ERRCODE='55000'; END IF;
+        current_value:=jsonb_set(current_value,'{hold}',current_value->'hold'||jsonb_build_object(
+          'workDigest',p_details->>'workDigest','journalSha256',p_details->>'journalSha256'));
+      ELSE
+        IF current_value->'hold'->>'workDigest' IS DISTINCT FROM p_details->>'workDigest'
+           OR current_value->'hold'->>'journalSha256' IS DISTINCT FROM p_details->>'journalSha256'
+        THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_WORK_CHANGED' USING ERRCODE='55000'; END IF;
+        current_value:=(current_value-'hold'-'requestId'-'requestedBy'-'requestedAt')||jsonb_build_object(
+          'state','ACTIVE','history',coalesce(current_value->'history','[]'::jsonb)||jsonb_build_array(
+            jsonb_build_object('hold',current_value->'hold','releasedBy',p_actor,'releasedAt',clock_timestamp())));
+      END IF;
+    END IF;
+    UPDATE public."SystemCheckpoint" SET value=current_value,"updatedAt"=clock_timestamp() WHERE key=checkpoint_key;
+    RETURN jsonb_build_object('idempotent',false,'released',p_operation='HOLD_RELEASE',
+      'ready',p_operation='HOLD_READY','dispatchFenced',current_value->>'state'='DISPATCH_FENCED');
+  END IF;
+  IF current_value ? 'hold' AND p_operation IN ('REQUEST','AUTHORIZE','CONSUME','VERIFY','RELEASE')
+  THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DENIED' USING ERRCODE='42501'; END IF;
+  IF p_operation='REQUEST' AND current_value->>'state'='ACTIVE' THEN
+    current_value:=current_value||jsonb_build_object('state','DISPATCH_FENCED','requestedBy',p_actor,
+      'requestId',p_details->>'requestId','requestedAt',clock_timestamp());
+    UPDATE public."SystemCheckpoint" SET value=current_value,"updatedAt"=clock_timestamp() WHERE key=checkpoint_key;
+  END IF;
+  IF p_operation IN ('CHECK','LEASE') AND current_value->>'state'<>'ACTIVE'
+  THEN RAISE EXCEPTION 'CONNECTOR_MAINTENANCE_FENCED' USING ERRCODE='55000'; END IF;
+  -- The checkpoint row serializes diagnostic leases with automatic claims and
+  -- dispatch reservations on this physical printer. An expired client request
+  -- is still ambiguous; only a confirmed diagnostic releases its evidence.
+  IF p_operation IN ('CHECK','LEASE') AND nullif(p_details->>'printerId','') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM jsonb_each(coalesce(current_value->'diagnostics','{}'::jsonb)) lease
+      WHERE (lease.value->>'printerId'=p_details->>'printerId' OR lease.value->>'printerId' IS NULL)
+        AND lease.value->>'state' IS DISTINCT FROM 'CONFIRMED'
+        AND lease.value->>'state' IS DISTINCT FROM 'REJECTED_PRE_DISPATCH'
+        AND NOT coalesce(lease.key=p_details->>'diagnosticRequestId' AND
+          lease.value->>'printerId'=p_details->>'printerId' AND lease.value->>'state'='ACCEPTED',false))
+    THEN RAISE EXCEPTION 'DIAGNOSTIC_RECONCILIATION_REQUIRED' USING ERRCODE='55000'; END IF;
+    -- Local diagnostics have a separate durable record on Printer. A connector
+    -- ACK is transport evidence, not physical confirmation, and must not let
+    -- the next automatic chunk use the same printer before reconciliation.
+    IF p_operation='CHECK' AND EXISTS (
+      SELECT 1 FROM public."Printer" p
+      WHERE p.id=p_details->>'printerId'
+        AND p.metadata->'pendingLocalAgentTestLabel' IS NOT NULL
+        AND p.metadata->'pendingLocalAgentTestLabel'->>'status' IS DISTINCT FROM 'CONFIRMED'
+        AND (p.metadata->'pendingLocalAgentTestLabel' ? 'claimedAt' OR
+          p.metadata->'pendingLocalAgentTestLabel'->>'status' IN ('CLAIMED','ACKED'))
+    ) THEN RAISE EXCEPTION 'DIAGNOSTIC_RECONCILIATION_REQUIRED' USING ERRCODE='55000'; END IF;
+  END IF;
+  IF p_operation IN ('LEASE','COMPLETE','ABORT') THEN
+    IF coalesce(p_details->>'requestId','') !~* '^[0-9a-f-]{36}$'
+    THEN RAISE EXCEPTION 'PRINTING_MAINTENANCE_DENIED' USING ERRCODE='42501'; END IF;
+    IF p_operation='LEASE' THEN
+      -- A reservation permanently blocks replay of that request, not a fresh,
+      -- separately authorized diagnostic intent. All unresolved reservations
+      -- remain in the maintenance inventory and require signed reconciliation.
+      IF coalesce(current_value->'diagnostics','{}'::jsonb) ? (p_details->>'requestId')
+      THEN RAISE EXCEPTION 'DIAGNOSTIC_RECONCILIATION_REQUIRED' USING ERRCODE='55000'; END IF;
+      IF nullif(p_details->>'printerId','') IS NULL OR EXISTS (
+        SELECT 1 FROM public."PrintItem" pi JOIN public."PrintSession" ps ON ps.id=pi."printSessionId"
+        WHERE ps."printerId"=p_details->>'printerId' AND (
+          pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') OR
+          (pi."printConfirmedAt" IS NULL AND (pi."dispatchedAt" IS NOT NULL OR
+            pi."agentAckedAt" IS NOT NULL OR nullif(pi."dispatchMetadata"->>'transportReference','') IS NOT NULL))))
+      THEN RAISE EXCEPTION 'DIAGNOSTIC_RECONCILIATION_REQUIRED' USING ERRCODE='55000'; END IF;
+      current_value:=jsonb_set(current_value,'{diagnostics}',coalesce(current_value->'diagnostics','{}'::jsonb)||
+        jsonb_build_object(p_details->>'requestId',jsonb_build_object('state','ACCEPTED','actor',p_actor,
+          'printerId',p_details->>'printerId','acceptedAt',clock_timestamp())),true);
+    ELSE
+      IF current_value->'diagnostics'->(p_details->>'requestId')->>'actor' IS DISTINCT FROM p_actor OR
+         current_value->'diagnostics'->(p_details->>'requestId')->>'printerId' IS DISTINCT FROM p_details->>'printerId' OR
+         current_value->'diagnostics'->(p_details->>'requestId')->>'state' IS DISTINCT FROM 'ACCEPTED' OR
+         (p_operation='COMPLETE' AND (p_details->>'outcome' IS DISTINCT FROM 'confirmed' OR nullif(p_details->>'deviceJobRef','') IS NULL)) OR
+         (p_operation='ABORT' AND (p_details->>'outcome' IS DISTINCT FROM 'pre_dispatch_rejected' OR
+           length(btrim(coalesce(p_details->>'reason',''))) NOT BETWEEN 1 AND 500))
+      THEN RAISE EXCEPTION 'PRINTING_MAINTENANCE_DENIED' USING ERRCODE='42501'; END IF;
+      current_value:=jsonb_set(current_value,ARRAY['diagnostics',p_details->>'requestId'],
+        current_value->'diagnostics'->(p_details->>'requestId')||CASE WHEN p_operation='COMPLETE' THEN jsonb_build_object(
+          'state','CONFIRMED','deviceJobRef',p_details->>'deviceJobRef','confirmedAt',clock_timestamp()) ELSE jsonb_build_object(
+          'state','REJECTED_PRE_DISPATCH','reason',p_details->>'reason','rejectedAt',clock_timestamp()) END,false);
+    END IF;
+    UPDATE public."SystemCheckpoint" SET value=current_value,"updatedAt"=clock_timestamp() WHERE key=checkpoint_key;
+  END IF;
+  IF p_operation IN ('AUTHORIZE','CONSUME','VERIFY','RELEASE') THEN
+    IF current_value->>'state'<>'DISPATCH_FENCED' OR
+       p_details->'binding'->>'fenceRequestId' IS DISTINCT FROM current_value->>'requestId'
+    THEN RAISE EXCEPTION 'MAINTENANCE_AUTHORIZATION_DENIED' USING ERRCODE='42501'; END IF;
+    IF p_operation='AUTHORIZE' THEN
+      -- A lost HTTP response may retry the same signed evidence and token.
+      -- A consumed token or different evidence must never be reissued.
+      IF current_value->'upgrade'->>'state'='AUTHORIZED' AND
+         current_value->'upgrade'->>'actor'=p_actor AND
+         current_value->'upgrade'->>'tokenHash'=p_details->>'tokenHash' AND
+         current_value->'upgrade'->'binding'=p_details->'binding' AND
+         current_value->'upgrade'->'evidence'=p_details->'evidence' AND
+         (current_value->'upgrade'->>'expiresAt')::timestamptz>clock_timestamp()
+      THEN RETURN jsonb_build_object('authorized',true,'binding',p_details->'binding','dispatchFenced',true); END IF;
+      IF coalesce(p_details->>'tokenHash','') !~ '^[a-f0-9]{64}$' OR
+         (current_value ? 'upgrade' AND (
+           current_value->'upgrade'->'binding' IS DISTINCT FROM p_details->'binding' OR
+           (current_value->'upgrade'->>'expiresAt')::timestamptz>clock_timestamp() OR
+           coalesce((p_details->'evidence'->>'verifiedAt')::timestamptz,'-infinity')<=(current_value->'upgrade'->>'expiresAt')::timestamptz))
+      THEN RAISE EXCEPTION 'MAINTENANCE_ATTEMPT_ALREADY_EXISTS' USING ERRCODE='55000'; END IF;
+      IF current_value ? 'upgrade' THEN
+        current_value:=jsonb_set(current_value,'{history}',coalesce(current_value->'history','[]'::jsonb)||jsonb_build_array((current_value->'upgrade')-'tokenHash'));
+      END IF;
+      current_value:=current_value||jsonb_build_object('upgrade',p_details||jsonb_build_object(
+        'state','AUTHORIZED','actor',p_actor,'authorizedAt',clock_timestamp()));
+    ELSIF p_operation='RELEASE' THEN
+      IF current_value->'upgrade'->>'state' IS DISTINCT FROM 'CONSUMED' OR
+         current_value->'upgrade'->'binding' IS DISTINCT FROM p_details->'binding' OR
+         coalesce(p_details->'evidence'->>'evidenceSha256','') !~ '^[a-f0-9]{64}$' OR
+         coalesce((p_details->'evidence'->>'expiresAt')::timestamptz,'-infinity')<=clock_timestamp() OR
+         p_details->'evidence'->>'workDigest' IS DISTINCT FROM p_details->>'workDigest' OR
+         p_details->'evidence'->'runtime'->>'version' IS DISTINCT FROM p_details->'binding'->>'targetVersion' OR
+         p_details->'evidence'->'runtime'->>'sha256' IS DISTINCT FROM p_details->'binding'->>'targetSha256' OR
+         p_details->'evidence'->'runtime'->>'agentId' IS DISTINCT FROM p_details->'binding'->>'agentId' OR
+         p_details->'evidence'->'runtime'->>'deviceFingerprint' IS DISTINCT FROM p_details->'binding'->>'deviceFingerprint' OR
+         p_details->'evidence'->'runtime'->>'processCount' IS DISTINCT FROM '1' OR
+         coalesce(p_details->'evidence'->'runtime'->>'verificationSha256','') !~ '^[a-f0-9]{64}$'
+      THEN RAISE EXCEPTION 'MAINTENANCE_AUTHORIZATION_DENIED' USING ERRCODE='42501'; END IF;
+      current_value:=jsonb_build_object('state','ACTIVE','scope',p_scope,'history',coalesce(current_value->'history','[]'::jsonb)||
+        jsonb_build_array(jsonb_build_object('maintenance',current_value-'history','releaseEvidence',p_details->'evidence','releasedBy',p_actor,'releasedAt',clock_timestamp())));
+    ELSE
+      IF current_value->'upgrade'->>'actor' IS DISTINCT FROM p_actor OR
+         current_value->'upgrade'->>'tokenHash' IS DISTINCT FROM p_details->>'tokenHash' OR
+         current_value->'upgrade'->'binding' IS DISTINCT FROM p_details->'binding' OR
+         current_value->'upgrade'->'evidence'->>'workDigest' IS DISTINCT FROM p_details->>'workDigest' OR
+         coalesce((current_value->'upgrade'->>'expiresAt')::timestamptz,'-infinity')<=clock_timestamp() OR
+         (p_operation='CONSUME' AND current_value->'upgrade'->>'state' IS DISTINCT FROM 'AUTHORIZED' AND
+           current_value->'upgrade'->>'state' IS DISTINCT FROM 'CONSUMED') OR
+         (p_operation='VERIFY' AND current_value->'upgrade'->>'state' IS DISTINCT FROM 'CONSUMED')
+      THEN RAISE EXCEPTION 'MAINTENANCE_AUTHORIZATION_DENIED' USING ERRCODE='42501'; END IF;
+      IF p_operation='CONSUME' THEN
+        IF current_value->'upgrade'->>'state'='CONSUMED' THEN
+          RETURN jsonb_build_object('authorized',true,'binding',p_details->'binding','dispatchFenced',true,'idempotent',true);
+        END IF;
+        current_value:=jsonb_set(current_value,'{upgrade,state}',to_jsonb('CONSUMED'::text));
+      END IF;
+    END IF;
+    UPDATE public."SystemCheckpoint" SET value=current_value,"updatedAt"=clock_timestamp() WHERE key=checkpoint_key;
+    RETURN jsonb_build_object('authorized',true,'binding',p_details->'binding','dispatchFenced',current_value->>'state'<>'ACTIVE');
+  END IF;
+  RETURN (current_value-'upgrade'-'hold')||jsonb_build_object('upgradeAllowed',false,
+    'upgradeInProgress',current_value ? 'hold' OR coalesce(current_value->'upgrade'->>'state' IN ('AUTHORIZED','CONSUMED'),false),
+    'reconciliationRequired',current_value->>'state'<>'ACTIVE');
+END
+$fn$;
+
 -- Upgrade-only replacements. The historical C02 package stays unchanged.
 CREATE OR REPLACE FUNCTION app_rls.printing_printer_administration(
   p_capability text,
@@ -28,7 +220,7 @@ DECLARE
 BEGIN
   IF p_purpose<>'printing-printer-admin'
      OR p_operation NOT IN (
-       'CREATE','UPDATE','DELETE','RELINK','RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE',
+       'CREATE','UPDATE','DELETE','RELINK','RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE',
        'AUDIT_TEST','AUDIT_TEST_LABEL_ATTENTION','AUDIT_TEST_LABEL_CONFIRMED',
        'AUDIT_TEST_LABEL_QUEUED','AUDIT_DISCOVERY'
      )
@@ -38,7 +230,8 @@ BEGIN
 
   SELECT * INTO STRICT actor
     FROM app_rls.printing_bind_actor(p_capability,p_purpose,p_request_id,NULL);
-  PERFORM set_config('app.printing_operation','printing-printer-admin-'||lower(p_operation),true),
+  PERFORM set_config('app.printing_operation', 'printing-printer-admin-'||lower(CASE WHEN p_operation IN ('MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE')
+      THEN 'MAINTENANCE_INVENTORY' WHEN p_operation='MAINTENANCE_HOLD_REQUEST' THEN 'MAINTENANCE_REQUEST' ELSE p_operation END),true),
           set_config('app.printing_printer_id',new_id,true);
 
   IF p_operation='CREATE' THEN
@@ -78,7 +271,7 @@ BEGIN
         ))
       )
       OR (
-        (p_operation LIKE 'AUDIT_%' OR p_operation IN ('RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE')) AND printer_row."assignedUserId"=actor."userId"
+        (p_operation LIKE 'AUDIT_%' OR p_operation IN ('RETIRE','MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE')) AND printer_row."assignedUserId"=actor."userId"
         AND EXISTS (
           SELECT 1 FROM public."ManufacturerLicenseeLink" ml
           WHERE ml."manufacturerId"=actor."userId" AND ml."licenseeId"=printer_row."licenseeId"
@@ -91,7 +284,7 @@ BEGIN
 
   PERFORM set_config('app.printing_licensee_id',coalesce(scope_licensee,''),true),
           set_config('app.printing_organization_id',coalesce(scope_org,''),true);
-  IF p_operation IN ('MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE') THEN
+  IF p_operation IN ('MAINTENANCE_REQUEST','MAINTENANCE_STATUS','DIAGNOSTIC_LEASE','DIAGNOSTIC_COMPLETE','DIAGNOSTIC_ABORT','MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
     IF printer_row."printerRegistrationId" IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM public."PrinterRegistration" pr WHERE pr.id=printer_row."printerRegistrationId"
         AND pr."userId" IS NOT DISTINCT FROM printer_row."assignedUserId"
@@ -99,7 +292,36 @@ BEGIN
     ) THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
     maintenance_scope:=CASE WHEN printer_row."printerRegistrationId" IS NOT NULL THEN jsonb_build_array('local',printer_row."printerRegistrationId")::text WHEN printer_row."gatewayId" IS NOT NULL THEN jsonb_build_array('gateway',printer_row."gatewayId",printer_row."orgId",printer_row."licenseeId",printer_row."assignedUserId")::text ELSE jsonb_build_array('printer',printer_row.id)::text END;
     maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,'STATUS',actor."userId",'{}'::jsonb);
-    IF p_operation IN ('MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE') THEN
+    IF p_operation IN ('MAINTENANCE_HOLD_REQUEST','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+      maintenance_binding:=p_payload->'binding';
+      IF actor.role<>'MANUFACTURER_ADMIN' OR printer_row."connectionType"<>'LOCAL_AGENT'
+         OR printer_row."printerRegistrationId" IS NULL
+         OR NOT EXISTS (SELECT 1 FROM public."Printer" p WHERE p.id=printer_row.id AND p."isActive")
+         OR EXISTS (SELECT 1 FROM public."Printer" p WHERE p.id<>printer_row.id AND p."isActive"
+           AND p."printerRegistrationId"=printer_row."printerRegistrationId")
+         OR maintenance_binding->>'registrationId' IS DISTINCT FROM printer_row."printerRegistrationId"
+         OR maintenance_binding->>'printerId' IS DISTINCT FROM printer_row.id
+         OR maintenance_binding->>'manufacturerId' IS DISTINCT FROM actor."userId"
+         OR maintenance_binding->>'tenantId' IS DISTINCT FROM scope_org
+         OR coalesce(maintenance_binding->>'attemptId','') !~* '^[0-9a-f-]{36}$'
+         OR coalesce(maintenance_binding->>'tokenHash','') !~ '^[a-f0-9]{64}$'
+         OR coalesce(maintenance_binding->>'runtimeSha256','') !~ '^[a-f0-9]{64}$'
+         OR NOT EXISTS (SELECT 1 FROM public."PrinterRegistration" pr
+           WHERE pr.id=printer_row."printerRegistrationId" AND pr."trustStatus"='TRUSTED' AND pr."revokedAt" IS NULL
+             AND pr."agentId"=maintenance_binding->>'agentId' AND pr."deviceFingerprint"=maintenance_binding->>'deviceFingerprint')
+      THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DENIED' USING ERRCODE='42501'; END IF;
+      IF p_operation='MAINTENANCE_HOLD_REQUEST' THEN
+        maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,'HOLD_REQUEST',actor."userId",
+          jsonb_build_object('binding',maintenance_binding,'requestId',p_request_id));
+        IF maintenance_snapshot->>'idempotent'='false' THEN
+          PERFORM app_rls.printing_write_audit(actor."userId",actor.role,scope_org,scope_licensee,
+            'CONNECTOR_MAINTENANCE_HOLD_REQUESTED','Printer',printer_row.id,
+            jsonb_build_object('attemptId',maintenance_binding->>'attemptId'));
+        END IF;
+        RETURN maintenance_snapshot;
+      END IF;
+    END IF;
+    IF p_operation IN ('MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
       SELECT array_agg(p.id ORDER BY p.id) INTO maintenance_printers FROM public."Printer" p
         WHERE CASE WHEN printer_row."printerRegistrationId" IS NOT NULL THEN p."printerRegistrationId"=printer_row."printerRegistrationId"
           WHEN printer_row."gatewayId" IS NOT NULL THEN p."gatewayId"=printer_row."gatewayId"
@@ -145,6 +367,33 @@ BEGIN
       IF jsonb_array_length(maintenance_inventory->'items')>512 OR octet_length(maintenance_inventory::text)>1000000
       THEN RAISE EXCEPTION 'MAINTENANCE_WORKSET_TOO_LARGE' USING ERRCODE='54000',
         HINT='Keep dispatch fenced. Reconcile accepted work through its authenticated confirmation lifecycle. Do not split evidence, discard records or reset uncertain items; larger unresolved sets require a separately governed bounded reconciliation protocol.';
+      END IF;
+      IF p_operation IN ('MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+        IF p_payload->'windowsDrain'->>'localWorkIdle' IS DISTINCT FROM 'true'
+           OR p_payload->'windowsDrain'->>'socketClosed' IS DISTINCT FROM 'true'
+           OR p_payload->'windowsDrain'->>'deviceIdle' IS DISTINCT FROM 'true'
+           OR coalesce(p_payload->'windowsDrain'->>'journalSha256','') !~ '^[a-f0-9]{64}$'
+           OR maintenance_inventory->'diagnostics'<>'{}'::jsonb
+           OR maintenance_inventory->'localDiagnostics'<>'[]'::jsonb
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
+             WHERE NOT coalesce((item->>'state'='RESERVED' AND item->>'attemptCount'='0'
+                 AND item->>'issuedAt' IS NULL AND item->>'dispatchedAt' IS NULL
+                 AND item->>'agentAckedAt' IS NULL AND item->>'deviceJobRef' IS NULL)
+               OR (item->>'state'='FROZEN' AND item->>'pipelineState'='NEEDS_OPERATOR_ACTION'
+                 AND item->'dispatchMetadata'->'upgradeNoReplay'->>'journalSha256'=p_payload->'windowsDrain'->>'journalSha256'),false))
+        THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' USING ERRCODE='55000'; END IF;
+        maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,
+          CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'HOLD_READY' ELSE 'HOLD_RELEASE' END,
+          actor."userId",jsonb_build_object('binding',maintenance_binding,
+            'journalSha256',p_payload->'windowsDrain'->>'journalSha256',
+            'workDigest',encode(sha256(convert_to(maintenance_inventory::text,'UTF8')),'hex')));
+        IF maintenance_snapshot->>'idempotent'='false' THEN
+          PERFORM app_rls.printing_write_audit(actor."userId",actor.role,scope_org,scope_licensee,
+            CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'CONNECTOR_MAINTENANCE_HOLD_READY'
+              ELSE 'CONNECTOR_MAINTENANCE_HOLD_RELEASED' END,'Printer',printer_row.id,
+            jsonb_build_object('attemptId',maintenance_binding->>'attemptId'));
+        END IF;
+        RETURN maintenance_snapshot;
       END IF;
       IF p_operation='MAINTENANCE_INVENTORY' THEN
         RETURN maintenance_snapshot||jsonb_build_object('inventory',maintenance_inventory,
@@ -961,7 +1210,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
 AS $fn$
 DECLARE scope text; checkpoint_key text; checkpoint jsonb; actor_id text; receipt jsonb;
 BEGIN
-  IF session_user <> {{APP_ROLE}} OR p_operation NOT IN ('CONSUME','VERIFY','REVOKE','RELEASE_STATUS') OR
+  IF session_user <> {{APP_ROLE}} OR p_operation NOT IN ('CONSUME','VERIFY','REVOKE','RELEASE_STATUS','HOLD_STATUS') OR
      coalesce(p_token_hash,'') !~ '^[a-f0-9]{64}$' OR jsonb_typeof(p_binding) IS DISTINCT FROM 'object' OR
      coalesce(p_binding->>'registrationId','') !~* '^[0-9a-f-]{36}$' OR
      coalesce(p_binding->>'attemptId','') !~* '^[0-9a-f-]{36}$' OR
@@ -974,6 +1223,18 @@ BEGIN
   PERFORM set_config('app.printing_maintenance_key',checkpoint_key,true);
   PERFORM pg_advisory_xact_lock(hashtextextended(checkpoint_key,0));
   SELECT value INTO STRICT checkpoint FROM public."SystemCheckpoint" WHERE key=checkpoint_key FOR UPDATE;
+  IF p_operation='HOLD_STATUS' THEN
+    IF p_binding->>'tokenHash' IS DISTINCT FROM p_token_hash
+    THEN RAISE EXCEPTION 'UPGRADE_HANDOFF_DENIED' USING ERRCODE='42501'; END IF;
+    IF checkpoint->>'state'='DISPATCH_FENCED' AND checkpoint->'hold'->'binding'=p_binding THEN
+      RETURN jsonb_build_object('authorized',true,'dispatchFenced',true,'released',false,
+        'ready',checkpoint->'hold' ? 'workDigest','binding',p_binding);
+    END IF;
+    IF checkpoint->>'state'='ACTIVE' AND checkpoint->'history'->(-1)->'hold'->'binding'=p_binding THEN
+      RETURN jsonb_build_object('authorized',true,'dispatchFenced',false,'released',true,'binding',p_binding);
+    END IF;
+    RAISE EXCEPTION 'UPGRADE_HANDOFF_DENIED' USING ERRCODE='42501';
+  END IF;
   IF p_operation='RELEASE_STATUS' THEN
     IF checkpoint->>'state' IS DISTINCT FROM 'ACTIVE' OR jsonb_typeof(checkpoint->'history') IS DISTINCT FROM 'array' OR
        jsonb_array_length(checkpoint->'history')=0
@@ -1323,7 +1584,7 @@ BEGIN
       FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'CONNECTOR_SESSION_NOT_ACTIVE' USING ERRCODE='42501'; END IF;
   END IF;
-  IF p_operation='CLAIM' OR p_operation LIKE 'QUIESCENCE_%' THEN
+  IF p_operation IN ('CLAIM','INTENT') OR p_operation LIKE 'QUIESCENCE_%' THEN
     PERFORM app_rls.printing_maintenance_gate(jsonb_build_array('local',p_registration_id)::text,'CHECK',NULL,jsonb_build_object('printerId',printer_row.id));
   END IF;
   IF p_operation IN ('CLAIM','INTENT','QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT') THEN

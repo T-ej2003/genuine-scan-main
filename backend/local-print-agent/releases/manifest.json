@@ -1,6 +1,6 @@
 {
   "productName": "MSCQR Connector",
-  "latestVersion": "2026.11.29.2",
+  "latestVersion": "2026.11.29.4",
   "requiredProtocolVersion": "local-agent-direct-v2",
   "minimumBuildVersion": "2026.11.6.1",
   "transportDiagnosticsVersion": "transport-diagnostics-v1",
@@ -22,12 +22,21 @@
   "setupGuidePath": "/help/manufacturer",
   "releases": [
     {
-      "version": "2026.11.29.2",
+      "version": "2026.11.29.4",
       "publishedAt": null,
       "requiredProtocolVersion": "local-agent-direct-v2",
       "minimumBuildVersion": "2026.11.6.1",
       "transportDiagnosticsVersion": "transport-diagnostics-v1",
-      "summary": "Windows connector pending signing, qualification and publication.",
+      "summary": "Windows print recovery connector pending signing, qualification and publication.",
+      "platforms": {}
+    },
+    {
+      "version": "2026.11.29.3",
+      "publishedAt": null,
+      "requiredProtocolVersion": "local-agent-direct-v2",
+      "minimumBuildVersion": "2026.11.6.1",
+      "transportDiagnosticsVersion": "transport-diagnostics-v1",
+      "summary": "Maintenance-only Windows connector pending signing, qualification and publication.",
       "platforms": {}
     },
     {

@@ -65,6 +65,22 @@ function Assert-MscqrExecutionRecoveryBackup($Snapshot, [string]$StateFile, [str
     }
   }
 }
+
+function Assert-MscqrNoTemporaryMaintenanceHold([string]$StateFile) {
+  $directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StateFile))
+  $ticket = Join-Path $directory 'maintenance-hold.json'
+  $pending = Join-Path $directory 'maintenance-fence.json.hold-release-pending'
+  if (Test-Path -LiteralPath $pending) { throw 'Finish the authenticated temporary maintenance release before changing the installed runtime.' }
+  if (!(Test-Path -LiteralPath $ticket)) { return }
+  $file = Get-Item -LiteralPath $ticket -Force -ErrorAction Stop
+  if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 16384) {
+    throw 'The temporary maintenance ticket requires review.'
+  }
+  $state = Get-Content -LiteralPath $ticket -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ($state.phase -ne 'released' -and !($state.phase -eq 'prepared' -and !$state.binding)) {
+    throw 'Finish the authenticated temporary maintenance release before changing the installed runtime.'
+  }
+}
 function New-MscqrUpgradeBackup {
   [CmdletBinding()]
   param(

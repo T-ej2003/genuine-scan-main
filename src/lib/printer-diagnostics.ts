@@ -66,6 +66,7 @@ export type PrinterConnectionStatusLike = {
 };
 
 export type LocalPrinterAgentSnapshot = {
+  maintenanceHoldSupported?: boolean;
   reachable: boolean;
   connected: boolean;
   error?: string | null;
@@ -885,4 +886,34 @@ export const getManagedPrinterDiagnosticSummary = (
     ],
     selectedPrinter: pseudoPrinter,
   };
+};
+
+export type RegisteredPrinterRow = {
+  id: string;
+  name: string;
+  vendor?: string | null;
+  model?: string | null;
+  connectionType: "LOCAL_AGENT" | "NETWORK_DIRECT" | "NETWORK_IPP";
+  commandLanguage: "AUTO" | "ZPL" | "TSPL" | "SBPL" | "EPL" | "CPCL" | "ESC_POS" | "OTHER";
+  ipAddress?: string | null;
+  host?: string | null;
+  port?: number | null;
+  resourcePath?: string | null;
+  tlsEnabled?: boolean | null;
+  printerUri?: string | null;
+  deliveryMode?: "DIRECT" | "SITE_GATEWAY";
+  gatewayId?: string | null;
+  gatewayStatus?: string | null;
+  gatewayLastSeenAt?: string | null;
+  gatewayProvisioningSecret?: string | null;
+  nativePrinterId?: string | null;
+  isActive: boolean;
+  isDefault?: boolean;
+  lastValidationStatus?: string | null;
+  lastValidationMessage?: string | null;
+  registryStatus?: {
+    state: "READY" | "ATTENTION" | "OFFLINE" | "BLOCKED";
+    summary: string;
+    detail?: string | null;
+  } | null;
 };

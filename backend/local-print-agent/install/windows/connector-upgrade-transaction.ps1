@@ -505,6 +505,7 @@ function Wait-MscqrTrustedSession($Journal) {
   throw 'Replacement connector did not restore the registered signed backend session.'
 }
 function Assert-MscqrJournalBinding($Journal,[string]$JournalPath) {
+  Assert-MscqrNoTemporaryMaintenanceHold $Journal.stateFile
   $expected = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.mscqr\dispatch-journal'))
   $backup = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetDirectoryName($JournalPath)) 'backup\dispatch-journal'))
   if (-not $Journal.dispatchJournal -or $Journal.dispatchJournal.directory -ine $expected -or
@@ -580,6 +581,7 @@ function Invoke-MscqrUpgradeTransaction {
   param([string]$Phase,[string]$LiveDirectory,[string]$Payload,[string]$Installer,[string]$AuthFile,[string]$Version,[string]$StateFile,[string]$StartupFile,$StateDiscovery)
   $live = [IO.Path]::GetFullPath($LiveDirectory).TrimEnd('\')
   foreach ($p in @($live,$StateFile,$StartupFile)) { Assert-MscqrPlainPath $p }
+  Assert-MscqrNoTemporaryMaintenanceHold $StateFile
   $root = Join-Path ([IO.Path]::GetDirectoryName($live)) 'connector-upgrade'
   if (-not (Test-Path -LiteralPath $root)) { Protect-MscqrDirectory $root }
   Assert-MscqrPrivatePath $root

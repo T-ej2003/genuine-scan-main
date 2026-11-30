@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PrinterMaintenanceHold } from "@/features/connector/PrinterMaintenanceHold";
 import { useAuth } from "@/contexts/AuthContext";
 import { getContextualHelpRoute } from "@/help/contextual-help";
 import { useToast } from "@/hooks/use-toast";
@@ -25,6 +26,7 @@ import {
   type LocalPrinterAgentSnapshot,
   type PrinterConnectionStatusLike,
   type PrinterInventoryRow,
+  type RegisteredPrinterRow,
 } from "@/lib/printer-diagnostics";
 import { buildPrinterSupportSummary, getPrinterDispatchLabel, sanitizePrinterUiError } from "@/lib/printer-user-facing";
 import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
@@ -37,36 +39,6 @@ const EMPTY_LOCAL_AGENT: LocalPrinterAgentSnapshot = {
 };
 
 const DIAGNOSTICS_BACKGROUND_REFRESH_MS = 30_000;
-
-type RegisteredPrinterRow = {
-  id: string;
-  name: string;
-  vendor?: string | null;
-  model?: string | null;
-  connectionType: "LOCAL_AGENT" | "NETWORK_DIRECT" | "NETWORK_IPP";
-  commandLanguage: "AUTO" | "ZPL" | "TSPL" | "SBPL" | "EPL" | "CPCL" | "ESC_POS" | "OTHER";
-  ipAddress?: string | null;
-  host?: string | null;
-  port?: number | null;
-  resourcePath?: string | null;
-  tlsEnabled?: boolean | null;
-  printerUri?: string | null;
-  deliveryMode?: "DIRECT" | "SITE_GATEWAY";
-  gatewayId?: string | null;
-  gatewayStatus?: string | null;
-  gatewayLastSeenAt?: string | null;
-  gatewayProvisioningSecret?: string | null;
-  nativePrinterId?: string | null;
-  isActive: boolean;
-  isDefault?: boolean;
-  lastValidationStatus?: string | null;
-  lastValidationMessage?: string | null;
-  registryStatus?: {
-    state: "READY" | "ATTENTION" | "OFFLINE" | "BLOCKED";
-    summary: string;
-    detail?: string | null;
-  } | null;
-};
 
 const NETWORK_DIRECT_SUPPORTED_LANGUAGES = ["ZPL", "TSPL", "EPL", "CPCL"] as const;
 type NetworkDirectCommandLanguage = (typeof NETWORK_DIRECT_SUPPORTED_LANGUAGES)[number];
@@ -142,6 +114,7 @@ export default function PrinterDiagnostics() {
       const localPrinters = normalizePrinterInventoryRows((local as any)?.data?.printers || []);
       const nextLocalAgent: LocalPrinterAgentSnapshot = {
         reachable: Boolean(local.success),
+        maintenanceHoldSupported: local.data?.capabilities?.supportsTemporaryMaintenanceHold === true,
         connected: Boolean((local as any)?.data?.connected),
         error: local.success ? String((local as any)?.data?.error || "").trim() || null : String(local.error || "Local print agent is unavailable"),
         checkedAt: new Date().toISOString(),
@@ -1055,6 +1028,7 @@ export default function PrinterDiagnostics() {
           </div>
         </div>
 
+        {localAgent.maintenanceHoldSupported && user?.role === "manufacturer" && <PrinterMaintenanceHold printers={registeredPrinters} selectedPrinterId={selectedPrinterId} />}
         <Card className={statusClasses}>
           <CardContent className="pt-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

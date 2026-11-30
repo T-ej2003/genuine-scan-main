@@ -1,6 +1,6 @@
 # PR #891 Windows maintenance and restoration
 
-Candidate connector `2026.11.29.2`. Windows handoff `6f7f7f068522f9e0751a739ae7d90401f69c0b6a`. This is the supported qualification procedure for an existing connector installation. Production deployment and release publication are outside this handoff.
+Recovery candidate `2026.11.29.4` follows the independent maintenance bridge `2026.11.29.3`. Windows handoff `6f7f7f068522f9e0751a739ae7d90401f69c0b6a`. This is the supported qualification procedure for an existing connector installation. Production deployment and release publication are outside this handoff.
 
 ## Select the eligible path
 
@@ -11,6 +11,12 @@ Candidate connector `2026.11.29.2`. Windows handoff `6f7f7f068522f9e0751a739ae7d
 Details of the existing controlled permit are in [offline upgrade certification](../internal/connector-offline-upgrade-certification.md). The permit validator also requires `GIT_SHA` and `RELEASE_GIT_SHA` to match the actual backend source.
 
 The [Windows Connector Signed Release workflow](../../.github/workflows/windows-connector-signed-release.yml) separates candidate signing (`build_verify_only`, gated by the `production-signing` environment) from hosted `qualify_upgrade` (requires exact protected main). An isolated trial under the permit does not satisfy the hosted protected-main gate.
+
+## Database and connector order
+
+1. Authenticate the live C02 predecessor catalogue through the existing release gate. Apply the independently certified three-function bridge transition first. Verify its installed definitions, ownership, grants and FORCE RLS before applying the recovery successor.
+2. Build and verify the recovery successor against the resulting authenticated catalogue. Preserve the historical C02 and B03 installer checks. The recovery package retains the three bridge definitions and adds its own later lifecycle definitions and grants. A missing or mismatched live catalogue blocks production release.
+3. Qualify the signed `2026.11.29.4` candidate from the exact signed `2026.11.29.3` bridge executable in isolation. Finish or recover a temporary maintenance hold before replacing the runtime. Keep generation state, reservations, receipts and acknowledgements. The installer refuses restoration to a generation-unaware runtime once the generation marker exists.
 
 ## Enter and exit maintenance
 

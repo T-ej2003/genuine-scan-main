@@ -6,6 +6,7 @@ import { administerPrintingPrinter, protectUpgradeUnknownAttempts, redeemPrintin
 import { issueConnectorIsolationEvidence, verifyConnectorIsolationEvidence } from "../services/connectorMaintenanceEvidence";
 import { MAX_MAINTENANCE_CHECKPOINT_CHARS, upgradeAttemptKey, upgradeAuthorizationKey, upgradeChallengeSchema, upgradeHandoffKey, upgradePairingKey, upgradePairingResultKey, upgradeProofKey, verifyPostInstallStatement } from "../services/connectorUpgradeDeviceProof";
 import { verifyMaintenanceCheckpoint } from "../services/connectorUpgradeDeviceProof";
+import { requestConnectorMaintenanceHold } from "./connectorMaintenanceHoldController";
 import { trustedBinding } from "./connectorUpgradeDeviceProofController";
 import { getConnectorReleaseManifest, isCertifiedUpgradeSource } from "../services/connectorReleaseService";
 import { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } from "../services/connectorUpgradeCertification";
@@ -257,6 +258,8 @@ export const issueVerifiedPostInstallEvidence = async (req: AuthRequest, res: Re
 };
 
 export const requestConnectorMaintenance = async (req: AuthRequest, res: Response) => {
+  if (typeof req.body?.action === "string" && req.body.action.startsWith("hold-"))
+    return requestConnectorMaintenanceHold(req, res);
   try {
     const input = z.discriminatedUnion("action", [
       z.object({ action: z.literal("request") }).strict(),
@@ -355,9 +358,14 @@ export const requestConnectorMaintenance = async (req: AuthRequest, res: Respons
 export const redeemConnectorMaintenanceHandoff = async (req: AuthRequest, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const input = z.object({ action: z.enum(["consume", "verify", "revoke", "release-status"]), token: z.string().regex(/^[a-f0-9]{64}$/),
+    const input = z.object({ action: z.enum(["consume", "verify", "revoke", "release-status", "hold-status"]), token: z.string().regex(/^[a-f0-9]{64}$/),
       binding: maintenanceBinding }).strict().parse(req.body);
     const tokenHash = createHash("sha256").update(input.token).digest("hex");
+    if (input.action === "hold-status") {
+      const data = await redeemPrintingUpgradeHandoff({ operation: "HOLD_STATUS", tokenHash, binding: input.binding });
+      if (data?.authorized !== true) throw new Error("MAINTENANCE_HOLD_DENIED");
+      return res.json({ success: true, data });
+    }
     if (input.action === "release-status") {
       const released = await redeemPrintingUpgradeHandoff({ operation: "RELEASE_STATUS", tokenHash, binding: input.binding });
       if (released?.released !== true || released?.dispatchFenced !== false ||

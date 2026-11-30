@@ -72,7 +72,7 @@ export const operatePrintingRetirement = (input: {
 export const administerPrintingPrinter = (input: {
   capability: string;
   requestId: string;
-  operation: "CREATE" | "UPDATE" | "DELETE" | "RELINK" | "RETIRE" | "MAINTENANCE_REQUEST" | "MAINTENANCE_STATUS" | "MAINTENANCE_INVENTORY" | "MAINTENANCE_AUTHORIZE" | "MAINTENANCE_CONSUME" | "MAINTENANCE_VERIFY" | "MAINTENANCE_RELEASE" | "DIAGNOSTIC_LEASE" | "DIAGNOSTIC_COMPLETE" | "DIAGNOSTIC_ABORT" | "AUDIT_TEST" | "AUDIT_TEST_LABEL_ATTENTION" | "AUDIT_TEST_LABEL_CONFIRMED" | "AUDIT_TEST_LABEL_QUEUED" | "AUDIT_DISCOVERY";
+  operation: "CREATE" | "UPDATE" | "DELETE" | "RELINK" | "RETIRE" | "MAINTENANCE_REQUEST" | "MAINTENANCE_STATUS" | "MAINTENANCE_INVENTORY" | "MAINTENANCE_AUTHORIZE" | "MAINTENANCE_CONSUME" | "MAINTENANCE_VERIFY" | "MAINTENANCE_RELEASE" | "MAINTENANCE_HOLD_REQUEST" | "MAINTENANCE_HOLD_READY" | "MAINTENANCE_HOLD_RELEASE" | "DIAGNOSTIC_LEASE" | "DIAGNOSTIC_COMPLETE" | "DIAGNOSTIC_ABORT" | "AUDIT_TEST" | "AUDIT_TEST_LABEL_ATTENTION" | "AUDIT_TEST_LABEL_CONFIRMED" | "AUDIT_TEST_LABEL_QUEUED" | "AUDIT_DISCOVERY";
   printerId?: string | null;
   payload?: Record<string, unknown>;
   client?: SqlClient;
@@ -106,7 +106,7 @@ export const protectUpgradeUnknownAttempts = (input: {
 `);
 
 export const redeemPrintingUpgradeHandoff = (input: {
-  operation: "CONSUME" | "VERIFY" | "REVOKE" | "RELEASE_STATUS"; tokenHash: string;
+  operation: "CONSUME" | "VERIFY" | "REVOKE" | "RELEASE_STATUS" | "HOLD_STATUS"; tokenHash: string;
   binding: Record<string, string | null>;
 }) => oneJson(prisma, Prisma.sql`
   SELECT app_rls.printing_upgrade_handoff(

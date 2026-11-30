@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { withWindowsSubmissionMutex } from "./windowsMaintenanceDrain";
 import { matchGenerationRelease, quiescenceStatement } from "../services/printRecoveryWire";
 
 const stateDirectory = () => path.dirname(path.resolve(process.env.PRINT_AGENT_STATE_FILE ||
@@ -133,8 +134,8 @@ export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?:
     "    throw 'The Windows print execution generation is stopped.'",
     "  } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }",
   ];
-  return [
-    "$ErrorActionPreference = 'Stop'",
+  // Hold the bridge mutex before the generation mutex for every device operation.
+  return withWindowsSubmissionMutex([
     `$submissionMutex = [Threading.Mutex]::new($false, 'Global\\MSCQR-Submission-${mutexId}')`,
     "$ownsSubmissionMutex = $false",
     "try {",
@@ -148,5 +149,5 @@ export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?:
     "  if ($ownsSubmissionMutex) { $submissionMutex.ReleaseMutex() }",
     "  $submissionMutex.Dispose()",
     "}",
-  ];
+  ]);
 };
