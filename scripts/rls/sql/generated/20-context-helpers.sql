@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f'
+    AND source_contract_sha256='fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:56828cdd2818146d3d69f8de6037ae6a0a42a9cf0c066e55f91c3fcb2472095f')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -684,6 +684,15 @@ BEGIN
       'needsReconciliation',count(*) FILTER (WHERE bucket='needsReconciliation'),
       'scanned',count(*) FILTER (WHERE status='SCANNED'),
       'redeemed',count(*) FILTER (WHERE status='REDEEMED'),
+      'statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE status='DORMANT'),
+        'active',count(*) FILTER (WHERE status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE status='SCANNED')),
       'activePrintRun',EXISTS (
         SELECT 1 FROM public."PrintJob" active_job
         JOIN public."PrintSession" active_session ON active_session."printJobId"=active_job.id
