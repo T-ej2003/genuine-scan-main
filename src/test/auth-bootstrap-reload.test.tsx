@@ -125,8 +125,9 @@ const renderAt = (path: string) => {
 
 describe("auth bootstrap after reload", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     queryClient.clear();
+    vi.mocked(apiClient.logoutSession).mockResolvedValue({ success: true });
     vi.mocked(apiClient.getToken).mockReturnValue(null);
     vi.mocked(apiClient.getCurrentUser).mockResolvedValue({
       success: false,
@@ -190,14 +191,15 @@ describe("auth bootstrap after reload", () => {
     vi.spyOn(Date, "now").mockImplementation(() => now);
     let resolveMe: (value: Awaited<ReturnType<typeof apiClient.getCurrentUser>>) => void = () => undefined;
     vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: true, data: { user: manufacturerUser } } as any);
-    vi.mocked(apiClient.getCurrentUser).mockImplementation(() => new Promise(resolve => { resolveMe = resolve; }) as ReturnType<typeof apiClient.getCurrentUser>);
+    vi.mocked(apiClient.getCurrentUser).mockResolvedValueOnce({ success: false, status: 401 } as any)
+      .mockImplementation(() => new Promise(resolve => { resolveMe = resolve; }) as ReturnType<typeof apiClient.getCurrentUser>);
 
     renderAt("/dashboard");
     await screen.findByTestId("protected-dashboard-probe");
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
 
-    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2));
     expect(apiClient.refreshSession).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("protected-dashboard-probe")).toBeInTheDocument();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
@@ -211,13 +213,14 @@ describe("auth bootstrap after reload", () => {
     let now = 100_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: true, data: { user: manufacturerUser } } as any);
-    vi.mocked(apiClient.getCurrentUser).mockResolvedValue({ success: false, status: 429, retryAfterSec: 755 } as any);
+    vi.mocked(apiClient.getCurrentUser).mockResolvedValueOnce({ success: false, status: 401 } as any)
+      .mockResolvedValue({ success: false, status: 429, retryAfterSec: 755 } as any);
 
     renderAt("/dashboard");
     await screen.findByTestId("protected-dashboard-probe");
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
-    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledOnce());
+    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2));
     expect(apiClient.refreshSession).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("protected-dashboard-probe")).toBeInTheDocument();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
@@ -314,6 +317,8 @@ describe("auth bootstrap after reload", () => {
     vi.mocked(apiClient.refreshSession)
       .mockResolvedValueOnce({ success: true, data: { user: manufacturerUser } } as any)
       .mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }) as ReturnType<typeof apiClient.refreshSession>);
+    let finishLogout: (value: Awaited<ReturnType<typeof apiClient.logoutSession>>) => void = () => undefined;
+    vi.mocked(apiClient.logoutSession).mockImplementationOnce(() => new Promise(resolve => { finishLogout = resolve; }));
     renderAt("/dashboard");
     await screen.findByTestId("protected-dashboard-probe");
     now += 61_000;
@@ -321,6 +326,10 @@ describe("auth bootstrap after reload", () => {
     await waitFor(() => expect(apiClient.refreshSession).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: "Log out" }));
     await act(async () => resolveRefresh({ success: true, data: { user: manufacturerUser } } as any));
+    expect(apiClient.logoutSession).toHaveBeenCalledWith(manufacturerUser.id);
+    expect(window.location.pathname).toBe("/batches");
+    expect(screen.queryByTestId("protected-batches-probe")).not.toBeInTheDocument();
+    await act(async () => finishLogout({ success: true }));
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
     expect(apiClient.getBatches).not.toHaveBeenCalled();
   });
@@ -352,7 +361,7 @@ describe("auth bootstrap after reload", () => {
     await screen.findByTestId("protected-dashboard-probe");
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
-    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledOnce());
+    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2));
     expect(screen.getByTestId("protected-dashboard-probe")).toBeInTheDocument();
     expect(screen.queryByTestId("protected-batches-probe")).not.toBeInTheDocument();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
@@ -368,7 +377,7 @@ describe("auth bootstrap after reload", () => {
     await screen.findByTestId("protected-dashboard-probe");
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Check session" }));
-    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledOnce());
+    await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
     await act(async () => { await Promise.resolve(); });
@@ -394,7 +403,7 @@ describe("auth bootstrap after reload", () => {
     expect(screen.queryByText(/no token provided/i)).not.toBeInTheDocument();
   });
 
-  it("restores a valid access-cookie session after refresh is throttled", async () => {
+  it("restores a valid access-cookie session without hitting the refresh route", async () => {
     vi.mocked(apiClient.refreshSession).mockResolvedValue({
       success: false, status: 429, retryAfterSec: 45, error: "Rate limited",
     } as Awaited<ReturnType<typeof apiClient.refreshSession>>);
@@ -404,13 +413,13 @@ describe("auth bootstrap after reload", () => {
 
     renderAt("/batches");
 
-    await waitFor(() => expect(apiClient.refreshSession).toHaveBeenCalledOnce());
+    expect(apiClient.refreshSession).not.toHaveBeenCalled();
     await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledOnce());
     expect(await screen.findByTestId("protected-batches-probe")).toBeInTheDocument();
     expect(apiClient.getBatches).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps protected queries pending and retries after both restore paths fail transiently", async () => {
+  it("backs off a transient read and a subsequent throttled refresh", async () => {
     vi.useFakeTimers();
     vi.mocked(apiClient.refreshSession)
       .mockResolvedValueOnce({ success: false, status: 429, retryAfterSec: 45 } as any)
@@ -418,11 +427,11 @@ describe("auth bootstrap after reload", () => {
     vi.mocked(apiClient.getCurrentUser).mockResolvedValueOnce({ success: false, status: 503 } as any);
     try {
       await act(async () => { renderAt("/batches"); await Promise.resolve(); });
-      expect(apiClient.refreshSession).toHaveBeenCalledOnce();
+      expect(apiClient.refreshSession).not.toHaveBeenCalled();
       expect(apiClient.getCurrentUser).toHaveBeenCalledOnce();
       expect(apiClient.getBatches).not.toHaveBeenCalled();
       expect(screen.queryByTestId("protected-batches-probe")).not.toBeInTheDocument();
-      await act(async () => { await vi.advanceTimersByTimeAsync(44_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(54_000); });
       expect(apiClient.refreshSession).toHaveBeenCalledOnce();
       await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
       expect(apiClient.refreshSession).toHaveBeenCalledTimes(2);
@@ -432,12 +441,11 @@ describe("auth bootstrap after reload", () => {
     }
   });
 
-  it("treats refresh-token revocation as terminal even if current-user lookup would be transient", async () => {
+  it("treats refresh-token revocation as terminal after the access cookie expires", async () => {
     vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: false, status: 401 } as any);
-    vi.mocked(apiClient.getCurrentUser).mockResolvedValue({ success: false, status: 503 } as any);
     renderAt("/batches");
     await waitFor(() => expect(apiClient.refreshSession).toHaveBeenCalledOnce());
-    expect(apiClient.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiClient.getCurrentUser).toHaveBeenCalledOnce();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
     expect(screen.queryByTestId("protected-batches-probe")).not.toBeInTheDocument();
   });
@@ -446,7 +454,7 @@ describe("auth bootstrap after reload", () => {
     vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: false, status: 403, code: "AUTH_SCOPE_UNAVAILABLE" } as any);
     renderAt("/batches");
     await waitFor(() => expect(apiClient.refreshSession).toHaveBeenCalledOnce());
-    expect(apiClient.getCurrentUser).not.toHaveBeenCalled();
+    expect(apiClient.getCurrentUser).toHaveBeenCalledOnce();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
     expect(screen.queryByTestId("protected-batches-probe")).not.toBeInTheDocument();
   });
@@ -456,6 +464,19 @@ describe("auth bootstrap after reload", () => {
     renderAt("/dashboard");
     await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledOnce());
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
+  });
+
+  it("revalidates shared cookies when another tab wins refresh", async () => {
+    vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" });
+    vi.mocked(apiClient.getCurrentUser)
+      .mockResolvedValueOnce({ success: false, status: 401 })
+      .mockResolvedValueOnce({ success: true, data: { user: manufacturerUser } });
+
+    renderAt("/batches");
+    expect(await screen.findByTestId("protected-batches-probe")).toBeInTheDocument();
+    expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2);
+    expect(apiClient.refreshSession).toHaveBeenCalledOnce();
+    expect(apiClient.logout).not.toHaveBeenCalled();
   });
 
   it("keeps a throttled refresh plus expired access cookie pending", async () => {

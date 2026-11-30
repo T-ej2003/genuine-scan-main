@@ -102,10 +102,8 @@ export const createAuthApi = (core: ApiClientCore) => ({
     });
   },
 
-  async logoutSession() {
-    const response = await core.request("/auth/logout", { method: "POST" });
-    core.logout();
-    return response;
+  async logoutSession(actorId: string) {
+    return core.revokeBrowserSession(actorId);
   },
 
   async forgotPassword(email: string) {

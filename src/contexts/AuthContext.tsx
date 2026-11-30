@@ -16,7 +16,7 @@ interface AuthContextType {
   authBootstrapStatus: "bootstrapping" | "authenticated" | "unauthenticated";
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string; sessionStage?: "ACTIVE" | "MFA_BOOTSTRAP" }>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refresh: () => Promise<void>;
   completeMfaSession: (payload: { user?: any; auth?: AuthState | null }) => void;
 }
@@ -86,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [validatedTarget, setValidatedTarget] = useState(navigationTarget);
   const [navigationCheckInFlight, setNavigationCheckInFlight] = useState(false);
   const [authBootstrapStatus, setAuthBootstrapStatus] = useState<"bootstrapping" | "authenticated" | "unauthenticated">("bootstrapping");
+  const logoutInFlightRef = useRef(false);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const lastRefreshAttemptAtRef = useRef(0);
   const lastRefreshSuccessAtRef = useRef(0);
@@ -172,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const refresh = async () => {
+    if (logoutInFlightRef.current) return;
     if (refreshInFlightRef.current) return refreshInFlightRef.current;
     if (Date.now() < refreshCooldownUntilRef.current) return;
     refreshInFlightRef.current = (async () => {
@@ -188,19 +190,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         canGetCurrentUser
           ? apiClient.getCurrentUser({ skipAuthRefresh: true })
           : Promise.resolve({ success: false, error: "Current session lookup is unavailable" });
-      const restoreAttempts: Array<() => Promise<any>> = user || apiClient.getToken?.()
-        ? [getCurrentUser, refreshSession]
-        : [refreshSession, getCurrentUser];
+      // The access cookie can still be valid after all in-memory state was lost.
+      const restoreAttempts: Array<() => Promise<any>> = [getCurrentUser, refreshSession];
       let transientFailure = false;
       let retryableFailure = false;
 
-      for (const attempt of restoreAttempts) {
+      for (let index = 0; index < restoreAttempts.length; index += 1) {
+        const attempt = restoreAttempts[index];
         const res = await attempt().catch((error: unknown) => ({
           success: false,
           status: 0,
           error: error instanceof Error ? error.message : "Session restore failed",
         }));
         if (generation !== sessionGenerationRef.current) return;
+        if (res?.code === "REQUEST_SCOPE_CHANGED") {
+          transientFailure = true;
+          retryableFailure = true;
+          refreshCooldownUntilRef.current = Math.max(refreshCooldownUntilRef.current, Date.now() + 1000);
+          if (attempt === refreshSession) restoreAttempts.push(getCurrentUser);
+          else if (index === 0) restoreAttempts[1] = getCurrentUser;
+          continue;
+        }
         if ((attempt === refreshSession && res?.status === 401) || res?.code === "AUTH_SCOPE_UNAVAILABLE") {
           clearSession();
           return;
@@ -219,7 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             refreshCooldownUntilRef.current,
             Date.now() + Math.max(fallbackSec, Number(res?.retryAfterSec) || 0) * 1000,
           );
-          if (attempt === getCurrentUser && user && res?.status !== 403) break;
+          if (attempt === getCurrentUser && res?.status !== 403) break;
           continue;
         }
       }
@@ -236,8 +246,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onAuthLogout = () => clearSession();
+    const unsubscribeRefresh = apiClient.onSessionRefresh?.(payload => {
+      lastRefreshSuccessAtRef.current = Date.now();
+      setAuthStateFromPayload(payload);
+    });
     let retryCount = 0;
     const onScopeRefresh = () => {
+      if (logoutInFlightRef.current) return;
       if (scopeRetryRef.current !== null) window.clearTimeout(scopeRetryRef.current);
       scopeRetryRef.current = null;
       if (isRequestCoordinatorScopeReady()) return;
@@ -272,12 +287,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       if (scopeRetryRef.current !== null) window.clearTimeout(scopeRetryRef.current);
+      unsubscribeRefresh?.();
       window.removeEventListener("auth:logout", onAuthLogout);
       window.removeEventListener("auth:scope-refresh", onScopeRefresh);
     };
   }, []);
 
   useEffect(() => {
+    if (logoutInFlightRef.current) return;
     if (DISABLE_E2E_AUTH_POLLING) {
       setIsLoading(false);
       setValidatedTarget(navigationTarget);
@@ -372,11 +389,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    if (logoutInFlightRef.current) return;
+    const actorId = user?.id;
     clearSession();
-    void apiClient.logoutSession().catch(() => {
-      // Local session state is already cleared; server logout is best effort.
-    });
+    if (!actorId) return;
+    logoutInFlightRef.current = true;
+    setIsLoading(true);
+    try {
+      await apiClient.logoutSession(actorId);
+    } catch {
+      // Local session state is already cleared.
+    } finally {
+      logoutInFlightRef.current = false;
+      setIsLoading(false);
+    }
   };
 
   const value = useMemo<AuthContextType>(

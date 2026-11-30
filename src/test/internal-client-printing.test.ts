@@ -21,6 +21,8 @@ const createCore = (request: (endpoint: string, options?: RequestInit) => Promis
   setToken: vi.fn(),
   getToken: () => null,
   logout: vi.fn(),
+  revokeBrowserSession: vi.fn(),
+  onSessionRefresh: vi.fn(),
   request: <T>(endpoint: string, options?: RequestInit) => request(endpoint, options) as Promise<ApiResponse<T>>,
 });
 

@@ -310,7 +310,7 @@ export default function Login() {
     setMfaQrDataUrl("");
     setMfaChallengeExpired(false);
     setError("");
-    logout();
+    void logout();
   };
 
   const copyBackupCodes = async () => {

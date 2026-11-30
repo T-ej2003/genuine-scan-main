@@ -1,6 +1,7 @@
 import { emitMutationEvent } from "@/lib/mutation-events";
 import { clearRequestCoordinator, getRequestCoordinatorActorId, getRequestCoordinatorScope, isRequestCoordinatorScopeReady, setRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import { recordSupportNetworkLog, reportSupportRuntimeIssue } from "@/lib/support-diagnostics";
+import type { AuthState } from "@/types";
 
 export const BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -24,7 +25,8 @@ type RequestOptions = RequestInit & {
   skipJson?: boolean;
   timeoutMs?: number;
   skipAuthRefresh?: boolean;
-  skipRefreshDedup?: boolean;
+  skipAuthCookieLock?: boolean;
+  skipAuthProjection?: boolean;
   suppressMutationEvent?: boolean;
 };
 
@@ -265,10 +267,14 @@ const normalizeErrorMessage = (status: number, payload: unknown, endpoint?: stri
   return cleaned || `HTTP ${status}`;
 };
 
+type RefreshedSession = { user: { id: string }; auth?: AuthState | null; accessToken?: string };
+
 export type ApiClientCore = {
   setToken(token: string | null): void;
   getToken(): string | null;
   logout(): void;
+  revokeBrowserSession(actorId: string): Promise<ApiResponse<unknown>>;
+  onSessionRefresh(listener: (session: RefreshedSession) => void): () => void;
   request<T>(endpoint: string, options?: RequestOptions): Promise<ApiResponse<T>>;
 };
 
@@ -276,11 +282,25 @@ export function createApiClientCore(): ApiClientCore {
   let token: string | null = null;
   const getCache = new Map<string, unknown>();
   const endpointCooldowns = new Map<string, { until: number; hits: number }>();
-  let refreshInFlight: Promise<ApiResponse<{ user: any; auth?: any; accessToken?: string }>> | null = null;
+  let refreshInFlight: Promise<ApiResponse<RefreshedSession>> | null = null;
+  const sessionRefreshListeners = new Set<(session: RefreshedSession) => void>();
+  const onSessionRefresh: ApiClientCore["onSessionRefresh"] = (listener) => {
+    sessionRefreshListeners.add(listener);
+    return () => { sessionRefreshListeners.delete(listener); };
+  };
   let sessionEpoch = 0;
   const refreshVersionKey = "mscqr:auth-refresh-version";
   const readRefreshVersion = () => {
     try { return window.localStorage.getItem(refreshVersionKey) || ""; } catch { return null; }
+  };
+
+  const withAuthCookieLock = async <T>(work: () => Promise<T>): Promise<T> =>
+    typeof navigator !== "undefined" && navigator.locks
+      ? await navigator.locks.request("mscqr-auth-refresh", work)
+      : work();
+
+  const markCookieChange = () => {
+    try { window.localStorage.setItem(refreshVersionKey, crypto.randomUUID()); } catch { /* Auth still succeeded. */ }
   };
 
   const normalizeCooldownEndpoint = (endpoint: string) => {
@@ -376,38 +396,42 @@ export function createApiClientCore(): ApiClientCore {
     endpoint.startsWith("/auth/mfa/");
 
   const request = async <T>(endpoint: string, options: RequestOptions = {}): Promise<ApiResponse<T>> => {
-    if (endpoint === "/auth/login") {
-      sessionEpoch += 1;
-      setRequestCoordinatorScope(null);
+    if (endpoint === "/auth/login" && !options.skipAuthCookieLock) {
+      const epoch = ++sessionEpoch;
       clearRequestCoordinator();
+      return withAuthCookieLock(async () => {
+        if (epoch !== sessionEpoch) return { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" };
+        const response = await request<T>(endpoint, { ...options, skipAuthCookieLock: true });
+        if (response.success) markCookieChange();
+        return response;
+      });
     }
     if (!isRequestCoordinatorScopeReady() && !endpoint.startsWith("/auth/")) {
       return { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED", error: "Request scope is refreshing" };
     }
-    if (endpoint === "/auth/refresh" && !options.skipRefreshDedup) {
+    if (endpoint === "/auth/refresh" && !options.skipAuthCookieLock) {
       if (!refreshInFlight) {
         const epoch = sessionEpoch;
         const scope = getRequestCoordinatorScope();
         const queuedVersion = readRefreshVersion();
-        const runRefresh = (): Promise<ApiResponse<{ user: any; auth?: any; accessToken?: string }>> => {
+        const runRefresh = (): Promise<ApiResponse<RefreshedSession>> => {
           if (epoch !== sessionEpoch || scope !== getRequestCoordinatorScope()) {
             return Promise.resolve({ success: false, status: 409, code: "REQUEST_SCOPE_CHANGED", error: "Request scope changed" });
           }
           if (queuedVersion !== null && readRefreshVersion() !== queuedVersion) {
             return Promise.resolve({ success: false, status: 409, code: "REQUEST_SCOPE_CHANGED", error: "Session changed during refresh" });
           }
-          return request<{ user: any; auth?: any; accessToken?: string }>(endpoint, { ...options, skipRefreshDedup: true }).then((response) => {
+          return request<RefreshedSession>(endpoint, { ...options, skipAuthCookieLock: true }).then((response) => {
             if (epoch !== sessionEpoch) return { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED", error: "Request scope changed" };
             if (response.success) {
               sessionEpoch += 1;
-              try { window.localStorage.setItem(refreshVersionKey, crypto.randomUUID()); } catch { /* Refresh still succeeded. */ }
+              markCookieChange();
+              if (response.data?.user) for (const listener of sessionRefreshListeners) listener(response.data);
             }
             return response;
           });
         };
-        refreshInFlight = (async () => typeof navigator !== "undefined" && navigator.locks
-          ? await navigator.locks.request("mscqr-auth-refresh", runRefresh)
-          : await runRefresh())().finally(() => {
+        refreshInFlight = withAuthCookieLock(runRefresh).finally(() => {
           refreshInFlight = null;
         });
       }
@@ -490,7 +514,7 @@ export function createApiClientCore(): ApiClientCore {
     };
 
     const refreshOnce = () =>
-      request<{ user: any; auth?: any; accessToken?: string }>("/auth/refresh", {
+      request<RefreshedSession>("/auth/refresh", {
         method: "POST",
         skipAuthRefresh: true,
       });
@@ -625,7 +649,7 @@ export function createApiClientCore(): ApiClientCore {
       endpointCooldowns.delete(cooldownKey);
 
       if (payload && typeof payload === "object" && "success" in payload) {
-        if (payload.success && ["/auth/login", "/auth/me", "/auth/refresh"].includes(endpoint)) {
+        if (payload.success && !options.skipAuthProjection && ["/auth/login", "/auth/me", "/auth/refresh"].includes(endpoint)) {
           const authUser = payload.data?.user || (payload.data?.id ? payload.data : null);
           if (authUser) {
             const auth = payload.data?.auth || authUser.auth || null;
@@ -673,10 +697,35 @@ export function createApiClientCore(): ApiClientCore {
     }
   };
 
+  const revokeBrowserSession: ApiClientCore["revokeBrowserSession"] = (actorId) => {
+    const epoch = sessionEpoch;
+    const pendingRefresh = refreshInFlight;
+    return withAuthCookieLock(async () => {
+      // Wait for an already dispatched rotation to finish setting cookies.
+      await pendingRefresh?.catch(() => undefined);
+      const changed = { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" };
+      if (epoch !== sessionEpoch) return changed;
+      const options = { skipAuthRefresh: true, skipAuthProjection: true };
+      let current = await request<RefreshedSession & { id?: string }>("/auth/me", options);
+      if (current.status === 401 && epoch === sessionEpoch) {
+        current = await request<RefreshedSession>("/auth/refresh", { ...options, method: "POST", skipAuthCookieLock: true });
+      }
+      if (epoch !== sessionEpoch) return changed;
+      if (!current.success) return current;
+      // A sibling tab may have installed a different actor's cookies.
+      if ((current.data?.user?.id ?? current.data?.id) !== actorId) return changed;
+      const result = await request("/auth/logout", { ...options, method: "POST", keepalive: true });
+      if (result.success) markCookieChange();
+      return result;
+    });
+  };
+
   return {
     setToken,
     getToken,
     logout,
+    revokeBrowserSession,
+    onSessionRefresh,
     request,
   };
 }

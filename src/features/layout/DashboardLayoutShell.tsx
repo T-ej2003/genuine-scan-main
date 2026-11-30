@@ -73,8 +73,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const handleLogout = () => {
     printerConnection.clearPrinterDialogSession();
     clearActivePrintSession();
-    logout();
-    navigate("/login");
+    void logout();
   };
 
   const workspaceLabel = resolveWorkspaceLabel(user);
