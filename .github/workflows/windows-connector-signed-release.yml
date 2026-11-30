@@ -825,7 +825,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
           TARGET_SOURCE_SHA: ${{ inputs.signed_candidate_source_sha }}
-          TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
+          REQUESTED_TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
           ISOLATED_API: ${{ vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN }}
           ISOLATED_UI: ${{ vars.MSCQR_APPROVED_QUALIFICATION_UI_ORIGIN }}
           TARGET_RUN_ID: ${{ inputs.signed_candidate_run_id }}
@@ -839,12 +839,17 @@ jobs:
           }
           $isolated = $env:QUALIFICATION_ONLY -ceq 'true'
           $targetSource = $env:GITHUB_SHA
+          $verifiedTargetRuntime = $null
+          $requestedTargetRuntime = $env:REQUESTED_TARGET_RUNTIME_SHA256
+          if ($requestedTargetRuntime -and $requestedTargetRuntime -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Target runtime SHA-256 must be a lowercase SHA-256 digest.'
+          }
           $firstParents = @(git rev-list --first-parent $env:GITHUB_SHA)
           if ($LASTEXITCODE -ne 0) { throw 'Protected main history is unavailable.' }
           if ($isolated) {
             $targetSource = $env:TARGET_SOURCE_SHA
             if ($targetSource -cnotmatch '^[0-9a-f]{40}$' -or $targetSource -cnotin $firstParents -or
-                $env:TARGET_RUNTIME_SHA256 -cnotmatch '^[a-f0-9]{64}$' -or !$env:ISOLATED_API -or !$env:ISOLATED_UI) {
+                !$requestedTargetRuntime -or !$env:ISOLATED_API -or !$env:ISOLATED_UI) {
               throw 'Exact isolated target source, runtime digest and approved HTTPS origins are required.'
             }
           }
@@ -943,13 +948,16 @@ jobs:
                 $claim.sourceTree -ceq $tree -and $claim.workflowSha -ceq $run.head_sha -and
                 $claim.runId -ceq [string]$item.runId -and $claim.version -ceq $item.version -and
                 $claim.apiOrigin -ceq $env:ISOLATED_API -and $claim.uiOrigin -ceq $env:ISOLATED_UI -and
-                $claim.runtimeSha256 -cmatch '^[a-f0-9]{64}$' -and
-                ($item.role -ne 'target' -or ($sourceSha -ceq $targetSource -and $claim.runtimeSha256 -ceq $env:TARGET_RUNTIME_SHA256)) -and
+                $claim.runtimeSha256 -is [string] -and $claim.runtimeSha256 -cmatch '^[a-f0-9]{64}$' -and
+                ($item.role -ne 'target' -or ($sourceSha -ceq $targetSource -and $claim.runtimeSha256 -ceq $requestedTargetRuntime)) -and
                 @($_.verificationResult.statement.subject | Where-Object { $_.digest.sha256 -ceq $item.digest }).Count -eq 1
               })
               if ($bound.Count -ne 1) { throw 'Isolated installer does not bind the approved source, runtime and origins.' }
+              $runtime = $bound[0].verificationResult.statement.predicate.runtimeSha256
               if ($item.role -eq 'source') {
-                "EXPECTED_SOURCE_RUNTIME_SHA256=$($bound[0].verificationResult.statement.predicate.runtimeSha256)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+                "EXPECTED_SOURCE_RUNTIME_SHA256=$runtime" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+              } else {
+                $verifiedTargetRuntime = $runtime
               }
             }
             $signature = Get-AuthenticodeSignature -LiteralPath $installer
@@ -962,6 +970,24 @@ jobs:
               throw 'Unexpected signed installer publisher.'
             }
             if ($item.role -eq 'source') { $sourceInstaller = $installer }
+          }
+          if (!$isolated) {
+            $manifest = Get-Content backend/local-print-agent/releases/manifest.json -Raw | ConvertFrom-Json
+            $records = @($manifest.releases | Where-Object {
+              $_.version -ceq $targetVersion -and $_.certification.targetSourceSha -ceq $targetSource -and
+              $_.certification.installerSha256 -ceq $env:TARGET_SHA256
+            })
+            if ($records.Count -gt 1) { throw 'Ambiguous target runtime certification.' }
+            if ($records.Count -eq 1) {
+              $verifiedTargetRuntime = $records[0].certification.runtimeSha256
+              if ($verifiedTargetRuntime -isnot [string] -or $verifiedTargetRuntime -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid certified target runtime digest.' }
+              if ($requestedTargetRuntime -and $requestedTargetRuntime -cne $verifiedTargetRuntime) {
+                throw 'Target runtime digest does not match authenticated candidate evidence.'
+              }
+            }
+          }
+          if ($verifiedTargetRuntime) {
+            "target_runtime_sha256=$verifiedTargetRuntime" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           }
           "target_version=$targetVersion" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "target_source_sha=$targetSource" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -1014,7 +1040,7 @@ jobs:
         env:
           TARGET_VERSION: ${{ steps.target.outputs.target_version }}
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.target_source_sha }}
-          TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
+          VERIFIED_TARGET_RUNTIME_SHA256: ${{ steps.target.outputs.target_runtime_sha256 }}
           TARGET_RUN_ID: ${{ inputs.signed_candidate_run_id }}
           TARGET_SHA256: ${{ inputs.signed_installer_sha256 }}
           SOURCE_VERSION: ${{ inputs.upgrade_source_version }}
@@ -1024,9 +1050,12 @@ jobs:
         run: |
           $qualification = @{scope='upgrade-qualification-only';targetVersion=$env:TARGET_VERSION;
             targetSourceSha=$env:TARGET_SOURCE_SHA;targetInstallerSha256=$env:TARGET_SHA256;
-            targetRuntimeSha256=$env:TARGET_RUNTIME_SHA256;targetSignedRunId=[long]$env:TARGET_RUN_ID;
+            targetSignedRunId=[long]$env:TARGET_RUN_ID;
             sources=@(@{version=$env:SOURCE_VERSION;runtimeSha256=$env:SOURCE_RUNTIME_SHA256;
               installerSha256=$env:SOURCE_SHA256;signedRunId=[long]$env:SOURCE_RUN_ID})}
+          if ($env:VERIFIED_TARGET_RUNTIME_SHA256) {
+            $qualification.targetRuntimeSha256 = $env:VERIFIED_TARGET_RUNTIME_SHA256
+          }
           $qualification | ConvertTo-Json -Depth 6 | Set-Content "$env:RUNNER_TEMP\upgrade-qualification.json"
 
       - name: Upload controlled upgrade qualification
