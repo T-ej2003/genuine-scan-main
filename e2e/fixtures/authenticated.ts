@@ -6,7 +6,7 @@ type RoleCredentials = {
   email: string;
   password: string;
   displayName: string;
-  mfaBackupCode?: string;
+  mfaBackupCodes?: string[];
 };
 
 type AuthenticatedFixtures = {
@@ -16,25 +16,26 @@ type AuthenticatedFixtures = {
   manufacturerPage: Page;
 };
 
+const backupCodes = (value: string | undefined) => value?.split(",").map((code) => code.trim()).filter(Boolean);
+
 const seededCredentials: Record<SeededRole, RoleCredentials> = {
   superAdmin: {
     email: String(process.env.E2E_SUPERADMIN_EMAIL || "admin@mscqr.com").trim(),
     password: process.env.E2E_SUPERADMIN_PASSWORD?.trim() ?? "fake-password",
     displayName: "Super Admin",
+    mfaBackupCodes: backupCodes(process.env.E2E_SUPERADMIN_MFA_BACKUP_CODES),
   },
   licenseeAdmin: {
     email: String(process.env.E2E_LICENSEE_ADMIN_EMAIL || "admin@acme.com").trim(),
     password: process.env.E2E_LICENSEE_ADMIN_PASSWORD?.trim() ?? "fake-password",
     displayName: "Brand Admin",
+    mfaBackupCodes: backupCodes(process.env.E2E_LICENSEE_ADMIN_MFA_BACKUP_CODES),
   },
   manufacturer: {
     email: String(process.env.E2E_MANUFACTURER_EMAIL || "factory1@acme.com").trim(),
     password: process.env.E2E_MANUFACTURER_PASSWORD?.trim() ?? "fake-password",
     displayName: "Manufacturer",
-    mfaBackupCode: String(process.env.E2E_MANUFACTURER_MFA_BACKUP_CODES || "")
-      .split(",")
-      .map((code) => code.trim())
-      .filter(Boolean)[0],
+    mfaBackupCodes: backupCodes(process.env.E2E_MANUFACTURER_MFA_BACKUP_CODES),
   },
 };
 
@@ -68,11 +69,15 @@ export const loginAsSeededRole = async (page: Page, role: SeededRole) => {
   await page.locator("#email").fill(credentials.email);
   await page.locator("#password").fill(credentials.password);
   await page.getByRole("button", { name: /^sign in$/i }).click();
-  if (credentials.mfaBackupCode) {
+  const backupCode = credentials.mfaBackupCodes?.[base.info().retry];
+  if (backupCode) {
     const backupTab = page.getByRole("button", { name: /^backup code$/i });
-    if (await backupTab.isVisible({ timeout: 10_000 }).catch(() => false)) {
+    const canUseBackupCode = adminRoles.has(role)
+      ? await backupTab.waitFor({ state: "visible", timeout: 10_000 }).then(() => true)
+      : await backupTab.isVisible();
+    if (canUseBackupCode) {
       await backupTab.click();
-      await page.locator("#mfa-backup-code").fill(credentials.mfaBackupCode);
+      await page.locator("#mfa-backup-code").fill(backupCode);
       await page.getByRole("button", { name: /^open secure session$/i }).click();
     }
   }

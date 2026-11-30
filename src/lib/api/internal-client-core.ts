@@ -2,6 +2,7 @@ import { emitMutationEvent } from "@/lib/mutation-events";
 import { clearRequestCoordinator, getRequestCoordinatorActorId, getRequestCoordinatorScope, isRequestCoordinatorScopeReady, setRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import { recordSupportNetworkLog, reportSupportRuntimeIssue } from "@/lib/support-diagnostics";
 import type { AuthState } from "@/types";
+import { emitStepUpRequired, readCsrfCookieForEndpoint } from "./internal-client-auth";
 
 export const BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -351,41 +352,6 @@ export function createApiClientCore(): ApiClientCore {
 
   const emitLogout = () => {
     window.dispatchEvent(new Event("auth:logout"));
-  };
-
-  const emitStepUpRequired = (detail: {
-    endpoint: string;
-    method: string;
-    stepUpMethod?: "ADMIN_MFA" | "PASSWORD_REAUTH" | null;
-    message?: string;
-  }) => {
-    window.dispatchEvent(new CustomEvent("auth:step-up-required", { detail }));
-  };
-
-  const readCookie = (name: string) => {
-    try {
-      const match = document.cookie
-        .split(";")
-        .map((c) => c.trim())
-        .find((c) => c.startsWith(`${name}=`));
-      if (!match) return "";
-      return decodeURIComponent(match.split("=").slice(1).join("="));
-    } catch {
-      return "";
-    }
-  };
-
-  const readCsrfCookieForEndpoint = (endpoint: string) => {
-    const preferVerifyCookie = endpoint.startsWith("/verify/");
-    const candidates = preferVerifyCookie
-      ? ["mscqr_verify_csrf", "aq_csrf"]
-      : ["aq_csrf", "mscqr_verify_csrf"];
-
-    for (const candidate of candidates) {
-      const value = readCookie(candidate);
-      if (value) return value;
-    }
-    return "";
   };
 
   const isAuthRefreshEndpoint = (endpoint: string) =>

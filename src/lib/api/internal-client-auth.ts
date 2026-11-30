@@ -1,6 +1,41 @@
 import { type ApiClientCore, type ApiResponse } from "@/lib/api/internal-client-core";
 import type { AuthState } from "@/types";
 
+export const emitStepUpRequired = (detail: {
+  endpoint: string;
+  method: string;
+  stepUpMethod?: "ADMIN_MFA" | "PASSWORD_REAUTH" | null;
+  message?: string;
+}) => {
+  window.dispatchEvent(new CustomEvent("auth:step-up-required", { detail }));
+};
+
+const readCookie = (name: string) => {
+  try {
+    const match = document.cookie
+      .split(";")
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${name}=`));
+    if (!match) return "";
+    return decodeURIComponent(match.split("=").slice(1).join("="));
+  } catch {
+    return "";
+  }
+};
+
+export const readCsrfCookieForEndpoint = (endpoint: string) => {
+  const preferVerifyCookie = endpoint.startsWith("/verify/");
+  const candidates = preferVerifyCookie
+    ? ["mscqr_verify_csrf", "aq_csrf"]
+    : ["aq_csrf", "mscqr_verify_csrf"];
+
+  for (const candidate of candidates) {
+    const value = readCookie(candidate);
+    if (value) return value;
+  }
+  return "";
+};
+
 export const createAuthApi = (core: ApiClientCore) => ({
   async login(email: string, password: string) {
     const response = await core.request<{

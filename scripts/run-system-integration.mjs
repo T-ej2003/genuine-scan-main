@@ -220,11 +220,16 @@ const main = async () => {
     E2E_FRONTEND_PORT: String(frontendPort),
     E2E_SYSTEM_VALID_CODE: "P2A000001",
     E2E_SYSTEM_INVALID_CODE: "MSCQR-INTEGRATION-NOT-FOUND",
+    E2E_REAL_AUTH: "true",
+    E2E_REAL_AUTH_REQUIRED: "true",
+    E2E_SUPERADMIN_EMAIL: emails.superAdmin,
+    E2E_SUPERADMIN_PASSWORD: passwords.superAdmin,
+    E2E_LICENSEE_ADMIN_EMAIL: emails.licenseeAdminA,
+    E2E_LICENSEE_ADMIN_PASSWORD: passwords.licenseeAdminA,
     E2E_MANUFACTURER_EMAIL: emails.manufacturerA,
     E2E_MANUFACTURER_PASSWORD: passwords.manufacturerA,
     VITE_API_PROXY_TARGET: backendBaseUrl,
     VITE_E2E_DISABLE_TELEMETRY: "true",
-    VITE_E2E_DISABLE_AUTH_POLLING: "true",
     VITE_E2E_DISABLE_VERIFY_SESSION_POLLING: "true",
     VITE_E2E_DISABLE_PRINTER_AGENT_POLLING: "true",
   };
@@ -252,6 +257,10 @@ const main = async () => {
     prisma = new PrismaClient({ datasources: { db: { url: urls.seedUrl } } });
     preauthPrisma = new PrismaClient({ datasources: { db: { url: urls.preauthUrl } } });
     await seedP2Fixtures(prisma);
+    const { generateBackupCodes, replaceUserBackupCodes } = require("../backend/dist/services/auth/backupCodeMfaProvider");
+    const adminBackupCodes = generateBackupCodes(2);
+    await replaceUserBackupCodes({ userId: ids.superAdmin, codes: adminBackupCodes }, prisma);
+    testEnv.E2E_SUPERADMIN_MFA_BACKUP_CODES = adminBackupCodes.join(",");
     const tokens = await issueBearerTokens(preauthPrisma);
 
     backend = startProcess("npm", ["--prefix", "backend", "start"], testEnv);
@@ -316,7 +325,7 @@ const main = async () => {
     if (audit) throw new Error("unknown public verification wrote tenant-bound audit evidence");
 
     console.log("integration: running Playwright system tests");
-    run("npx", ["playwright", "test", "--config=playwright.system.config.ts", "e2e/system-integration.spec.ts"], {
+    run("npx", ["playwright", "test", "--config=playwright.system.config.ts", "e2e/system-integration.spec.ts", "e2e/p2-real-auth-db.spec.ts"], {
       env: testEnv,
     });
     await waitForFrontendTrafficDrain();
