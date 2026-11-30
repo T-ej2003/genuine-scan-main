@@ -1549,6 +1549,15 @@ BEGIN
       'needsReconciliation',count(*) FILTER (WHERE bucket='needsReconciliation'),
       'scanned',count(*) FILTER (WHERE status='SCANNED'),
       'redeemed',count(*) FILTER (WHERE status='REDEEMED'),
+      'statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE status='DORMANT'),
+        'active',count(*) FILTER (WHERE status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE status='SCANNED')),
       'activePrintRun',EXISTS (
         SELECT 1 FROM public."PrintJob" active_job
         JOIN public."PrintSession" active_session ON active_session."printJobId"=active_job.id
