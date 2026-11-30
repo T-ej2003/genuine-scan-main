@@ -71,17 +71,42 @@ describe("internal client core HTML error handling", () => {
       }));
     expect((await createAuthApi(session).logoutSession("actor")).success).toBe(true);
     expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url).split("/auth/").pop()))
-      .toEqual(["me", "refresh", "logout"]);
+      .toEqual(["logout", "refresh", "logout"]);
     expect(publish).not.toHaveBeenCalled();
     expect(getRequestCoordinatorScope()).toBe(loggedOutScope);
   });
 
-  it("does not revoke a different actor's browser session", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { id: "other" } }), {
-      headers: { "content-type": "application/json" },
+  it("revokes directly without a session read when the identity probe would be throttled", async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(async (url) =>
+      url.endsWith("/auth/me")
+        ? new Response(null, { status: 429 })
+        : new Response(JSON.stringify({ success: true }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).success).toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/auth\/logout$/), expect.objectContaining({
+      method: "DELETE", body: JSON.stringify({ expectedActorId: "actor" }),
+    }));
+  });
+
+  it("honors the logout endpoint's rejection of a different actor", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: "REQUEST_SCOPE_CHANGED" }), {
+      status: 409, headers: { "content-type": "application/json" },
     }));
     expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).code).toBe("REQUEST_SCOPE_CHANGED");
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the actor before using legacy logout on a predecessor backend", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { id: "other" } }), {
+        headers: { "content-type": "application/json" },
+      }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).code).toBe("REQUEST_SCOPE_CHANGED");
+    expect(fetch.mock.calls.map(([url, options]) => [String(url).split("/auth/").pop(), options.method ?? "GET"]))
+      .toEqual([["logout", "DELETE"], ["me", "GET"]]);
   });
 
   it("keeps the session after refresh throttling and respects Retry-After", async () => {

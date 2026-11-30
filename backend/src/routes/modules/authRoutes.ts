@@ -314,6 +314,7 @@ export const createAuthRoutes = () => {
   router.get("/auth/me", sessionReadIpLimiter, sessionReadPreAuthRouteLimiter, authenticateAnySession, sessionReadRouteLimiter, me);
   router.post("/auth/refresh", secureSessionPreAuthRouteLimiter, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, refresh);
   router.post("/auth/logout", secureSessionPreAuthRouteLimiter, authenticateAnySession, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, logout);
+  router.delete("/auth/logout", secureSessionPreAuthRouteLimiter, authenticateAnySession, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, logout);
   router.get("/auth/sessions", sessionReadPreAuthRouteLimiter, authenticate, sessionReadRouteLimiter, listSessions);
   router.post("/auth/sessions/revoke-all", secureSessionPreAuthRouteLimiter, authenticate, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, revokeAllSessionsController);
   router.post("/auth/sessions/:id/revoke", secureSessionPreAuthRouteLimiter, authenticate, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, revokeSessionController);

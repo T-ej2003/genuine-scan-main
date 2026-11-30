@@ -2,7 +2,7 @@ import { emitMutationEvent } from "@/lib/mutation-events";
 import { clearRequestCoordinator, getRequestCoordinatorActorId, getRequestCoordinatorScope, isRequestCoordinatorScopeReady, setRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import { recordSupportNetworkLog, reportSupportRuntimeIssue } from "@/lib/support-diagnostics";
 import type { AuthState } from "@/types";
-import { emitStepUpRequired, readCsrfCookieForEndpoint } from "./internal-client-auth";
+import { emitStepUpRequired, friendlyUnauthenticatedMessage, readCsrfCookieForEndpoint, revokeLegacyBrowserSession } from "./internal-client-auth";
 
 export const BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -29,17 +29,6 @@ type RequestOptions = RequestInit & {
   skipAuthCookieLock?: boolean;
   skipAuthProjection?: boolean;
   suppressMutationEvent?: boolean;
-};
-
-const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please sign in again.";
-
-const friendlyUnauthenticatedMessage = (message?: string | null) => {
-  const normalized = String(message || "").trim();
-  if (!normalized) return SESSION_EXPIRED_MESSAGE;
-  if (/no token provided|no refresh token|not authenticated|unauthorized/i.test(normalized)) {
-    return SESSION_EXPIRED_MESSAGE;
-  }
-  return normalized;
 };
 
 const extractAccessToken = (payload: unknown) => {
@@ -672,15 +661,19 @@ export function createApiClientCore(): ApiClientCore {
       const changed = { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" };
       if (epoch !== sessionEpoch) return changed;
       const options = { skipAuthRefresh: true, skipAuthProjection: true };
-      let current = await request<RefreshedSession & { id?: string }>("/auth/me", options);
-      if (current.status === 401 && epoch === sessionEpoch) {
-        current = await request<RefreshedSession>("/auth/refresh", { ...options, method: "POST", skipAuthCookieLock: true });
+      const sendLogout = () => request("/auth/logout", {
+        ...options, method: "DELETE", keepalive: true, body: JSON.stringify({ expectedActorId: actorId }),
+      });
+      let result = await sendLogout();
+      if (result.status === 404 || result.status === 405) {
+        result = await revokeLegacyBrowserSession(request, actorId, () => epoch === sessionEpoch);
+      } else if (result.status === 401 && epoch === sessionEpoch) {
+        const refreshed = await request<RefreshedSession>("/auth/refresh", { ...options, method: "POST", skipAuthCookieLock: true });
+        if (epoch !== sessionEpoch) return changed;
+        if (!refreshed.success) return refreshed;
+        if (refreshed.data?.user?.id !== actorId) return changed;
+        result = await sendLogout();
       }
-      if (epoch !== sessionEpoch) return changed;
-      if (!current.success) return current;
-      // A sibling tab may have installed a different actor's cookies.
-      if ((current.data?.user?.id ?? current.data?.id) !== actorId) return changed;
-      const result = await request("/auth/logout", { ...options, method: "POST", keepalive: true });
       if (result.success) markCookieChange();
       return result;
     });

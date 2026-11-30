@@ -236,6 +236,13 @@ export const logout = async (req: Request, res: Response) => {
     if (!claims?.userId || !claims.sessionId || claims.sessionStage !== "ACTIVE") {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
+    const expectedActorId: unknown = req.body?.expectedActorId;
+    if (req.method === "DELETE" && (typeof expectedActorId !== "string" || expectedActorId.length === 0 || expectedActorId.length > 128)) {
+      return res.status(400).json({ success: false, error: "Invalid logout request" });
+    }
+    if (req.method === "DELETE" && expectedActorId !== claims.userId) {
+      return res.status(409).json({ success: false, code: "REQUEST_SCOPE_CHANGED", error: "Browser session changed" });
+    }
     const sessionId = claims.sessionId;
     const requestId = getRequestId(req);
     const capability = String((req as Request & { databaseSessionCapability?: unknown }).databaseSessionCapability || "");

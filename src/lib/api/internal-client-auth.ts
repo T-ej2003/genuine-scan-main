@@ -1,6 +1,17 @@
 import { type ApiClientCore, type ApiResponse } from "@/lib/api/internal-client-core";
 import type { AuthState } from "@/types";
 
+const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please sign in again.";
+
+export const friendlyUnauthenticatedMessage = (message?: string | null) => {
+  const normalized = String(message || "").trim();
+  if (!normalized) return SESSION_EXPIRED_MESSAGE;
+  if (/no token provided|no refresh token|not authenticated|unauthorized/i.test(normalized)) {
+    return SESSION_EXPIRED_MESSAGE;
+  }
+  return normalized;
+};
+
 export const emitStepUpRequired = (detail: {
   endpoint: string;
   method: string;
@@ -34,6 +45,20 @@ export const readCsrfCookieForEndpoint = (endpoint: string) => {
     if (value) return value;
   }
   return "";
+};
+
+export const revokeLegacyBrowserSession = async (request: ApiClientCore["request"], actorId: string, isCurrent: () => boolean) => {
+  const options = { skipAuthRefresh: true, skipAuthProjection: true };
+  const changed = { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" };
+  type Actor = { id?: string; user?: { id: string } };
+  let current = await request<Actor>("/auth/me", options);
+  if (current.status === 401 && isCurrent()) {
+    current = await request<Actor>("/auth/refresh", { ...options, method: "POST", skipAuthCookieLock: true });
+  }
+  if (!isCurrent()) return changed;
+  if (!current.success) return current;
+  if ((current.data?.user?.id ?? current.data?.id) !== actorId) return changed;
+  return request("/auth/logout", { ...options, method: "POST", keepalive: true });
 };
 
 export const createAuthApi = (core: ApiClientCore) => ({
