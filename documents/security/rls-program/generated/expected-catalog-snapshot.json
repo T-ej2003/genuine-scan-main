@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
+  "sourceContractSha256": "41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -70,7 +70,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "f1cd5d9eb55b753994c4c56a5de53aa6d2281d8a6df3d907b22e892b14bc99f1"
+      "sha256": "6656186113b5782b2a6248f88e2997762956482b0cced82e393a2dd50fd68db5"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -86,7 +86,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "b51e63da0ebd22802cc72891fb2fa1efbf874b39ef75f9addc4310f04e2f4ae4"
+      "sha256": "961aa39632e1ff4b2ed53017d4937cca308fa59e3c9a094394083ae9c8474711"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -102,7 +102,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "76cfba7bb5ac6c13f4a120c3f988cce5ab74dc0137708943af2f1458bcc13753"
+      "sha256": "5995f74d21997294d6dd12ab26887baa157e9eedf521dcdfb05d0174824c3d7a"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -285,12 +285,20 @@
       "sha256": "91b33d92ec75e05f94046d985c4858817c540a0229109715f2b957113c19c6d3"
     },
     {
+      "path": "backend/src/rls-waves/session-b/b03/requestAccessFunctions.sql",
+      "sha256": "43b69eb63de26a20e9fd4b2c37d4902d25f52d39c27a26ae46418b32e17a31ad"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/requestAccessRollback.sql",
+      "sha256": "31752a1fa306f29c929215e22ab97eac3d890fc469b2daa6de05cef753fe9d38"
+    },
+    {
       "path": "backend/src/rls-waves/session-b/b03/b03OutboxRollback.sql",
       "sha256": "567b853d9511e4ac71f9df48df8b55e80d2bcd3d02a30516aee468cadcfd70bf"
     },
     {
       "path": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
-      "sha256": "93674a16fbfd3fc97b86b7726f6637ef3a65dfcade7aeebf5dfffc82dfaf1af5"
+      "sha256": "e9882a61797d8d2ad25a0e7f5e657a7c08cd06d33a7593eae128252f086d2b63"
     },
     {
       "path": "backend/src/services/auditLogOutboxService.ts",
@@ -323,6 +331,10 @@
     {
       "path": "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql",
       "sha256": "128cf3666fbcfbc2a2751c55a6b8b1e712c94239beffbaca8953ca1a87caa55c"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b02/publicSupportIntakeFunctions.sql",
+      "sha256": "f5a5bb1512a78100529b7bf066d9a47391878c8224c28c56d1ee11911746a685"
     },
     {
       "path": "backend/src/rls-waves/session-b/b02/publicVerificationRollback.sql",
@@ -1390,7 +1402,7 @@
         "contract:b03-claim-incident-email:ActionIdempotencyKey:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -1414,7 +1426,7 @@
         "contract:b03-complete-incident-email:ActionIdempotencyKey:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -1437,7 +1449,7 @@
         "contract:b03-complete-incident-email:ActionIdempotencyKey:UPDATE"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -2143,7 +2155,7 @@
         "contract:b03-update-support-ticket:AuditLog:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -2166,7 +2178,7 @@
         "contract:b03-attention-queue:AuditLog:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -2828,6 +2840,29 @@
       "internalHelperOnly": true
     },
     {
+      "tableId": "table-audit-log",
+      "table": "AuditLog",
+      "policyName": "support_request_review_auditlog_insert",
+      "command": "INSERT",
+      "actors": [
+        "authenticated-application"
+      ],
+      "assurance": "source-rule-specific",
+      "purpose": [
+        "access-request-review"
+      ],
+      "scopeType": "security-definer-owner-capability-and-operation-selector",
+      "scopePredicate": "((SELECT app_rls.b03_authenticated_context_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND current_setting('app.b03_actor_role',true) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND current_setting('app.b03_operation',true)='request-access-update' AND \"userId\"=current_setting('app.b03_actor_id',true) AND \"orgId\" IS NOT DISTINCT FROM nullif(current_setting('app.b03_actor_org_id',true),'') AND \"licenseeId\" IS NULL AND action='REQUEST_ACCESS_UPDATED' AND \"entityType\"='RequestAccess' AND \"entityId\"=current_setting('app.b03_request_access_id',true)",
+      "columns": [],
+      "sourceCommandRuleIds": [
+        "contract:b03-request-access-review:AuditLog:INSERT"
+      ],
+      "workflowId": null,
+      "route": "Authenticated access request review boundary",
+      "certificationStatus": "pending",
+      "internalHelperOnly": true
+    },
+    {
       "tableId": "table-audit-log-outbox",
       "table": "AuditLogOutbox",
       "policyName": "b01_auditlogoutbox_insert",
@@ -2955,7 +2990,7 @@
         "contract:b03-respond-support-issue-report:AuditLogOutbox:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -3334,7 +3369,7 @@
         "contract:b03-resolve-incident-notification-scope:Batch:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -4678,7 +4713,7 @@
         "contract:b03-update-support-ticket:Incident:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -4863,7 +4898,7 @@
         "contract:b03-claim-incident-email:IncidentCommunication:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -4886,7 +4921,7 @@
         "contract:b03-complete-incident-email:IncidentCommunication:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -4909,7 +4944,7 @@
         "contract:b03-complete-incident-email:IncidentCommunication:UPDATE"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -4955,7 +4990,7 @@
         "contract:b03-complete-incident-email:IncidentEvent:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -5125,7 +5160,7 @@
         "contract:b03-update-support-ticket:IncidentHandoff:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -5731,7 +5766,7 @@
         "contract:b03-support-issue-screenshot-access:Licensee:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -6439,7 +6474,7 @@
         "contract:b03-support-issue-screenshot-access:ManufacturerLicenseeLink:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -6868,7 +6903,7 @@
         "contract:b03-respond-support-issue-report:Notification:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -6895,7 +6930,7 @@
         "contract:b03-respond-support-issue-report:Notification:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -6923,7 +6958,7 @@
         "contract:b03-respond-support-issue-report:Notification:UPDATE"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -7056,7 +7091,7 @@
         "contract:b03-support-issue-screenshot-access:Organization:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -7836,7 +7871,7 @@
         "contract:b03-attention-queue:PolicyAlert:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -9434,7 +9469,7 @@
         "contract:b03-resolve-incident-notification-scope:QRCode:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -10031,7 +10066,7 @@
         "contract:b03-attention-queue:QrScanLog:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -10425,7 +10460,7 @@
         "contract:b03-update-support-ticket:RefreshToken:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -10860,6 +10895,52 @@
       ],
       "workflowId": null,
       "route": "Release Fix 6 exact public verification boundary",
+      "certificationStatus": "pending",
+      "internalHelperOnly": true
+    },
+    {
+      "tableId": "table-request-access",
+      "table": "RequestAccess",
+      "policyName": "support_request_review_requestaccess_select",
+      "command": "SELECT",
+      "actors": [
+        "authenticated-application"
+      ],
+      "assurance": "source-rule-specific",
+      "purpose": [
+        "access-request-review"
+      ],
+      "scopeType": "security-definer-owner-capability-and-operation-selector",
+      "scopePredicate": "((SELECT app_rls.b03_authenticated_context_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND current_setting('app.b03_actor_role',true) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (current_setting('app.b03_operation',true)='request-access-read' OR (current_setting('app.b03_operation',true)='request-access-update' AND id=current_setting('app.b03_request_access_id',true)))",
+      "columns": [],
+      "sourceCommandRuleIds": [
+        "contract:b03-request-access-review:RequestAccess:SELECT"
+      ],
+      "workflowId": null,
+      "route": "Authenticated access request review boundary",
+      "certificationStatus": "pending",
+      "internalHelperOnly": true
+    },
+    {
+      "tableId": "table-request-access",
+      "table": "RequestAccess",
+      "policyName": "support_request_review_requestaccess_update",
+      "command": "UPDATE",
+      "actors": [
+        "authenticated-application"
+      ],
+      "assurance": "source-rule-specific",
+      "purpose": [
+        "access-request-review"
+      ],
+      "scopeType": "security-definer-owner-capability-and-operation-selector",
+      "scopePredicate": "((SELECT app_rls.b03_authenticated_context_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND current_setting('app.b03_actor_role',true) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND current_setting('app.b03_operation',true)='request-access-update' AND id=current_setting('app.b03_request_access_id',true)",
+      "columns": [],
+      "sourceCommandRuleIds": [
+        "contract:b03-request-access-review:RequestAccess:UPDATE"
+      ],
+      "workflowId": null,
+      "route": "Authenticated access request review boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11493,7 +11574,7 @@
         "contract:b03-create-support-issue-report:SupportIssueReport:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11520,7 +11601,7 @@
         "contract:b03-support-issue-screenshot-access:SupportIssueReport:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11545,7 +11626,7 @@
         "contract:b03-respond-support-issue-report:SupportIssueReport:UPDATE"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11641,7 +11722,7 @@
         "contract:b03-update-support-ticket:SupportTicket:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11664,7 +11745,7 @@
         "contract:b03-update-support-ticket:SupportTicket:UPDATE"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11733,7 +11814,7 @@
         "contract:b03-add-support-ticket-message:SupportTicketMessage:INSERT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -11757,7 +11838,7 @@
         "contract:b03-update-support-ticket:SupportTicketMessage:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -12367,7 +12448,7 @@
         "contract:b03-update-support-ticket:User:SELECT"
       ],
       "workflowId": null,
-      "route": "B03 authenticated notification and incident email boundary",
+      "route": "Authenticated notification and incident email boundary",
       "certificationStatus": "pending",
       "internalHelperOnly": true
     },
@@ -13005,6 +13086,29 @@
     {
       "tableId": "table-user",
       "table": "User",
+      "policyName": "support_request_review_user_select",
+      "command": "SELECT",
+      "actors": [
+        "authenticated-application"
+      ],
+      "assurance": "source-rule-specific",
+      "purpose": [
+        "access-request-review"
+      ],
+      "scopeType": "security-definer-owner-capability-and-operation-selector",
+      "scopePredicate": "((SELECT app_rls.b03_authenticated_context_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND current_setting('app.b03_actor_role',true) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND current_setting('app.b03_operation',true) IN ('request-access-read','request-access-update') AND EXISTS (SELECT 1 FROM public.\"RequestAccess\" r WHERE \"User\".id IN (r.\"assignedToUserId\",r.\"reviewedByUserId\"))",
+      "columns": [],
+      "sourceCommandRuleIds": [
+        "contract:b03-request-access-review:User:SELECT"
+      ],
+      "workflowId": null,
+      "route": "Authenticated access request review boundary",
+      "certificationStatus": "pending",
+      "internalHelperOnly": true
+    },
+    {
+      "tableId": "table-user",
+      "table": "User",
       "policyName": "tenant_directory_user_select",
       "command": "SELECT",
       "actors": [
@@ -13449,55 +13553,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d"
+      "marker": "mscqr-full-rls-clean-room:certification:41d25776795a5fb42059bde97ea74436d52fd183c8e5a578a32c2c8018a72460"
     }
   ]
 }

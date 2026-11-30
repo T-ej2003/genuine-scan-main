@@ -22,7 +22,6 @@ import {
 
 export type B02Db = Prisma.TransactionClient;
 
-type RequestAccessStatus = "NEW" | "REVIEWING" | "CONTACTED" | "QUALIFIED" | "CLOSED";
 type SupportIssueStatus = "OPEN" | "RESPONDED" | "CLOSED";
 type ChallengePurpose = "ENROLLMENT" | "LOGIN" | "STEP_UP";
 
@@ -37,77 +36,6 @@ const page = (value: number, label: string, maximum: number) => {
     throw new Error(`B02 repository received invalid ${label}`);
   }
   return value;
-};
-
-const requestAccessSelect = {
-  id: true,
-  referenceCode: true,
-  fullName: true,
-  companyName: true,
-  roleTitle: true,
-  country: true,
-  monthlyGarmentVolume: true,
-  message: true,
-  sourcePage: true,
-  referrer: true,
-  status: true,
-  assignedToUserId: true,
-  reviewedByUserId: true,
-  reviewedAt: true,
-  createdAt: true,
-  updatedAt: true,
-  assignedToUser: { select: { id: true, name: true } },
-  reviewedByUser: { select: { id: true, name: true } },
-} satisfies Prisma.RequestAccessSelect;
-
-export const listRequestAccessRows = (
-  tx: B02Db,
-  input: { status?: RequestAccessStatus; limit: number; offset: number }
-) => {
-  const where = input.status ? { status: input.status } : {};
-  const take = page(input.limit, "request-access limit", 100);
-  if (take === 0) throw new Error("B02 repository requires a positive request-access limit");
-  const skip = page(input.offset, "request-access offset", 2_000);
-  return Promise.all([
-    tx.requestAccess.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }],
-      take,
-      skip,
-      select: requestAccessSelect,
-    }),
-    tx.requestAccess.count({ where }),
-  ]);
-};
-
-export const updateRequestAccessRow = async (
-  tx: B02Db,
-  input: {
-    id: string;
-    actorUserId: string;
-    status?: RequestAccessStatus;
-    internalNote?: string | null;
-    assignedToUserId?: string | null;
-  }
-) => {
-  const id = required(input.id, "a request-access ID");
-  const actorUserId = required(input.actorUserId, "an actor user ID");
-  const existing = await tx.requestAccess.findUnique({
-    where: { id },
-    select: { id: true, status: true, assignedToUserId: true },
-  });
-  if (!existing) return null;
-  const statusChanged = Boolean(input.status && input.status !== existing.status);
-  return tx.requestAccess.update({
-    where: { id },
-    data: {
-      ...(input.status ? { status: input.status } : {}),
-      ...(input.internalNote !== undefined ? { internalNote: input.internalNote } : {}),
-      ...(input.assignedToUserId !== undefined ? { assignedToUserId: input.assignedToUserId } : {}),
-      ...(statusChanged ? { reviewedAt: new Date(), reviewedByUserId: actorUserId } : {}),
-    },
-    select: requestAccessSelect,
-  });
 };
 
 const supportIssueSelect = {

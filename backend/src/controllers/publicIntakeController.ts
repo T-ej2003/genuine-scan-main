@@ -1,9 +1,9 @@
+import { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 
 import { sanitizeUnknownInput } from "../middleware/requestSanitizer";
-import { createAuditLogSafely } from "../services/auditService";
 import {
   sendPublicSupportAcknowledgement,
   sendPublicSupportAdminNotification,
@@ -14,10 +14,7 @@ import {
 import { normalizeEmailAddress } from "../utils/email";
 import { isPrismaMissingTableError, warnStorageUnavailableOnce } from "../utils/prismaStorageGuard";
 import { isB02AuthorizationError, withB02AuthenticatedRequest } from "../rls-waves/session-b/b02/authenticatedBoundary";
-import {
-  listRequestAccessRows as listRequestAccessRowsThroughBoundary,
-  updateRequestAccessRow as updateRequestAccessRowThroughBoundary,
-} from "../rls-waves/session-b/b02/authenticatedRepositories";
+import { reviewRequestAccess } from "../rls-waves/session-b/b03/repositoryFunctions";
 import {
   b02IdempotencyDigest,
   completePublicSupportDelivery,
@@ -272,6 +269,10 @@ export const submitPublicSupportIssue = async (req: Request, res: Response) => {
       });
     }
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2010" &&
+        error.meta?.code === "42501" && error.meta?.message === "ERROR: PUBLIC_SUPPORT_TARGET_INVALID") {
+      return res.status(400).json({ success: false, error: "Check the verification code, or leave it blank and include it in your message." });
+    }
     if (isPrismaMissingTableError(error, ["supportissuereport"])) {
       warnStorageUnavailableOnce("public-support-storage", "[support] public support storage unavailable.");
       return res.status(503).json({ success: false, error: "Support intake is temporarily unavailable." });
@@ -292,18 +293,17 @@ export const listRequestAccessRecords = async (req: Request, res: Response) => {
     const data = await withB02AuthenticatedRequest(
       req as Request & { user?: any },
       { purpose: "request-access-read", assurance: "mfa-verified" },
-      async (tx) => {
-        const [records, total] = await listRequestAccessRowsThroughBoundary(tx, {
-          status: parsed.data.status,
-          limit,
-          offset,
-        });
-        return { records, total, limit, offset };
+      async (tx, context) => {
+        const page = await reviewRequestAccess(tx, { status: parsed.data.status, limit, offset, requestId: context.requestId });
+        if (!page || !Array.isArray(page.records) || page.records.length > limit || typeof page.total !== "number") {
+          throw new Error("Invalid request access page");
+        }
+        return { records: page.records, total: page.total, limit, offset };
       }
     );
     return res.json({ success: true, data });
   } catch (error) {
-    if (isB02AuthorizationError(error)) {
+    if (isB02AuthorizationError(error) || (error instanceof Error && /B03_REQUEST_ACCESS_DENIED|B03_AUTHENTICATED_BOUNDARY_DENIED|RECENT_MFA_DENIED/.test(error.message))) {
       return res.status(403).json({ success: false, error: "Request access authorization is stale or insufficient." });
     }
     if (isPrismaMissingTableError(error, ["requestaccess"])) {
@@ -320,7 +320,6 @@ export const listRequestAccessRecords = async (req: Request, res: Response) => {
 
 export const patchRequestAccessRecord = async (req: Request, res: Response) => {
   try {
-    const authReq = req as any;
     const id = String(req.params.id || "").trim();
     if (!id) return res.status(400).json({ success: false, error: "Request access ID is required" });
     const parsed = requestAccessStatusSchema.safeParse(req.body || {});
@@ -331,32 +330,20 @@ export const patchRequestAccessRecord = async (req: Request, res: Response) => {
     const updated = await withB02AuthenticatedRequest(
       req as Request & { user?: any },
       { purpose: "request-access-update", assurance: "mfa-verified" },
-      (tx, context) => updateRequestAccessRowThroughBoundary(tx, {
+      (tx, context) => reviewRequestAccess(tx, {
         id,
-        actorUserId: context.userId,
+        limit: 1,
+        offset: 0,
+        requestId: context.requestId,
         status: parsed.data.status,
         internalNote: parsed.data.internalNote,
         assignedToUserId: parsed.data.assignedToUserId,
       })
     );
     if (!updated) return res.status(404).json({ success: false, error: "Request access record not found" });
-    await createAuditLogSafely({
-      userId: authReq.user?.userId,
-      action: "REQUEST_ACCESS_UPDATED",
-      entityType: "RequestAccess",
-      entityId: id,
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
-      details: {
-        status: updated.status,
-        assignedToUserId: updated.assignedToUserId,
-        internalNoteChanged: parsed.data.internalNote !== undefined,
-      },
-    });
-
     return res.json({ success: true, data: updated });
   } catch (error) {
-    if (isB02AuthorizationError(error)) {
+    if (isB02AuthorizationError(error) || (error instanceof Error && /B03_REQUEST_ACCESS_DENIED|B03_AUTHENTICATED_BOUNDARY_DENIED|RECENT_MFA_DENIED/.test(error.message))) {
       return res.status(403).json({ success: false, error: "Request access authorization is stale or insufficient." });
     }
     if (isPrismaMissingTableError(error, ["requestaccess"])) {

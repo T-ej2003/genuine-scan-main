@@ -26,6 +26,10 @@ test("frontend runtime inputs require publication while test paths remain test-o
     assert.equal(imageImpactReportFor({ imageReleaseSha: "a".repeat(40), toolingSha: "b".repeat(40), toolingInputTreeSha256: "c".repeat(64), changedFiles: [file] }).imageReuseCompatible, false);
   }
   assert.equal(classifyStageBImageReusePath("src/test/audit-scope.test.tsx").category, "testOnly");
+  assert.deepEqual(classifyStageBImageReusePath("playwright.system.config.ts"), {
+    file: "playwright.system.config.ts", category: "testOnly", imageAffecting: false,
+  });
+  assert.equal(classifyStageBImageReusePath("playwright.other.config.ts").category, "unknown");
   assert.equal(classifyStageBImageReusePath("src/unreviewed/runtime.bin").category, "runtimeApplicationSource");
   for (const file of ["public/fixtures/foo.json", "public/test/index.html", "public/e2e/asset.js"]) assert.deepEqual(classifyStageBImageReusePath(file), { file, category: "runtimeApplicationSource", imageAffecting: true });
 });

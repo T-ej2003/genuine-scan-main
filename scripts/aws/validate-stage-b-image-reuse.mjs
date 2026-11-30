@@ -244,7 +244,7 @@ export function classifyStageBImageReusePath(file) {
     return { file, category: "runtimeApplicationSource", imageAffecting: true };
   }
   if (CONTROL_PLANE.test(file)) return { file, category: "controlPlaneOnly", imageAffecting: false };
-  if (TEST.test(file)) return { file, category: "testOnly", imageAffecting: false };
+  if (file === "playwright.system.config.ts" || TEST.test(file)) return { file, category: "testOnly", imageAffecting: false };
   if (!/^(?:src|shared)\//.test(file) && WEB_IMAGE_INPUTS.some((pattern) => pattern.test(file))) {
     const category = /Dockerfile|dockerignore|production-web-image/.test(file) ? "dockerBuildConfiguration" : /^(?:public|scripts|shared|src)\//.test(file) ? "runtimeApplicationSource" : "imageBuildInput";
     return { file, category, imageAffecting: true };

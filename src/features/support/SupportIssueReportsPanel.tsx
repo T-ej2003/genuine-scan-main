@@ -5,7 +5,7 @@ import { ActionButton } from "@/components/ui/action-button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { PageEmptyState, PageSection } from "@/components/page-patterns/PagePatterns";
+import { PageEmptyState, PageInlineNotice, PageSection } from "@/components/page-patterns/PagePatterns";
 import type { SupportIssueReport } from "@/features/support/types";
 import { toLabel } from "@/features/support/types";
 import apiClient from "@/lib/api-client";
@@ -14,6 +14,7 @@ import { createUiActionState } from "@/lib/ui-actions";
 type SupportIssueReportsPanelProps = {
   reports: SupportIssueReport[];
   isLoading: boolean;
+  error: Error | null;
   canEdit: boolean;
   replyDrafts: Record<string, string>;
   respondingReportId?: string;
@@ -25,6 +26,7 @@ type SupportIssueReportsPanelProps = {
 export function SupportIssueReportsPanel({
   reports,
   isLoading,
+  error,
   canEdit,
   replyDrafts,
   respondingReportId,
@@ -40,6 +42,8 @@ export function SupportIssueReportsPanel({
     >
       {isLoading ? (
         <div className="text-sm text-muted-foreground">Loading issue reports...</div>
+      ) : error ? (
+        <PageInlineNotice variant="destructive" title="Could not load help requests" description={error.message} />
       ) : reports.length === 0 ? (
         <PageEmptyState
           title="No new help requests"

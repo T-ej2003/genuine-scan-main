@@ -1,6 +1,66 @@
 import { type ApiClientCore, type ApiResponse } from "@/lib/api/internal-client-core";
 import type { AuthState } from "@/types";
 
+const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please sign in again.";
+
+export const friendlyUnauthenticatedMessage = (message?: string | null) => {
+  const normalized = String(message || "").trim();
+  if (!normalized) return SESSION_EXPIRED_MESSAGE;
+  if (/no token provided|no refresh token|not authenticated|unauthorized/i.test(normalized)) {
+    return SESSION_EXPIRED_MESSAGE;
+  }
+  return normalized;
+};
+
+export const emitStepUpRequired = (detail: {
+  endpoint: string;
+  method: string;
+  stepUpMethod?: "ADMIN_MFA" | "PASSWORD_REAUTH" | null;
+  message?: string;
+}) => {
+  window.dispatchEvent(new CustomEvent("auth:step-up-required", { detail }));
+};
+
+const readCookie = (name: string) => {
+  try {
+    const match = document.cookie
+      .split(";")
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${name}=`));
+    if (!match) return "";
+    return decodeURIComponent(match.split("=").slice(1).join("="));
+  } catch {
+    return "";
+  }
+};
+
+export const readCsrfCookieForEndpoint = (endpoint: string) => {
+  const preferVerifyCookie = endpoint.startsWith("/verify/");
+  const candidates = preferVerifyCookie
+    ? ["mscqr_verify_csrf", "aq_csrf"]
+    : ["aq_csrf", "mscqr_verify_csrf"];
+
+  for (const candidate of candidates) {
+    const value = readCookie(candidate);
+    if (value) return value;
+  }
+  return "";
+};
+
+export const revokeLegacyBrowserSession = async (request: ApiClientCore["request"], actorId: string, isCurrent: () => boolean) => {
+  const options = { skipAuthRefresh: true, skipAuthProjection: true };
+  const changed = { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED" };
+  type Actor = { id?: string; user?: { id: string } };
+  let current = await request<Actor>("/auth/me", options);
+  if (current.status === 401 && isCurrent()) {
+    current = await request<Actor>("/auth/refresh", { ...options, method: "POST", skipAuthCookieLock: true });
+  }
+  if (!isCurrent()) return changed;
+  if (!current.success) return current;
+  if ((current.data?.user?.id ?? current.data?.id) !== actorId) return changed;
+  return request("/auth/logout", { ...options, method: "POST", keepalive: true });
+};
+
 export const createAuthApi = (core: ApiClientCore) => ({
   async login(email: string, password: string) {
     const response = await core.request<{
@@ -102,10 +162,8 @@ export const createAuthApi = (core: ApiClientCore) => ({
     });
   },
 
-  async logoutSession() {
-    const response = await core.request("/auth/logout", { method: "POST" });
-    core.logout();
-    return response;
+  async logoutSession(actorId: string) {
+    return core.revokeBrowserSession(actorId);
   },
 
   async forgotPassword(email: string) {

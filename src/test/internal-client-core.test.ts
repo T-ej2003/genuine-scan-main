@@ -26,6 +26,89 @@ describe("internal client core HTML error handling", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("publishes one authoritative session when concurrent requests refresh the cookies", async () => {
+    const actor = { id: "actor", auth: { sessionId: "old", sessionStage: "ACTIVE" } };
+    const rotated = { user: { ...actor, auth: { ...actor.auth, sessionId: "new" } } };
+    setRequestCoordinatorScope(actor as any);
+    const publish = vi.fn();
+    const session = createApiClientCore();
+    session.onSessionRefresh(publish);
+    let finish!: (response: Response) => void;
+    globalThis.fetch = vi.fn((input) => String(input).endsWith("/auth/refresh")
+      ? new Promise<Response>(resolve => { finish = resolve; })
+      : Promise.resolve(new Response(null, { status: 401 }))) as typeof fetch;
+    const reads = [session.request("/dashboard/stats"), session.request("/qr/batches")];
+    await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(3));
+    finish(new Response(JSON.stringify({ success: true, data: rotated }), {
+      headers: { "content-type": "application/json" },
+    }));
+    expect((await Promise.all(reads)).map(response => response.code)).toEqual(["REQUEST_SCOPE_CHANGED", "REQUEST_SCOPE_CHANGED"]);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(rotated);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the current tab scope after a denied sign-in attempt", async () => {
+    setRequestCoordinatorScope({ id: "signed-in-actor" });
+    const before = getRequestCoordinatorScope();
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    expect((await createAuthApi(createApiClientCore()).login("other@example.com", "invalid")).status).toBe(401);
+    expect(JSON.parse(getRequestCoordinatorScope())[0]).toBe(JSON.parse(before)[0]);
+  });
+
+  it("revokes a refreshed browser session after access expiry without restoring local authentication", async () => {
+    const session = createApiClientCore();
+    const publish = vi.fn();
+    session.onSessionRefresh(publish);
+    session.logout();
+    const loggedOutScope = getRequestCoordinatorScope();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { user: { id: "actor" } } }), {
+        headers: { "content-type": "application/json" },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), {
+        headers: { "content-type": "application/json" },
+      }));
+    expect((await createAuthApi(session).logoutSession("actor")).success).toBe(true);
+    expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url).split("/auth/").pop()))
+      .toEqual(["logout", "refresh", "logout"]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(getRequestCoordinatorScope()).toBe(loggedOutScope);
+  });
+
+  it("revokes directly without a session read when the identity probe would be throttled", async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(async (url) =>
+      url.endsWith("/auth/me")
+        ? new Response(null, { status: 429 })
+        : new Response(JSON.stringify({ success: true }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).success).toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/auth\/logout$/), expect.objectContaining({
+      method: "DELETE", body: JSON.stringify({ expectedActorId: "actor" }),
+    }));
+  });
+
+  it("honors the logout endpoint's rejection of a different actor", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: "REQUEST_SCOPE_CHANGED" }), {
+      status: 409, headers: { "content-type": "application/json" },
+    }));
+    expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).code).toBe("REQUEST_SCOPE_CHANGED");
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the actor before using legacy logout on a predecessor backend", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { id: "other" } }), {
+        headers: { "content-type": "application/json" },
+      }));
+    vi.stubGlobal("fetch", fetch);
+    expect((await createAuthApi(createApiClientCore()).logoutSession("actor")).code).toBe("REQUEST_SCOPE_CHANGED");
+    expect(fetch.mock.calls.map(([url, options]) => [String(url).split("/auth/").pop(), options.method ?? "GET"]))
+      .toEqual([["logout", "DELETE"], ["me", "GET"]]);
+  });
+
   it("keeps the session after refresh throttling and respects Retry-After", async () => {
     setRequestCoordinatorScope({ id: "actor" });
     const logout = vi.fn();

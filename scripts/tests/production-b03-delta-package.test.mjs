@@ -9,12 +9,14 @@ import { selectB03GrantDelta } from "../aws/production-b03-delta-package.mjs";
 import { canonicalJson, canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 
 const runtime = createRequire(import.meta.url)("../aws/production-b03-delta-executor.cjs");
-test("B03 excludes only exact separately governed C02 printing grants", () => {
+test("B03 excludes only exact grants owned by separate printing and Support contracts", () => {
   const normalize = (source) => source.replaceAll("mscqr_rls_cert_", "mscqr_prd_rls_phase2_");
   const previous = new Set(normalize(execFileSync("git", ["show", "d785aa7f1e154f37c0dc621082e3f6c46d5d5aec:scripts/rls/sql/generated/21-runtime-grants.sql"], { encoding: "utf8" })).split(/\r?\n/));
   const changed = normalize(fs.readFileSync("scripts/rls/sql/generated/21-runtime-grants.sql", "utf8"))
     .split(/\r?\n/).filter((line) => line.startsWith("GRANT ") && !previous.has(line));
-  assert.equal(changed.length, 19);
+  const supportGrants = changed.filter(line => line.includes('ON TABLE public."RequestAccess"'));
+  assert.deepEqual(supportGrants.map(line => /^GRANT (SELECT|UPDATE)/.exec(line)?.[1]), ["SELECT", "UPDATE"]);
+  assert.equal(changed.length - supportGrants.length, 19);
   assert.match(changed.find(line => line.includes('ON TABLE public."AuditLog"') && line.startsWith('GRANT SELECT')) || '', /"details"/);
   assert.deepEqual(changed.filter(line => /ON TABLE public\."(?:PrintItem|PrintSession)"/.test(line) && line.startsWith("GRANT UPDATE"))
     .map(line => /ON TABLE public\."([^"]+)"/.exec(line)?.[1]).sort(), ["PrintItem", "PrintSession"]);
@@ -28,6 +30,9 @@ test("B03 excludes only exact separately governed C02 printing grants", () => {
   assert.match(fs.readFileSync('scripts/rls/sql/generated/30-policies.sql', 'utf8'), /ALTER TABLE public\."QRCode" FORCE ROW LEVEL SECURITY;/);
   const b03 = selectB03GrantDelta(changed);
   assert.equal(b03.length, 5);
+  assert.ok(supportGrants.every(grant => !b03.includes(grant)));
+  const widenedSupportRead = supportGrants[0].replace('("id",', '("adminEmailErrorCode", "id",');
+  assert.ok(selectB03GrantDelta([...changed, widenedSupportRead]).includes(widenedSupportRead));
   assert.ok(b03.every((line) => !/public\."(?:PrinterAgentSession|PrintItemEvent|PrintJobChunk|QRCode|PrintItem|PrintSession|PrintAuditEvent)"/.test(line)));
   const widenedVerificationRead = 'GRANT SELECT ("id", "qrCodeId", "details") ON TABLE public."PrintAuditEvent" TO "mscqr_prd_rls_phase2_auth_owner";';
   assert.ok(selectB03GrantDelta([...changed, widenedVerificationRead]).includes(widenedVerificationRead));

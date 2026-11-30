@@ -5985,6 +5985,48 @@
       "ownerIdentity": "identity-auth-function-owner"
     },
     {
+      "table": "RequestAccess",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "referenceCode",
+        "fullName",
+        "workEmail",
+        "companyName",
+        "roleTitle",
+        "country",
+        "monthlyGarmentVolume",
+        "message",
+        "sourcePage",
+        "referrer",
+        "status",
+        "internalNote",
+        "assignedToUserId",
+        "reviewedByUserId",
+        "reviewedAt",
+        "createdAt",
+        "updatedAt",
+        "adminEmailDeliveryStatus",
+        "acknowledgementEmailDeliveryStatus"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "RequestAccess",
+      "command": "UPDATE",
+      "columns": [
+        "status",
+        "internalNote",
+        "assignedToUserId",
+        "reviewedByUserId",
+        "reviewedAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
       "table": "User",
       "command": "SELECT",
       "columns": [

@@ -63,6 +63,16 @@ const assertNoCrossTenantLeak = (response, forbiddenMarker, label) => {
     assert.match(me.text, /p2-licensee-a@mscqr\.test/i);
     assertNoCrossTenantLeak(me, "p2-licensee-b", "licensee A /auth/me");
 
+    const wrongActorLogout = await request("DELETE", "/api/auth/logout", {
+      expectedActorId: ids.licenseeAdminB,
+    }, { headers: authHeader(tokens.licenseeAdminA) });
+    assert.strictEqual(wrongActorLogout.status, 409, wrongActorLogout.text);
+    assert.strictEqual(wrongActorLogout.payload.code, "REQUEST_SCOPE_CHANGED");
+    assert.strictEqual(wrongActorLogout.headers.get("set-cookie"), null);
+    assert.strictEqual((await request("GET", "/api/auth/me", null, {
+      headers: authHeader(tokens.licenseeAdminA),
+    })).status, 200);
+
     const batchesA = await request("GET", "/api/qr/batches", null, { headers: authHeader(tokens.licenseeAdminA) });
     assert.strictEqual(batchesA.status, 200, batchesA.text);
     assert.match(batchesA.text, /P2 Batch A/);

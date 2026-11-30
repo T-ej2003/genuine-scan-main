@@ -138,6 +138,7 @@ test.describe("P1 auth flow automation", () => {
 
     await page.getByRole("button", { name: /P1 Admin/i }).click();
     await page.getByRole("menuitem", { name: /Log out/i }).click();
+    await expect(page).toHaveURL(/\/login/);
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login/);
     await expect(page.locator("body")).not.toContainText(/token|stack trace|undefined|null/i);

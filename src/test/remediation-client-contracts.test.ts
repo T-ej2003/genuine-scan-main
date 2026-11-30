@@ -7,6 +7,7 @@ import { createPrintingApi } from "@/lib/api/internal-client-printing";
 
 const core = (request: ApiClientCore["request"]): ApiClientCore => ({
   request, setToken: vi.fn(), getToken: () => null, logout: vi.fn(),
+  revokeBrowserSession: vi.fn(), onSessionRefresh: vi.fn(),
 });
 afterEach(() => vi.unstubAllGlobals());
 

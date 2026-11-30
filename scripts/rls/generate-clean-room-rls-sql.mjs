@@ -365,9 +365,7 @@ const printingLifecycleOwnerPrivileges = [...new Map(printingLifecycleContracts.
 const printingUpgradeOwnerPrivileges = printingLifecycleOwnerPrivileges.filter((entry) => !printingLifecycleBaseOwnerPrivileges.some((base) => JSON.stringify(base) === JSON.stringify(entry)));
 const printingLifecycleOwnerPolicies = [...new Map(printingLifecycleBaseContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()];
 const printingUpgradeOwnerPolicies = [...new Map(printingLifecycleUpgradeContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()].filter((entry) => !printingLifecycleOwnerPolicies.some((base) => JSON.stringify(base) === JSON.stringify(entry)));
-const publicVerificationFunctionSource = publicVerificationContracts.length
-  ? fs.readFileSync(path.join(repoRoot, publicVerificationContracts[0].definitionLocation), "utf8")
-  : "";
+const publicVerificationFunctionSource = readContractSources(publicVerificationContracts);
 const publicVerificationSignatures = publicVerificationContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("preauth")).map((contract) => `app_public.${contract.name}(${contract.signature})`);
 const publicVerificationOwnerPrivileges = [...new Map(publicVerificationContracts.flatMap((contract) => contract.security.ownerPrivileges || []).map((entry) => [JSON.stringify(entry), entry])).values()];
 const publicVerificationOwnerPolicies = [...new Map(publicVerificationContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()];
@@ -411,7 +409,23 @@ const b03AuthenticatedFunctionSource = readContractSources(b03AuthenticatedContr
 const b03AuthenticatedAppSignatures = b03AuthenticatedContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("app")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const b03AuthenticatedWorkerSignatures = b03AuthenticatedContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("worker")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const b03AuthenticatedOwnerPrivileges = [...new Map(b03AuthenticatedContracts.flatMap((contract) => contract.security.ownerPrivileges || []).map((entry) => [JSON.stringify(entry), entry])).values()];
-const b03AuthenticatedOwnerPolicies = mergeOwnerPolicies(b03AuthenticatedContracts.flatMap((contract) => contract.security.ownerPolicies || []));
+const [requestAccessContracts, existingB03Contracts] = [
+  b03AuthenticatedContracts.filter(({ id }) => id === "b03-request-access-review"),
+  b03AuthenticatedContracts.filter(({ id }) => id !== "b03-request-access-review"),
+];
+const b03PolicyGroups = [
+  {
+    prefix: "b03_authenticated", boundary: "b03-authenticated-notification-email",
+    description: "notification and incident email", contracts: existingB03Contracts,
+  },
+  {
+    prefix: "support_request_review", boundary: "support-request-review",
+    description: "access request review", contracts: requestAccessContracts,
+  },
+].map(group => ({
+  ...group,
+  policies: mergeOwnerPolicies(group.contracts.flatMap(contract => contract.security.ownerPolicies || [])),
+}));
 const operationalReadFunctionSource = operationalReadContracts.length
   ? fs.readFileSync(path.join(repoRoot, operationalReadContracts[0].definitionLocation), "utf8")
       .replaceAll("{{APP_ROLE}}", lit(roleNames.app))
@@ -2220,15 +2234,17 @@ for (const [table, command, rawPredicate] of outboxOwnerPolicies) {
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "b03-durable-outbox", ownerIdentity: "identity-auth-function-owner", scope: "exact worker identity plus immutable row digest" }))};`);
 }
-for (const [table, command, rawPredicate] of b03AuthenticatedOwnerPolicies) {
-  const predicate = rawPredicate
-    .replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner))
-    .replaceAll("{{APP_ROLE}}", lit(roleNames.app))
-    .replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
-  const policyName = shortName("b03_authenticated", table, command);
-  const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
-  policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
-  policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "b03-authenticated-notification-email", ownerIdentity: "identity-auth-function-owner", scope: "live capability plus operation-specific notification or incident selector" }))};`);
+for (const group of b03PolicyGroups) {
+  for (const [table, command, rawPredicate] of group.policies) {
+    const predicate = rawPredicate
+      .replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner))
+      .replaceAll("{{APP_ROLE}}", lit(roleNames.app))
+      .replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
+    const policyName = shortName(group.prefix, table, command);
+    const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
+    policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
+    policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: group.boundary, ownerIdentity: "identity-auth-function-owner", scope: "live capability plus operation-specific notification or incident selector" }))};`);
+  }
 }
 policyStatements.push(rotationInventoryPolicySql({ owner: roleNames.owner, app: roleNames.app }));
 const policiesSql = `\\set ON_ERROR_STOP on
@@ -2694,23 +2710,23 @@ const policyInventory = [
     certificationStatus: "pending",
     internalHelperOnly: true,
   })),
-  ...b03AuthenticatedOwnerPolicies.map(([table, command, rawPredicate]) => ({
+  ...b03PolicyGroups.flatMap(group => group.policies.map(([table, command, rawPredicate]) => ({
     tableId: tables.find((entry) => entry.physicalTable === table)?.id,
     table,
-    policyName: shortName("b03_authenticated", table, command),
+    policyName: shortName(group.prefix, table, command),
     command,
     actors: ["authenticated-application"],
     assurance: "source-rule-specific",
-    purpose: ["notification-and-incident-email"],
+    purpose: [group.description.replaceAll(" ", "-")],
     scopeType: "security-definer-owner-capability-and-operation-selector",
     scopePredicate: rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app)),
     columns: [],
-    sourceCommandRuleIds: contractEvidenceFor(b03AuthenticatedContracts, table, command),
+    sourceCommandRuleIds: contractEvidenceFor(group.contracts, table, command),
     workflowId: null,
-    route: "B03 authenticated notification and incident email boundary",
+    route: `Authenticated ${group.description} boundary`,
     certificationStatus: "pending",
     internalHelperOnly: true,
-  })),
+  }))),
 ].sort((left, right) => `${left.table}:${left.policyName}`.localeCompare(`${right.table}:${right.policyName}`));
 const expectedPolicyValues = policyInventory.map((policy) => `(${lit(policy.table)},${lit(policy.policyName)},${lit(policy.command)})`).join(",");
 const expectedSchemaAclRows = [

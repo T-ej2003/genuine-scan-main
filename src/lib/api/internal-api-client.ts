@@ -12,6 +12,7 @@ const apiClient = {
   setToken: core.setToken,
   getToken: core.getToken,
   logout: core.logout,
+  onSessionRefresh: core.onSessionRefresh,
   ...createAuthApi(core),
   ...createLicenseeQrApi(core),
   ...createPrintingApi(core),

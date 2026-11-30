@@ -30,7 +30,10 @@ export function selectB03GrantDelta(changedGrants) {
     .filter(([table, privilege]) => privilege === "SELECT" && ["QRCode", "PrintItem", "PrintSession", "PrintAuditEvent"].includes(table))
     .map(([table, privilege, columns]) => `GRANT ${privilege} (${columns.map((column) => `"${column}"`).join(", ")}) ON TABLE public."${table}" TO "mscqr_prd_rls_phase2_auth_owner";`));
   assert.equal(b02Grants.size, 4);
-  return changedGrants.filter((grant) => !c02Grants.has(grant) && !b02Grants.has(grant));
+  const supportReview = NAMED_SQL_FUNCTION_CONTRACTS.find(({ name }) => name === "b03_request_access_review");
+  const supportReviewGrants = new Set(supportReview.security.ownerPrivileges
+    .map(([table, privilege, columns]) => `GRANT ${privilege} (${columns.map((column) => `"${column}"`).join(", ")}) ON TABLE public."${table}" TO "mscqr_prd_rls_phase2_auth_owner";`));
+  return changedGrants.filter((grant) => !c02Grants.has(grant) && !b02Grants.has(grant) && !supportReviewGrants.has(grant));
 }
 
 function functionStatement(source, name) {

@@ -105,6 +105,44 @@ describe("SupportCenter regression", () => {
     } as any);
   });
 
+  it("preserves an operator's case selection after opening a deep link and refreshing", async () => {
+    const other = { ...ticket, id: "ticket-2", referenceCode: "SUP-2026-0002", subject: "Printer pairing question" };
+    vi.mocked(apiClient.getSupportTickets)
+      .mockResolvedValueOnce({ success: true, data: { tickets: [ticket, other], total: 2 } })
+      .mockResolvedValue({ success: true, data: { tickets: [{ ...ticket, priority: "P1" }, other], total: 2 } });
+    vi.mocked(apiClient.getSupportTicket).mockImplementation(async (id) => ({
+      success: true, data: { ...(id === other.id ? other : ticket), messages: [] },
+    }));
+    renderWithQueryClient(<MemoryRouter initialEntries={["/support?ticketId=ticket-1"]}><SupportCenter /></MemoryRouter>);
+    await waitFor(() => expect(apiClient.getSupportTicket).toHaveBeenCalledWith(ticket.id));
+    fireEvent.click(screen.getByText(other.subject));
+    await waitFor(() => expect(apiClient.getSupportTicket).toHaveBeenLastCalledWith(other.id));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apiClient.getSupportTickets).toHaveBeenCalledTimes(2));
+    await screen.findByText("P1", { selector: "[data-testid='support-ticket-row'] *" });
+    expect(apiClient.getSupportTicket).toHaveBeenLastCalledWith(other.id);
+    expect(screen.getAllByTestId("support-ticket-row")[1]).toHaveClass("bg-cyan-50/70");
+  });
+
+  it("shows a report read failure separately from a successful empty queue", async () => {
+    vi.mocked(apiClient.getSupportIssueReports).mockResolvedValue({ success: false, status: 503, error: "Support is temporarily unavailable." });
+    renderWithQueryClient(<MemoryRouter><SupportCenter /></MemoryRouter>);
+    expect(await screen.findByText("Could not load help requests")).toBeInTheDocument();
+    expect(screen.queryByText("No new help requests")).not.toBeInTheDocument();
+    vi.mocked(apiClient.getSupportIssueReports).mockResolvedValue({ success: true, data: { reports: [], total: 0 } });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("No new help requests")).toBeInTheDocument();
+  });
+
+  it("refreshes the empty case queue without requesting a case with no identity", async () => {
+    vi.mocked(apiClient.getSupportTickets).mockResolvedValue({ success: true, data: { tickets: [], total: 0 } });
+    renderWithQueryClient(<MemoryRouter><SupportCenter /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Refresh" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apiClient.getSupportTickets).toHaveBeenCalledTimes(2));
+    expect(apiClient.getSupportTicket).not.toHaveBeenCalled();
+  });
+
   it("loads detail and allows workflow save + message append", async () => {
     renderWithQueryClient(
       <MemoryRouter>
