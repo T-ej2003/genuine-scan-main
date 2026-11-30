@@ -169,6 +169,10 @@ jobs:
           MSCQR_PRODUCTION_PACKAGE_POSTGRES18_TEST: "true"
           MSCQR_PRODUCTION_PACKAGE_POSTGRES18_ADMIN_URL: postgresql://mscqr_p2_test@127.0.0.1:55432/mscqr_p2_admin_test
         run: node --test scripts/tests/production-full-rls-package-postgres18.test.mjs
+      - name: Verify Support transition and rollback on disposable PostgreSQL
+        env:
+          MSCQR_SUPPORT_TRANSITION_POSTGRES18_ADMIN_URL: postgresql://mscqr_p2_test@127.0.0.1:55432/mscqr_p2_admin_test
+        run: node --test scripts/tests/production-support-restoration-package.test.mjs
       - name: Certify worker audit compatibility and legacy recovery on PostgreSQL 18
         env:
           MSCQR_FULL_RLS_CERTIFICATION_CONFIRM: MSCQR_RUN_LOCAL_FULL_RLS_CERTIFICATION
