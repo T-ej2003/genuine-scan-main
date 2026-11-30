@@ -57,7 +57,10 @@ module.exports = function certifyMaintenanceBridge({ admin, psql, json, denied }
   const previous = sha => definitions(readBase(sha, sourceFile), readBase(sha, "printingLifecycle.sql"));
   const previousSql = previous(baseline);
   assert.equal(previousSql, previous(released), "the source-backed predecessor must match the released definitions");
-  const bridgeSql = definitions(current, current);
+  const mergedBridge = "4f03dca98702d5ba6a61e9651c849ebce20120bd";
+  const mergedDefinitions = readBase(mergedBridge, sourceFile);
+  const bridgeSql = definitions(mergedDefinitions, mergedDefinitions);
+  assert.equal(definitions(current, current), bridgeSql, "the recovery successor must retain the exact bridge definitions");
   const snapshot = () => json(admin, catalogue);
   const checkpointSnapshot = () => json(admin, `SELECT jsonb_build_object(
     'table', c.oid, 'owner', c.relowner, 'acl', c.relacl,

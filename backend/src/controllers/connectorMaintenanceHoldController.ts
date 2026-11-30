@@ -10,6 +10,7 @@ import { verifyPrinterAgentPayloadSignature } from "../services/printerAgentSign
 import { getRedisClient } from "../services/redisService";
 import { trustedBinding } from "./connectorUpgradeDeviceProofController";
 
+const holdCapableVersions = new Set(["2026.11.29.3", LOCAL_PRINT_AGENT_SOURCE_BUILD_VERSION]);
 const actions = { "hold-request": "MAINTENANCE_HOLD_REQUEST", "hold-ready": "MAINTENANCE_HOLD_READY",
   "hold-release": "MAINTENANCE_HOLD_RELEASE" } as const;
 const actionSchema = z.enum(["hold-request", "hold-ready", "hold-release"]);
@@ -30,7 +31,7 @@ export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Res
     const { binding, sourceVersion, historicalSession, publicKeyPem } = await trustedBinding(req);
     const candidate = getConnectorReleaseManifest().releases.find(release => release.version === sourceVersion);
     const runtimeSha256 = candidate?.certification?.runtimeSha256;
-    if (sourceVersion !== LOCAL_PRINT_AGENT_SOURCE_BUILD_VERSION || !runtimeSha256) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
+    if (!holdCapableVersions.has(sourceVersion) || !runtimeSha256) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     const redis = await getRedisClient();
     if (!redis) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     if (request.action === "hold-challenge") {

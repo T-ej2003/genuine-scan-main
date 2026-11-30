@@ -7,6 +7,7 @@ import { listLocalPrinters, resolveSelectedPrinter, waitForLocalPrintJobCompleti
 import { reserveAutomaticDispatch } from "./dispatchJournal";
 import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
 import { printLabel, validateZplPayloadForRawPrint } from "./render";
+import type { ZebraCompletionObservation, ZebraExchange } from "./zebraHostVerification";
 import { loadAgentState } from "./state";
 import { buildPrinterAgentActionPayload, buildPrinterAgentSessionPayload, signPrinterAgentPayload } from "../services/printerAgentSigningService";
 import {
@@ -17,12 +18,19 @@ import {
 import { buildPrintPayloadDiagnostics } from "../printing/printPayloadSafety";
 import { randomOpaqueToken } from "./crypto";
 import { resolveLocalPrintAgentBuildVersion, resolveLocalPrintAgentVersion } from "./version";
+import { createWindowsRecoverySocket, readWindowsRecoveryConfig } from "./windowsRecoverySocket";
+import { createWindowsZebraUsbExchange } from "./zebraWindowsUsb";
+import { persistSignedPrintCompletion, type RecoveryBinding } from "./printRecoveryClient";
 
 interface ConnectorWorkPayload {
   type?: string | null;
   chunkId?: string | null;
   printJobId?: string | null;
   printSessionId?: string | null;
+  completionCorrelation?: string | null;
+  qrIdentity?: string | null;
+  executionGeneration?: string | null;
+  reportWindowsSpoolIdentity?: boolean;
   printItemId?: string | null;
   attemptId?: string | null;
   testJobId?: string | null;
@@ -508,6 +516,7 @@ export const buildSignedSessionMessage = async (params: {
   printItemId?: string | null;
   testJobId?: string | null;
   deviceJobRef?: string | null;
+  spoolIdentity?: { documentName: string; submittedAt: string };
   payloadHash?: string | null;
   bytesWritten?: number | null;
   printPath?: string | null;
@@ -515,6 +524,9 @@ export const buildSignedSessionMessage = async (params: {
   payloadType?: string | null;
   error?: string | null;
   printerHealth?: Record<string, unknown> | null;
+  receiptRecoveryVersion?: 1;
+  executionGeneration?: string;
+  executionDeviceSerial?: string;
 }) => {
   const state = await loadAgentState();
   if (params.type === "heartbeat") {
@@ -536,6 +548,11 @@ export const buildSignedSessionMessage = async (params: {
     selectedPrinterId: params.selectedPrinterId,
     connectorVersion,
     dispatchEvidenceVersion: params.type === "hello" && params.printerHealth?.dispatchEvidenceVersion === 1 ? 1 : null,
+    receiptRecoveryVersion: params.type === "hello" ? params.receiptRecoveryVersion : undefined,
+    spoolIdentity: params.spoolIdentity,
+    deviceJobRef: params.deviceJobRef,
+    executionGeneration: params.type === "heartbeat" ? params.executionGeneration : undefined,
+    executionDeviceSerial: params.type === "heartbeat" ? params.executionDeviceSerial : undefined,
     sessionId: params.session?.sessionId || null,
     chunkId: params.chunkId || null,
     printJobId: params.printJobId || null,
@@ -561,6 +578,7 @@ export const buildSignedSessionMessage = async (params: {
       registrationId: null,
       selectedPrinterName: params.selectedPrinterName || null,
       printerHealth: params.printerHealth || null,
+      ...(params.receiptRecoveryVersion ? { receiptRecoveryVersion: params.receiptRecoveryVersion } : {}),
     };
   }
   return {
@@ -572,6 +590,7 @@ export const buildSignedSessionMessage = async (params: {
     testJobId: params.testJobId || null,
     messageSeq,
     ...(params.deviceJobRef ? { deviceJobRef: params.deviceJobRef } : {}),
+    ...(params.spoolIdentity ? { spoolIdentity: params.spoolIdentity } : {}),
     ...(params.payloadHash ? { payloadHash: params.payloadHash } : {}),
     ...(params.bytesWritten ? { bytesWritten: Math.floor(params.bytesWritten) } : {}),
     ...(params.printPath ? { printPath: params.printPath } : {}),
@@ -579,6 +598,8 @@ export const buildSignedSessionMessage = async (params: {
     ...(params.payloadType ? { payloadType: params.payloadType } : {}),
     ...(params.error ? { error: params.error } : {}),
     ...(params.printerHealth ? { printerHealth: params.printerHealth } : {}),
+    ...(params.executionGeneration !== undefined ? { executionGeneration: params.executionGeneration,
+      executionDeviceSerial: params.executionDeviceSerial } : {}),
   };
 };
 
@@ -1049,6 +1070,7 @@ export const runPersistentDiagnosticTestJob = async (
       printerLanguages: Array.isArray(payload.printer?.languages) ? payload.printer.languages : [],
       printerDpi: Number(payload.printer?.dpi || 0) || null,
       calibrationProfile: null,
+      windowsSubmissionGeneration: payload.executionGeneration ?? undefined,
       request: {
         code: String(payload.code || "MSCQR-TEST").trim(),
         scanUrl: String(payload.scanUrl || "MSCQR-DIAGNOSTIC-TEST").trim(),
@@ -1104,6 +1126,12 @@ export const runPersistentPrintChunk = async (
     print?: typeof printLabel;
     wait?: typeof waitForLocalPrintJobCompletion;
     evidence?: typeof recordDispatchEvidence;
+    zebra?: {
+      exchange: ZebraExchange;
+      persistCompletion: (input: { sessionId: string; printerId: string; code: string;
+        observation: ZebraCompletionObservation }) => Promise<void>;
+    };
+    windowsSubmissionGeneration?: string;
   } = {}
 ) => {
   try {
@@ -1180,6 +1208,12 @@ export const runPersistentPrintChunk = async (
         printerLanguages: Array.isArray(printer.languages) ? printer.languages : [],
         printerDpi: Number(printer.dpi || 0) || null,
         calibrationProfile,
+        windowsSubmissionGeneration: adapters.windowsSubmissionGeneration,
+        captureWindowsSpoolIdentity: payload.reportWindowsSpoolIdentity === true,
+        zebra: adapters.zebra && { exchange: adapters.zebra.exchange, binding: {
+          registrationId: session.registrationId, printJobId, printItemId, attemptId, payloadHash,
+          ...(payload.completionCorrelation ? { completionCorrelation: payload.completionCorrelation } : {}),
+        } },
         request: {
           code,
           scanUrl,
@@ -1192,17 +1226,31 @@ export const runPersistentPrintChunk = async (
           labelLanguage: label.commandLanguage || null,
         },
       });
+      if (adapters.zebra) {
+        if (!result.zebraObservation) throw new Error("Zebra transport returned no completion observation.");
+        await adapters.zebra.persistCompletion({ sessionId: session.sessionId, printerId: selectedPrinterId, code,
+          observation: result.zebraObservation });
+        // The durable receipt path owns confirmation. The session frame has
+        // insufficient bindings, even when the current WebSocket is healthy.
+        continue;
+      }
       await send(ws, session, selectedPrinterId, {
         type: "label_spooled",
         chunkId,
         printJobId,
         printItemId,
         payloadHash,
+        spoolIdentity: payload.reportWindowsSpoolIdentity === true ? result.spoolIdentity : undefined,
         printPath: result.printPath,
         labelLanguage: result.labelLanguage,
         deviceJobRef: result.jobRef,
         bytesWritten: result.bytesWritten ?? payloadDiagnostics.payloadByteLength,
       });
+
+      // The ACK keeps the original job reference. Missing identity leaves the outcome uncertain.
+      if (payload.reportWindowsSpoolIdentity && result.printPath === "windows-raw-zpl" && !result.spoolIdentity) {
+        throw new Error("Windows accepted the print job, but its spool identity could not be verified.");
+      }
 
       const completion = await wait({
         printerId: selectedPrinterId,
@@ -1248,6 +1296,7 @@ export const runPersistentPrintChunk = async (
     }
   }
 
+  if (adapters.zebra) return;
   await send(ws, session, selectedPrinterId, {
     type: "chunk_confirmed",
     chunkId,
@@ -1664,6 +1713,9 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       let session: SessionContext | null = null;
       let processing = false;
       let selectionReconnect = false;
+      const recoveryConfig = readWindowsRecoveryConfig(selection.selectedPrinterId);
+      let recovery: ReturnType<typeof createWindowsRecoverySocket> | undefined;
+      let recoveryBinding: RecoveryBinding | undefined;
       const sessionUrl = resolveSessionUrl(backendUrl);
       const sessionPath = new URL(sessionUrl).pathname;
       console.info(
@@ -1688,6 +1740,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       };
 
       const closeSession = () => {
+        recovery?.close();
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
@@ -1719,6 +1772,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
           updatePersistentSessionStatus({ lastRejectReasonCode: null });
           void buildSignedSessionMessage({
             type: "hello",
+            ...(recoveryConfig ? { receiptRecoveryVersion: 1 as const } : {}),
             selectedPrinterId: selection.selectedPrinterId,
             selectedPrinterName: selection.selectedPrinterName,
               printerHealth: {
@@ -1749,6 +1803,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               return;
             }
             if (payload?.type === "session_ready") {
+              if (session) { ws.close(); return; }
               session = {
                 sessionId: String(payload.sessionId || "").trim(),
                 registrationId: String(payload.registrationId || "").trim(),
@@ -1761,13 +1816,14 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 return;
               }
               reconnectAttempt = 0;
-              heartbeatTimer = startPersistentHeartbeatLoop(() => {
+              const sendHeartbeat = () => {
                 if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.()) return;
                 const activeSession = session;
                 return runPersistentSelectionHeartbeat(selection.selectedPrinterId,
                   async () => (await loadAgentState()).selectedPrinterId || null,
                   () => sendSessionMessage(ws, activeSession, selection.selectedPrinterId, {
                   type: "heartbeat",
+                  ...recovery?.heartbeatFields(),
                   printerHealth: {
                     deviceName: os.hostname(),
                     agentVersion: AGENT_VERSION,
@@ -1783,9 +1839,25 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                   if (!processing) ws.close();
                   return processing;
                 })
-                  .then((sent) => { if (sent) updatePersistentSessionStatus({ lastHeartbeatAt: new Date().toISOString(), lastError: null }); })
+                  .then(async (sent) => {
+                    if (!sent) return;
+                    updatePersistentSessionStatus({ lastHeartbeatAt: new Date().toISOString(), lastError: null });
+                    if (!processing) recovery?.requestQuiescence();
+                    await recovery?.requestReceipt();
+                  })
                   .catch((error: unknown) => updatePersistentSessionStatus({ lastError: errorInfo(error).message || "Persistent session heartbeat failed." }));
-              }, PRINT_AGENT_SESSION_HEARTBEAT_MS);
+              };
+              if (recoveryConfig) {
+                recoveryBinding = [session.registrationId, selection.state.agentId, selection.state.deviceFingerprint, recoveryConfig.printerId];
+                recovery = createWindowsRecoverySocket({ backendUrl, binding: recoveryBinding, sessionId: session.sessionId,
+                  privateKeyPem: selection.state.privateKeyPem, runtime: recoveryConfig.runtime,
+                  send: message => {
+                    if (ws !== activeSocket || ws.readyState !== WebSocket.OPEN) throw new Error("Recovery session disconnected.");
+                    ws.send(JSON.stringify(message));
+                  }, sendHeartbeat: async () => { await sendHeartbeat(); } });
+                void sendHeartbeat();
+              }
+              heartbeatTimer = startPersistentHeartbeatLoop(sendHeartbeat, PRINT_AGENT_SESSION_HEARTBEAT_MS);
               updatePersistentSessionStatus({
                 connected: true,
                 sessionId: session.sessionId,
@@ -1804,11 +1876,24 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             }
             if (payload?.type === "error") {
               const reasonCode = String(payload.errorCode || "").trim() || null;
+              if (reasonCode) recovery?.onError(reasonCode);
               updatePersistentSessionStatus({
                 lastError: String(payload.error || payload.errorCode || "Persistent session error").slice(0, 500),
                 lastRejectReasonCode: reasonCode,
               });
               return;
+            }
+            if (session && recovery && ws === activeSocket && ws.readyState === WebSocket.OPEN && !maintenanceFenced()) {
+              try {
+                if (await recovery.handle(payload as Record<string, unknown>)) {
+                  if (!processing) recovery.requestQuiescence();
+                  return;
+                }
+              } catch (error: unknown) {
+                updatePersistentSessionStatus({ lastError: errorInfo(error).message || "Windows print recovery refused." });
+                if (payload.type === "print_quiescence_challenge") ws.close();
+                return;
+              }
             }
             if (maintenanceFenced()) return;
             if (!session || processing || ws.readyState !== WebSocket.OPEN) return;
@@ -1816,6 +1901,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             if (payload?.type === "test_label") {
               processing = true;
               try {
+                recovery?.assertChunkGeneration(payload.executionGeneration);
+                if (payload.executionGeneration != null && !recovery) throw new Error("Windows execution generation is unsupported.");
                 await runUnfencedWork(() => runPersistentDiagnosticTestJob(ws, workSession, payload, selection.selectedPrinterId));
               } catch (error: unknown) {
                 console.error("persistent printer session test failed", { error: errorInfo(error).message || error });
@@ -1828,7 +1915,33 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             if (payload?.type === "print_chunk") {
               processing = true;
               try {
-                await runUnfencedWork(() => runPersistentPrintChunk(ws, workSession, payload, selection.selectedPrinterId));
+                recovery?.assertChunkGeneration(payload.executionGeneration);
+                if (payload.executionGeneration != null && !recovery) throw new Error("Windows execution generation is unsupported.");
+                const binding = recoveryBinding;
+                const options: NonNullable<Parameters<typeof runPersistentPrintChunk>[4]> = {
+                  windowsSubmissionGeneration: payload.executionGeneration ?? undefined,
+                };
+                if (payload.completionCorrelation != null) {
+                  const originalSessionId = payload.printSessionId;
+                  const qrIdentity = payload.qrIdentity;
+                  if (!recoveryConfig || !binding || !originalSessionId || !qrIdentity || payload.printer?.id !== binding[3] ||
+                      payload.sessionId !== workSession.sessionId || payload.labels?.length !== 1 ||
+                      !/^[a-f0-9]{64}$/.test(payload.completionCorrelation)) {
+                    throw new Error("The original Zebra attempt binding is missing or invalid.");
+                  }
+                  options.zebra = {
+                    exchange: createWindowsZebraUsbExchange(recoveryConfig.runtime, options.windowsSubmissionGeneration),
+                    persistCompletion: async ({ observation }) => {
+                      const { printJobId, printItemId, attemptId, payloadHash } = observation.binding;
+                      await persistSignedPrintCompletion({ backendUrl, original: [...binding, printJobId, originalSessionId, printItemId,
+                        qrIdentity, attemptId, payloadHash, observation.deviceJobRef], selectedQueue: selection.selectedPrinterId,
+                        device: { ...recoveryConfig.runtime, port: recoveryConfig.runtime.portName }, returnedTokenSha256: observation.responseHash,
+                        observedAt: new Date().toISOString(), privateKeyPem: selection.state.privateKeyPem });
+                      await recovery?.requestReceipt();
+                    },
+                  };
+                }
+                await runUnfencedWork(() => runPersistentPrintChunk(ws, workSession, payload, selection.selectedPrinterId, options));
               } catch (error: unknown) {
                 console.error("persistent printer session chunk failed", {
                   chunkId: String(payload?.chunkId || "").trim() || null,
@@ -1838,6 +1951,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 });
               } finally {
                 processing = false;
+                if (!maintenanceFenced()) recovery?.requestQuiescence();
                 if (selectionReconnect || maintenanceFenced()) ws.close();
               }
             }

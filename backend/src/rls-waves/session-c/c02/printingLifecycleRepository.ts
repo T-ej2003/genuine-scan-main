@@ -41,6 +41,34 @@ export const readPrintingProjection = (input: {
     ) AS result
   `);
 
+export const readManufacturerBatchHistory = (input: {
+  capability: string;
+  requestId: string;
+  batchId: string;
+  licenseeId: string;
+  options: { limit: number; beforeAt?: string; beforeId?: string };
+}): Promise<{ events: Array<{ id: string; createdAt: string }>; incomplete: boolean }> =>
+  oneJson(prisma, Prisma.sql`
+    SELECT app_rls.manufacturer_batch_history(
+      ${input.capability}::text,${input.requestId}::text,${input.batchId}::text,
+      ${input.licenseeId}::text,${input.options}::jsonb
+    ) AS result
+  `);
+
+export const operatePrintingRetirement = (input: {
+  capability: string;
+  requestId: string;
+  jobId: string;
+  operation: "LIST" | "REQUEST" | "APPROVE" | "REJECT";
+  itemId?: string;
+  reason?: string;
+}) => oneJson(prisma, Prisma.sql`
+  SELECT app_rls.printing_retirement(
+    ${input.capability}::text,${input.requestId}::text,${input.operation}::text,${input.jobId}::text,
+    ${input.itemId ?? null}::text,${input.reason ?? null}::text
+  ) AS result
+`);
+
 export const administerPrintingPrinter = (input: {
   capability: string;
   requestId: string;
@@ -223,7 +251,8 @@ export const recordConnectorEvent = async (input: {
   nonce: string;
   issuedAt: Date | string;
   requestId: string;
-  operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT";
+  operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT" | "BIND_RECOVERY_PAYLOAD" | "RECEIPT_CHALLENGE" | "RECEIPT_CONTEXT" |
+    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT";
   jobId: string;
   itemId?: string | null;
   printerId: string;

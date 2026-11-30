@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "bd8687cb6db748badae4e41edda0b3dc7cb70683bd722f784938eb34410c5f62",
+  "sourceContractSha256": "fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -64,11 +64,15 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
-      "sha256": "f6167aee6fbef6ea5f3453e833e23cdb8ab813a73545d7adde9c029a263adf56"
+      "sha256": "050ec9a7e916e6f14a6c515a46fa0fef611f05c18073c1b4f28259f79d0daa0a"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
-      "sha256": "03e71e8c191830d6149d2526749fe40ec88dbc4fb33e19bbd4e450540defa46c"
+      "sha256": "8c36a0dd8b44e8d3c3e361bc6235aacee0a44a6fced84bceed4f246227f88c37"
+    },
+    {
+      "path": "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
+      "sha256": "21dcea0ef9684ee918d20ac1cb96450a82c4ec46f63996b5a0edcf298299a21a"
     },
     {
       "path": "scripts/rls/lib/rotation-inventory-contract.mjs",
@@ -80,7 +84,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "91c5bf3ceb20d4fda0895662d58bbb56da3afa8e694ff3a0e8edf61fa5e7abb5"
+      "sha256": "f1cd5d9eb55b753994c4c56a5de53aa6d2281d8a6df3d907b22e892b14bc99f1"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -96,7 +100,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "7a8a7f5d814b92a6143da62ef12af0483d425f583f14545f730425512c1c5fd3"
+      "sha256": "b51e63da0ebd22802cc72891fb2fa1efbf874b39ef75f9addc4310f04e2f4ae4"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -112,7 +116,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "8bd47948dad11ae8281513c8b5d6cc06271cda3393dae3e30d1b750f6a1f4d1a"
+      "sha256": "76cfba7bb5ac6c13f4a120c3f988cce5ab74dc0137708943af2f1458bcc13753"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -398,7 +402,7 @@
     "migrationOnly": 2,
     "certificationCandidateWorkflows": 14,
     "directPolicySlices": 18,
-    "generatedPolicies": 400,
+    "generatedPolicies": 407,
     "columnPrivilegeCells": 60,
     "prismaMigrations": 57,
     "prismaEnums": 58,
@@ -416,7 +420,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:bd8687cb6db748badae4e41edda0b3dc7cb70683bd722f784938eb34410c5f62",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

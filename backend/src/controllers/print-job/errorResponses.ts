@@ -10,7 +10,7 @@ type PrintJobErrorCode =
   | "MAKER_CANNOT_APPROVE"
   | "BATCH_ALREADY_RELEASED"
   | "QR_NOT_IN_PRINT_JOB" | "INVALID_STATE_TRANSITION"
-  | "ACTIVE_PRINT_JOB_EXISTS" | "active_print_job_exists"
+  | "ACTIVE_PRINT_JOB_EXISTS" | "active_print_job_exists" | "RECOVERY_REQUIRED_BEFORE_NEW_PRINT"
   | "batch_not_found"
   | "batch_not_printable"
   | "internal_print_job_create_failed"
@@ -25,7 +25,6 @@ type PrintJobErrorCode =
   | "PRINTER_TEST_LABEL_REQUIRED" | "PRINTER_ATTESTATION_STALE"
   | "PRINT_QUANTITY_EXCEEDS_RUN_LIMIT"
   | "CONNECTOR_UPDATE_REQUIRED" | "PRINTER_SESSION_REQUIRED" | "PRINTER_SESSION_DISCONNECTED"
-  | "RECOVERY_REQUIRED_BEFORE_NEW_PRINT"
   | "print_job_conflict"
   | "print_job_transaction_failed"
   | "print_item_reservation_failed"
@@ -137,6 +136,7 @@ const reviewedSqlLifecycleErrors = {
   INVALID_STATE_TRANSITION: "This batch is not ready for a new print run. Review its lifecycle status before trying again.",
   PRINTER_ATTESTATION_STALE: "The printer connection is no longer ready. Refresh the connector and printer status before starting the print run.",
   ACTIVE_PRINT_JOB_EXISTS: "An active print run already exists for this batch. Review its status before starting another.",
+  RECOVERY_REQUIRED_BEFORE_NEW_PRINT: "Wait for the connector to verify printer recovery before starting another print run.",
 } as const satisfies Partial<Record<PrintJobErrorCode, string>>;
 const extractReviewedSqlLifecycleError = (error: any): keyof typeof reviewedSqlLifecycleErrors | null => {
   if (error?.code !== "P2010" || error?.meta?.code !== "P0001") return null;

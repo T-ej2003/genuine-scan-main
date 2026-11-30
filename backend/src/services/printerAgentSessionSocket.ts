@@ -8,6 +8,8 @@ import { getTrustedMtlsFingerprintHeader } from "../utils/mtlsFingerprintHeader"
 import {
   buildNextPrintChunkForSession,
   closeTrustedPrinterAgentSession,
+  closeRecoveredPrintChunk,
+  markRecoveredExecutionStopped,
   handleTrustedSessionProgressMessage,
   logPrinterSessionResolverOutcome,
   openTrustedPrinterAgentSession,
@@ -16,6 +18,10 @@ import {
   sessionHelloSchema,
   type TrustedPrinterAgentSession,
 } from "./printerAgentSessionBoundaryService";
+import {
+  findStoppedPrintExecution, issuePrintQuiescenceChallenge, issuePrintReceiptChallenge, recoverPrintReceipt,
+  releaseQuiescentPrintGeneration,
+} from "./printReceiptRecoveryService";
 
 type SessionSocketState = {
   trusted: TrustedPrinterAgentSession | null;
@@ -178,6 +184,8 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
 
     let messageChain = Promise.resolve();
     let queuedMessages = 0;
+    let nextStopCheck = 0;
+    let lastStopMessage: string | null = null;
     ws.on("message", (raw: any) => {
       if (state.closed) return;
       if (queuedMessages >= 128) {
@@ -281,6 +289,43 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
           return;
         }
 
+        const recoveryType = payload && typeof payload === "object" && "type" in payload ? payload.type : null;
+        if (recoveryType === "request_print_quiescence" || recoveryType === "print_quiescence_proof") {
+          try {
+            const result = recoveryType === "request_print_quiescence"
+              ? await issuePrintQuiescenceChallenge(state.trusted, payload)
+              : await releaseQuiescentPrintGeneration(state.trusted, payload);
+            if (result.type === "print_generation_release") markRecoveredExecutionStopped(state.trusted.id, result.printJobId);
+            sendJson(ws, result);
+          } catch {
+            sendJson(ws, { type: "error", errorCode: "print_quiescence_denied",
+              error: "Printer execution safety could not be verified. Printing remains blocked." });
+          }
+          return;
+        }
+        if (recoveryType === "request_receipt_recovery" || recoveryType === "recover_print_receipt") {
+          try {
+            if (recoveryType === "request_receipt_recovery") {
+              const challenge = await issuePrintReceiptChallenge(state.trusted);
+              if (!challenge) {
+                sendJson(ws, { type: "error", errorCode: "print_receipt_recovery_denied", error: "Print receipt recovery is unavailable." });
+                return;
+              }
+              sendJson(ws, challenge);
+              return;
+            }
+            const committed = await recoverPrintReceipt(state.trusted, payload);
+            closeRecoveredPrintChunk(state.trusted.id, committed.printJobId, committed.printItemId);
+            sendJson(ws, { type: "print_receipt_committed", challengeId: committed.challengeId,
+              committedReceiptDigest: committed.committedReceiptDigest });
+            void dispatchNextChunk(ws, state);
+          } catch (error) {
+            const conflict = error instanceof Error && "errorCode" in error && error.errorCode === "print_receipt_conflict";
+            sendJson(ws, { type: "error", errorCode: conflict ? "print_receipt_conflict" : "print_receipt_recovery_denied",
+              error: conflict ? "The receipt conflicts with the committed receipt." : "Print receipt recovery is unavailable." });
+          }
+          return;
+        }
         const parsed = sessionClientMessageSchema.safeParse(payload);
         if (!parsed.success) {
           sendJson(ws, { type: "error", error: parsed.error.issues[0]?.message || "Invalid session message.", errorCode: "invalid_session_message" });
@@ -290,6 +335,18 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         try {
           if (parsed.data.type === "heartbeat") {
             await recordTrustedSessionHeartbeat(state.trusted, parsed.data);
+            if (state.trusted.receiptRecoveryVersion === 1 && Date.now() >= nextStopCheck) {
+              nextStopCheck = Date.now() + 15_000;
+              try {
+                const printJobId = await findStoppedPrintExecution(state.trusted);
+                if (printJobId && printJobId !== lastStopMessage) {
+                  sendJson(ws, { type: "print_execution_stopped", printJobId });
+                  lastStopMessage = printJobId;
+                }
+              } catch {
+                // The existing Stop remains fenced. A later heartbeat can discover it.
+              }
+            }
           } else {
             await handleTrustedSessionProgressMessage(state.trusted, parsed.data);
           }

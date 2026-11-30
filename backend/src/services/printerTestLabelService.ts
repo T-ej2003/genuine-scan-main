@@ -70,6 +70,7 @@ export type PrinterTestLabelResult = {
 };
 
 type GatewayPrinterTestClaim = {
+  executionGeneration?: string | null;
   testJobId: string;
   connectionType: "NETWORK_DIRECT" | "NETWORK_IPP" | "LOCAL_AGENT";
   code: string;
@@ -101,6 +102,7 @@ type GatewayPrinterTestJob = {
 };
 
 export type PrinterTestConnectorBoundary = {
+  executionGeneration?: string;
   sessionId?: string;
   registrationId: string;
   agentId: string;

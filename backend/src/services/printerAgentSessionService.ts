@@ -64,6 +64,7 @@ export const sessionHelloSchema = z.object({
   selectedPrinterId: z.string().trim().min(1).max(180),
   selectedPrinterName: z.string().trim().max(180).optional().nullable(),
   connectorVersion: z.string().trim().max(80).optional().nullable(),
+  receiptRecoveryVersion: z.literal(1).optional(),
   nonce: z.string().trim().min(8).max(180),
   issuedAt: z.string().trim().min(10).max(80),
   signature: z.string().trim().min(16).max(4096),
@@ -94,6 +95,9 @@ export const sessionClientMessageSchema = z.object({
   issuedAt: z.string().trim().min(10).max(80),
   signature: z.string().trim().min(16).max(4096),
   deviceJobRef: z.string().trim().max(240).optional().nullable(),
+  spoolIdentity: z.object({ documentName: z.literal("MSCQR Label"), submittedAt: z.string().datetime({ precision: 3 }) }).strict().optional(),
+  executionGeneration: z.string().regex(/^(0|[1-9][0-9]{0,17})$/).optional(),
+  executionDeviceSerial: z.string().min(1).max(240).optional(),
   payloadHash: z.string().trim().max(256).optional().nullable(),
   bytesWritten: z.coerce.number().int().min(1).max(50_000_000).optional().nullable(),
   printPath: z.string().trim().max(120).optional().nullable(),
@@ -117,6 +121,8 @@ export type TrustedPrinterAgentSession = {
   deviceFingerprint: string;
   connectorVersion: string | null;
   dispatchEvidenceVersion?: 1 | null;
+  receiptRecoveryVersion?: 1;
+  executionGeneration?: string;
   publicKeyPem: string;
   publicKeyFingerprint: string;
   manufacturerId: string;

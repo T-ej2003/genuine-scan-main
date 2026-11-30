@@ -64,11 +64,15 @@ let installationScope = 'certified-upgrade';
 let publishedFreshOnly = false;
 let candidateAvailable = true;
 let candidateProvenance = null;
+const bridgeVersion = '2026.11.29.3';
+const bridgeDigest = 'd'.repeat(64);
+let bridgeCertified = false;
 mock('services/connectorReleaseService.js', { getConnectorReleaseManifest: () => ({ releases: [{ version: binding.targetVersion,
   publishedAt: installationScope === 'certified-upgrade' || publishedFreshOnly ? '2026-11-22T00:00:00.000Z' : null,
   productionSignedAvailable: installationScope === 'certified-upgrade' || publishedFreshOnly,
   platforms: { windows: installationScope === 'certified-upgrade' || publishedFreshOnly ? { installationScope } : null },
-  certification: candidateAvailable ? candidateProvenance : null }] }) });
+  certification: candidateAvailable ? candidateProvenance : null },
+  { version: bridgeVersion, certification: bridgeCertified ? { runtimeSha256: bridgeDigest } : null }] }) });
 mock('services/redisService.js', { getRedisClient: async () => redis });
 const controller = require(path.join(dist, 'controllers/connectorUpgradeDeviceProofController'));
 const request = (body) => ({ body, params: { id: printerId }, user: { userId: binding.manufacturerId }, databaseSessionCapability: 'fixture-capability', requestId: 'fixture-request' });
@@ -209,6 +213,16 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
   const wrongVersion = response();
   await requestConnectorMaintenanceHold(request(holdChallenge), wrongVersion);
   assert.equal(wrongVersion.code, 409);
+  activeVersion = bridgeVersion;
+  const uncertifiedBridge = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), uncertifiedBridge);
+  assert.equal(uncertifiedBridge.code, 409);
+  bridgeCertified = true;
+  const certifiedBridge = response();
+  await requestConnectorMaintenanceHold(request(holdChallenge), certifiedBridge);
+  assert.equal(certifiedBridge.code, 200);
+  assert.equal(certifiedBridge.body.data.challenge.binding.runtimeSha256, bridgeDigest);
+  assert.equal(certifiedBridge.body.data.challenge.binding.version, bridgeVersion);
   activeVersion = binding.targetVersion;
   const holdIssued = response();
   await requestConnectorMaintenanceHold(request(holdChallenge), holdIssued);

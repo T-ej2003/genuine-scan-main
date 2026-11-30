@@ -4,7 +4,7 @@
   "targetEnvironment": "certification",
   "deploymentId": "cert",
   "greenDatabasePattern": "^mscqr_full_rls_cert_[a-z0-9_]+$",
-  "sourceContractSha256": "bd8687cb6db748badae4e41edda0b3dc7cb70683bd722f784938eb34410c5f62",
+  "sourceContractSha256": "fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "productionApproval": null,
   "sourceContractInputs": [
@@ -54,11 +54,15 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
-      "sha256": "f6167aee6fbef6ea5f3453e833e23cdb8ab813a73545d7adde9c029a263adf56"
+      "sha256": "050ec9a7e916e6f14a6c515a46fa0fef611f05c18073c1b4f28259f79d0daa0a"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
-      "sha256": "03e71e8c191830d6149d2526749fe40ec88dbc4fb33e19bbd4e450540defa46c"
+      "sha256": "8c36a0dd8b44e8d3c3e361bc6235aacee0a44a6fced84bceed4f246227f88c37"
+    },
+    {
+      "path": "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
+      "sha256": "21dcea0ef9684ee918d20ac1cb96450a82c4ec46f63996b5a0edcf298299a21a"
     },
     {
       "path": "scripts/rls/lib/rotation-inventory-contract.mjs",
@@ -70,7 +74,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "91c5bf3ceb20d4fda0895662d58bbb56da3afa8e694ff3a0e8edf61fa5e7abb5"
+      "sha256": "f1cd5d9eb55b753994c4c56a5de53aa6d2281d8a6df3d907b22e892b14bc99f1"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -86,7 +90,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "7a8a7f5d814b92a6143da62ef12af0483d425f583f14545f730425512c1c5fd3"
+      "sha256": "b51e63da0ebd22802cc72891fb2fa1efbf874b39ef75f9addc4310f04e2f4ae4"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -102,7 +106,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "8bd47948dad11ae8281513c8b5d6cc06271cda3393dae3e30d1b750f6a1f4d1a"
+      "sha256": "76cfba7bb5ac6c13f4a120c3f988cce5ab74dc0137708943af2f1458bcc13753"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -611,7 +615,7 @@
       "sha256": "52c375a4da5fc5941505fc3882ecdc511c272991eb3f41feedf02fdcac173b1d"
     }
   ],
-  "roleMarker": "mscqr-full-rls-clean-room:certification:bd8687cb6db748badae4e41edda0b3dc7cb70683bd722f784938eb34410c5f62",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
   "blueDatabaseMutationAllowed": false,
   "greenInfrastructureBoundary": "separate encrypted RDS instance or cluster; never the current blue database",
   "certificationOnlyFiles": [
@@ -641,7 +645,7 @@
       "fileChecksums": {
         "admin-bootstrap.sql": "5b4c0bcaa258038280d31bf4a85379d504809a04ec9205634ed4fc91494e46fb",
         "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",
-        "10-roles.sql": "26bb15457256f35892e6acb383a52654e5cfc69c760c83fb2e2c2dff1b953e51"
+        "10-roles.sql": "f3650b07ca0edac08e2025565c77fbbb714305e468d008e879a92e8e4ade061e"
       }
     },
     {
@@ -665,7 +669,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "migration.sql": "ea5e0babccc4b268943d4e9ea7b28d0f6b7f1f9136edc7acb1b866082baf9e4a",
-        "15-migration-preflight.sql": "0935ac3c0617d004167b7308d86e5e4a088d6762ef2ba0fd615dccbea9d997bb"
+        "15-migration-preflight.sql": "8faad16a222e3e0660ecfe68dd5b4afee4606b0be6398ba9eb61f0b5d56e48e7"
       }
     },
     {
@@ -687,7 +691,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "admin-ownership.sql": "a10897614902c090d720464868cdc616d36c4c367cc032de0bdf8007cfcae6be",
-        "11-ownership-grants.sql": "4eae530f37a77b6afdb03a129c6900dbae2e33e347e04cf5aee1a0b874ffd2ae"
+        "11-ownership-grants.sql": "2719c3c5a33a4d60cb5cc52d0e9fb582d8689d3d85d5e60c4440f6e2053c6db5"
       }
     },
     {
@@ -712,10 +716,10 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
-        "20-context-helpers.sql": "91e4b4d3f2b6e4ce91a6c8fdd1f896ac735deb9db2184b26ae7ab5aad3c728fa",
-        "22-printing-upgrade.sql": "4da17087df029656b645353606c49fa4978d301c4c284ebb5e734ad665858d8c",
-        "21-runtime-grants.sql": "9f44b876267f80f7f467e746bf52e099411b665cc624067221a85481e63d5314",
-        "30-policies.sql": "832d4d06cf8f20180847a79a20efa35ae040bc05723cabee23cc5590197fcd87"
+        "20-context-helpers.sql": "a1bc2a21f107d13cf359b674778c63de36a38e4f4fa26516e07074ba0a7952f0",
+        "22-printing-upgrade.sql": "35432aad4dcf69cfd04e4309139c5f83a4b4f066046b30185086ffb4581b9621",
+        "21-runtime-grants.sql": "e0933d6791b65de4727d34783a5d9d969df3f980d627be7957c38d925d030ca6",
+        "30-policies.sql": "0403f4ec7ba655c72447a187e2f5f3c200a6de82ef4eec3fac8d55e667bca988"
       }
     },
     {
@@ -736,7 +740,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "verification.sql": "aa4791230fb7e1b8f9bd8d26358e462fbc7c59d8dd91993a6bcd848310b7f0f5",
-        "40-post-apply-verification.sql": "8377730c0a6911e11aa78eb49038115660599f12a6e62761ccff48e22d785b08"
+        "40-post-apply-verification.sql": "76fa8f949298b2474b6997f7a716032c488ad18f74589571a9c5bb580f126083"
       }
     },
     {
@@ -764,7 +768,7 @@
       "failureDisposition": "retry-transactional-role-cleanup-after-green-database-absence-proof",
       "fileChecksums": {
         "clean-room-cleanup.sql": "6e34330ad5addc0cb5918614f98933dd74daa517f5297a460a59c6de16a7c721",
-        "90-clean-room-role-cleanup.sql": "8bb75e25fadcf571c84079bccd39b1aa7a127fbf4b15544784eeb3df700f9500"
+        "90-clean-room-role-cleanup.sql": "fda38379637933bb384d862695b07b5cb2362497010821356ca0beb3e34726c7"
       }
     }
   ]

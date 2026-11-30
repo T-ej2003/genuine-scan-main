@@ -170,6 +170,7 @@ export const printRunSummarySchema = z.object({
   printer: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
   operator: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
   operationalStatus: z.string(),
+  executionSafety: z.enum(["VERIFIED", "VERIFICATION_PENDING"]).nullable().optional(),
   recoveryReason: z.string().nullable(),
   allowedActions: z.array(z.enum(["pause", "resume", "stop", "abandon", "requestReissue"])),
   complete: z.boolean(),
