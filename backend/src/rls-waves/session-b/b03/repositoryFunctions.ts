@@ -857,6 +857,23 @@ export const completeSupportResponseEmail = async (
   if (row.result !== true) throw new Error("app_rls.b03_complete_support_response_email did not complete");
 };
 
+export const reviewRequestAccess = async (
+  db: B03FunctionClient,
+  input: {
+    status?: string; limit: number; offset: number; id?: string;
+    internalNote?: string | null; assignedToUserId?: string | null; requestId: string;
+  }
+) => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: Prisma.JsonValue }>>(Prisma.sql`
+    SELECT app_rls.b03_request_access_review(
+      ${input.status ?? null}::text, ${input.limit}::integer, ${input.offset}::integer,
+      ${input.id ?? null}::text, ${input.internalNote ?? null}::text, ${input.internalNote !== undefined},
+      ${input.assignedToUserId ?? null}::text, ${input.assignedToUserId !== undefined}, ${input.requestId}::text
+    ) AS result
+  `), "app_rls.b03_request_access_review");
+  return row.result === null ? null : supportProjection(row.result, "app_rls.b03_request_access_review");
+};
+
 export const listSupportTickets = async (
   db: B03FunctionClient,
   input: {

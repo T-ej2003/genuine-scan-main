@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
+  "sourceContractSha256": "43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "f1cd5d9eb55b753994c4c56a5de53aa6d2281d8a6df3d907b22e892b14bc99f1"
+      "sha256": "86c94849e4654583eae513ddb4e4cf11d370001c4812a5170f6c3712b24f44ff"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -100,7 +100,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "b51e63da0ebd22802cc72891fb2fa1efbf874b39ef75f9addc4310f04e2f4ae4"
+      "sha256": "961aa39632e1ff4b2ed53017d4937cca308fa59e3c9a094394083ae9c8474711"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -116,7 +116,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "76cfba7bb5ac6c13f4a120c3f988cce5ab74dc0137708943af2f1458bcc13753"
+      "sha256": "87906f4f34012f87aeeb535f10a6a39f050ee88636be6c25001c2e4832d850fc"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -299,12 +299,20 @@
       "sha256": "91b33d92ec75e05f94046d985c4858817c540a0229109715f2b957113c19c6d3"
     },
     {
+      "path": "backend/src/rls-waves/session-b/b03/requestAccessFunctions.sql",
+      "sha256": "43b69eb63de26a20e9fd4b2c37d4902d25f52d39c27a26ae46418b32e17a31ad"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/requestAccessRollback.sql",
+      "sha256": "31752a1fa306f29c929215e22ab97eac3d890fc469b2daa6de05cef753fe9d38"
+    },
+    {
       "path": "backend/src/rls-waves/session-b/b03/b03OutboxRollback.sql",
       "sha256": "567b853d9511e4ac71f9df48df8b55e80d2bcd3d02a30516aee468cadcfd70bf"
     },
     {
       "path": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
-      "sha256": "93674a16fbfd3fc97b86b7726f6637ef3a65dfcade7aeebf5dfffc82dfaf1af5"
+      "sha256": "e9882a61797d8d2ad25a0e7f5e657a7c08cd06d33a7593eae128252f086d2b63"
     },
     {
       "path": "backend/src/services/auditLogOutboxService.ts",
@@ -337,6 +345,10 @@
     {
       "path": "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql",
       "sha256": "128cf3666fbcfbc2a2751c55a6b8b1e712c94239beffbaca8953ca1a87caa55c"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b02/publicSupportIntakeFunctions.sql",
+      "sha256": "f5a5bb1512a78100529b7bf066d9a47391878c8224c28c56d1ee11911746a685"
     },
     {
       "path": "backend/src/rls-waves/session-b/b02/publicVerificationRollback.sql",
@@ -402,7 +414,7 @@
     "migrationOnly": 2,
     "certificationCandidateWorkflows": 14,
     "directPolicySlices": 18,
-    "generatedPolicies": 407,
+    "generatedPolicies": 409,
     "columnPrivilegeCells": 60,
     "prismaMigrations": 57,
     "prismaEnums": 58,
@@ -420,7 +432,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

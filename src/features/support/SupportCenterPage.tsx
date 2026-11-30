@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquareText, RefreshCw, TimerReset } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -58,6 +58,7 @@ export default function SupportCenterPage() {
   const [draftFilters, setDraftFilters] = useState<SupportQueueFilters>(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<SupportQueueFilters>(DEFAULT_FILTERS);
   const [selectedId, setSelectedId] = useState("");
+  const appliedTicketLink = useRef("");
   const [newMessage, setNewMessage] = useState("");
   const [issueReplyDrafts, setIssueReplyDrafts] = useState<Record<string, string>>({});
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
@@ -95,15 +96,17 @@ export default function SupportCenterPage() {
   const requestAccessRecords = requestAccessQuery.data?.records || [];
 
   useEffect(() => {
+    const queryTicketId = String(searchParams.get("ticketId") || "").trim();
+    if (!queryTicketId) appliedTicketLink.current = "";
     if (tickets.length === 0) {
       setSelectedId("");
       return;
     }
 
-    const queryTicketId = String(searchParams.get("ticketId") || "").trim();
-    if (queryTicketId) {
+    if (queryTicketId && queryTicketId !== appliedTicketLink.current) {
       const found = tickets.find((ticket) => ticket.id === queryTicketId);
       if (found) {
+        appliedTicketLink.current = queryTicketId;
         setSelectedId(found.id);
         return;
       }
@@ -127,7 +130,7 @@ export default function SupportCenterPage() {
   const selected = useMemo(() => tickets.find((ticket) => ticket.id === selectedId) || null, [tickets, selectedId]);
 
   const refreshAll = async () => {
-    await Promise.all([ticketsQuery.refetch(), reportsQuery.refetch(), requestAccessQuery.refetch(), detailQuery.refetch()]);
+    await Promise.all([ticketsQuery.refetch(), reportsQuery.refetch(), requestAccessQuery.refetch(), selectedId ? detailQuery.refetch() : undefined]);
   };
 
   const saveTicket = async () => {
@@ -332,6 +335,7 @@ export default function SupportCenterPage() {
         <SupportIssueReportsPanel
           reports={issueReports}
           isLoading={reportsQuery.isLoading}
+          error={reportsQuery.error}
           canEdit={canEdit}
           replyDrafts={issueReplyDrafts}
           respondingReportId={respondToReportMutation.variables?.reportId}

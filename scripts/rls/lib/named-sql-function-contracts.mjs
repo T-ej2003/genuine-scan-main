@@ -79,6 +79,8 @@ const outboxSource = "backend/src/rls-waves/session-b/b03/b03OutboxFunctions.sql
 const outboxRollback = "backend/src/rls-waves/session-b/b03/b03OutboxRollback.sql";
 const b03AuthenticatedSource = "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql";
 const b03AuthenticatedRollback = "backend/src/rls-waves/session-b/b03/b03AuthenticatedRollback.sql";
+const requestAccessReviewSource = "backend/src/rls-waves/session-b/b03/requestAccessFunctions.sql";
+const requestAccessReviewRollback = "backend/src/rls-waves/session-b/b03/requestAccessRollback.sql";
 const operationalReadSource = "backend/src/rls-waves/session-a/operationalReadBoundaries.sql";
 const operationalReadRollback = "backend/src/rls-waves/session-a/operationalReadBoundariesRollback.sql";
 const operatorProcedureSource = "backend/src/rls-waves/session-c/c04/bootstrapConfiguredSuperAdmin.sql";
@@ -93,6 +95,7 @@ const printingRetirementSource = "backend/src/rls-waves/session-c/c02/printingRe
 const printingRunProjectionSource = "backend/src/rls-waves/session-c/c02/printingRunProjection.sql";
 const printingLifecycleRollback = "backend/src/rls-waves/session-c/c02/printingLifecycleRollback.sql";
 const publicVerificationSource = "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql";
+const publicSupportIntakeSource = "backend/src/rls-waves/session-b/b02/publicSupportIntakeFunctions.sql";
 const publicVerificationRollback = "backend/src/rls-waves/session-b/b02/publicVerificationRollback.sql";
 const b01Workflow = "workflow-internal-backend-src-services-auth-auth-service-ts-refresh-session";
 const b01Context = "SECURITY DEFINER sets transaction-local B01 bearer-hash scope before the first RefreshToken read, then derives every user, tenant, manufacturer and MFA scope from the locked predecessor row. Caller app.* settings are never read as authority.";
@@ -662,6 +665,28 @@ const b03AuthenticatedSecurity = Object.freeze({
     ["ActionIdempotencyKey","UPDATE",`${b03AuthenticatedBinding} AND action='b03-incident-email'`],
   ],
 });
+const requestAccessReviewContext = `${b03AuthenticatedBinding} AND ${b03AttentionRole} IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')`;
+const requestAccessReviewOperation = "current_setting('app.b03_operation',true)";
+const requestAccessReviewId = "current_setting('app.b03_request_access_id',true)";
+const requestAccessReviewSecurity = Object.freeze({
+  ...b03AuthenticatedSecurity,
+  functionSource: requestAccessReviewSource,
+  rollbackDefinition: requestAccessReviewRollback,
+  ownerPrivileges: [
+    ["RequestAccess","SELECT",["id","referenceCode","fullName","workEmail","companyName","roleTitle","country",
+      "monthlyGarmentVolume","message","sourcePage","referrer","status","internalNote","assignedToUserId",
+      "reviewedByUserId","reviewedAt","createdAt","updatedAt","adminEmailDeliveryStatus","acknowledgementEmailDeliveryStatus"]],
+    ["RequestAccess","UPDATE",["status","internalNote","assignedToUserId","reviewedByUserId","reviewedAt","updatedAt"]],
+    ["User","SELECT",["id","name"]],
+    ["AuditLog","INSERT",["id","userId","orgId","action","entityType","entityId","details","createdAt"]],
+  ],
+  ownerPolicies: [
+    ["RequestAccess","SELECT",`${requestAccessReviewContext} AND (${requestAccessReviewOperation}='request-access-read' OR (${requestAccessReviewOperation}='request-access-update' AND id=${requestAccessReviewId}))`],
+    ["RequestAccess","UPDATE",`${requestAccessReviewContext} AND ${requestAccessReviewOperation}='request-access-update' AND id=${requestAccessReviewId}`],
+    ["AuditLog","INSERT",`${requestAccessReviewContext} AND ${requestAccessReviewOperation}='request-access-update' AND "userId"=current_setting('app.b03_actor_id',true) AND "orgId" IS NOT DISTINCT FROM nullif(current_setting('app.b03_actor_org_id',true),'') AND "licenseeId" IS NULL AND action='REQUEST_ACCESS_UPDATED' AND "entityType"='RequestAccess' AND "entityId"=${requestAccessReviewId}`],
+    ["User","SELECT",`${requestAccessReviewContext} AND ${requestAccessReviewOperation} IN ('request-access-read','request-access-update') AND EXISTS (SELECT 1 FROM public."RequestAccess" r WHERE "User".id IN (r."assignedToUserId",r."reviewedByUserId"))`],
+  ],
+});
 const b03SupportEmailWorkerSecurity = Object.freeze({ ...b03AuthenticatedSecurity, runtimeExecuteGrantees: ["worker"] });
 const auditQueueWorkflow = "workflow-internal-backend-src-services-audit-log-outbox-service-ts-queue-audit-log-outbox";
 const auditFlushWorkflow = "workflow-worker-backend-src-services-audit-log-outbox-service-ts-flush-audit-log-outbox";
@@ -1224,7 +1249,7 @@ const publicIdentityArguments = Object.freeze({
   complete_public_support_delivery: "p_idempotency_digest text, p_admin_status text, p_admin_error text, p_ack_status text, p_ack_error text, p_completed_at timestamp without time zone, p_request_id text",
   track_support_status: "p_reference_code text, p_proof_digest text, p_proof_version integer, p_checked_at timestamp without time zone, p_request_id text",
 });
-const publicContract = ({id,name,signature,identityArguments,returnType,tableCommands,workflow,caller,outputColumns,runtime=true}) => ({
+const publicContract = ({id,name,signature,identityArguments,returnType,tableCommands,workflow,caller,outputColumns,runtime=true,definitionLocation=publicVerificationSource}) => ({
   id:`release-fix-6-${id}`,schema:"app_public",name,signature,
   returnType:name==="verify_raw_qr"
     ? "TABLE(result text, messageKey text, nextAction text, maskedCode text, brandName text, brandWebsite text, brandSupportEmail text, brandSupportPhone text, manufacturerName text, manufacturerWebsite text, printedAt timestamp without time zone, firstVerifiedAt timestamp without time zone, latestVerifiedAt timestamp without time zone, ownershipClaimAvailable boolean, sessionStartToken text)"
@@ -1236,9 +1261,11 @@ const publicContract = ({id,name,signature,identityArguments,returnType,tableCom
       ? "TABLE(sessionId text, maskedCode text, customerFacingState text, startedAt timestamp without time zone, expiresAt timestamp without time zone, proofBindingExpiresAt timestamp without time zone, entryMethod text, authState text, intakeCompleted boolean, revealed boolean, brandName text, verification jsonb)"
       : returnType,
   identityArguments:identityArguments || publicIdentityArguments[name],
-  definitionLocation:publicVerificationSource,definitionKind:"checked-in-production-package",
+  definitionLocation,definitionKind:"checked-in-production-package",
   definitionStatus:"production-reviewed",
-  security:runtime ? publicVerificationSecurity : {...publicVerificationSecurity,runtimeExecuteGrantees:[]},
+  security:definitionLocation === publicVerificationSource && runtime ? publicVerificationSecurity : {
+    ...publicVerificationSecurity, functionSource:definitionLocation, runtimeExecuteGrantees:runtime ? ["preauth"] : [],
+  },
   tableCommands,context:"Executes one exact anonymous hostile-input operation under the pre-auth runtime, stages row-local targets, derives tenant and lifecycle scope from protected rows, and returns an explicit customer-safe projection.",
   canonicalWorkflowIds:[workflow],repositoryCallers:[caller],
   inputAuthority:"server-verified signed material or exact canonical code selects one row; caller tenant, brand, batch, role and lifecycle values never establish authority",
@@ -1326,7 +1353,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
   publicContract({id:"feedback",name:"submit_product_feedback",signature:"text,integer,text,text,text,text,text,timestamp without time zone,text,text,text",returnType:"TABLE(accepted boolean, publicReference text, message text)",tableCommands:[["QRCode","SELECT"],["ActionIdempotencyKey","SELECT"],["ActionIdempotencyKey","INSERT"],["AuditLog","INSERT"]],workflow:"workflow-http-backend-src-controllers-verify-feedback-handlers-ts-submit-product-feedback",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:submitProductFeedback",outputColumns:["accepted","publicReference","message"]}),
   publicContract({id:"incident",name:"submit_public_incident",signature:"text,text,text,text,text,boolean,jsonb,timestamp without time zone,text,text,text,text",returnType:"TABLE(accepted boolean, publicReference text, message text)",tableCommands:[["CustomerVerificationSession","SELECT"],["QRCode","SELECT"],["ActionIdempotencyKey","SELECT"],["ActionIdempotencyKey","INSERT"],["Incident","INSERT"],["IncidentEvent","INSERT"],["IncidentEvidence","INSERT"],["SupportTicket","INSERT"],["SecurityEventOutbox","INSERT"]],workflow:"workflow-http-backend-src-controllers-verify-feedback-handlers-ts-report-fraud",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:submitPublicIncident",outputColumns:["accepted","publicReference","message"]}),
   publicContract({id:"request-access",name:"submit_request_access",signature:"text,text,text,text,text,text,text,text,text,timestamp without time zone,text,text",returnType:"TABLE(accepted boolean, publicReference text, message text, deliveryRequired boolean)",tableCommands:[["ActionIdempotencyKey","SELECT"],["ActionIdempotencyKey","INSERT"],["RequestAccess","INSERT"]],workflow:"workflow-http-backend-src-controllers-public-intake-controller-ts-submit-public-request-access",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:submitRequestAccess",outputColumns:["accepted","publicReference","message","deliveryRequired"]}),
-  publicContract({id:"support",name:"submit_public_support",signature:"text,text,text,text,text,text,text,text,text,timestamp without time zone,text,text",returnType:"TABLE(accepted boolean, publicReference text, message text, deliveryRequired boolean)",tableCommands:[["QRCode","SELECT"],["ActionIdempotencyKey","SELECT"],["ActionIdempotencyKey","INSERT"],["SupportIssueReport","INSERT"]],workflow:"workflow-http-backend-src-controllers-public-intake-controller-ts-submit-public-support-issue",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:submitPublicSupport",outputColumns:["accepted","publicReference","message","deliveryRequired"]}),
+  publicContract({id:"support",name:"submit_public_support",definitionLocation:publicSupportIntakeSource,signature:"text,text,text,text,text,text,text,text,text,timestamp without time zone,text,text",returnType:"TABLE(accepted boolean, publicReference text, message text, deliveryRequired boolean)",tableCommands:[["QRCode","SELECT"],["ActionIdempotencyKey","SELECT"],["ActionIdempotencyKey","INSERT"],["SupportIssueReport","INSERT"]],workflow:"workflow-http-backend-src-controllers-public-intake-controller-ts-submit-public-support-issue",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:submitPublicSupport",outputColumns:["accepted","publicReference","message","deliveryRequired"]}),
   publicContract({id:"support-track",name:"track_support_status",signature:"text,text,integer,timestamp without time zone,text",returnType:"TABLE(referenceCode text, customerFacingStatus text, priority text, updatedAt timestamp without time zone, handoffStage text, slaDueAt timestamp without time zone)",tableCommands:[["SupportTicket","SELECT"],["IncidentHandoff","SELECT"]],workflow:"workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-track-support-status",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:trackSupportStatus",outputColumns:["referenceCode","customerFacingStatus","priority","updatedAt","handoffStage","slaDueAt"]}),
   publicContract({id:"request-access-delivery",name:"complete_request_access_delivery",signature:"text,text,text,text,text,timestamp without time zone,text",returnType:"TABLE(updated boolean)",tableCommands:[["ActionIdempotencyKey","SELECT"],["RequestAccess","SELECT"],["RequestAccess","UPDATE"]],workflow:"workflow-http-backend-src-controllers-public-intake-controller-ts-submit-public-request-access",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:completeRequestAccessDelivery",outputColumns:["updated"]}),
   publicContract({id:"support-delivery",name:"complete_public_support_delivery",signature:"text,text,text,text,text,timestamp without time zone,text",returnType:"TABLE(updated boolean)",tableCommands:[["ActionIdempotencyKey","SELECT"],["SupportIssueReport","SELECT"],["SupportIssueReport","UPDATE"]],workflow:"workflow-http-backend-src-controllers-public-intake-controller-ts-submit-public-support-issue",caller:"backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:completePublicSupportDelivery",outputColumns:["updated"]}),
@@ -1675,6 +1702,17 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
   },
   {
     id:"b03-list-support-tickets",schema:"app_rls",name:"b03_list_support_tickets",signature:"text,text,text,text,integer,integer,text",returnType:"jsonb",identityArguments:"p_licensee_id text, p_status text, p_priority text, p_search text, p_limit integer, p_offset integer, p_request_id text",definitionLocation:b03AuthenticatedSource,definitionKind:"checked-in-production-package",definitionStatus:"production-reviewed",security:b03AuthenticatedSecurity,tableCommands:[["RefreshToken","SELECT"],["User","SELECT"],["SupportTicket","SELECT"],["Incident","SELECT"],["IncidentHandoff","SELECT"]],context:"Returns one stable bounded support-ticket page only to a capability-bound live platform administrator with recent MFA.",canonicalWorkflowIds:["workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-list-support-tickets"],repositoryCallers:["backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:listSupportTickets"],inputAuthority:"authenticated capability and recent MFA; filters only narrow platform scope",outputColumns:["result"],disposableProbes:["b03-authenticated-postgres18"],
+  },
+  {
+    id:"b03-request-access-review", schema:"app_rls", name:"b03_request_access_review",
+    signature:"text,integer,integer,text,text,boolean,text,boolean,text", returnType:"jsonb",
+    identityArguments:"p_status text, p_limit integer, p_offset integer, p_id text, p_internal_note text, p_set_note boolean, p_assignee text, p_set_assignee boolean, p_request_id text",
+    definitionLocation:requestAccessReviewSource, definitionKind:"checked-in-production-package", definitionStatus:"production-reviewed",
+    security:requestAccessReviewSecurity, tableCommands:[["User","SELECT"],["RequestAccess","SELECT"],["RequestAccess","UPDATE"],["AuditLog","INSERT"]],
+    context:"Lists bounded access requests or updates one exact record under live platform scope and recent MFA.",
+    canonicalWorkflowIds:[], repositoryCallers:["backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:reviewRequestAccess"],
+    inputAuthority:"live authenticated platform capability and recent MFA; the record ID only selects a target",
+    outputColumns:["result"], disposableProbes:["b03-authenticated-postgres18"],
   },
   {
     id:"b03-get-support-ticket",schema:"app_rls",name:"b03_get_support_ticket",signature:"text,text",returnType:"jsonb",identityArguments:"p_ticket_id text, p_request_id text",definitionLocation:b03AuthenticatedSource,definitionKind:"checked-in-production-package",definitionStatus:"production-reviewed",security:b03AuthenticatedSecurity,tableCommands:[["RefreshToken","SELECT"],["User","SELECT"],["SupportTicket","SELECT"],["SupportTicketMessage","SELECT"],["Incident","SELECT"],["IncidentHandoff","SELECT"]],context:"Returns one explicit support-ticket and message projection only to a capability-bound live platform administrator with recent MFA.",canonicalWorkflowIds:["workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-get-support-ticket"],repositoryCallers:["backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:getSupportTicket"],inputAuthority:"authenticated capability and recent MFA; ticket ID is selection-only",outputColumns:["result"],disposableProbes:["b03-authenticated-postgres18"],

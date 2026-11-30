@@ -365,9 +365,7 @@ const printingLifecycleOwnerPrivileges = [...new Map(printingLifecycleContracts.
 const printingUpgradeOwnerPrivileges = printingLifecycleOwnerPrivileges.filter((entry) => !printingLifecycleBaseOwnerPrivileges.some((base) => JSON.stringify(base) === JSON.stringify(entry)));
 const printingLifecycleOwnerPolicies = [...new Map(printingLifecycleBaseContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()];
 const printingUpgradeOwnerPolicies = [...new Map(printingLifecycleUpgradeContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()].filter((entry) => !printingLifecycleOwnerPolicies.some((base) => JSON.stringify(base) === JSON.stringify(entry)));
-const publicVerificationFunctionSource = publicVerificationContracts.length
-  ? fs.readFileSync(path.join(repoRoot, publicVerificationContracts[0].definitionLocation), "utf8")
-  : "";
+const publicVerificationFunctionSource = readContractSources(publicVerificationContracts);
 const publicVerificationSignatures = publicVerificationContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("preauth")).map((contract) => `app_public.${contract.name}(${contract.signature})`);
 const publicVerificationOwnerPrivileges = [...new Map(publicVerificationContracts.flatMap((contract) => contract.security.ownerPrivileges || []).map((entry) => [JSON.stringify(entry), entry])).values()];
 const publicVerificationOwnerPolicies = [...new Map(publicVerificationContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()];

@@ -4,7 +4,7 @@ const os = require("os");
 const path = require("path");
 
 const { P2TestDbSkip, withP2TestApp } = require("./helpers/p2TestDb");
-const { issueBearerTokens, seedP2Fixtures } = require("./helpers/p2SeedFactories");
+const { ids, issueBearerTokens, seedP2Fixtures } = require("./helpers/p2SeedFactories");
 
 const authHeader = (token) => ({
   authorization: `Bearer ${token.accessToken}`,
@@ -37,7 +37,7 @@ const assertSafe = (response, label) => {
   process.env.PUBLIC_SUPPORT_IP_MAX = "1000";
   process.env.PUBLIC_SUPPORT_ACTOR_MAX = "1000";
 
-  await withP2TestApp(async ({ request, prisma, preauthPrisma }) => {
+  await withP2TestApp(async ({ request, prisma, preauthPrisma, runtimePrisma }) => {
     await seedP2Fixtures(prisma);
     const tokens = await issueBearerTokens(preauthPrisma);
 
@@ -84,17 +84,24 @@ const assertSafe = (response, label) => {
     assert.strictEqual(accessRecord.companyName, "Phase E Brand");
     assert.strictEqual(accessRecord.adminEmailDeliveryStatus, "DRY_RUN");
 
-    const support = await request("POST", "/api/public/support", {
+    const supportInput = {
       name: "Customer Reporter",
       email: "customer@example.test",
       issueType: "verification_result",
       title: "Scan result does not match garment",
       message: "The verification page result looks different from the garment label I scanned.",
-      verificationCode: "MSCQR-PHASE-E",
+      verificationCode: "P2A000001",
       productReference: "ORDER-123",
       sourcePath: "/help/support",
       website: "",
-    });
+    };
+    const unknownTarget = await request("POST", "/api/public/support", { ...supportInput, verificationCode: "MSCQR-PHASE-E" });
+    assert.strictEqual(unknownTarget.status, 400, unknownTarget.text);
+    assert.match(unknownTarget.payload.error, /check the verification code/i);
+    assert.equal(await prisma.supportIssueReport.count({ where: { publicEmail: supportInput.email } }), 0);
+    assertSafe(unknownTarget, "unknown support verification code");
+
+    const support = await request("POST", "/api/public/support", supportInput);
     assert.strictEqual(support.status, 201, support.text);
     assert.match(support.payload.data.referenceCode, /^SUP-/);
     assertSafe(support, "public support success");
@@ -105,6 +112,7 @@ const assertSafe = (response, label) => {
     assert(supportRecord, "public support issue should persist");
     assert.strictEqual(supportRecord.publicEmail, "customer@example.test");
     assert.strictEqual(supportRecord.issueType, "verification_result");
+    assert.strictEqual(supportRecord.licenseeId, ids.licenseeA);
     assert.strictEqual(supportRecord.emailDeliveryStatus, "DRY_RUN");
 
     const captured = readCapturedEmails(captureDir);
@@ -129,6 +137,51 @@ const assertSafe = (response, label) => {
     assert([401, 403, 404].includes(manufacturerList.status), manufacturerList.text);
     assert.doesNotMatch(manufacturerList.text, /Phase E Brand/);
     assertSafe(manufacturerList, "request access manufacturer denial");
+
+    assert.strictEqual(adminList.payload.data.records[0].workEmail, "asha@brand.example");
+    await assert.rejects(runtimePrisma.requestAccess.findMany(), /permission denied/);
+    await assert.rejects(preauthPrisma.$queryRaw`SELECT app_rls.b03_request_access_review(
+      NULL,1,0,NULL,NULL,false,NULL,false,'phase-e-not-an-actor'
+    )`, /permission denied/);
+    await assert.rejects(runtimePrisma.$queryRaw`SELECT app_rls.b03_request_access_review(
+      NULL,1,0,NULL,NULL,false,NULL,false,'phase-e-not-an-actor'
+    )`, /B03_AUTHENTICATED_BOUNDARY_DENIED/);
+
+    const deniedPatch = await request("PATCH", `/api/support/request-access/${accessRecord.id}`, {
+      status: "CLOSED",
+    }, { headers: authHeader(tokens.licenseeAdminA) });
+    assert.strictEqual(deniedPatch.status, 403, deniedPatch.text);
+    const patchedAccess = await request("PATCH", `/api/support/request-access/${accessRecord.id}`, {
+      status: "REVIEWING", internalNote: "Check printer onboarding requirements.", assignedToUserId: ids.superAdmin,
+    }, { headers: authHeader(tokens.superAdmin) });
+    assert.strictEqual(patchedAccess.status, 200, patchedAccess.text);
+    assert.strictEqual(patchedAccess.payload.data.status, "REVIEWING");
+    assert.strictEqual(patchedAccess.payload.data.internalNote, "Check printer onboarding requirements.");
+    assert.strictEqual(patchedAccess.payload.data.reviewedByUserId, ids.superAdmin);
+    assert.strictEqual(patchedAccess.payload.data.assignedToUser.id, ids.superAdmin);
+    const audit = await prisma.auditLog.findFirst({
+      where: { entityType: "RequestAccess", entityId: accessRecord.id, action: "REQUEST_ACCESS_UPDATED" },
+    });
+    assert.equal(audit?.userId, ids.superAdmin);
+    assert.equal(audit?.details?.status, "REVIEWING");
+    assert.equal(audit?.details?.internalNoteChanged, true);
+    assert.doesNotMatch(JSON.stringify(audit.details), /Check printer onboarding requirements/);
+    const limitedReview = await request("GET", "/api/support/request-access?status=REVIEWING&limit=1", null, {
+      headers: authHeader(tokens.superAdmin),
+    });
+    assert.strictEqual(limitedReview.status, 200, limitedReview.text);
+    assert.deepStrictEqual(limitedReview.payload.data.records.map((row) => row.id), [accessRecord.id]);
+    assert.strictEqual(limitedReview.payload.data.total, 1);
+
+    await prisma.refreshToken.updateMany({
+      where: { userId: ids.superAdmin, revokedAt: null },
+      data: { mfaVerifiedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+    });
+    const staleAdminList = await request("GET", "/api/support/request-access", null, {
+      headers: authHeader(tokens.superAdmin),
+    });
+    assert.strictEqual(staleAdminList.status, 403, staleAdminList.text);
+    assert.doesNotMatch(staleAdminList.text, /Phase E Brand/);
 
     process.env.EMAIL_USE_JSON_TRANSPORT = "";
     process.env.EMAIL_DRY_RUN = "";
@@ -165,6 +218,9 @@ const assertSafe = (response, label) => {
       where: { referenceCode: smtpMissing.payload.data.referenceCode },
     });
     assert(fallbackRecord, "support issue should persist even when SMTP is missing");
+    assert.strictEqual(fallbackRecord.verificationCode, null);
+    assert.strictEqual(fallbackRecord.licenseeId, null);
+    assert.strictEqual(fallbackRecord.diagnostics.verifiedQrBound, false);
     assert.strictEqual(fallbackRecord.emailDeliveryStatus, "SKIPPED");
     assert.strictEqual(fallbackRecord.emailErrorCode, "SMTP_CONFIG_MISSING");
     assertSafe(smtpMissing, "support SMTP fallback");

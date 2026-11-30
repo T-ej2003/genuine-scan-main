@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d'
+    AND source_contract_sha256='43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:fb500d2f8f4f7d81c29ecf7aa3fd578082b51252ee8b59f99f169f51707d479d')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:43cedd4aaa07b5bca9621681c5c517dbd0998c68c19328bd2925032d735214e8')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -14463,6 +14463,76 @@ REVOKE ALL ON FUNCTION app_public.complete_request_access_delivery(text,text,tex
 REVOKE ALL ON FUNCTION app_public.complete_public_support_delivery(text,text,text,text,text,timestamp without time zone,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_public.track_support_status(text,text,integer,timestamp without time zone,text) FROM PUBLIC;
 
+-- Support intake successor. The historical public verification installer retains its original source.
+CREATE OR REPLACE FUNCTION app_public.submit_public_support(
+  p_public_name text,p_public_email text,p_issue_type text,p_title text,p_description text,
+  p_verified_code text,p_product_reference text,p_source_path text,p_page_url text,
+  p_submitted_at timestamp without time zone,p_request_id text,p_idempotency_digest text
+) RETURNS TABLE("accepted" boolean,"publicReference" text,"message" text,"deliveryRequired" boolean)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
+AS $$
+DECLARE
+  existing record;
+  qr_id text;
+  qr_code text;
+  qr_licensee_id text;
+  row_id text:=gen_random_uuid()::text;
+  reference text:='SUP-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,12));
+BEGIN
+  IF length(btrim(p_public_name)) NOT BETWEEN 2 AND 120
+     OR length(btrim(p_public_email)) NOT BETWEEN 3 AND 160
+     OR p_public_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+     OR p_issue_type NOT IN ('verification_result','scan_problem','product_concern','platform_access','privacy','other')
+     OR length(btrim(p_title)) NOT BETWEEN 5 AND 160
+     OR length(btrim(p_description)) NOT BETWEEN 10 AND 4000
+     OR (p_source_path IS NOT NULL AND (left(p_source_path,1)<>'/' OR position('..' in p_source_path)>0)) THEN
+    RAISE EXCEPTION 'PUBLIC_SUPPORT_INVALID' USING ERRCODE='22023';
+  END IF;
+  PERFORM app_public.public_verify_bind(
+    'public-verification-support',p_request_id,NULL,p_verified_code,NULL,NULL,p_idempotency_digest
+  );
+  IF p_verified_code IS NOT NULL THEN
+    SELECT q.id,q.code,q."licenseeId" INTO qr_id,qr_code,qr_licensee_id
+    FROM public."QRCode" q WHERE q.code=p_verified_code;
+    IF qr_id IS NULL THEN RAISE EXCEPTION 'PUBLIC_SUPPORT_TARGET_INVALID' USING ERRCODE='42501'; END IF;
+    PERFORM set_config('app.public_verification_qr_id',qr_id,true);
+  END IF;
+  SELECT k.id,k."responsePayload" INTO existing
+  FROM public."ActionIdempotencyKey" k WHERE k."keyHash"=p_idempotency_digest;
+  IF existing.id IS NOT NULL THEN
+    RETURN QUERY SELECT true,existing."responsePayload"->>'reference',
+      'Support request received.',false;
+    RETURN;
+  END IF;
+  PERFORM set_config('app.public_verification_target_id',row_id,true);
+  INSERT INTO public."SupportIssueReport"(
+    id,"reporterUserId","reporterRole","licenseeId","referenceCode","publicName","publicEmail",
+    "issueType","verificationCode","productReference",priority,title,description,status,
+    "internalNote","responseMessage","respondedAt","respondedByUserId","emailDeliveryStatus",
+    "emailErrorCode","acknowledgementEmailDeliveryStatus","acknowledgementEmailErrorCode",
+    "sourcePath","pageUrl","autoDetected","screenshotPath","screenshotMime","screenshotSize",
+    diagnostics,"createdAt","updatedAt"
+  ) VALUES (
+    row_id,NULL,NULL,qr_licensee_id,reference,btrim(p_public_name),lower(btrim(p_public_email)),
+    p_issue_type,qr_code,nullif(btrim(p_product_reference),''),
+    CASE WHEN p_issue_type IN ('verification_result','product_concern') THEN 'P2' ELSE 'P3' END,
+    btrim(p_title),btrim(p_description),
+    'OPEN',NULL,NULL,NULL,NULL,'QUEUED',NULL,'QUEUED',NULL,nullif(btrim(p_source_path),''),
+    nullif(btrim(p_page_url),''),false,NULL,NULL,NULL,
+    jsonb_build_object('verifiedQrBound',qr_id IS NOT NULL,'requestId',p_request_id),
+    p_submitted_at,p_submitted_at
+  );
+  INSERT INTO public."ActionIdempotencyKey"(
+    id,"keyHash",action,scope,"requestHash","statusCode","responsePayload",
+    "createdAt","completedAt","expiresAt"
+  ) VALUES (
+    gen_random_uuid()::text,p_idempotency_digest,'PUBLIC_SUPPORT',row_id,
+    p_idempotency_digest,201,jsonb_build_object('reference',reference),
+    p_submitted_at,p_submitted_at,p_submitted_at+interval '24 hours'
+  );
+  RETURN QUERY SELECT true,reference,'Support request received.',true;
+END
+$$;
 GRANT EXECUTE ON FUNCTION app_public.accept_customer_ownership_transfer(text,text,text,text,timestamp without time zone,text) TO "mscqr_rls_cert_preauth";
 GRANT EXECUTE ON FUNCTION app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text) TO "mscqr_rls_cert_preauth";
 GRANT EXECUTE ON FUNCTION app_public.cancel_customer_ownership_transfer(text,text,text,timestamp without time zone,text) TO "mscqr_rls_cert_preauth";
@@ -16647,6 +16717,95 @@ $fn$;
 
 REVOKE ALL ON FUNCTION app_rls.b03_claim_support_response_emails(timestamp without time zone,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_rls.b03_complete_support_response_email(text,text,text,text,text) FROM PUBLIC;
+
+-- Request-access review uses the existing capability-bound platform support authority.
+CREATE OR REPLACE FUNCTION app_rls.b03_request_access_review(
+  p_status text, p_limit integer, p_offset integer, p_id text, p_internal_note text,
+  p_set_note boolean, p_assignee text, p_set_assignee boolean, p_request_id text
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE actor record;
+DECLARE result jsonb;
+DECLARE reviewed_status text;
+DECLARE reviewed_assignee text;
+DECLARE purpose text := current_setting('app.purpose', true);
+DECLARE changed_at timestamp without time zone := clock_timestamp();
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role IS NULL OR actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')
+     OR (p_status IS NOT NULL AND p_status NOT IN ('NEW','REVIEWING','CONTACTED','QUALIFIED','CLOSED'))
+     OR p_set_note IS NULL OR p_set_assignee IS NULL
+     OR (p_id IS NULL AND (purpose IS DISTINCT FROM 'request-access-read'
+          OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100
+          OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 2000
+          OR p_set_note OR p_set_assignee OR p_assignee IS NOT NULL OR p_internal_note IS NOT NULL))
+     OR (p_id IS NOT NULL AND (purpose IS DISTINCT FROM 'request-access-update'
+          OR p_id !~ '^[0-9a-fA-F-]{36}$'
+          OR p_limit IS DISTINCT FROM 1 OR p_offset IS DISTINCT FROM 0
+          OR (p_status IS NULL AND NOT p_set_note AND NOT p_set_assignee)
+          OR length(coalesce(p_internal_note,'')) > 4000
+          OR (p_assignee IS NOT NULL AND p_assignee !~ '^[0-9a-fA-F-]{36}$'))) THEN
+    RAISE EXCEPTION 'B03_REQUEST_ACCESS_DENIED' USING ERRCODE='42501';
+  END IF;
+
+  PERFORM 1 FROM app_rls.require_recent_mfa_session(current_setting('app.auth_session_id',true),changed_at,30);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'RECENT_MFA_DENIED' USING ERRCODE='42501';
+  END IF;
+
+  PERFORM set_config('app.b03_operation',purpose,true),
+          set_config('app.b03_request_access_id',coalesce(p_id,''),true);
+
+  IF p_id IS NOT NULL THEN
+    UPDATE public."RequestAccess" r SET
+      status = coalesce(p_status,r.status),
+      "internalNote" = CASE WHEN p_set_note THEN p_internal_note ELSE r."internalNote" END,
+      "assignedToUserId" = CASE WHEN p_set_assignee THEN p_assignee ELSE r."assignedToUserId" END,
+      "reviewedByUserId" = CASE WHEN p_status IS NOT NULL AND p_status<>r.status THEN actor.user_id ELSE r."reviewedByUserId" END,
+      "reviewedAt" = CASE WHEN p_status IS NOT NULL AND p_status<>r.status THEN changed_at ELSE r."reviewedAt" END,
+      "updatedAt" = changed_at
+    WHERE r.id=p_id
+    RETURNING r.status,r."assignedToUserId" INTO reviewed_status,reviewed_assignee;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    INSERT INTO public."AuditLog"(id,"userId","orgId",action,"entityType","entityId",details,"createdAt")
+    VALUES (gen_random_uuid()::text,actor.user_id,actor.organization_id,'REQUEST_ACCESS_UPDATED',
+      'RequestAccess',p_id,jsonb_build_object('status',reviewed_status,'assignedToUserId',reviewed_assignee,
+        'internalNoteChanged',p_set_note,'requestId',p_request_id),changed_at);
+  END IF;
+
+  WITH summary AS (
+    SELECT count(*)::integer AS total
+      FROM public."RequestAccess" r
+      WHERE (p_id IS NULL OR r.id=p_id) AND (p_status IS NULL OR r.status=p_status)
+  ), page AS (
+    SELECT r.*,
+      CASE WHEN assignee.id IS NOT NULL THEN jsonb_build_object('id',assignee.id,'name',assignee.name) END AS "assignedToUser",
+      CASE WHEN reviewer.id IS NOT NULL THEN jsonb_build_object('id',reviewer.id,'name',reviewer.name) END AS "reviewedByUser"
+    FROM (
+      SELECT id,"referenceCode","fullName","workEmail","companyName","roleTitle",
+        country,"monthlyGarmentVolume",message,"sourcePage",referrer,status,"internalNote",
+        "assignedToUserId","reviewedByUserId","reviewedAt","createdAt","updatedAt",
+        "adminEmailDeliveryStatus","acknowledgementEmailDeliveryStatus"
+      FROM public."RequestAccess"
+      WHERE (p_id IS NULL OR id=p_id) AND (p_status IS NULL OR status=p_status)
+      ORDER BY "createdAt" DESC,id DESC LIMIT p_limit OFFSET p_offset
+    ) r
+    LEFT JOIN public."User" assignee ON assignee.id=r."assignedToUserId"
+    LEFT JOIN public."User" reviewer ON reviewer.id=r."reviewedByUserId"
+  )
+  SELECT jsonb_build_object(
+    'records',coalesce((SELECT jsonb_agg(to_jsonb(page) ORDER BY "createdAt" DESC,id DESC) FROM page),'[]'::jsonb),
+    'total',summary.total
+  ) INTO result FROM summary;
+  IF p_id IS NOT NULL THEN RETURN result->'records'->0; END IF;
+  RETURN result;
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_request_access_review(text,integer,integer,text,text,boolean,text,boolean,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_rls.b03_add_support_ticket_message(text,text,boolean,timestamp without time zone,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_attention_queue_projection(text,timestamp without time zone,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_claim_incident_email_delivery(text,text,text,text,text,text,text,text,text,text,text,text,text,text) TO "mscqr_rls_cert_app";
@@ -16662,6 +16821,7 @@ GRANT EXECUTE ON FUNCTION app_rls.b03_mark_all_notifications_read(text,timestamp
 GRANT EXECUTE ON FUNCTION app_rls.b03_mark_notification_emailed(text,timestamp without time zone,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_mark_notification_read(text,text,timestamp without time zone,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_primary_superadmin_email() TO "mscqr_rls_cert_app";
+GRANT EXECUTE ON FUNCTION app_rls.b03_request_access_review(text,integer,integer,text,text,boolean,text,boolean,text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_resolve_incident_email_actor(text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_resolve_incident_notification_scope(text) TO "mscqr_rls_cert_app";
 GRANT EXECUTE ON FUNCTION app_rls.b03_respond_support_issue_report(text,text,text,text,text) TO "mscqr_rls_cert_app";
