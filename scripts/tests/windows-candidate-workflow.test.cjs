@@ -39,7 +39,7 @@ test('historical isolated candidates stay on protected first-parent history and 
   assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_API \$env:ISOLATED_API/);
   assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_UI \$env:ISOLATED_UI/);
   assert.match(pin.run, /mscqr-windows-qualification-candidate/);
-  assert.match(pin.run, /An alternate build source is supported for isolated qualification only/);
+  assert.match(pin.run, /Candidate source inputs must match their signing scope/);
   const signingProof = sign.steps.find(step => step.id === 'qualification_proof');
   assert.match(signingProof.run, /sourceTree=.*HEAD\^\{tree\}/);
   assert.match(signingProof.run, /runtimeSha256=.*Get-FileHash/);
@@ -54,6 +54,66 @@ test('historical isolated candidates stay on protected first-parent history and 
   const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
   assert.match(fresh.run, /mscqr-windows-candidate-/);
   assert(!fresh.run.includes('mscqr-windows-qualification-candidate-'));
+});
+
+test('historical production candidates require exact protected source and origins without entering publication', (t) => {
+  const pwsh = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion'], { encoding: 'utf8' });
+  if (pwsh.error?.code === 'ENOENT') return t.skip('PowerShell is unavailable');
+  assert.equal(pwsh.status, 0, pwsh.stderr);
+  const sign = workflow.jobs['build-sign-windows'];
+  const pin = sign.steps.find(step => step.id === 'build_source');
+  const source = 'a'.repeat(40);
+  const main = 'b'.repeat(40);
+  const origin = 'https://mscqr.com';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'historical-connector-source-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'pin.ps1');
+  fs.writeFileSync(script, String.raw`
+$script:head = $env:GITHUB_SHA
+function git {
+  $global:LASTEXITCODE = 0
+  switch ($args[0]) {
+    'rev-parse' { $script:head }
+    'rev-list' { $env:GITHUB_SHA; $env:ANCESTOR }
+    'checkout' { $script:head = $args[2] }
+  }
+}
+` + pin.run);
+  for (const [label, overrides, allowed] of [
+    ['exact source and production origins', {}, true],
+    ['branch other than main', { GITHUB_REF: 'refs/heads/topic' }, false],
+    ['source outside first-parent history', { PRODUCTION_SOURCE: 'c'.repeat(40) }, false],
+    ['mixed origin modes', { QUALIFICATION_ONLY: 'true' }, false],
+    ['mixed source inputs', { REQUESTED_SOURCE: source }, false],
+    ['unapproved configured origin', { PRODUCTION_API: 'https://other.example' }, false],
+    ['loopback backend', { REQUESTED_API: 'https://127.0.0.1:18443' }, false],
+    ['different browser origin', { REQUESTED_UI: 'https://www.mscqr.com' }, false],
+    ['publish', { MODE: 'publish' }, false],
+  ]) {
+    const output = path.join(dir, 'output');
+    fs.rmSync(output, { force: true });
+    const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_SHA: main, GITHUB_REF: 'refs/heads/main', GITHUB_OUTPUT: output,
+        ANCESTOR: source, PRODUCTION_SOURCE: source, REQUESTED_SOURCE: '', QUALIFICATION_ONLY: 'false',
+        MODE: 'build_verify_only', PRODUCTION_API: origin, REQUESTED_API: origin, REQUESTED_UI: origin, ...overrides },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, allowed, label + result.stderr);
+    if (allowed) {
+      assert.deepEqual(fs.readFileSync(output, 'utf8').trim().split(/\r?\n/),
+        [`source_sha=${source}`, 'artifact_prefix=mscqr-windows-historical-production-candidate']);
+    } else {
+      assert(!fs.existsSync(output), label);
+    }
+  }
+  const proof = sign.steps.find(step => step.id === 'qualification_proof');
+  assert.match(proof.run, /production-origin-build-only/);
+  const attestation = sign.steps.find(step => step.with?.['predicate-type'] === 'https://mscqr.com/attestations/windows-production-candidate/v1');
+  assert.equal(attestation.with['subject-path'], '${{ steps.qualification_proof.outputs.installer_path }}');
+  for (const job of ['fresh-install', 'upgrade-qualification']) {
+    assert(!JSON.stringify(workflow.jobs[job]).includes('mscqr-windows-historical-production-candidate'));
+  }
 });
 
 test('fresh-install publication reuses only the attested signed candidate after a real clean-host install', () => {

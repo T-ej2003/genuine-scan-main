@@ -36,6 +36,10 @@ on:
         description: "Exact first-parent main commit to build in qualification-only mode. Defaults to the dispatch commit."
         type: string
         required: false
+      production_build_source_sha:
+        description: "Exact first-parent main commit for a historical, build-only production-origin candidate."
+        type: string
+        required: false
       signed_candidate_run_id:
         description: "Successful signed-candidate run on protected main (certification modes only)."
         required: false
@@ -113,12 +117,14 @@ jobs:
         run: |
           throw "Windows connector release is blocked: upgrade safety and embedded-signature certification are incomplete."
 
-      - name: Bind qualification build source and origins
+      - name: Bind candidate build source and origins
         id: build_source
         shell: pwsh
         env:
           QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
           REQUESTED_SOURCE: ${{ inputs.qualification_build_source_sha }}
+          PRODUCTION_SOURCE: ${{ inputs.production_build_source_sha }}
+          PRODUCTION_API: ${{ vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}
           MODE: ${{ inputs.execution_mode }}
           REQUESTED_API: ${{ inputs.maintenance_api_origin }}
           REQUESTED_UI: ${{ inputs.web_app_base_url }}
@@ -127,12 +133,18 @@ jobs:
         run: |
           $source = $env:GITHUB_SHA
           $prefix = 'mscqr-windows-candidate'
-          if ($env:QUALIFICATION_ONLY -ceq 'true') {
+          $isolated = $env:QUALIFICATION_ONLY -ceq 'true'
+          if (($env:PRODUCTION_SOURCE -and ($isolated -or $env:REQUESTED_SOURCE)) -or
+              ($env:REQUESTED_SOURCE -and !$isolated)) { throw 'Candidate source inputs must match their signing scope.' }
+          if ($isolated -or $env:PRODUCTION_SOURCE) {
             if ($env:MODE -cne 'build_verify_only' -or $env:GITHUB_REF -cne 'refs/heads/main' -or
-                (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Isolated signing requires build_verify_only on protected main.' }
+                (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Pinned signing requires build_verify_only on protected main.' }
             if ($env:REQUESTED_SOURCE) { $source = $env:REQUESTED_SOURCE }
+            if ($env:PRODUCTION_SOURCE) { $source = $env:PRODUCTION_SOURCE }
             if ($source -cnotmatch '^[0-9a-f]{40}$' -or $source -cnotin @(git rev-list --first-parent $env:GITHUB_SHA) -or
-                $LASTEXITCODE -ne 0) { throw 'Qualification build source is outside the protected main first-parent history.' }
+                $LASTEXITCODE -ne 0) { throw 'Candidate build source is outside the protected main first-parent history.' }
+          }
+          if ($isolated) {
             function Assert-IsolatedOrigin([string]$requested, [string]$approved) {
               if (!$approved -or $requested -cne $approved -or
                   $approved -cnotmatch '^https://(?:127\.0\.0\.1|localhost):[1-9][0-9]{0,4}$') {
@@ -143,11 +155,15 @@ jobs:
             }
             Assert-IsolatedOrigin $env:REQUESTED_API $env:ISOLATED_API
             Assert-IsolatedOrigin $env:REQUESTED_UI $env:ISOLATED_UI
-            git checkout --detach $source
-            if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -cne $source) { throw 'Qualification checkout did not match the verified source.' }
             $prefix = 'mscqr-windows-qualification-candidate'
-          } elseif ($env:REQUESTED_SOURCE) {
-            throw 'An alternate build source is supported for isolated qualification only.'
+          } elseif ($env:PRODUCTION_SOURCE) {
+            if ($env:PRODUCTION_API -cne 'https://mscqr.com' -or $env:REQUESTED_API -cne $env:PRODUCTION_API -or
+                $env:REQUESTED_UI -cne 'https://mscqr.com') { throw 'Historical production signing requires the exact approved production origins.' }
+            $prefix = 'mscqr-windows-historical-production-candidate'
+          }
+          if ($isolated -or $env:PRODUCTION_SOURCE) {
+            git checkout --detach $source
+            if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -cne $source) { throw 'Candidate checkout did not match the verified source.' }
           }
           "source_sha=$source" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "artifact_prefix=$prefix" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -489,22 +505,25 @@ jobs:
           "WINDOWS_SBOM_PATH=$sbomPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "windows_sbom_path=$sbomPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Record the isolated build source and runtime digest
-        if: inputs.qualification_only
+      - name: Record the pinned build source and runtime digest
+        if: inputs.qualification_only || inputs.production_build_source_sha != ''
         id: qualification_proof
         shell: pwsh
         env:
           SOURCE_SHA: ${{ steps.build_source.outputs.source_sha }}
           UI_ORIGIN: ${{ inputs.web_app_base_url }}
+          QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
         run: |
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'The verified build source changed.' }
           $runtime = Join-Path $env:WINDOWS_INSTALLER_STAGE_DIR 'bin\mscqr-local-print-agent.exe'
-          $proof = [ordered]@{ scope='upgrade-qualification-only'; sourceSha=$env:SOURCE_SHA;
+          $scope = if ($env:QUALIFICATION_ONLY -ceq 'true') { 'upgrade-qualification-only' } else { 'production-origin-build-only' }
+          $proof = [ordered]@{ scope=$scope; sourceSha=$env:SOURCE_SHA;
             sourceTree=(git rev-parse 'HEAD^{tree}'); workflowSha=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID;
             version=$env:CONNECTOR_RELEASE_VERSION; apiOrigin=$env:MSCQR_MAINTENANCE_API_ORIGIN; uiOrigin=$env:UI_ORIGIN;
             runtimeSha256=(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() }
-          $proof | ConvertTo-Json | Set-Content (Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR 'qualification-source.json') -Encoding utf8
-          "predicate_path=$(Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR 'qualification-source.json')" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $proofName = if ($env:QUALIFICATION_ONLY -ceq 'true') { 'qualification-source.json' } else { 'production-source.json' }
+          $proof | ConvertTo-Json | Set-Content (Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR $proofName) -Encoding utf8
+          "predicate_path=$(Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR $proofName)" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "installer_path=$(Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR "MSCQR-Connector-Windows-$env:CONNECTOR_RELEASE_VERSION.exe")" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Write release checksums
@@ -554,6 +573,14 @@ jobs:
         with:
           subject-path: ${{ steps.qualification_proof.outputs.installer_path }}
           predicate-type: https://mscqr.com/attestations/windows-qualification/v1
+          predicate-path: ${{ steps.qualification_proof.outputs.predicate_path }}
+
+      - name: Attest historical production source and runtime binding
+        if: inputs.production_build_source_sha != ''
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ steps.qualification_proof.outputs.installer_path }}
+          predicate-type: https://mscqr.com/attestations/windows-production-candidate/v1
           predicate-path: ${{ steps.qualification_proof.outputs.predicate_path }}
 
       - name: Upload signed Windows connector artifact
