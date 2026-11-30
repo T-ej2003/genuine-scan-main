@@ -54,10 +54,12 @@ const batch = {
   const childId = "40000000-0000-4000-8000-000000000704";
   const child = { ...batch, id: childId, manufacturerId: "40000000-0000-4000-8000-000000000705", totalCodes: 1, _count: { qrCodes: 1 } };
   const calls = [];
+  let childRollup = 1;
+  let childStatusCounts;
   const mixedDb = { async $queryRaw(strings, ...values) {
     const sql = strings.join("?");
     if (sql.includes("batch_inventory_rollups")) return [batchId, childId].map((id) => ({
-      batch_id: id, dormant: id === batchId ? 140 : 0, active: 0, allocated: id === childId ? 1 : 0,
+      batch_id: id, dormant: id === batchId ? 140 : 0, active: 0, allocated: id === childId ? childRollup : 0,
       activated: 0, printed: 0, redeemed: 0, blocked: 0, scanned: 0,
     }));
     if (sql.includes("batch_unassigned_ranges")) {
@@ -66,7 +68,11 @@ const batch = {
     }
     if (sql.includes("batch_reservable_qr_summaries")) {
       calls.push(["child", values]);
-      return [{ batch_id: childId, count: 1, start_code: "L0151", end_code: "L0151" }];
+      return [{ batch_id: childId, count: 1, start_code: "L0151", end_code: "L0151", status_counts: childStatusCounts }];
+    }
+    if (sql.includes("batch_status_fallback")) {
+      calls.push(["fallback", values]);
+      return [{ batch_id: childId, status: QRStatus.ALLOCATED, count: 1 }];
     }
     throw new Error(`Unexpected summary query: ${sql}`);
   } };
@@ -76,5 +82,19 @@ const batch = {
   assert.equal(calls.length, 2);
   assert(JSON.stringify(calls[0][1]).includes(batchId) && !JSON.stringify(calls[0][1]).includes(childId));
   assert(JSON.stringify(calls[1][1]).includes(childId) && !JSON.stringify(calls[1][1]).includes(batchId));
+  childRollup = 0;
+  childStatusCounts = { dormant: 0, active: 0, activated: 0, allocated: 1, printed: 0, redeemed: 0, blocked: 0, scanned: 0 };
+  calls.length = 0;
+  const [, liveChild] = await enrichBatchSummaries([parent, child], mixedDb, boundary);
+  assert.deepEqual(liveChild.inventoryCounts, childStatusCounts);
+  assert.deepEqual(calls.map(([operation]) => operation), ["parent", "child"], "use child status counts already computed by print accounting");
+
+  for (const statusCounts of [undefined, { ...childStatusCounts, allocated: 0 }]) {
+    childStatusCounts = statusCounts;
+    calls.length = 0;
+    const [, fallbackChild] = await enrichBatchSummaries([parent, child], mixedDb, boundary);
+    assert.equal(fallbackChild.inventoryCounts.allocated, 1);
+    assert.deepEqual(calls.map(([operation]) => operation), ["parent", "child", "fallback"], "preserve fallback for older or incomplete projections");
+  }
   console.log("Stale batch rollup fallback passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -2,13 +2,13 @@ import apiClient from "@/lib/api-client";
 
 const localBase = String(import.meta.env.VITE_PRINT_AGENT_URL || "http://127.0.0.1:17866").replace(/\/+$/, "");
 
-const localPost = async (path: string, body: unknown) => {
+export const postLocalConnectorMaintenance = async (path: string, body: unknown) => {
   const response = await fetch(`${localBase}${path}`, {
     method: "POST", mode: "cors", cache: "no-store",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const result = await response.json();
-  if (!response.ok || result?.success !== true) throw new Error("The installed connector could not authorize this upgrade.");
+  if (!response.ok || result?.success !== true) throw new Error("The installed connector could not verify this maintenance step.");
   return result;
 };
 
@@ -50,14 +50,14 @@ async function runInstallerUpgrade(pairingId: string) {
   if (!challengeResponse.success || !challengeResponse.data?.challenge) throw new Error("Device verification is unavailable.");
   const challenge = challengeResponse.data.challenge;
   const challengeId = String(challenge.challengeId || "");
-  const proof = await localPost("/maintenance/device-proof", challenge);
+  const proof = await postLocalConnectorMaintenance("/maintenance/device-proof", challenge);
   const verified = await apiClient.connectorUpgradeProof(printerId, challengeId, String(proof.signature || ""));
   if (!verified.success) throw new Error("Device identity could not be verified.");
   const requested = earlyFence || await apiClient.connectorMaintenance(printerId, { action: "request" });
   const fenceRequestId = String(requested.data?.requestId || "");
   if (!requested.success || !fenceRequestId) throw new Error("Backend printing isolation could not be established.");
-  await localPost("/maintenance/fence", {});
-  const checkpoint = await localPost("/maintenance/checkpoint-evidence", challenge);
+  await postLocalConnectorMaintenance("/maintenance/fence", {});
+  const checkpoint = await postLocalConnectorMaintenance("/maintenance/checkpoint-evidence", challenge);
   const binding: Record<string, string | null> = { ...candidate, ...Object.fromEntries(
     ["attemptId", "manufacturerId", "tenantId", "printerId", "registrationId"].map(key => [key, challenge[key] ?? null])),
     fenceRequestId };
@@ -81,7 +81,7 @@ async function runInstallerUpgrade(pairingId: string) {
   for (let index = 0; index < 420; index += 1) {
     await new Promise(resolve => window.setTimeout(resolve, 2000));
     let postInstall;
-    try { postInstall = await localPost("/maintenance/postinstall-proof", { attemptId: binding["attemptId"] }); }
+    try { postInstall = await postLocalConnectorMaintenance("/maintenance/postinstall-proof", { attemptId: binding["attemptId"] }); }
     catch { continue; }
     const verifiedPostInstall = await apiClient.connectorPostInstallEvidence(printerId, { token, proof: postInstall.proof });
     const releaseEvidence = (verifiedPostInstall as any).evidence;

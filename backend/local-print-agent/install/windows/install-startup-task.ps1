@@ -496,6 +496,7 @@ function Initialize-AgentIdentity {
     if (-not $PackagedInstall) { throw 'Retained-state reinstall requires the signed packaged connector.' }
     . (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')
     $retainedDiscovery = Resolve-MscqrUpgradeState $env:USERPROFILE $AgentHome $CanonicalAgentExe
+    Assert-MscqrNoTemporaryMaintenanceHold $retainedDiscovery.selectedPath
     Get-MscqrDispatchJournalFiles (Join-Path $env:USERPROFILE '.mscqr\dispatch-journal') | Out-Null
     $env:PRINT_AGENT_STATE_FILE = $retainedDiscovery.selectedPath
   }
@@ -664,6 +665,7 @@ function Assert-RetainedReinstallFence {
 function Complete-RetainedReinstallFence {
   param($VerifiedStatus)
   if (-not $RetainedReinstall -or -not $script:RetainedFencePresent) { return $VerifiedStatus }
+  Assert-MscqrNoTemporaryMaintenanceHold $script:RetainedStateFile
   $marker = Join-Path ([IO.Path]::GetDirectoryName($script:RetainedStateFile)) 'maintenance-fence.json'
   $pending = "$marker.release-pending"
   Assert-MscqrPlainPath $marker

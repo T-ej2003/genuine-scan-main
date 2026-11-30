@@ -3,7 +3,9 @@ const { createHash } = require("node:crypto");
 // These existing tests isolate the chunk protocol; durable reservation has
 // separate real-filesystem, multi-process coverage in connectorDispatchJournal.
 require("../dist/local-print-agent/dispatchJournal").reserveAutomaticDispatch = async () => true;
-const { runPersistentPrintChunk } = require("../dist/local-print-agent/directPrintWorker");
+const { runPersistentPrintChunk: runChunk } = require("../dist/local-print-agent/directPrintWorker");
+const runPersistentPrintChunk = (_socket, session, payload, printer, adapters) =>
+  runChunk({ close() {} }, session, payload, printer, { evidence: async () => {}, ...adapters });
 
 const { buildKnownGoodDiagnosticZplPayload } = require("../dist/printing/printPayloadSafety");
 const zpl = buildKnownGoodDiagnosticZplPayload();
@@ -13,7 +15,7 @@ const payload = {
   chunkId: "isolated-chunk",
   printJobId: "isolated-job",
   printer: { name: "isolated-queue", languages: ["ZPL"], dpi: 300 },
-  labels: [{ printItemId: "isolated-item", code: "isolated-code", scanUrl: "https://example.test/scan",
+  labels: [{ printItemId: "isolated-item", attemptId: "isolated-attempt", code: "isolated-code", scanUrl: "https://example.test/scan",
     payloadType: "ZPL", payloadContent: zpl, payloadHash, commandLanguage: "ZPL" }],
 };
 const session = { sessionId: "isolated-session", registrationId: "isolated-registration",

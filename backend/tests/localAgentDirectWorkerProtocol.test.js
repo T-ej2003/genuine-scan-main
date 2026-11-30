@@ -71,6 +71,12 @@ const run = async () => {
     const inventory = { printers: [printer], error: null, observedAt: new Date().toISOString() };
     const fast = buildSelectedPrinterHealth("queue-a", "queue-a", inventory);
     assert(fast.discovered && fast.queueAvailable && fast.online, "Fresh selected queue must remain available");
+    const fence = mock.method(require("../dist/local-print-agent/maintenanceFence"), "maintenanceFenced", () => true);
+    try {
+      const blocked = buildSelectedPrinterHealth("queue-a", "queue-a", inventory);
+      assert(blocked.discovered && blocked.online && !blocked.queueAvailable,
+        "A maintenance recovery session must keep the backend queue unavailable");
+    } finally { fence.mock.restore(); }
     let completeSlowDiscovery;
     const slowInventory = new Promise((resolve) => { completeSlowDiscovery = resolve; });
     const pendingHealth = observeSelectedPrinterHealth("queue-a", "queue-a", () => slowInventory);

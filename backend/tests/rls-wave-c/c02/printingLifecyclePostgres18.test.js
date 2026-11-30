@@ -63,11 +63,11 @@ const connection = (raw) => {
 };
 const psql = (raw, sql, expectFailure = false, verbose = false) => {
   const target = connection(raw);
-  const large = Buffer.byteLength(sql) > 100_000;
+  const useStdin = sql.startsWith("\\set ") || Buffer.byteLength(sql) > 100_000;
   const result = spawnSync("psql", [target.url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
-    ...(verbose ? ["-v", "VERBOSITY=verbose"] : []), ...(large ? [] : ["-c", sql])], {
+    ...(verbose ? ["-v", "VERBOSITY=verbose"] : []), ...(useStdin ? [] : ["-c", sql])], {
     encoding: "utf8",
-    ...(large ? { input: sql } : {}),
+    ...(useStdin ? { input: sql } : {}),
     env: { ...process.env, PGPASSWORD: target.password },
   });
   const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
@@ -124,18 +124,21 @@ async function main() {
     COMMIT;`);
   const retirementArtifact = readFileSync(path.join(__dirname,
     "../../../src/rls-waves/session-c/c02/connectorRetirementIncremental.sql"), "utf8");
-  const retirementCanonical = readFileSync(path.join(__dirname,
-    "../../../src/rls-waves/session-c/c02/printingLifecycle.sql"), "utf8");
-  const retirementDefinition = retirementCanonical
-    .match(/CREATE OR REPLACE FUNCTION app_rls\.printing_printer_administration\([\s\S]*?\n\$fn\$;/)?.[0];
-  assert(retirementDefinition && retirementArtifact.includes(retirementDefinition),
-    "the retirement deployment artifact must match the certified current printer function");
-  const retirementGateDefinition = retirementCanonical
-    .match(/CREATE OR REPLACE FUNCTION app_rls\.printing_maintenance_gate\([\s\S]*?\n\$fn\$;/)?.[0]
-    ?.replaceAll("{{APP_ROLE}}", "'mscqr_prd_rls_phase2_app'")
-    .replaceAll("{{WORKER_ROLE}}", "'mscqr_prd_rls_phase2_worker'");
-  assert(retirementGateDefinition && retirementArtifact.includes(retirementGateDefinition),
-    "the retirement deployment artifact must match the certified maintenance gate");
+  assert.equal(hash(retirementArtifact), "6023f485326635065f6a6cc7a0f5e1eafb28460ea353af5646565a6426470e97",
+    "the deployed retirement installer must retain its exact historical bytes");
+  const definition = (file, name) => {
+    const sql = readFileSync(path.join(__dirname, "../../../src/rls-waves/session-c/c02", file), "utf8");
+    const start = sql.indexOf(`CREATE OR REPLACE FUNCTION app_rls.${name}(`);
+    const end = sql.indexOf("\n$fn$;", start);
+    assert(start >= 0 && end > start, name);
+    return sql.slice(start, end + "\n$fn$;".length)
+      .replaceAll("{{APP_ROLE}}", "'mscqr_rls_cert_app'")
+      .replaceAll("{{WORKER_ROLE}}", "'mscqr_rls_cert_worker'");
+  };
+  const currentMaintenance = [
+    definition("printingUpgradeNoReplayDefinitions.sql", "printing_maintenance_gate"),
+    definition("printingUpgradeNoReplayDefinitions.sql", "printing_printer_administration"),
+  ].join("\n");
   const retirementBody = retirementArtifact.replace(/^\\set ON_ERROR_STOP on\s*/m, "")
     .replace(/^BEGIN;\s*/, "").replace(/\s*COMMIT;\s*$/, "")
     .replaceAll("mscqr_prd_rls_phase2_auth_owner", "mscqr_rls_cert_auth_owner")
@@ -148,6 +151,7 @@ async function main() {
     RESET ROLE;
     SET ROLE "mscqr_rls_cert_auth_owner";
     ${retirementBody}
+    ${currentMaintenance}
     RESET ROLE;
     SET ROLE "mscqr_rls_cert_owner";
     REVOKE CREATE ON SCHEMA app_rls FROM "mscqr_rls_cert_auth_owner";
@@ -161,6 +165,7 @@ async function main() {
   denied(app, `SELECT "printItemId", "eventType" FROM public."PrintItemEvent" LIMIT 1`, /permission denied/);
   assert.equal(psql(admin, `SELECT has_function_privilege('mscqr_rls_cert_app',
     'app_rls.printing_upgrade_handoff(text,text,jsonb)', 'EXECUTE')`), 't');
+  const bridgeTransition = require("./maintenanceBridgeTransitionFixture")({ admin, psql, json, denied });
   const idempotencyKeyHash = hash("printing-idempotency-key");
   const idempotencyRequestHash = hash("printing-idempotency-request");
   const abortedKeyHash = hash("printing-idempotency-aborted-key");
@@ -380,6 +385,48 @@ async function main() {
   assert.equal(json(app, advance(sessionB, 1)).lastMessageSeq, 1);
   assert.equal(json(app, socketClaim(sessionB)).available, false);
   assert.equal(json(app, socketTestClaim(sessionB)).available, false);
+
+  const holdTokenHash = "a".repeat(64);
+  const holdBinding = { attemptId: requestId(), agentId: "printing-agent", deviceFingerprint: "printing-device",
+    manufacturerId: ids.maker, tenantId: ids.orgA, printerId: ids.discoveredPrinter, registrationId: ids.registration,
+    version: "2026.11.29.3", runtimeSha256: "b".repeat(64), tokenHash: holdTokenHash };
+  const windowsDrain = { journalSha256: "c".repeat(64), localWorkIdle: true, socketClosed: true, deviceIdle: true };
+  const hold = (operation, binding = holdBinding, capability = caps.maker, drain = windowsDrain) =>
+    `SELECT app_rls.printing_printer_administration('${capability}','printing-printer-admin','${requestId()}',
+      'MAINTENANCE_HOLD_${operation}','${ids.discoveredPrinter}','${JSON.stringify({ binding, windowsDrain: drain })}'::jsonb)`;
+  const holdStatus = (hash = holdTokenHash) =>
+    `SELECT app_rls.printing_upgrade_handoff('HOLD_STATUS','${hash}','${JSON.stringify(holdBinding)}'::jsonb)`;
+  const holdDiagnosticId = requestId();
+  const holdDiagnostic = (operation, id = holdDiagnosticId) =>
+    `SELECT app_rls.printing_printer_administration('${caps.maker}','printing-printer-admin','${id}',
+      'DIAGNOSTIC_${operation}','${ids.discoveredPrinter}',
+      '${operation === "COMPLETE" ? '{"outcome":"confirmed","deviceJobRef":"synthetic-hold"}' : "{}"}'::jsonb)`;
+  json(app, holdDiagnostic("LEASE"));
+  denied(app, hold("REQUEST", holdBinding, caps.outsider), /PRINTING_BOUNDARY_DENIED|query returned no rows/);
+  assert.equal(json(app, hold("REQUEST")).dispatchFenced, true);
+  assert.equal(json(app, hold("REQUEST")).idempotent, true);
+  denied(app, holdStatus("d".repeat(64)), /UPGRADE_HANDOFF_DENIED/);
+  assert.equal(json(app, holdStatus()).ready, false);
+  denied(app, socketClaim(sessionB), /CONNECTOR_MAINTENANCE_FENCED/);
+  denied(app, socketTestClaim(sessionB), /CONNECTOR_MAINTENANCE_FENCED/);
+  denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
+  denied(app, hold("READY", holdBinding, caps.maker, { ...windowsDrain, deviceIdle: false }), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
+  denied(app, holdDiagnostic("LEASE", requestId()), /CONNECTOR_MAINTENANCE_FENCED/);
+  denied(app, hold("READY"), /MAINTENANCE_HOLD_DRAIN_UNVERIFIED/);
+  json(app, holdDiagnostic("COMPLETE"));
+  denied(app, hold("RELEASE"), /MAINTENANCE_HOLD_WORK_CHANGED/);
+  assert.equal(json(app, hold("READY")).ready, true);
+  assert.equal(json(app, holdStatus()).ready, true);
+  bridgeTransition.rejectActiveRollback();
+  denied(app, hold("RELEASE", { ...holdBinding, attemptId: requestId() }), /MAINTENANCE_HOLD_DENIED/);
+  assert.equal(json(app, hold("RELEASE")).released, true);
+  assert.equal(json(app, holdStatus()).released, true);
+  denied(app, holdDiagnostic("LEASE"), /DIAGNOSTIC_RECONCILIATION_REQUIRED/);
+  assert.equal(json(app, hold("RELEASE")).idempotent, true);
+  bridgeTransition.verifyReleasedRollback();
+  denied(app, hold("REQUEST"), /MAINTENANCE_HOLD_DENIED/);
+  assert.equal(json(app, socketClaim(sessionB)).available, false);
+
   assert.equal(json(app, sessionSql("CLOSE", sessionB, { reason: "socket_closed" })).state, "DISCONNECTED");
   denied(app, advance(sessionB, 2), /CONNECTOR_SESSION_NOT_ACTIVE/);
   const sessionC = "50000000-0000-4000-8000-000000000903";

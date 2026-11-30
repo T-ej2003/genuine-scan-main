@@ -1419,6 +1419,29 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.equal(classifyProductionRlsCatalogue(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements).classification,
         RLS_PROBE_CLASSIFICATIONS.MATCH);
 
+      const basePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "20-context-helpers.sql"), "utf8");
+      const upgradePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "22-printing-upgrade.sql"), "utf8");
+      const overriddenPrintingNames = PRINTING_RELEASE_NAMES.filter(name =>
+        [basePrintingFunctions, upgradePrintingFunctions].every(source =>
+          source.includes(`CREATE OR REPLACE FUNCTION app_rls.${name}(`)));
+      assert.ok(overriddenPrintingNames.includes("printing_reissue_request"));
+      const replacePrintingOverrides = (source, label) => psql(greenUrl, ["-q", "-c", `BEGIN;
+        SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
+        GRANT CREATE ON SCHEMA app_rls TO mscqr_prd_rls_phase2_auth_owner;
+        RESET ROLE; SET LOCAL ROLE mscqr_prd_rls_phase2_auth_owner;
+        ${overriddenPrintingNames.map(name => printingRoutine(source, name))
+          .join("\n").replaceAll("mscqr_rls_cert_", "mscqr_prd_rls_phase2_")}
+        RESET ROLE; SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
+        REVOKE CREATE ON SCHEMA app_rls FROM mscqr_prd_rls_phase2_auth_owner;
+        RESET ROLE; COMMIT;`], label);
+      replacePrintingOverrides(basePrintingFunctions, "probe historical C02 routine definitions in disposable database");
+      const historicalPrintingObjects = hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
+      assert.notDeepEqual(historicalPrintingObjects.routines, requirements.objects.routines);
+      const { requirementsSha256: _releaseRequirementsDigest, ...releaseRequirementsBody } = requirements;
+      const historicalPrintingBody = { ...releaseRequirementsBody, objects: historicalPrintingObjects };
+      const historicalPrintingRequirements = { ...historicalPrintingBody,
+        requirementsSha256: canonicalSha256(historicalPrintingBody) };
+
       const predecessorSource = run("git", ["show", "6d5a48ce7c32b12ce8671731392f92ddfa625a88:backend/src/rls-waves/session-c/c02/printingLifecycle.sql"]);
       const predecessorSql = canonicalPrintingRoutineDelta().map(({ name }) => printingRoutine(predecessorSource, name)).join("\n");
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "routine owner schema CREATE absent"), "f");
@@ -1443,9 +1466,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         RESET ROLE;
         COMMIT;`], "install exact printing-routine predecessor through minimum privilege bridge");
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "predecessor privilege restored"), "f");
-      const builtDelta = buildPrintingRoutineDeltaCommand({ sourceSha, requirements, databaseHostname: adminUrl.hostname });
+      const builtDelta = buildPrintingRoutineDeltaCommand({ sourceSha, requirements: historicalPrintingRequirements, databaseHostname: adminUrl.hostname });
       const deltaInput = printingDeltaRuntime.decodeInput(builtDelta.command[2], builtDelta.command[3]).input;
-      const classifyLive = async () => classifyProductionRlsCatalogue(hashProductionRlsCatalogue(await collectAppOnlyDatabaseCatalogue(verifier)), requirements).classification;
+      const classifyLive = async () => classifyProductionRlsCatalogue(
+        hashProductionRlsCatalogue(await collectAppOnlyDatabaseCatalogue(verifier)), historicalPrintingRequirements).classification;
       assert.equal(await classifyLive(), RLS_PROBE_CLASSIFICATIONS.EXPECTED);
       const privilegedGreenUrl = databaseUrl(adminUrl, targetDatabase, adminUrl.username);
       psql(privilegedGreenUrl, ["-q", "-c", "ALTER FUNCTION app_rls.production_security_subscription_inventory() RESET search_path"], "tamper subscription inventory helper contract");
@@ -1481,27 +1505,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(converged, { status: "ALREADY_CONVERGED", writeCount: 0 });
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "already-converged privilege unchanged"), "f");
 
+      replacePrintingOverrides(upgradePrintingFunctions, "restore printing upgrade routines after disposable probe");
+      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       const oldSource = (file) => run("git", ["show", `d785aa7f1e154f37c0dc621082e3f6c46d5d5aec:${file}`]);
       const oldFunctions = oldSource("scripts/rls/sql/generated/20-context-helpers.sql");
-      const basePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "20-context-helpers.sql"), "utf8");
-      const upgradePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "22-printing-upgrade.sql"), "utf8");
-      const reissueIdentity = requirements.objects.routines.find((row) => row.identity.startsWith("app_rls.printing_reissue_request("))?.identity;
-      assert.ok(reissueIdentity);
-      const replaceReissue = (source, label) => psql(greenUrl, ["-q", "-c", `BEGIN;
-        SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
-        GRANT CREATE ON SCHEMA app_rls TO mscqr_prd_rls_phase2_auth_owner;
-        RESET ROLE; SET LOCAL ROLE mscqr_prd_rls_phase2_auth_owner;
-        ${printingRoutine(source, "printing_reissue_request").replaceAll("mscqr_rls_cert_", "mscqr_prd_rls_phase2_")}
-        RESET ROLE; SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
-        REVOKE CREATE ON SCHEMA app_rls FROM mscqr_prd_rls_phase2_auth_owner;
-        RESET ROLE; COMMIT;`], label);
-      replaceReissue(basePrintingFunctions, "probe historical C02 reissue in disposable database");
-      const c02Reissue = hashProductionRlsCatalogue(await collectCatalogueRows(verifier)).routines
-        .find((row) => row.identity === reissueIdentity);
-      assert.ok(c02Reissue && c02Reissue.sha256 !== requirements.objects.routines.find((row) => row.identity === reissueIdentity).sha256);
-      replaceReissue(upgradePrintingFunctions, "restore upgrade reissue after disposable probe");
-      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
-      assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "intermediate probe restoration"), "f");
       const oldPolicies = oldSource("scripts/rls/sql/generated/30-policies.sql");
       const oldGrants = oldSource("scripts/rls/sql/generated/21-runtime-grants.sql");
       const currentGrants = fs.readFileSync(path.join(sqlRoot, "21-runtime-grants.sql"), "utf8");
@@ -1610,8 +1617,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const oldRequirements = { ...oldRequirementBody, requirementsSha256: canonicalSha256(oldRequirementBody) };
       historicalPredecessorRequirements = oldRequirements;
       const c02SuccessorBody = { ...requirements, candidateSourceSha: requirements.sourceSha,
-        objects: { ...requirements.objects, routines: requirements.objects.routines.map((row) =>
-          row.identity === reissueIdentity ? c02Reissue : row) } };
+        objects: historicalPrintingObjects };
       delete c02SuccessorBody.requirementsSha256;
       const c02Successor = { ...c02SuccessorBody, requirementsSha256: canonicalSha256(c02SuccessorBody) };
       const combinedPackage = buildC02CombinedPackage({ sourceSha: requirements.sourceSha,
@@ -1660,9 +1666,9 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(await combinedC02Runtime.verifyCommittedCatalogue({ client: administratorClient, pkg: combinedPackage }), combinedPackage.finalCatalogue);
       assert.deepEqual(preservedTables.map(table => scalar(privilegedGreenUrl,
         `SELECT c.oid||':'||c.relrowsecurity||':'||c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${table}'`, "table identity after")), tableIdentities);
-      replaceReissue(upgradePrintingFunctions, "apply separate upgrade reissue replacement in disposable database");
+      replacePrintingOverrides(upgradePrintingFunctions, "apply separate printing upgrade routines in disposable database");
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
-      assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "upgrade reissue privilege restoration"), "f");
+      assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
     } finally { await Promise.all([maintenanceClient.$disconnect(), administratorClient.$disconnect(), verifier.$disconnect()]); }
     restoreDisposableMemberships();
     rdsMembershipsNormalized = false;

@@ -8,7 +8,7 @@ import {
 } from "@prisma/client";
 
 import type { CanonicalTransactionClient } from "../lib/canonicalDbContext";
-import type { AuthorizedBatchOperationalRepositoryBoundary } from "./batchAllocationService";
+import type { AuthorizedBatchOperationalRepositoryBoundary, BatchInventoryCounts } from "./batchAllocationService";
 
 const REUSABLE_DEAD_LETTER_REASONS = new Set([
   "operator_abandoned_unconfirmed_run",
@@ -69,6 +69,7 @@ export type BatchPrintAccounting = {
 
 export type ReservableQrCodeSummary = {
   accounting?: BatchPrintAccounting;
+  statusCounts?: BatchInventoryCounts;
   count: number;
   startCode: string | null;
   endCode: string | null;
@@ -323,14 +324,22 @@ export const listReservableQrCodeSummaries = async (
   if (batchIds.length === 0) return new Map();
 
   const rows = await client.$queryRaw<
-    Array<{ batch_id: string; count: bigint | number | string; start_code: string | null; end_code: string | null; accounting?: BatchPrintAccounting }>
+    Array<{
+      batch_id: string;
+      count: bigint | number | string;
+      start_code: string | null;
+      end_code: string | null;
+      accounting?: BatchPrintAccounting;
+      status_counts?: BatchInventoryCounts;
+    }>
   >`
     SELECT
       batch_id,
       item_count AS count,
       start_code,
       end_code,
-      to_jsonb(summary)->'accounting' AS accounting
+      (to_jsonb(summary)->'accounting') - 'statusCounts' AS accounting,
+      to_jsonb(summary)->'accounting'->'statusCounts' AS status_counts
     FROM app_rls.batch_reservable_qr_summaries(
       ${boundary.databaseSessionCapability}, ${boundary.purpose}, ${boundary.requestId},
       ${boundary.auditId},
@@ -352,6 +361,7 @@ export const listReservableQrCodeSummaries = async (
       startCode: row.start_code || null,
       endCode: row.end_code || null,
       accounting: row.accounting,
+      statusCounts: row.status_counts,
     });
     return acc;
   }, new Map());

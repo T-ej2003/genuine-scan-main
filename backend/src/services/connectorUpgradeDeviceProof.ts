@@ -115,3 +115,33 @@ export const verifyPostInstallStatement = (envelope: { statement: string; signat
     throw new Error("CONNECTOR_UPGRADE_POSTINSTALL_INVALID");
   return statement;
 };
+
+// Temporary maintenance uses the same registered Ed25519 key but cannot be
+// redeemed as an installer upgrade or as proof of historical physical output.
+export const maintenanceHoldBindingSchema = upgradeChallengeSchema.pick({
+  attemptId: true, agentId: true, deviceFingerprint: true, manufacturerId: true,
+  tenantId: true, printerId: true, registrationId: true,
+}).extend({
+  version: z.string().regex(/^\d+\.\d+\.\d+(?:\.\d+)?$/),
+  runtimeSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+export const maintenanceHoldChallengeSchema = z.object({
+  purpose: z.literal("mscqr-connector-temporary-hold-v1"),
+  action: z.enum(["hold-request", "hold-ready", "hold-release"]),
+  binding: maintenanceHoldBindingSchema,
+  challengeId: z.string().uuid(),
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  expiresAt: z.string().datetime(),
+}).strict();
+export const maintenanceHoldProofSchema = z.object({
+  challenge: maintenanceHoldChallengeSchema,
+  windowsDrain: z.object({
+    journalSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    localWorkIdle: z.literal(true),
+    socketClosed: z.literal(true),
+    deviceIdle: z.literal(true),
+  }).strict().nullable(),
+}).strict();
+export const maintenanceHoldSigningBytes = (input: unknown) =>
+  JSON.stringify(maintenanceHoldProofSchema.parse(input));
