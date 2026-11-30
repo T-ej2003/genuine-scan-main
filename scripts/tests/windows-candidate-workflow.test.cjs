@@ -46,8 +46,8 @@ test('historical isolated candidates stay on protected first-parent history and 
   assert(sign.steps.some(step => step.uses === 'actions/attest@v4' && step.with['predicate-path']));
   const verify = workflow.jobs['upgrade-qualification'].steps.find(step => step.id === 'target');
   for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
-    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $env:ISOLATED_API',
-    '$claim.uiOrigin -ceq $env:ISOLATED_UI', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
+    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $apiOrigin',
+    '$claim.uiOrigin -ceq $uiOrigin', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
     '--source-digest $run.head_sha', '--signer-workflow', 'Source version is not approved by the exact target']) {
     assert(verify.run.includes(required), required);
   }
@@ -111,9 +111,7 @@ function git {
   assert.match(proof.run, /production-origin-build-only/);
   const attestation = sign.steps.find(step => step.with?.['predicate-type'] === 'https://mscqr.com/attestations/windows-production-candidate/v1');
   assert.equal(attestation.with['subject-path'], '${{ steps.qualification_proof.outputs.installer_path }}');
-  for (const job of ['fresh-install', 'upgrade-qualification']) {
-    assert(!JSON.stringify(workflow.jobs[job]).includes('mscqr-windows-historical-production-candidate'));
-  }
+  assert(!JSON.stringify(workflow.jobs['fresh-install']).includes('mscqr-windows-historical-production-candidate'));
 });
 
 test('fresh-install publication reuses only the attested signed candidate after a real clean-host install', () => {
@@ -210,10 +208,15 @@ function git {
 }
 function gh {
   $global:LASTEXITCODE = 0
+  $historical = [bool]$env:PRODUCTION_SOURCE
   if ($args[0] -eq 'api') {
     $id = if ($args[1] -match '/11(?:/|$)') { 11 } else { 22 }
     if ($args[1].EndsWith('/artifacts')) {
-      $prefix = if ($env:QUALIFICATION_ONLY -eq 'true' -and $id -eq 11) { 'mscqr-windows-qualification-candidate' } else { 'mscqr-windows-candidate' }
+      $prefix = 'mscqr-windows-candidate'
+      if ($id -eq 11) {
+        if ($env:QUALIFICATION_ONLY -eq 'true' -or $env:CROSS_ORIGIN_PROOF) { $prefix = 'mscqr-windows-qualification-candidate' }
+        elseif ($historical) { $prefix = 'mscqr-windows-historical-production-candidate' }
+      }
       $version = if ($id -eq 11) { '2026.11.29.3' } else { '2026.11.24.1' }
       return @{ artifacts=@(@{ name="$prefix-$version-$env:GITHUB_SHA"; expired=$false; workflow_run=@{id=$id} }) } | ConvertTo-Json -Depth 5
     }
@@ -226,9 +229,12 @@ function gh {
   }
   $subject = @(@{name=(Split-Path -Leaf $args[2]); digest=@{sha256=$env:TARGET_SHA256}})
   if ($args -contains '--predicate-type') {
+    $scope = if ($historical) { 'production-origin-build-only' } else { 'upgrade-qualification-only' }
+    $origin = if ($historical) { 'https://mscqr.com' } else { $env:ISOLATED_API }
+    if ($env:WRONG_ATTESTED_ORIGIN) { $origin = $env:ISOLATED_API }
     $statement = @{ predicateType=$args[($args.IndexOf('--predicate-type') + 1)]; subject=$subject; predicate=@{
-      scope='upgrade-qualification-only'; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
-      runId='11'; version='2026.11.29.3'; apiOrigin=$env:ISOLATED_API; uiOrigin=$env:ISOLATED_UI; runtimeSha256=('b' * 64)
+      scope=$scope; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
+      runId='11'; version='2026.11.29.3'; apiOrigin=$origin; uiOrigin=$origin; runtimeSha256=('b' * 64)
     } }
   } else {
     $statement = @{ predicateType='https://slsa.dev/provenance/v1'; subject=$subject; predicate=@{buildDefinition=@{
@@ -248,7 +254,7 @@ function Get-AuthenticodeSignature {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mscqr-runtime-evidence-'));
   const sha = 'a'.repeat(40), installer = 'c'.repeat(64), runtime = 'b'.repeat(64), wrong = 'd'.repeat(64);
   try {
-    for (const [label, isolated, supplied, expected, record] of [
+    for (const [label, isolated, supplied, expected, record, extraEnv] of [
       ['standard verified', false, runtime, runtime, true],
       ['standard omitted input derives digest', false, '', runtime, true],
       ['standard malformed', false, 'invalid', null, true],
@@ -260,6 +266,10 @@ function Get-AuthenticodeSignature {
       ['isolated missing', true, '', null, false],
       ['isolated malformed', true, 'invalid', null, false],
       ['isolated conflicting', true, wrong, null, false],
+      ['historical production attestation', false, '', runtime, false, { PRODUCTION_SOURCE: sha }],
+      ['historical conflicting', false, wrong, null, false, { PRODUCTION_SOURCE: sha }],
+      ['historical incorrect attested origin', false, '', null, false, { PRODUCTION_SOURCE: sha, WRONG_ATTESTED_ORIGIN: 'true' }],
+      ['isolated artifact cannot serve as production target', false, '', null, false, { PRODUCTION_SOURCE: sha, CROSS_ORIGIN_PROOF: 'true' }],
     ]) {
       const dir = fs.mkdtempSync(path.join(root, 'case-'));
       const packaging = path.join(dir, 'backend/local-print-agent/packaging');
@@ -281,9 +291,10 @@ $env:TARGET_VERSION = $output.target_version
           ...process.env, GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/repository',
           GITHUB_OUTPUT: path.join(dir, 'outputs'), GITHUB_ENV: path.join(dir, 'env'), RUNNER_TEMP: dir,
           TARGET_RUN_ID: '11', SOURCE_RUN_ID: '22', TARGET_SHA256: installer, SOURCE_SHA256: installer,
-          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: sha,
+          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: isolated ? sha : '',
           ISOLATED_API: 'https://127.0.0.1:18443', ISOLATED_UI: 'https://127.0.0.1:18443',
-          REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
+          PRODUCTION_API: 'https://mscqr.com', PRODUCTION_SOURCE: '', REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
+          ...extraEnv,
         },
       });
       assert.ifError(output.error);
@@ -291,7 +302,7 @@ $env:TARGET_VERSION = $output.target_version
       if (expected === null) {
         assert.notEqual(output.status, 0, label);
         assert(!fs.existsSync(evidence), label);
-        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime/, label);
+        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime|installer provenance mismatch/, label);
       } else {
         assert.equal(output.status, 0, label + ': ' + output.stderr);
         const result = JSON.parse(fs.readFileSync(evidence, 'utf8'));

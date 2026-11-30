@@ -37,7 +37,7 @@ on:
         type: string
         required: false
       production_build_source_sha:
-        description: "Exact first-parent main commit for a historical, build-only production-origin candidate."
+        description: "Exact first-parent main source for historical production-origin build or upgrade qualification."
         type: string
         required: false
       signed_candidate_run_id:
@@ -852,7 +852,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
           TARGET_SOURCE_SHA: ${{ inputs.signed_candidate_source_sha }}
+          PRODUCTION_SOURCE: ${{ inputs.production_build_source_sha }}
           REQUESTED_TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
+          PRODUCTION_API: ${{ vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}
           ISOLATED_API: ${{ vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN }}
           ISOLATED_UI: ${{ vars.MSCQR_APPROVED_QUALIFICATION_UI_ORIGIN }}
           TARGET_RUN_ID: ${{ inputs.signed_candidate_run_id }}
@@ -865,6 +867,10 @@ jobs:
             throw 'Upgrade certification requires exact protected main.'
           }
           $isolated = $env:QUALIFICATION_ONLY -ceq 'true'
+          $historicalProduction = [bool]$env:PRODUCTION_SOURCE
+          if ($historicalProduction -and ($isolated -or ($env:TARGET_SOURCE_SHA -and $env:TARGET_SOURCE_SHA -cne $env:PRODUCTION_SOURCE))) {
+            throw 'Target source inputs must match their qualification scope.'
+          }
           $targetSource = $env:GITHUB_SHA
           $verifiedTargetRuntime = $null
           $requestedTargetRuntime = $env:REQUESTED_TARGET_RUNTIME_SHA256
@@ -873,11 +879,16 @@ jobs:
           }
           $firstParents = @(git rev-list --first-parent $env:GITHUB_SHA)
           if ($LASTEXITCODE -ne 0) { throw 'Protected main history is unavailable.' }
-          if ($isolated) {
-            $targetSource = $env:TARGET_SOURCE_SHA
-            if ($targetSource -cnotmatch '^[0-9a-f]{40}$' -or $targetSource -cnotin $firstParents -or
-                !$requestedTargetRuntime -or !$env:ISOLATED_API -or !$env:ISOLATED_UI) {
-              throw 'Exact isolated target source, runtime digest and approved HTTPS origins are required.'
+          if ($isolated -or $historicalProduction) {
+            $targetSource = if ($isolated) { $env:TARGET_SOURCE_SHA } else { $env:PRODUCTION_SOURCE }
+            if ($targetSource -cnotmatch '^[0-9a-f]{40}$' -or $targetSource -cnotin $firstParents) {
+              throw 'Exact target source on protected main first-parent history is required.'
+            }
+            if ($isolated -and (!$requestedTargetRuntime -or !$env:ISOLATED_API -or !$env:ISOLATED_UI)) {
+              throw 'Isolated runtime digest and approved HTTPS origins are required.'
+            }
+            if ($historicalProduction -and $env:PRODUCTION_API -cne 'https://mscqr.com') {
+              throw 'Historical production qualification requires the exact approved production origin.'
             }
           }
           $targetVersionSource = git show "${targetSource}:backend/src/local-print-agent/version.ts"
@@ -888,7 +899,7 @@ jobs:
           $policy = Get-Content backend/local-print-agent/packaging/offline-upgrade-compatibility.json -Raw | ConvertFrom-Json
           $approvedSources = @($policy.targets.PSObject.Properties[$targetVersion].Value)
           if ($approvedSources -cnotcontains $env:SOURCE_VERSION) { throw 'Source version is not approved for offline upgrade certification.' }
-          if ($isolated) {
+          if ($isolated -or $historicalProduction) {
             $targetPolicy = git show "${targetSource}:backend/local-print-agent/packaging/offline-upgrade-compatibility.json"
             if ($LASTEXITCODE -ne 0) { throw 'Target source compatibility policy is unavailable.' }
             $targetPolicy = ($targetPolicy -join "`n") | ConvertFrom-Json
@@ -912,20 +923,21 @@ jobs:
             $artifacts = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($item.runId)/artifacts" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw 'Signed artifact lookup failed.' }
             $name = "mscqr-windows-candidate-$($item.version)-$($run.head_sha)"
-            $isolatedArtifact = $false
-            if ($isolated) {
+            $pinnedArtifact = $false
+            if ($isolated -or $historicalProduction) {
+              $prefix = if ($isolated) { 'mscqr-windows-qualification-candidate' } else { 'mscqr-windows-historical-production-candidate' }
               if ($item.role -eq 'target') {
-                $name = "mscqr-windows-qualification-candidate-$($item.version)-$targetSource"
-                $isolatedArtifact = $true
+                $name = "$prefix-$($item.version)-$targetSource"
+                $pinnedArtifact = $true
               } else {
                 $candidates = @($artifacts.artifacts | Where-Object {
-                  $_.name -cmatch ('^mscqr-windows-qualification-candidate-' + [regex]::Escape($item.version) + '-[0-9a-f]{40}$') -and
+                  $_.name -cmatch ("^$prefix-" + [regex]::Escape($item.version) + '-[0-9a-f]{40}$') -and
                   $_.workflow_run.id -eq [long]$item.runId -and -not $_.expired
                 })
-                if ($candidates.Count -gt 1) { throw 'Ambiguous isolated predecessor artifact.' }
-                if ($candidates.Count -eq 1) { $name = $candidates[0].name; $isolatedArtifact = $true }
-                if ($policy.targets.PSObject.Properties[$item.version] -and !$isolatedArtifact) {
-                  throw 'An intermediate upgrade requires its isolated signed artifact as the predecessor.'
+                if ($candidates.Count -gt 1) { throw 'Ambiguous pinned predecessor artifact.' }
+                if ($candidates.Count -eq 1) { $name = $candidates[0].name; $pinnedArtifact = $true }
+                if ($policy.targets.PSObject.Properties[$item.version] -and !$pinnedArtifact) {
+                  throw 'An intermediate upgrade requires a signed predecessor in the same origin scope.'
                 }
               }
             }
@@ -939,8 +951,8 @@ jobs:
               throw 'Signed installer provenance mismatch.'
             }
             git merge-base --is-ancestor $run.head_sha $env:GITHUB_SHA
-            if ($LASTEXITCODE -ne 0 -or ($item.role -eq 'target' -and !$isolatedArtifact -and $run.head_sha -cne $env:GITHUB_SHA) -or
-                ($isolatedArtifact -and $run.head_sha -cnotin $firstParents)) {
+            if ($LASTEXITCODE -ne 0 -or ($item.role -eq 'target' -and !$pinnedArtifact -and $run.head_sha -cne $env:GITHUB_SHA) -or
+                ($pinnedArtifact -and $run.head_sha -cnotin $firstParents)) {
               throw 'Signed installer source mismatch.'
             }
             $folder = Join-Path $env:RUNNER_TEMP $item.role
@@ -959,27 +971,31 @@ jobs:
               $_.verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit -ceq $run.head_sha -and
               @($_.verificationResult.statement.subject | Where-Object { $_.name -ceq (Split-Path -Leaf $installer) -and $_.digest.sha256 -ceq $item.digest }).Count -eq 1
             }).Count) { throw 'Signed installer attestation mismatch.' }
-            if ($isolatedArtifact) {
-              $predicateType = 'https://mscqr.com/attestations/windows-qualification/v1'
+            if ($pinnedArtifact) {
+              $predicateType = if ($isolated) { 'https://mscqr.com/attestations/windows-qualification/v1' } else { 'https://mscqr.com/attestations/windows-production-candidate/v1' }
+              $scope = if ($isolated) { 'upgrade-qualification-only' } else { 'production-origin-build-only' }
+              $apiOrigin = if ($isolated) { $env:ISOLATED_API } else { $env:PRODUCTION_API }
+              $uiOrigin = if ($isolated) { $env:ISOLATED_UI } else { 'https://mscqr.com' }
               $proofs = @(gh attestation verify $installer --repo $env:GITHUB_REPOSITORY `
                 --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/windows-connector-signed-release.yml" `
                 --source-digest $run.head_sha --predicate-type $predicateType --format json | ConvertFrom-Json)
-              if ($LASTEXITCODE -ne 0 -or !$proofs.Count) { throw 'Isolated source attestation verification failed.' }
+              if ($LASTEXITCODE -ne 0 -or !$proofs.Count) { throw 'Pinned source attestation verification failed.' }
               $sourceSha = $name.Substring($name.Length - 40)
               $tree = git rev-parse "${sourceSha}^{tree}"
-              if ($LASTEXITCODE -ne 0 -or $sourceSha -cnotin $firstParents) { throw 'Unverified isolated source tree.' }
+              if ($LASTEXITCODE -ne 0 -or $sourceSha -cnotin $firstParents) { throw 'Unverified pinned source tree.' }
               $bound = @($proofs | Where-Object {
                 $claim = $_.verificationResult.statement.predicate
                 $_.verificationResult.statement.predicateType -ceq $predicateType -and
-                $claim.scope -ceq 'upgrade-qualification-only' -and $claim.sourceSha -ceq $sourceSha -and
+                $claim.scope -ceq $scope -and $claim.sourceSha -ceq $sourceSha -and
                 $claim.sourceTree -ceq $tree -and $claim.workflowSha -ceq $run.head_sha -and
                 $claim.runId -ceq [string]$item.runId -and $claim.version -ceq $item.version -and
-                $claim.apiOrigin -ceq $env:ISOLATED_API -and $claim.uiOrigin -ceq $env:ISOLATED_UI -and
+                $claim.apiOrigin -ceq $apiOrigin -and $claim.uiOrigin -ceq $uiOrigin -and
                 $claim.runtimeSha256 -is [string] -and $claim.runtimeSha256 -cmatch '^[a-f0-9]{64}$' -and
-                ($item.role -ne 'target' -or ($sourceSha -ceq $targetSource -and $claim.runtimeSha256 -ceq $requestedTargetRuntime)) -and
+                ($item.role -ne 'target' -or ($sourceSha -ceq $targetSource -and
+                  (!$requestedTargetRuntime -or $claim.runtimeSha256 -ceq $requestedTargetRuntime))) -and
                 @($_.verificationResult.statement.subject | Where-Object { $_.digest.sha256 -ceq $item.digest }).Count -eq 1
               })
-              if ($bound.Count -ne 1) { throw 'Isolated installer does not bind the approved source, runtime and origins.' }
+              if ($bound.Count -ne 1) { throw 'Pinned installer does not bind the approved source, runtime and origins.' }
               $runtime = $bound[0].verificationResult.statement.predicate.runtimeSha256
               if ($item.role -eq 'source') {
                 "EXPECTED_SOURCE_RUNTIME_SHA256=$runtime" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
@@ -998,7 +1014,7 @@ jobs:
             }
             if ($item.role -eq 'source') { $sourceInstaller = $installer }
           }
-          if (!$isolated) {
+          if (!$isolated -and !$historicalProduction) {
             $manifest = Get-Content backend/local-print-agent/releases/manifest.json -Raw | ConvertFrom-Json
             $records = @($manifest.releases | Where-Object {
               $_.version -ceq $targetVersion -and $_.certification.targetSourceSha -ceq $targetSource -and
