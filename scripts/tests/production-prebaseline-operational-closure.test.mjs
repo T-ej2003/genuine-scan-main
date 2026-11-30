@@ -16,7 +16,7 @@ import {
   EXPECTED_PRINTING_ROUTINES, EXPECTED_PRINTING_ROUTINE_PREDECESSORS, RLS_PROBE_CLASSIFICATIONS,
   authenticateCanonicalProductionRequirements, authenticateCanonicalProductionRequirementsArtifact, authenticateProductionRlsProbeResult, authenticateProtectedMainProbeImage,
   bindProductionRlsProbeIdentities, buildProductionRlsProbeDefinition,
-  classifyProductionRlsCatalogue, hashProductionRlsCatalogue,
+  classifyProductionRlsCatalogue, hashProductionRlsCatalogue, readProductionRlsProbeBase,
 } from "../aws/probe-production-rls-catalogue.mjs";
 
 const handoff = smokeSecretHandoffContract();
@@ -169,6 +169,21 @@ test("RLS classification accepts exact match and only the exact three printing r
   ]) { const bad = structuredClone(old); mutate(bad); assert.equal(classifyProductionRlsCatalogue(hashProductionRlsCatalogue(bad), requirements).classification, RLS_PROBE_CLASSIFICATIONS.UNEXPECTED); }
 });
 
+test("RLS probe can pin an active revision of its existing read-only task family", () => {
+  const arn = `arn:aws:ecs:${APP_ONLY.region}:${APP_ONLY.account}:task-definition/${APP_ONLY_VERIFIER.family}:71`;
+  const definition = { taskDefinitionArn: arn, status: "ACTIVE" };
+  const describe = (args) => {
+    assert.deepEqual(args, ["ecs", "describe-task-definition", "--region", APP_ONLY.region, "--task-definition", arn, "--include", "TAGS"]);
+    return { taskDefinition: definition };
+  };
+  assert.equal(readProductionRlsProbeBase(describe, arn), definition);
+  for (const unknown of [APP_ONLY_VERIFIER.family, arn.replace(":71", ":0"), arn.replace(APP_ONLY_VERIFIER.family, "write-executor")]) {
+    assert.throws(() => readProductionRlsProbeBase(() => assert.fail("unexpected AWS read"), unknown), /regular expression/);
+  }
+  assert.throws(() => readProductionRlsProbeBase(() => ({ taskDefinition: { ...definition, status: "INACTIVE" } }), arn), /active read-only verifier/);
+  assert.throws(() => readProductionRlsProbeBase(() => ({ taskDefinition: { ...definition, taskDefinitionArn: arn.replace(":71", ":75") } }), arn));
+});
+
 test("RLS probe definition reuses the exact private read-only task boundary", () => {
   const value = catalogue(), requirements = requirementsFor(value);
   const identity = { sourceSha: "a".repeat(40), candidateSourceSha: "a".repeat(40), probeRuntimeSourceSha: "a".repeat(40), probeImageSourceSha: "a".repeat(40),
@@ -191,6 +206,7 @@ test("RLS probe definition reuses the exact private read-only task boundary", ()
   assert.deepEqual(buildProductionRlsProbeDefinition({ baseDefinition: prior, requirements, identity, databaseSecretArn: secret }), definition);
   for (const change of [
     { entryPoint: ["node", "unapproved.mjs"] },
+    { entryPoint: ["node", "--input-type=module", "-e"], command: ["legacy verifier"] },
     { command: ["unapproved"] },
     { environment: [{ name: "RLS_PROBE_INPUT_JSON", value: "{}" }, { name: "EXTRA", value: "1" }] },
     { environment: [{ name: "OTHER", value: "{}" }] },

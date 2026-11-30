@@ -111,6 +111,18 @@ export function buildProductionRlsProbeDefinition({ baseDefinition, requirements
   return template;
 }
 
+const verifierTaskArn = new RegExp(`^arn:aws:ecs:${APP_ONLY.region}:${APP_ONLY.account}:task-definition/${APP_ONLY_VERIFIER.family}:[1-9][0-9]*$`);
+
+export function readProductionRlsProbeBase(aws, explicitArn) {
+  if (explicitArn !== undefined) assert.match(explicitArn, verifierTaskArn);
+  const { taskDefinition } = aws(["ecs", "describe-task-definition", "--region", APP_ONLY.region,
+    "--task-definition", explicitArn ?? APP_ONLY_VERIFIER.family, "--include", "TAGS"]);
+  assert.equal(taskDefinition?.status, "ACTIVE", "Probe base must be an active read-only verifier revision");
+  assert.match(taskDefinition.taskDefinitionArn, verifierTaskArn);
+  if (explicitArn !== undefined) assert.equal(taskDefinition.taskDefinitionArn, explicitArn);
+  return taskDefinition;
+}
+
 export function authenticateProductionRlsProbeResult(message, { sourceSha, candidateSourceSha, probeImageDigest, applicationImageDigest, requirementsSha256, securityTransportExpected = false }) {
   assert.ok(typeof message === "string" && Buffer.byteLength(message) <= 196608, "RLS probe result is oversized");
   const result = JSON.parse(message), { evidenceSha256, ...body } = result;
@@ -198,7 +210,7 @@ export async function waitForCompleteRlsProbeObservation(readMessages, binding, 
 }
 
 export async function runProductionRlsCatalogueProbe({ sourceSha, requirementsReference, awsProfile, securityRebaselineReference = null, preparationReference = null,
-  b03PredecessorReference = null,
+  b03PredecessorReference = null, verifierBaseTaskDefinitionArn,
   candidateSourceSha, candidateDigest, publicationReference, authorizationReference, securityRebaselineCanonicalOut = null, securityRebaselineLiveOut = null,
   run = (command, args, options) => execFileSync(command, args, options), githubRun = createProductionGithubCommandRunner(), wait = sleep, repositoryRoot = root, env = process.env,
   authenticateImages = authenticateAppOnlyImages }) {
@@ -263,16 +275,16 @@ export async function runProductionRlsCatalogueProbe({ sourceSha, requirementsRe
   assert.deepEqual(live.failures || [], []); assert.equal(live.services?.length, 1); const service = live.services[0]; assert.equal(service.deployments?.length, 1); assert.equal(service.runningCount, service.desiredCount);
   const backend = aws(["ecs", "describe-task-definition", "--region", APP_ONLY.region, "--task-definition", service.taskDefinition]).taskDefinition;
   const backendContainer = backend.containerDefinitions?.find(({ name }) => name === APP_ONLY.container); assert.ok(backendContainer);
-  const verifier = aws(["ecs", "describe-task-definition", "--region", APP_ONLY.region, "--task-definition", APP_ONLY_VERIFIER.family, "--include", "TAGS"]);
-  const verifierContainer = verifier.taskDefinition?.containerDefinitions?.[0]; const databaseSecretArn = verifierContainer?.secrets?.find(({ name }) => name === "RLS_CANARY_DATABASE_URL")?.valueFrom;
+  const verifier = readProductionRlsProbeBase(aws, verifierBaseTaskDefinitionArn);
+  const verifierContainer = verifier.containerDefinitions?.[0]; const databaseSecretArn = verifierContainer?.secrets?.find(({ name }) => name === "RLS_CANARY_DATABASE_URL")?.valueFrom;
   assert.match(databaseSecretArn || "", /^arn:aws:secretsmanager:eu-west-2:368992683803:secret:mscqr\/production\/rls-green\/phase4\/read-only-canary-database-url-[A-Za-z0-9]{6}$/);
   const databaseHostname = aws(["rds", "describe-db-instances", "--region", APP_ONLY.region, "--db-instance-identifier", STAGE_B.greenDatabaseIdentifier]).DBInstances?.[0]?.Endpoint?.Address;
   assert.match(databaseHostname || "", /^[a-z0-9.-]+$/);
   const identity = bindProductionRlsProbeIdentities({ sourceSha, requirements, images, probeImage, databaseHostname });
-  const definition = buildProductionRlsProbeDefinition({ baseDefinition: verifier.taskDefinition, requirements, identity, databaseSecretArn, securityTransportPublicKey: transportKeys?.publicKeyPem });
+  const definition = buildProductionRlsProbeDefinition({ baseDefinition: verifier, requirements, identity, databaseSecretArn, securityTransportPublicKey: transportKeys?.publicKeyPem });
   assertProtectedCheckout({ sourceSha, repositoryRoot });
   const registered = aws(["ecs", "register-task-definition", "--region", APP_ONLY.region, "--cli-input-json", JSON.stringify(definition)]).taskDefinition;
-  const taskDefinitionArn = registered?.taskDefinitionArn; assert.match(taskDefinitionArn || "", new RegExp(`^arn:aws:ecs:${APP_ONLY.region}:${APP_ONLY.account}:task-definition/${APP_ONLY_VERIFIER.family}:[1-9][0-9]*$`));
+  const taskDefinitionArn = registered?.taskDefinitionArn; assert.match(taskDefinitionArn || "", verifierTaskArn);
   const readback = aws(["ecs", "describe-task-definition", "--region", APP_ONLY.region, "--task-definition", taskDefinitionArn, "--include", "TAGS"]);
   assertEcsTaskDefinitionReadback({ definition: { ...readback.taskDefinition, tags: readback.tags || [] }, taskDefinitionArn, expected: definition, label: "Pre-baseline read-only RLS probe" });
   const clientToken = canonicalSha256({ sourceSha, requirementsSha256: requirements.requirementsSha256, taskDefinitionArn });
@@ -310,7 +322,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const { values } = parseArgs({ options: { "source-sha": { type: "string" }, "candidate-source-sha": { type: "string" }, "candidate-digest": { type: "string" },
       "publication-reference": { type: "string" }, "image-authorization-reference": { type: "string" }, "requirements-reference": { type: "string" }, "aws-profile": { type: "string" },
       "preparation-reference": { type: "string" }, "security-rebaseline-reference": { type: "string" }, "security-rebaseline-canonical-out": { type: "string" }, "security-rebaseline-live-out": { type: "string" },
-      "b03-predecessor-reference": { type: "string" } }, strict: true });
+      "b03-predecessor-reference": { type: "string" }, "verifier-base-task-definition-arn": { type: "string" } }, strict: true });
     assert.match(values["source-sha"] || "", /^[a-f0-9]{40}$/); assert.ok(values["aws-profile"]);
     const preparationReference = values["preparation-reference"] ? parseAppOnlyArtifactReference(values["preparation-reference"]) : null;
     if (preparationReference) assert.ok(values["security-rebaseline-canonical-out"] && values["security-rebaseline-live-out"]);
@@ -323,7 +335,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const b03PredecessorReference = values["b03-predecessor-reference"] ? parseAppOnlyArtifactReference(values["b03-predecessor-reference"]) : null;
     const result = await runProductionRlsCatalogueProbe({ sourceSha: values["source-sha"], candidateSourceSha: values["candidate-source-sha"], candidateDigest: values["candidate-digest"],
       publicationReference, authorizationReference, requirementsReference, preparationReference, awsProfile: values["aws-profile"], securityRebaselineReference,
-      securityRebaselineCanonicalOut: values["security-rebaseline-canonical-out"], securityRebaselineLiveOut: values["security-rebaseline-live-out"], b03PredecessorReference });
+      securityRebaselineCanonicalOut: values["security-rebaseline-canonical-out"], securityRebaselineLiveOut: values["security-rebaseline-live-out"], b03PredecessorReference,
+      verifierBaseTaskDefinitionArn: values["verifier-base-task-definition-arn"] });
     process.stdout.write(`${JSON.stringify(result)}\n`); if (result.classification === RLS_PROBE_CLASSIFICATIONS.UNEXPECTED && !result.b03Diagnostic) process.exitCode = 2;
   } catch { process.stderr.write("Production RLS catalogue probe failed closed; no database mutation was attempted.\n"); process.exitCode = 1; }
 }
