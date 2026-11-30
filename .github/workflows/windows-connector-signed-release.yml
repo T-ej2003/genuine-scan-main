@@ -27,6 +27,15 @@ on:
         required: true
         default: "https://mscqr.com"
         type: string
+      qualification_only:
+        description: "Use the separately approved isolated HTTPS origins and produce qualification-only evidence."
+        type: boolean
+        required: false
+        default: false
+      qualification_build_source_sha:
+        description: "Exact first-parent main commit to build in qualification-only mode. Defaults to the dispatch commit."
+        type: string
+        required: false
       signed_candidate_run_id:
         description: "Successful signed-candidate run on protected main (certification modes only)."
         required: false
@@ -93,6 +102,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       # Remove only after the maintenance fence, transactional installer and
       # signed-artifact Windows certification have been reviewed and passed.
@@ -101,6 +112,45 @@ jobs:
         shell: pwsh
         run: |
           throw "Windows connector release is blocked: upgrade safety and embedded-signature certification are incomplete."
+
+      - name: Bind qualification build source and origins
+        id: build_source
+        shell: pwsh
+        env:
+          QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
+          REQUESTED_SOURCE: ${{ inputs.qualification_build_source_sha }}
+          MODE: ${{ inputs.execution_mode }}
+          REQUESTED_API: ${{ inputs.maintenance_api_origin }}
+          REQUESTED_UI: ${{ inputs.web_app_base_url }}
+          ISOLATED_API: ${{ vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN }}
+          ISOLATED_UI: ${{ vars.MSCQR_APPROVED_QUALIFICATION_UI_ORIGIN }}
+        run: |
+          $source = $env:GITHUB_SHA
+          $prefix = 'mscqr-windows-candidate'
+          if ($env:QUALIFICATION_ONLY -ceq 'true') {
+            if ($env:MODE -cne 'build_verify_only' -or $env:GITHUB_REF -cne 'refs/heads/main' -or
+                (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Isolated signing requires build_verify_only on protected main.' }
+            if ($env:REQUESTED_SOURCE) { $source = $env:REQUESTED_SOURCE }
+            if ($source -cnotmatch '^[0-9a-f]{40}$' -or $source -cnotin @(git rev-list --first-parent $env:GITHUB_SHA) -or
+                $LASTEXITCODE -ne 0) { throw 'Qualification build source is outside the protected main first-parent history.' }
+            function Assert-IsolatedOrigin([string]$requested, [string]$approved) {
+              if (!$approved -or $requested -cne $approved -or
+                  $approved -cnotmatch '^https://(?:127\.0\.0\.1|localhost):[1-9][0-9]{0,4}$') {
+                throw 'An exact approved HTTPS loopback origin is required.'
+              }
+              $uri = [Uri]$approved
+              if ($uri.GetLeftPart([UriPartial]::Authority) -cne $approved) { throw 'Approval origin is not canonical.' }
+            }
+            Assert-IsolatedOrigin $env:REQUESTED_API $env:ISOLATED_API
+            Assert-IsolatedOrigin $env:REQUESTED_UI $env:ISOLATED_UI
+            git checkout --detach $source
+            if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -cne $source) { throw 'Qualification checkout did not match the verified source.' }
+            $prefix = 'mscqr-windows-qualification-candidate'
+          } elseif ($env:REQUESTED_SOURCE) {
+            throw 'An alternate build source is supported for isolated qualification only.'
+          }
+          "source_sha=$source" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "artifact_prefix=$prefix" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Validate Azure signing configuration
         shell: pwsh
@@ -200,7 +250,7 @@ jobs:
           WEB_APP_BASE_URL: ${{ steps.release_settings.outputs.web_app_base_url }}
           INNO_SETUP_COMPILER_PATH: C:\__compile_after_payload_signing__\ISCC.exe
           WINDOWS_CONNECTOR_PKG_TARGET: node24-win-x64
-          MSCQR_APPROVED_MAINTENANCE_API_ORIGIN: ${{ vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}
+          MSCQR_APPROVED_MAINTENANCE_API_ORIGIN: ${{ inputs.qualification_only && vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN || vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}
         run: npm --prefix backend run connector:windows:prepare-signed-candidate
 
       - name: Verify staged Windows connector runtime
@@ -439,6 +489,24 @@ jobs:
           "WINDOWS_SBOM_PATH=$sbomPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "windows_sbom_path=$sbomPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Record the isolated build source and runtime digest
+        if: inputs.qualification_only
+        id: qualification_proof
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ steps.build_source.outputs.source_sha }}
+          UI_ORIGIN: ${{ inputs.web_app_base_url }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw 'The verified build source changed.' }
+          $runtime = Join-Path $env:WINDOWS_INSTALLER_STAGE_DIR 'bin\mscqr-local-print-agent.exe'
+          $proof = [ordered]@{ scope='upgrade-qualification-only'; sourceSha=$env:SOURCE_SHA;
+            sourceTree=(git rev-parse 'HEAD^{tree}'); workflowSha=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID;
+            version=$env:CONNECTOR_RELEASE_VERSION; apiOrigin=$env:MSCQR_MAINTENANCE_API_ORIGIN; uiOrigin=$env:UI_ORIGIN;
+            runtimeSha256=(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() }
+          $proof | ConvertTo-Json | Set-Content (Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR 'qualification-source.json') -Encoding utf8
+          "predicate_path=$(Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR 'qualification-source.json')" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "installer_path=$(Join-Path $env:WINDOWS_RELEASE_OUTPUT_DIR "MSCQR-Connector-Windows-$env:CONNECTOR_RELEASE_VERSION.exe")" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       - name: Write release checksums
         id: checksums
         shell: pwsh
@@ -480,10 +548,18 @@ jobs:
           subject-checksums: ${{ steps.checksums.outputs.signed_artifact_checksums_path }}
           sbom-path: ${{ steps.sbom.outputs.windows_sbom_path }}
 
+      - name: Attest isolated source and runtime binding
+        if: inputs.qualification_only
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ steps.qualification_proof.outputs.installer_path }}
+          predicate-type: https://mscqr.com/attestations/windows-qualification/v1
+          predicate-path: ${{ steps.qualification_proof.outputs.predicate_path }}
+
       - name: Upload signed Windows connector artifact
         uses: actions/upload-artifact@v7
         with:
-          name: mscqr-windows-candidate-${{ steps.release_settings.outputs.connector_release_version }}-${{ github.sha }}
+          name: ${{ steps.build_source.outputs.artifact_prefix }}-${{ steps.release_settings.outputs.connector_release_version }}-${{ steps.build_source.outputs.source_sha }}
           path: |
             ${{ steps.release_settings.outputs.windows_release_output_dir }}
           if-no-files-found: error
@@ -747,6 +823,11 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
+          TARGET_SOURCE_SHA: ${{ inputs.signed_candidate_source_sha }}
+          TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
+          ISOLATED_API: ${{ vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN }}
+          ISOLATED_UI: ${{ vars.MSCQR_APPROVED_QUALIFICATION_UI_ORIGIN }}
           TARGET_RUN_ID: ${{ inputs.signed_candidate_run_id }}
           TARGET_SHA256: ${{ inputs.signed_installer_sha256 }}
           SOURCE_VERSION: ${{ inputs.upgrade_source_version }}
@@ -756,12 +837,33 @@ jobs:
           if ($env:GITHUB_REF -cne 'refs/heads/main' -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
             throw 'Upgrade certification requires exact protected main.'
           }
-          $targetVersion = [regex]::Match((Get-Content backend/src/local-print-agent/version.ts -Raw), 'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"').Groups[1].Value
+          $isolated = $env:QUALIFICATION_ONLY -ceq 'true'
+          $targetSource = $env:GITHUB_SHA
+          $firstParents = @(git rev-list --first-parent $env:GITHUB_SHA)
+          if ($LASTEXITCODE -ne 0) { throw 'Protected main history is unavailable.' }
+          if ($isolated) {
+            $targetSource = $env:TARGET_SOURCE_SHA
+            if ($targetSource -cnotmatch '^[0-9a-f]{40}$' -or $targetSource -cnotin $firstParents -or
+                $env:TARGET_RUNTIME_SHA256 -cnotmatch '^[a-f0-9]{64}$' -or !$env:ISOLATED_API -or !$env:ISOLATED_UI) {
+              throw 'Exact isolated target source, runtime digest and approved HTTPS origins are required.'
+            }
+          }
+          $targetVersionSource = git show "${targetSource}:backend/src/local-print-agent/version.ts"
+          if ($LASTEXITCODE -ne 0) { throw 'Verified target version source is unavailable.' }
+          $targetVersion = [regex]::Match(($targetVersionSource -join "`n"), 'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"').Groups[1].Value
           if (-not $targetVersion -or $env:SOURCE_VERSION -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?$' -or
               [version]$env:SOURCE_VERSION -ge [version]$targetVersion) { throw 'Unsupported source or target version.' }
           $policy = Get-Content backend/local-print-agent/packaging/offline-upgrade-compatibility.json -Raw | ConvertFrom-Json
           $approvedSources = @($policy.targets.PSObject.Properties[$targetVersion].Value)
           if ($approvedSources -cnotcontains $env:SOURCE_VERSION) { throw 'Source version is not approved for offline upgrade certification.' }
+          if ($isolated) {
+            $targetPolicy = git show "${targetSource}:backend/local-print-agent/packaging/offline-upgrade-compatibility.json"
+            if ($LASTEXITCODE -ne 0) { throw 'Target source compatibility policy is unavailable.' }
+            $targetPolicy = ($targetPolicy -join "`n") | ConvertFrom-Json
+            if (@($targetPolicy.targets.PSObject.Properties[$targetVersion].Value) -cnotcontains $env:SOURCE_VERSION) {
+              throw 'Source version is not approved by the exact target.'
+            }
+          }
           foreach ($id in @($env:TARGET_RUN_ID,$env:SOURCE_RUN_ID)) {
             if ($id -cnotmatch '^[1-9][0-9]{0,17}$') { throw 'Signed run ID is required.' }
           }
@@ -778,6 +880,23 @@ jobs:
             $artifacts = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($item.runId)/artifacts" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw 'Signed artifact lookup failed.' }
             $name = "mscqr-windows-candidate-$($item.version)-$($run.head_sha)"
+            $isolatedArtifact = $false
+            if ($isolated) {
+              if ($item.role -eq 'target') {
+                $name = "mscqr-windows-qualification-candidate-$($item.version)-$targetSource"
+                $isolatedArtifact = $true
+              } else {
+                $candidates = @($artifacts.artifacts | Where-Object {
+                  $_.name -cmatch ('^mscqr-windows-qualification-candidate-' + [regex]::Escape($item.version) + '-[0-9a-f]{40}$') -and
+                  $_.workflow_run.id -eq [long]$item.runId -and -not $_.expired
+                })
+                if ($candidates.Count -gt 1) { throw 'Ambiguous isolated predecessor artifact.' }
+                if ($candidates.Count -eq 1) { $name = $candidates[0].name; $isolatedArtifact = $true }
+                if ($policy.targets.PSObject.Properties[$item.version] -and !$isolatedArtifact) {
+                  throw 'An intermediate upgrade requires its isolated signed artifact as the predecessor.'
+                }
+              }
+            }
             $matching = @($artifacts.artifacts | Where-Object {
               $_.name -ceq $name -and $_.workflow_run.id -eq [long]$item.runId -and -not $_.expired
             })
@@ -788,7 +907,8 @@ jobs:
               throw 'Signed installer provenance mismatch.'
             }
             git merge-base --is-ancestor $run.head_sha $env:GITHUB_SHA
-            if ($LASTEXITCODE -ne 0 -or ($item.role -eq 'target' -and $run.head_sha -cne $env:GITHUB_SHA)) {
+            if ($LASTEXITCODE -ne 0 -or ($item.role -eq 'target' -and !$isolatedArtifact -and $run.head_sha -cne $env:GITHUB_SHA) -or
+                ($isolatedArtifact -and $run.head_sha -cnotin $firstParents)) {
               throw 'Signed installer source mismatch.'
             }
             $folder = Join-Path $env:RUNNER_TEMP $item.role
@@ -807,6 +927,31 @@ jobs:
               $_.verificationResult.statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit -ceq $run.head_sha -and
               @($_.verificationResult.statement.subject | Where-Object { $_.name -ceq (Split-Path -Leaf $installer) -and $_.digest.sha256 -ceq $item.digest }).Count -eq 1
             }).Count) { throw 'Signed installer attestation mismatch.' }
+            if ($isolatedArtifact) {
+              $predicateType = 'https://mscqr.com/attestations/windows-qualification/v1'
+              $proofs = @(gh attestation verify $installer --repo $env:GITHUB_REPOSITORY `
+                --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/windows-connector-signed-release.yml" `
+                --source-digest $run.head_sha --predicate-type $predicateType --format json | ConvertFrom-Json)
+              if ($LASTEXITCODE -ne 0 -or !$proofs.Count) { throw 'Isolated source attestation verification failed.' }
+              $sourceSha = $name.Substring($name.Length - 40)
+              $tree = git rev-parse "${sourceSha}^{tree}"
+              if ($LASTEXITCODE -ne 0 -or $sourceSha -cnotin $firstParents) { throw 'Unverified isolated source tree.' }
+              $bound = @($proofs | Where-Object {
+                $claim = $_.verificationResult.statement.predicate
+                $_.verificationResult.statement.predicateType -ceq $predicateType -and
+                $claim.scope -ceq 'upgrade-qualification-only' -and $claim.sourceSha -ceq $sourceSha -and
+                $claim.sourceTree -ceq $tree -and $claim.workflowSha -ceq $run.head_sha -and
+                $claim.runId -ceq [string]$item.runId -and $claim.version -ceq $item.version -and
+                $claim.apiOrigin -ceq $env:ISOLATED_API -and $claim.uiOrigin -ceq $env:ISOLATED_UI -and
+                $claim.runtimeSha256 -cmatch '^[a-f0-9]{64}$' -and
+                ($item.role -ne 'target' -or ($sourceSha -ceq $targetSource -and $claim.runtimeSha256 -ceq $env:TARGET_RUNTIME_SHA256)) -and
+                @($_.verificationResult.statement.subject | Where-Object { $_.digest.sha256 -ceq $item.digest }).Count -eq 1
+              })
+              if ($bound.Count -ne 1) { throw 'Isolated installer does not bind the approved source, runtime and origins.' }
+              if ($item.role -eq 'source') {
+                "EXPECTED_SOURCE_RUNTIME_SHA256=$($bound[0].verificationResult.statement.predicate.runtimeSha256)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+              }
+            }
             $signature = Get-AuthenticodeSignature -LiteralPath $installer
             $report = Get-Content (Join-Path $folder 'signature-report.json') -Raw | ConvertFrom-Json
             if ($signature.Status -cne 'Valid' -or -not $signature.TimeStamperCertificate -or -not $signature.SignerCertificate) {
@@ -819,6 +964,7 @@ jobs:
             if ($item.role -eq 'source') { $sourceInstaller = $installer }
           }
           "target_version=$targetVersion" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "target_source_sha=$targetSource" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "SOURCE_INSTALLER=$sourceInstaller" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "TARGET_INSTALLER=$(Join-Path $env:RUNNER_TEMP "target\MSCQR-Connector-Windows-$targetVersion.exe")" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -858,12 +1004,18 @@ jobs:
           } finally { $env:PRINT_AGENT_VERSION=$oldVersion; $env:PRINT_AGENT_BUILD_VERSION=$oldBuild }
           if ($runtimeVersion -cne $env:SOURCE_VERSION) { throw 'Signed source runtime version mismatch.' }
           $digest=(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($env:EXPECTED_SOURCE_RUNTIME_SHA256 -and $digest -cne $env:EXPECTED_SOURCE_RUNTIME_SHA256) {
+            throw 'Installed source runtime digest differs from its verified attestation.'
+          }
           "runtime_sha256=$digest" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Stage controlled upgrade qualification for review
         shell: pwsh
         env:
           TARGET_VERSION: ${{ steps.target.outputs.target_version }}
+          TARGET_SOURCE_SHA: ${{ steps.target.outputs.target_source_sha }}
+          TARGET_RUNTIME_SHA256: ${{ inputs.signed_runtime_sha256 }}
+          TARGET_RUN_ID: ${{ inputs.signed_candidate_run_id }}
           TARGET_SHA256: ${{ inputs.signed_installer_sha256 }}
           SOURCE_VERSION: ${{ inputs.upgrade_source_version }}
           SOURCE_RUN_ID: ${{ inputs.upgrade_source_run_id }}
@@ -871,7 +1023,8 @@ jobs:
           SOURCE_RUNTIME_SHA256: ${{ steps.source.outputs.runtime_sha256 }}
         run: |
           $qualification = @{scope='upgrade-qualification-only';targetVersion=$env:TARGET_VERSION;
-            targetSourceSha=$env:GITHUB_SHA;targetInstallerSha256=$env:TARGET_SHA256;
+            targetSourceSha=$env:TARGET_SOURCE_SHA;targetInstallerSha256=$env:TARGET_SHA256;
+            targetRuntimeSha256=$env:TARGET_RUNTIME_SHA256;targetSignedRunId=[long]$env:TARGET_RUN_ID;
             sources=@(@{version=$env:SOURCE_VERSION;runtimeSha256=$env:SOURCE_RUNTIME_SHA256;
               installerSha256=$env:SOURCE_SHA256;signedRunId=[long]$env:SOURCE_RUN_ID})}
           $qualification | ConvertTo-Json -Depth 6 | Set-Content "$env:RUNNER_TEMP\upgrade-qualification.json"

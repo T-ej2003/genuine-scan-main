@@ -21,11 +21,39 @@ test('candidate signing requires protected environment and cannot publish releas
   assert.equal(mutators.length, 2);
   for (const step of mutators) assert.match(step.if, /inputs.execution_mode == 'publish'/);
   const upload = job.steps.find(s => s.uses?.startsWith('actions/upload-artifact@'));
-  assert.match(upload.with.name, /candidate/);
+  assert.match(upload.with.name, /steps\.build_source\.outputs\.artifact_prefix/);
+  assert.match(job.steps.find(step => step.id === 'build_source').run, /\$prefix = 'mscqr-windows-candidate'/);
   assert(!upload.with.path.includes('manifest.json'));
   const prepare=job.steps.find(step=>step.name==='Prepare unsigned Windows installer scaffold');
   assert.equal(prepare.run,'npm --prefix backend run connector:windows:prepare-signed-candidate');
-  assert.equal(prepare.env.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN,'${{ vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}','origin allowlist must come from protected configuration, not a dispatch input');
+  assert.equal(prepare.env.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN, '${{ inputs.qualification_only && vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN || vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}');
+});
+
+test('historical isolated candidates stay on protected first-parent history and outside publication', () => {
+  const sign = workflow.jobs['build-sign-windows'];
+  const pin = sign.steps.find(step => step.id === 'build_source');
+  assert.match(pin.run, /'refs\/heads\/main'/);
+  assert.match(pin.run, /git rev-list --first-parent \$env:GITHUB_SHA/);
+  assert.match(pin.run, /git checkout --detach \$source/);
+  assert.match(pin.run, /\$requested -cne \$approved/);
+  assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_API \$env:ISOLATED_API/);
+  assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_UI \$env:ISOLATED_UI/);
+  assert.match(pin.run, /mscqr-windows-qualification-candidate/);
+  assert.match(pin.run, /An alternate build source is supported for isolated qualification only/);
+  const signingProof = sign.steps.find(step => step.id === 'qualification_proof');
+  assert.match(signingProof.run, /sourceTree=.*HEAD\^\{tree\}/);
+  assert.match(signingProof.run, /runtimeSha256=.*Get-FileHash/);
+  assert(sign.steps.some(step => step.uses === 'actions/attest@v4' && step.with['predicate-path']));
+  const verify = workflow.jobs['upgrade-qualification'].steps.find(step => step.id === 'target');
+  for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
+    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $env:ISOLATED_API',
+    '$claim.uiOrigin -ceq $env:ISOLATED_UI', '$claim.runtimeSha256 -ceq $env:TARGET_RUNTIME_SHA256',
+    '--source-digest $run.head_sha', '--signer-workflow', 'Source version is not approved by the exact target']) {
+    assert(verify.run.includes(required), required);
+  }
+  const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
+  assert.match(fresh.run, /mscqr-windows-candidate-/);
+  assert(!fresh.run.includes('mscqr-windows-qualification-candidate-'));
 });
 
 test('fresh-install publication reuses only the attested signed candidate after a real clean-host install', () => {
