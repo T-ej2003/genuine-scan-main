@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/windows-connector-signed-release.yml'), 'utf8'));
 
@@ -21,11 +21,39 @@ test('candidate signing requires protected environment and cannot publish releas
   assert.equal(mutators.length, 2);
   for (const step of mutators) assert.match(step.if, /inputs.execution_mode == 'publish'/);
   const upload = job.steps.find(s => s.uses?.startsWith('actions/upload-artifact@'));
-  assert.match(upload.with.name, /candidate/);
+  assert.match(upload.with.name, /steps\.build_source\.outputs\.artifact_prefix/);
+  assert.match(job.steps.find(step => step.id === 'build_source').run, /\$prefix = 'mscqr-windows-candidate'/);
   assert(!upload.with.path.includes('manifest.json'));
   const prepare=job.steps.find(step=>step.name==='Prepare unsigned Windows installer scaffold');
   assert.equal(prepare.run,'npm --prefix backend run connector:windows:prepare-signed-candidate');
-  assert.equal(prepare.env.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN,'${{ vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}','origin allowlist must come from protected configuration, not a dispatch input');
+  assert.equal(prepare.env.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN, '${{ inputs.qualification_only && vars.MSCQR_APPROVED_QUALIFICATION_MAINTENANCE_API_ORIGIN || vars.MSCQR_APPROVED_MAINTENANCE_API_ORIGIN }}');
+});
+
+test('historical isolated candidates stay on protected first-parent history and outside publication', () => {
+  const sign = workflow.jobs['build-sign-windows'];
+  const pin = sign.steps.find(step => step.id === 'build_source');
+  assert.match(pin.run, /'refs\/heads\/main'/);
+  assert.match(pin.run, /git rev-list --first-parent \$env:GITHUB_SHA/);
+  assert.match(pin.run, /git checkout --detach \$source/);
+  assert.match(pin.run, /\$requested -cne \$approved/);
+  assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_API \$env:ISOLATED_API/);
+  assert.match(pin.run, /Assert-IsolatedOrigin \$env:REQUESTED_UI \$env:ISOLATED_UI/);
+  assert.match(pin.run, /mscqr-windows-qualification-candidate/);
+  assert.match(pin.run, /An alternate build source is supported for isolated qualification only/);
+  const signingProof = sign.steps.find(step => step.id === 'qualification_proof');
+  assert.match(signingProof.run, /sourceTree=.*HEAD\^\{tree\}/);
+  assert.match(signingProof.run, /runtimeSha256=.*Get-FileHash/);
+  assert(sign.steps.some(step => step.uses === 'actions/attest@v4' && step.with['predicate-path']));
+  const verify = workflow.jobs['upgrade-qualification'].steps.find(step => step.id === 'target');
+  for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
+    '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $env:ISOLATED_API',
+    '$claim.uiOrigin -ceq $env:ISOLATED_UI', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
+    '--source-digest $run.head_sha', '--signer-workflow', 'Source version is not approved by the exact target']) {
+    assert(verify.run.includes(required), required);
+  }
+  const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
+  assert.match(fresh.run, /mscqr-windows-candidate-/);
+  assert(!fresh.run.includes('mscqr-windows-qualification-candidate-'));
 });
 
 test('fresh-install publication reuses only the attested signed candidate after a real clean-host install', () => {
@@ -94,6 +122,126 @@ test('upgrade qualification derives source digest without certifying publication
   assert(!stage.includes('git push'));
   assert(job.steps.some(step => step.uses?.startsWith('actions/upload-artifact@') && step.with.name.includes('mscqr-upgrade-qualification')));
   assert(!job.steps.some(step => step.uses?.startsWith('actions/upload-artifact@') && step.with.name.includes('mscqr-upgrade-distribution')));
+});
+
+test('upgrade evidence records only authenticated target runtime digests in both modes', (t) => {
+  const probe = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']);
+  if (probe.error?.code === 'ENOENT' && process.env.GITHUB_ACTIONS !== 'true') return t.skip('PowerShell unavailable');
+  assert.ifError(probe.error);
+  assert.equal(probe.status, 0);
+
+  const job = workflow.jobs['upgrade-qualification'];
+  const verify = job.steps.find(step => step.id === 'target');
+  const stage = job.steps.find(step => step.name === 'Stage controlled upgrade qualification for review');
+  assert.equal(stage.env.VERIFIED_TARGET_RUNTIME_SHA256, '${{ steps.target.outputs.target_runtime_sha256 }}');
+  assert(!Object.values(stage.env).some(value => value.includes('inputs.signed_runtime_sha256')));
+  const fixture = String.raw`
+$ErrorActionPreference = 'Stop'
+function git {
+  $global:LASTEXITCODE = 0
+  switch ($args[0]) {
+    'rev-parse' { if ($args[1] -eq 'HEAD') { $env:GITHUB_SHA } else { 'tree' } }
+    'rev-list' { $env:GITHUB_SHA }
+    'show' {
+      if ($args[1] -like '*version.ts') { 'LOCAL_PRINT_AGENT_SOURCE_VERSION = "2026.11.29.3"' }
+      else { Get-Content backend/local-print-agent/packaging/offline-upgrade-compatibility.json -Raw }
+    }
+  }
+}
+function gh {
+  $global:LASTEXITCODE = 0
+  if ($args[0] -eq 'api') {
+    $id = if ($args[1] -match '/11(?:/|$)') { 11 } else { 22 }
+    if ($args[1].EndsWith('/artifacts')) {
+      $prefix = if ($env:QUALIFICATION_ONLY -eq 'true' -and $id -eq 11) { 'mscqr-windows-qualification-candidate' } else { 'mscqr-windows-candidate' }
+      $version = if ($id -eq 11) { '2026.11.29.3' } else { '2026.11.24.1' }
+      return @{ artifacts=@(@{ name="$prefix-$version-$env:GITHUB_SHA"; expired=$false; workflow_run=@{id=$id} }) } | ConvertTo-Json -Depth 5
+    }
+    return @{ repository=@{full_name=$env:GITHUB_REPOSITORY}; workflow_id=273963817; path='.github/workflows/windows-connector-signed-release.yml';
+      event='workflow_dispatch'; conclusion='success'; head_branch='main'; head_sha=$env:GITHUB_SHA } | ConvertTo-Json
+  }
+  if ($args[0] -eq 'run') {
+    '{"thumbprint":"fixture-thumbprint"}' | Set-Content (Join-Path $args[-1] 'signature-report.json')
+    return
+  }
+  $subject = @(@{name=(Split-Path -Leaf $args[2]); digest=@{sha256=$env:TARGET_SHA256}})
+  if ($args -contains '--predicate-type') {
+    $statement = @{ predicateType=$args[($args.IndexOf('--predicate-type') + 1)]; subject=$subject; predicate=@{
+      scope='upgrade-qualification-only'; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
+      runId='11'; version='2026.11.29.3'; apiOrigin=$env:ISOLATED_API; uiOrigin=$env:ISOLATED_UI; runtimeSha256=('b' * 64)
+    } }
+  } else {
+    $statement = @{ predicateType='https://slsa.dev/provenance/v1'; subject=$subject; predicate=@{buildDefinition=@{
+      externalParameters=@{workflow=@{repository="https://github.com/$env:GITHUB_REPOSITORY"; path='.github/workflows/windows-connector-signed-release.yml'}};
+      resolvedDependencies=@(@{digest=@{gitCommit=$env:GITHUB_SHA}}) }} }
+  }
+  @{ verificationResult=@{statement=$statement} } | ConvertTo-Json -Depth 10
+}
+function Get-FileHash { param($LiteralPath,$Algorithm); @{Hash=$env:TARGET_SHA256} }
+function Get-AuthenticodeSignature {
+  param($LiteralPath)
+  $cert = [pscustomobject]@{Thumbprint='fixture-thumbprint'}
+  $cert | Add-Member ScriptMethod GetNameInfo { 'L&D Health Ltd' }
+  @{Status='Valid'; TimeStamperCertificate=$true; SignerCertificate=$cert}
+}
+`;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mscqr-runtime-evidence-'));
+  const sha = 'a'.repeat(40), installer = 'c'.repeat(64), runtime = 'b'.repeat(64), wrong = 'd'.repeat(64);
+  try {
+    for (const [label, isolated, supplied, expected, record] of [
+      ['standard verified', false, runtime, runtime, true],
+      ['standard omitted input derives digest', false, '', runtime, true],
+      ['standard malformed', false, 'invalid', null, true],
+      ['standard conflicting', false, wrong, null, true],
+      ['standard omitted without evidence', false, '', undefined, false],
+      ['standard supplied without evidence', false, wrong, undefined, false],
+      ['standard certificate for a different installer', false, runtime, undefined, 'wrong-installer'],
+      ['isolated verified', true, runtime, runtime, false],
+      ['isolated missing', true, '', null, false],
+      ['isolated malformed', true, 'invalid', null, false],
+      ['isolated conflicting', true, wrong, null, false],
+    ]) {
+      const dir = fs.mkdtempSync(path.join(root, 'case-'));
+      const packaging = path.join(dir, 'backend/local-print-agent/packaging');
+      const releases = path.join(dir, 'backend/local-print-agent/releases');
+      fs.mkdirSync(packaging, { recursive: true });
+      fs.mkdirSync(releases, { recursive: true });
+      fs.writeFileSync(path.join(packaging, 'offline-upgrade-compatibility.json'), JSON.stringify({ targets: { '2026.11.29.3': ['2026.11.24.1'] } }));
+      fs.writeFileSync(path.join(releases, 'manifest.json'), JSON.stringify({ releases: [{ version: '2026.11.29.3', ...(record && {
+        certification: { targetSourceSha: sha, installerSha256: record === 'wrong-installer' ? wrong : installer, runtimeSha256: runtime },
+      }) }] }));
+      fs.writeFileSync(path.join(dir, 'qualify.ps1'), fixture + verify.run + String.raw`
+$output = ConvertFrom-StringData (Get-Content $env:GITHUB_OUTPUT -Raw)
+$env:VERIFIED_TARGET_RUNTIME_SHA256 = $output.target_runtime_sha256
+$env:TARGET_SOURCE_SHA = $output.target_source_sha
+$env:TARGET_VERSION = $output.target_version
+` + stage.run);
+      const output = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', 'qualify.ps1'], {
+        cwd: dir, encoding: 'utf8', env: {
+          ...process.env, GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/repository',
+          GITHUB_OUTPUT: path.join(dir, 'outputs'), GITHUB_ENV: path.join(dir, 'env'), RUNNER_TEMP: dir,
+          TARGET_RUN_ID: '11', SOURCE_RUN_ID: '22', TARGET_SHA256: installer, SOURCE_SHA256: installer,
+          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: sha,
+          ISOLATED_API: 'https://127.0.0.1:18443', ISOLATED_UI: 'https://127.0.0.1:18443',
+          REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
+        },
+      });
+      assert.ifError(output.error);
+      const evidence = path.join(dir, 'upgrade-qualification.json');
+      if (expected === null) {
+        assert.notEqual(output.status, 0, label);
+        assert(!fs.existsSync(evidence), label);
+        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime/, label);
+      } else {
+        assert.equal(output.status, 0, label + ': ' + output.stderr);
+        const result = JSON.parse(fs.readFileSync(evidence, 'utf8'));
+        assert.equal(Object.hasOwn(result, 'targetRuntimeSha256'), expected !== undefined, label);
+        assert.equal(result.targetRuntimeSha256, expected, label);
+      }
+    }
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
 });
 
 test('signed source and a policy sibling share only the pinned parent', () => {
