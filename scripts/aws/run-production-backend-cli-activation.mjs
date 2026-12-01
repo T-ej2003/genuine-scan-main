@@ -17,7 +17,7 @@ import { deriveAppOnlyImpact } from "./production-app-only-impact.mjs";
 import { assertAppOnlyRequirements } from "./production-app-only-requirements.mjs";
 import { assertBackendCliActivationAuthorization } from "./production-backend-cli-authorization.mjs";
 import { createAssumedRoleSessionEnvironment, createProductionAwsCommandRunner, createProductionGithubCommandRunner,
-  normalizeProductionAwsCommandArguments, productionAwsExecutable, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./production-credential-source-contract.mjs";
+  normalizeProductionAwsCommandArguments, productionAwsExecutable, productionGithubExecutable, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./production-credential-source-contract.mjs";
 import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APPROVAL } from "./production-github-environment-approval.mjs";
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
@@ -219,6 +219,16 @@ const fileSha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const dbaRunnerSha = "795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182";
 const iamRole = "mscqr-production-release-deployer";
 const policyPrefix = "arn:aws:iam::368992683803:policy/";
+const coordinatedCallTimeoutMs = 15_000;
+const coordinatedWaitTimeoutMs = 11 * 60_000;
+// One in-flight activation waiter, one shared containment waiter, bounded AWS
+// calls for three writers, and the final health check.
+const coordinatedContainmentReserveMs = 2 * coordinatedWaitTimeoutMs + 40 * coordinatedCallTimeoutMs;
+
+export function assertCoordinatedSessionLifetime(expiration, until) {
+  assert.ok(expiration >= until + coordinatedContainmentReserveMs,
+    "The pinned AWS session must cover the approved forward window and 32 minutes for containment");
+}
 
 export function pinCoordinatedDeployer(namedDeployer, { execute = execFileSync, executable = productionAwsExecutable(), now = Date.now } = {}) {
   // Freeze the temporary credentials in memory. An assumed-role ARN can be
@@ -228,7 +238,8 @@ export function pinCoordinatedDeployer(namedDeployer, { execute = execFileSync, 
   assert.ok(expiration > now(), "A live deployment session is required");
   const credentialEnvironment = createAssumedRoleSessionEnvironment({ credentials });
   const deploy = args => execute(executable, normalizeProductionAwsCommandArguments(args), {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 11 * 60_000,
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    timeout: args[0] === "ecs" && args[1] === "wait" ? coordinatedWaitTimeoutMs : coordinatedCallTimeoutMs,
     env: { ...credentialEnvironment, AWS_MAX_ATTEMPTS: "1", AWS_RETRY_MODE: "standard" },
   });
   return { deploy, expiration };
@@ -239,7 +250,8 @@ function coordinatedAws() {
     credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: iamRole,
   });
   const { deploy, expiration } = pinCoordinatedDeployer(namedDeployer);
-  const audit = createBackendCliAwsRunner();
+  const audit = createBackendCliAwsRunner((file, args, options) =>
+    execFileSync(file, args, { ...options, timeout: coordinatedCallTimeoutMs }));
   const json = (run, args) => readJson(run([...args, "--output", "json", "--no-cli-pager"]));
   const deployerArn = json(deploy, ["sts", "get-caller-identity"]).Arn;
   assert.match(deployerArn,
@@ -272,7 +284,9 @@ async function coordinatedCli(values) {
     process.stdout.write(`${JSON.stringify({ ...scope, services: plan }, null, 2)}\n`);
     return;
   }
-  const githubRun = createProductionGithubCommandRunner();
+  const githubRun = createProductionGithubCommandRunner({ exec: (file, args, options) =>
+    execFileSync(file === "gh" ? productionGithubExecutable() : "/usr/bin/unzip", args,
+      { ...options, timeout: coordinatedCallTimeoutMs }) });
   const reference = parseAppOnlyArtifactReference(values["authorization-reference"]);
   const downloaded = downloadAppOnlyArtifact({ kind: "backendCliAuthorization", reference, repositoryRoot: root, githubRun });
   const authorization = readJson(downloaded.bytes);
@@ -284,7 +298,7 @@ async function coordinatedCli(values) {
   const from = Date.parse(scope.from), until = Date.parse(scope.until);
   assert.ok(from >= Date.parse(authorization.issuedAt) - 30 * 60_000 && from < until &&
     until <= Date.parse(authorization.issuedAt) + 30 * 60_000, "Invalid coordinated authorization window");
-  assert.ok(expiration >= until, "The pinned AWS session must cover the approved forward window");
+  assertCoordinatedSessionLifetime(expiration, until);
   assert.equal(scope.services[0]?.previousArn, authorization.predecessorTaskDefinitionArn);
   assert.deepEqual(Object.keys(scope.images).sort(), ["mscqr-backend", "mscqr-web", "mscqr-worker"]);
   assert.equal(scope.images["mscqr-backend"], authorization.candidateDigest);
@@ -348,13 +362,18 @@ async function coordinatedCli(values) {
         "Gate 5 dispositions require a rationale");
     }
   };
-  const authenticate = () => {
+  const assertForwardWindow = () => {
     assert.ok(Date.now() >= from && Date.now() <= until, "Approved execution window closed");
-    assertProtectedCheckout({ sourceSha: scope.sourceSha, repositoryRoot: root });
+  };
+  const authenticate = () => {
+    assertForwardWindow();
+    assertProtectedCheckout({ sourceSha: scope.sourceSha, repositoryRoot: root,
+      exec: (_file, args, options) => execFileSync("/usr/bin/git", args, { ...options, timeout: coordinatedCallTimeoutMs }) });
     const main = readJson(githubRun("gh", ["api", `repos/${repository}/branches/main`]));
     assert.equal(main.protected, true);
     assert.equal(main.commit.sha, scope.sourceSha);
     reviewReadback(githubRun, authorization, downloaded.run);
+    assertForwardWindow();
   };
   authenticate();
   await verifyImages();
@@ -376,7 +395,7 @@ async function coordinatedCli(values) {
   const confirm = async (message, word) => (await terminal.question(`${message} Type ${word}: `)) === word;
   try {
     assert.ok(await confirm("Verify that print admission and scheduled callers have been stopped and accepted work is safely fenced.", "DRAIN"), "Drain not confirmed");
-    const result = await executeCoordinatedRelease({ scope, images: scope.images, aws, authenticate,
+    const result = await executeCoordinatedRelease({ scope, images: scope.images, aws, authenticate, assertForwardWindow,
       authenticateContainment: () => {
         assert.equal(aws(["sts", "get-caller-identity"]).Arn, deployerArn, "Claimed deployer session changed");
       },
@@ -390,7 +409,8 @@ async function coordinatedCli(values) {
           "Database drain not confirmed");
         evidence({ status: "COORDINATED_DRAIN_VERIFIED_BY_OPERATOR" });
       },
-      waitStable: spec => deploy(["ecs", "wait", "services-stable", "--cluster", APP_ONLY.clusterArn, "--services", spec.service]),
+      waitStable: specs => deploy(["ecs", "wait", "services-stable", "--cluster", APP_ONLY.clusterArn, "--services",
+        ...[specs].flat().map(spec => spec.service)]),
       runMigration: stage => {
         assertFrozenDbaPackage(folder);
         assert.equal(fileSha(fs.readFileSync(runner)), dbaRunnerSha);

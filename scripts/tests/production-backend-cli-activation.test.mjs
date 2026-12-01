@@ -8,7 +8,14 @@ import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APP
 import { canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 import { APP_ONLY_DOMAINS } from "../aws/production-app-only-contract.mjs";
 import { createBackendCliActivationAuthorization, assertBackendCliActivationAuthorization } from "../aws/production-backend-cli-authorization.mjs";
-import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, assertCoordinatedSessionLifetime, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+
+test("release preflight reserves STS lifetime for bounded containment after the forward window", () => {
+  const until = 30 * 60_000;
+  assert.throws(() => assertCoordinatedSessionLifetime(until, until), /32 minutes/);
+  assert.throws(() => assertCoordinatedSessionLifetime(until + 32 * 60_000 - 1, until), /containment/);
+  assert.doesNotThrow(() => assertCoordinatedSessionLifetime(until + 32 * 60_000, until));
+});
 
 test("coordinated release retains the claimed STS credentials when the profile is refreshed", () => {
   let sourceSession = "original-fixture-session";

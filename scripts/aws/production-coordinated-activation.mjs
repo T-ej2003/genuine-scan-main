@@ -133,7 +133,7 @@ function update(aws, entry, definition, count) {
 const forward = ["bridge-forward", "recovery-forward", "support-forward"];
 const inverse = ["bridge-rollback", "recovery-rollback-preactivation", "support-rollback"];
 
-export async function executeCoordinatedRelease({ scope, images, aws, authenticate, authenticateContainment, claim, evidence, confirmDrain,
+export async function executeCoordinatedRelease({ scope, images, aws, authenticate, assertForwardWindow, authenticateContainment, claim, evidence, confirmDrain,
   waitStable, runMigration, verifyReceipts, health, confirmInverse }) {
   await authenticate();
   const entries = prepareCoordinatedTasks({ aws, images });
@@ -154,6 +154,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       assert.equal(current.deployments[0].id, entry.scope.deploymentId);
       await authenticate();
       await event("COORDINATED_DRAIN_INTENT", { service: entry.spec.service });
+      assertForwardWindow();
       mutationInFlight = true;
       update(aws, entry, entry.scope.previousArn, 0);
       await waitStable(entry.spec);
@@ -166,6 +167,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       for (const entry of drained) assertService(aws, entry, entry.scope.previousArn, 0);
       await authenticate();
       await event("COORDINATED_MIGRATION_INTENT", { stage });
+      assertForwardWindow();
       mutationInFlight = true;
       taskArns.push(await runMigration(stage));
       const result = await verifyReceipts(taskArns);
@@ -177,6 +179,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
     for (const entry of entries) {
       await authenticate();
       await event("COORDINATED_REGISTER_INTENT", { service: entry.spec.service });
+      assertForwardWindow();
       mutationInFlight = true;
       const answer = aws(["ecs", "register-task-definition", "--cli-input-json", JSON.stringify(entry.candidate)]);
       const candidateArn = definitionArn(entry.spec, answer.taskDefinition.taskDefinitionArn);
@@ -190,6 +193,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       assertService(aws, entry, entry.scope.previousArn, drained.includes(entry) ? 0 : entry.spec.count);
       await authenticate();
       await event("COORDINATED_ACTIVATE_INTENT", { service: entry.spec.service, candidateArn });
+      assertForwardWindow();
       admissionStarted = true;
       mutationInFlight = true;
       update(aws, entry, candidateArn, entry.spec.count);
@@ -212,6 +216,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
         try { await operation(); } catch (failure) { containmentErrors.push(failure); }
       };
       await attempt(() => event("COORDINATED_STOPPED", { applied, admissionStarted, mutationInFlight }));
+      const stopping = [];
       for (const entry of admitted.filter(({ spec }) => spec.repository !== "mscqr-web")) {
         await attempt(async () => {
           const current = readService(aws, entry.spec);
@@ -222,9 +227,14 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
           // failed journal upload must not keep a confirmed writer running.
           await attempt(() => event("COORDINATED_CONTAINMENT_INTENT", { service: entry.spec.service }));
           update(aws, entry, current.taskDefinition, 0);
-          await waitStable(entry.spec);
-          assertService(aws, entry, current.taskDefinition, 0);
-          await attempt(() => event("COORDINATED_CONTAINED", { service: entry.spec.service }));
+          stopping.push(entry);
+        });
+      }
+      if (stopping.length) await attempt(() => waitStable(stopping.map(entry => entry.spec)));
+      for (const entry of stopping) {
+        await attempt(async () => {
+          assertService(aws, entry, registered.get(entry), 0);
+          await event("COORDINATED_CONTAINED", { service: entry.spec.service });
         });
       }
       if (containmentErrors.length)
@@ -237,6 +247,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       for (const stage of inverse.slice(0, applied.length).reverse()) {
         await authenticate();
         await event("COORDINATED_ROLLBACK_INTENT", { stage });
+        assertForwardWindow();
         const receipt = await runMigration(stage);
         await verifyReceipts([receipt], stage);
         await event("COORDINATED_ROLLBACK_VERIFIED", { stage, receipt });
@@ -245,6 +256,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       for (const entry of drained) {
         await authenticate();
         await event("COORDINATED_RESTORE_INTENT", { service: entry.spec.service });
+        assertForwardWindow();
         update(aws, entry, entry.scope.previousArn, entry.spec.count);
         await waitStable(entry.spec);
         assertService(aws, entry, entry.scope.previousArn, entry.spec.count);

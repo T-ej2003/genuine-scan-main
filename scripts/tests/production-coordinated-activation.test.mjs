@@ -63,7 +63,8 @@ function fixture() {
   const servicesScope = prepareCoordinatedTasks({ aws, images }).map(entry => entry.scope);
   const receiptList = [];
   const options = { aws, images, scope: { services: servicesScope, forwardManifestSha256: "a".repeat(64), rollbackManifestSha256: "b".repeat(64) },
-    authenticate: () => {}, authenticateContainment: () => {}, claim: () => calls.push("claim"), evidence: ({ status }) => calls.push(status),
+    authenticate: () => {}, assertForwardWindow: () => {}, authenticateContainment: () => {},
+    claim: () => calls.push("claim"), evidence: ({ status }) => calls.push(status),
     confirmDrain: () => calls.push("operator-drain"), waitStable: () => {}, health: () => {},
     runMigration: stage => { calls.push(stage); receiptList.push(stage); return stage; },
     verifyReceipts: taskArns => ({ receipts: taskArns.map(stage => ({ stage })) }), confirmInverse: () => false };

@@ -58,7 +58,7 @@ Create a private `release-input.json` containing these fields. These values come
 
 - `sourceSha` is the exact protected release commit. `images` maps `mscqr-backend`, `mscqr-web` and `mscqr-worker` to their signed digests.
 - `forwardManifestSha256` is `d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492`. `rollbackManifestSha256` is `ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe`. `dbaRunnerSha256` is `795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182`.
-- `dbaExecutionArn` is the exact separately approved private DBA caller. `from` and `until` are UTC timestamps inside the protected authorization's 30-minute validity. Set `allowPreactivationRollback` to `true` only when the approved window explicitly covers the inverses.
+- `dbaExecutionArn` is the exact separately approved private DBA caller. `from` and `until` are UTC timestamps inside the protected authorization's 30-minute validity. Use a forward window that leaves 32 minutes on the pinned AWS session for containment. Set `allowPreactivationRollback` to `true` only when the approved window explicitly covers the inverses.
 - `iamPolicies` is the contents of the policy bundle's `after-hashes.json`. `webAuthorizationSha256` is the signed web authorization's `authorizationSha256`.
 - `gate5` maps the same three repository names to `{digest, decision, reportSha256, highDispositions}`. Only the approved operator can set `decision` to `APPROVED`. Each present HIGH finding needs a reason under its exact `VulnerabilityID|PkgName|InstalledVersion` key. CRITICAL findings block the terminal.
 
