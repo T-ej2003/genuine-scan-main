@@ -90,7 +90,14 @@ export const getManufacturerPrintJobStatus = async (req: AuthRequest, res: Respo
         ...printBoundary(req), operation: "JOB", subjectId: parsedParams.data.id,
         options: { licenseeId },
       })
-    );
+    ).catch((error) => {
+      if (error?.code === "P2010") {
+        const message = String(error.meta?.message).trimEnd();
+        if ((error.meta?.code === "42501" && message === "ERROR: PRINTING_BOUNDARY_DENIED") ||
+            (error.meta?.code === "P0002" && message === "ERROR: query returned no rows")) return null;
+      }
+      throw error;
+    });
     if (!view) {
       return res.status(404).json({ success: false, error: "Print job not found" });
     }

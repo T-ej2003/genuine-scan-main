@@ -348,12 +348,23 @@ test("publisher permissions are ECR-only for the reviewed repositories", () => {
 });
 
 test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first, and deployment-free", () => {
-  const inputs = ["release_sha", "connector_fresh_install_distribution", "connector_upgrade_distribution", "connector_distribution_artifact_id",
+  const inputs = ["release_sha", "connector_fresh_install_distribution", "connector_upgrade_distribution", "connector_bridge_candidate_metadata", "connector_distribution_artifact_id",
     "connector_distribution_run_id", "connector_distribution_archive_sha256", "connector_installer_sha256"];
   assert.deepEqual(Object.keys(backendPublisher.on.workflow_dispatch.inputs), inputs);
   assert.deepEqual(Object.keys(backendPublisher.on.workflow_call.inputs), inputs);
   assert.deepEqual(backendPublisher.on.workflow_dispatch.inputs.connector_fresh_install_distribution, { description: "Include an exact-source certified fresh-install distribution artifact", required: false, type: "boolean", default: false });
   assert.equal(backendPublisher.on.workflow_dispatch.inputs.connector_upgrade_distribution.default, false);
+  assert.equal(backendPublisher.on.workflow_dispatch.inputs.connector_bridge_candidate_metadata.default, false);
+  const steps = backendPublisher.jobs["publish-and-verify"].steps;
+  const bridge = steps.findIndex((step) => step.name === "Stage pinned unpublished bridge candidate metadata");
+  assert.ok(bridge > steps.findIndex((step) => step.name === "Preserve current production connector download"));
+  assert.ok(bridge < steps.findIndex((step) => step.uses?.startsWith("aws-actions/configure-aws-credentials@")));
+  assert.match(steps[bridge].run, /assert.equal\(records\[0\].publishedAt, null\)/);
+  assert.match(steps[bridge].run, /assert.deepEqual\(records\[0\].platforms, \{\}\)/);
+  assert.match(steps.find((step) => step.name === "Require an exact merged main source").run,
+    /test "\$RELEASE_SHA" = 4f03dca98702d5ba6a61e9651c849ebce20120bd/);
+  assert.equal(steps.find((step) => step.name === "Verify unpublished bridge permit inside the immutable image").if,
+    "inputs.connector_bridge_candidate_metadata");
   assert.match(JSON.stringify(backendPublisher), /Preserve current production connector download/);
   assert.match(JSON.stringify(backendPublisher), /verify-fresh-install-distribution[.]mjs/);
   assert.match(JSON.stringify(backendPublisher), /certified-upgrade/);
