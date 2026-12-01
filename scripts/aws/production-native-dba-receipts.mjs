@@ -110,13 +110,16 @@ export function readNativeDbaReceipts({ aws, directory, taskArns, executionArn, 
   assert.equal(database.length, 1);
   assert.equal(database[0].DBInstanceIdentifier, databaseInstance);
   assert.equal(database[0].DbiResourceId, databaseResourceId);
-  assert.equal(database[0].DBName, "mscqr_production_rls_green_phase2");
   assert.equal(database[0].Engine, "postgres");
   assert.equal(database[0].EngineVersion, "18.4");
   const receipts = [];
   for (const { stage, sqlSha256, taskSha256 } of manifest.stageTransactions) {
     readSealedFile(directory, `${stage}.sql`, sqlSha256);
     const expected = JSON.parse(readSealedFile(directory, `${stage}.task.json`, taskSha256));
+    // RDS DBName describes the instance's initial database. The sealed task
+    // selects the release database, and the SQL checks current_database().
+    assert.deepEqual(expected.containerDefinitions[0].environment.filter(({ name }) => name === "PGDATABASE"),
+      [{ name: "PGDATABASE", value: "mscqr_production_rls_green_phase2" }]);
     const previousCommitTime = receipts.at(-1)?.stoppedAt ?? -Infinity;
     receipts.push({ stage, ...verifyNativeDbaTask({ aws, taskArn: taskArns[receipts.length], expected, network, executionArn, sqlSha256,
       previousCommitTime, authorizedFrom, authorizedUntil }) });
