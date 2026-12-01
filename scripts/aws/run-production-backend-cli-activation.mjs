@@ -20,7 +20,7 @@ import { createProductionAwsCommandRunner, createProductionGithubCommandRunner, 
 import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APPROVAL } from "./production-github-environment-approval.mjs";
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
-import { forwardManifestSha, rollbackManifestSha, readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
+import { assertFrozenDbaPackage, forwardManifestSha, rollbackManifestSha, readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
 import { executeCoordinatedRelease, prepareCoordinatedTasks } from "./production-coordinated-activation.mjs";
 import { verifyCoordinatedWebRelease } from "./verify-production-web-release-authorization.mjs";
 import { verifyImageEvidenceSignature } from "./production-green-stage-b-image-evidence.mjs";
@@ -263,6 +263,7 @@ async function coordinatedCli(values) {
   const authorization = readJson(downloaded.bytes);
   assert.equal(fileSha(scopeBytes), authorization.coordinatedReleaseSha256, "Coordinated approval scope mismatch");
   assert.equal(scope.sourceSha, authorization.sourceSha);
+  assert.match(scope.sourceSha, /^[a-f0-9]{40}$/);
   assert.equal(scope.forwardManifestSha256, forwardManifestSha);
   assert.equal(scope.rollbackManifestSha256, rollbackManifestSha);
   const from = Date.parse(scope.from), until = Date.parse(scope.until);
@@ -274,12 +275,17 @@ async function coordinatedCli(values) {
   assert.equal(scope.dbaRunnerSha256, dbaRunnerSha);
 
   const folder = fs.realpathSync(values["sealed-migration-directory"]);
-  for (const [name, expected] of [["forward-manifest.json", forwardManifestSha], ["rollback-manifest.json", rollbackManifestSha]]) {
-    assert.equal(fileSha(fs.readFileSync(path.join(folder, name))), expected, "Frozen database manifest changed");
-  }
+  assertFrozenDbaPackage(folder);
+  execFileSync("/usr/bin/shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: folder, stdio: "ignore" });
   const runner = fs.realpathSync(values["dba-runner"]);
   const tooling = fs.realpathSync(values["dba-tooling-checkout"]);
   assert.equal(fileSha(fs.readFileSync(runner)), dbaRunnerSha, "Unexpected private DBA runner");
+  const git = args => execFileSync("git", ["-C", tooling, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const frozenTooling = "25900e17e8a51e6811171d13095fa5507cbb0eb0";
+  assert.equal(git(["rev-parse", "HEAD"]), frozenTooling);
+  assert.equal(git(["status", "--porcelain"]), "", "Frozen DBA tooling checkout changed");
+  assert.ok(git(["rev-list", "--first-parent", scope.sourceSha]).split("\n").includes(frozenTooling),
+    "Approved source is missing from the frozen DBA tooling's first-parent history");
   const journalDir = fs.realpathSync(values["journal-dir"]);
   const stat = fs.statSync(journalDir);
   assert.ok(stat.isDirectory() && !(stat.mode & 0o077) && !journalDir.startsWith(root), "Private external journal required");
@@ -367,6 +373,7 @@ async function coordinatedCli(values) {
       },
       waitStable: spec => deploy(["ecs", "wait", "services-stable", "--cluster", APP_ONLY.clusterArn, "--services", spec.service]),
       runMigration: stage => {
+        assertFrozenDbaPackage(folder);
         assert.equal(fileSha(fs.readFileSync(runner)), dbaRunnerSha);
         execFileSync("/bin/bash", [runner, stage], { timeout: 6 * 60_000, stdio: "ignore",
           env: { HOME: process.env.HOME, PATH: process.env.PATH, MSCQR_FROZEN_MIGRATION_DIR: folder,

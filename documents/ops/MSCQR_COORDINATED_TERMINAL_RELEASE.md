@@ -68,6 +68,7 @@ install -d -m 700 "$RELEASE_DIR/journal"
 export FROZEN="$HOME/MSCQR-Recovery/2026-12-01/migration"
 export DBA_RUNNER="$HOME/MSCQR-Recovery/compatibility-2026-12-01/pr897-ci/run-approved-stage.review-only.sh"
 export DBA_TOOLING="$HOME/MSCQR-Recovery/post-pr897-d53b21b3/tooling-25900e17"
+git -C "$DBA_TOOLING" fetch origin main
 (cd "$(dirname "$FROZEN")" && shasum -a 256 -c CHECKPOINT_SHA256SUMS --quiet)
 node scripts/aws/run-production-backend-cli-activation.mjs --prepare-coordinated \
   --coordinated-manifest "$RELEASE_DIR/release-input.json" > "$RELEASE_DIR/release.json"

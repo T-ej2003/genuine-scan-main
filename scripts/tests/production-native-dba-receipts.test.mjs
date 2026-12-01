@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { verifyNativeDbaTask } from "../aws/production-native-dba-receipts.mjs";
+import { assertFrozenDbaPackage, verifyNativeDbaTask } from "../aws/production-native-dba-receipts.mjs";
 
 const prefix = "arn:aws:ecs:eu-west-2:368992683803";
 const clusterArn = `${prefix}:cluster/mscqr-prod-euw2-main`;
@@ -14,6 +17,13 @@ const log = { status: "MIGRATION_TRANSACTION_COMPLETE",
 const from = Date.parse("2026-12-01T10:00:00Z");
 const until = from + 300_000;
 const executionArn = "arn:aws:iam::368992683803:user/test-execution-operator";
+
+test("a substituted local package cannot pass the sealed manifest preflight", context => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mscqr-sealed-package-test-"));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(directory, "forward-manifest.json"), JSON.stringify({ stageTransactions: [] }));
+  assert.throws(() => assertFrozenDbaPackage(directory), /DBA package hash mismatch: forward-manifest.json/);
+});
 
 function fixture() {
   const expected = { family, containerDefinitions: [{ name: "catalogue",

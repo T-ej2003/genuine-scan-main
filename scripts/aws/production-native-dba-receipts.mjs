@@ -25,6 +25,17 @@ function readSealedFile(directory, name, expectedSha) {
   return bytes;
 }
 
+export function assertFrozenDbaPackage(directory) {
+  const forward = JSON.parse(readSealedFile(directory, "forward-manifest.json", forwardManifestSha));
+  const rollback = JSON.parse(readSealedFile(directory, "rollback-manifest.json", rollbackManifestSha));
+  assert.equal(forward.networkSha256, rollback.networkSha256);
+  readSealedFile(directory, "network.json", forward.networkSha256);
+  for (const { stage, sqlSha256, taskSha256 } of [...forward.stageTransactions, ...rollback.stageTransactions]) {
+    readSealedFile(directory, `${stage}.sql`, sqlSha256);
+    readSealedFile(directory, `${stage}.task.json`, taskSha256);
+  }
+}
+
 function readEcsAuditEvents(aws, eventName, from, until) {
   return aws(["cloudtrail", "lookup-events", "--lookup-attributes",
     `AttributeKey=EventName,AttributeValue=${eventName}`,
