@@ -10,13 +10,9 @@ import { readApprovedImages, ciImageReference, assertPinnedDockerfiles, assertPi
 
 const images = readApprovedImages();
 test("frontend runtimes retain the exact signed security updates", () => {
-  const contracts = {
-    Dockerfile: /^\s*# CVE-2026-111497[^\n]*\nRUN apk add --no-cache brotli-libs=1\.2\.1-r0\n/,
-    "Dockerfile.ecs-frontend": /^\s*# CVE-2026-111497[^\n]*\nRUN sed -i 's\|\^http:\/\/\|https:\/\/\|' \/etc\/apk\/repositories \\\n  && apk add --no-cache brotli-libs=1\.2\.1-r0 zlib=1\.4-r0\n/,
-  };
-  for (const [file, expected] of Object.entries(contracts)) {
+  for (const file of ["Dockerfile", "Dockerfile.ecs-frontend"]) {
     const runtime = readFileSync(file, "utf8").split(`FROM ${images.nginx.reference}`)[1];
-    assert.match(runtime, expected);
+    assert.match(runtime, /^\s*# CVE-2026-111497[^\n]*\nRUN sed -i 's\|\^http:\/\/\|https:\/\/\|' \/etc\/apk\/repositories \\\n  && apk add --no-cache brotli-libs=1\.2\.1-r0 zlib=1\.4-r0\n/);
     assert.doesNotMatch(runtime, /--allow-untrusted|apk upgrade/);
   }
 });
