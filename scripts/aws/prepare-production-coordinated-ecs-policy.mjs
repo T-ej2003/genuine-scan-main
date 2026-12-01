@@ -17,7 +17,7 @@ const audit = named("mscqr-ops-admin");
 const json = (run, args) => JSON.parse(run([...args, "--output", "json", "--no-cli-pager"]));
 const read = (...args) => json(deploy, args);
 const simulate = (...args) => json(audit, args);
-const family = spec => `arn:aws:ecs:${region}:${account}:task-definition/${spec.family}:*`;
+const family = (spec, revision = "*") => `arn:aws:ecs:${region}:${account}:task-definition/${spec.family}:${revision}`;
 const service = spec => `arn:aws:ecs:${region}:${account}:service/mscqr-prod-euw2-main/${spec.service}`;
 const actions = item => [item.Action].flat();
 
@@ -95,19 +95,19 @@ for (const spec of coordinatedServices) {
   const ecsContext = context("ecs:cluster", "string", cluster);
   for (const revision of ["1", "999"]) {
     validation.push(simulateDecision("ecs:UpdateService", service(spec), "allowed",
-      [ecsContext, context("ecs:task-definition", "string", family(spec).replace("*", revision))]));
+      [ecsContext, context("ecs:task-definition", "string", family(spec, revision))]));
   }
   validation.push(simulateDecision("ecs:UpdateService", service(spec), "implicitDeny",
-    [ecsContext, context("ecs:task-definition", "string", family(spec === backend ? frontend : backend).replace("*", "999"))]));
+    [ecsContext, context("ecs:task-definition", "string", family(spec === backend ? frontend : backend, "999"))]));
   validation.push(simulateDecision("ecs:UpdateService", service(spec), "implicitDeny", [ecsContext]));
   const cpu = spec === backend ? 2048 : spec === frontend ? 256 : 512;
   const memory = spec === backend ? 4096 : spec === frontend ? 512 : 1024;
-  validation.push(simulateDecision("ecs:RegisterTaskDefinition", family(spec).replace("*", "999"), "allowed",
+  validation.push(simulateDecision("ecs:RegisterTaskDefinition", family(spec, "999"), "allowed",
     [context("ecs:compute-compatibility", "stringList", "FARGATE"), context("ecs:privileged", "string", "false"),
       context("ecs:task-cpu", "numeric", cpu), context("ecs:task-memory", "numeric", memory)]));
 }
-validation.push(simulateDecision("ecs:UpdateService", `${cluster.replace(":cluster/", ":service/")}/unrelated`, "implicitDeny",
-  [context("ecs:cluster", "string", cluster), context("ecs:task-definition", "string", family(backend).replace("*", "999"))]));
+validation.push(simulateDecision("ecs:UpdateService", service({ service: "unrelated" }), "implicitDeny",
+  [context("ecs:cluster", "string", cluster), context("ecs:task-definition", "string", family(backend, "999"))]));
 write("simulator-results.json", validation);
 write("policy-versions.json", packages.map(({ name, arn, oldVersion, versionCount }) => ({ name, arn, oldVersion, versionCount })));
 write("after-hashes.json", Object.fromEntries(packages.map(({ name, after }) => [name, canonicalSha256(after)])));

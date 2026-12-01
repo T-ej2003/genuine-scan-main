@@ -84,7 +84,7 @@ export async function buildBrowserClosure(root, options = {}) {
 export function assertRuntimePackaging(root) {
   const images = assertPinnedImageInputs(root);
   const backend = readFileSync(path.join(root, "backend/Dockerfile"), "utf8");
-  const builder = backend.split("FROM deps AS builder")[1]?.split(`FROM ${images.node.reference} AS runtime`)[0];
+  const builder = backend.split("FROM deps AS builder")[1]?.split("FROM patched-debian AS runtime")[0];
   assert.match(builder || "", /npm prune --omit=dev --no-audit --no-fund\s*$/);
   assert.equal((backend.match(/npm ci/g) || []).length, 1);
   assert.doesNotMatch(backend.split("AS runtime")[1], /COPY --from=deps|npm (?:ci|install)(?! --global)/);

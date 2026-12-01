@@ -378,12 +378,12 @@ async function coordinatedCli(values) {
         return result.tasks[0].taskArn;
       },
       verifyReceipts: async (taskArns, rollbackStage) => {
-        for (let retry = 0; ; retry++) {
+        for (;;) {
           try {
             return readNativeDbaReceipts({ aws, directory: folder, taskArns, executionArn: scope.dbaExecutionArn,
               from: scope.from, until: scope.until, stagePrefix: true, rollbackStage });
           } catch (error) {
-            if (retry >= 24 || !/DBA (registration|launch) audit is missing or ambiguous/.test(error.message)) throw error;
+            if (Date.now() + 10_000 >= until || !/DBA (registration|launch) audit is missing or ambiguous/.test(error.message)) throw error;
             await new Promise(resolve => setTimeout(resolve, 10_000));
           }
         }
