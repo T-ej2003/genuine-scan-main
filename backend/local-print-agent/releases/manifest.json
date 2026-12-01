@@ -27,7 +27,20 @@
       "requiredProtocolVersion": "local-agent-direct-v2",
       "minimumBuildVersion": "2026.11.6.1",
       "transportDiagnosticsVersion": "transport-diagnostics-v1",
-      "summary": "Windows print recovery connector pending signing, qualification and publication.",
+      "summary": "Windows print recovery connector pending qualification and publication.",
+      "certification": {
+        "targetSourceSha": "43aaa3dd239f57ae77021017a9cc4a9605d27c21",
+        "installerSha256": "f40c6c6e2e0f5ad648b729925ef2124a8b17b72a272903e4a6e94eada07ed45e",
+        "runtimeSha256": "ad486d1bf40172188bf8f9dbe7ebf7b4119f405afb746867d5f5a55ea3e21308",
+        "apiOrigin": "https://mscqr.com",
+        "uiOrigin": "https://mscqr.com",
+        "upgradeSources": [
+          {
+            "version": "2026.11.29.3",
+            "runtimeSha256": "29ff26afb3319eab0cae34cfdb22fb9b48060cb750565cae1d648ea23076b1db"
+          }
+        ]
+      },
       "platforms": {}
     },
     {

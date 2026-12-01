@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { APP_ONLY, APP_ONLY_DOMAINS, buildAppOnlyCandidate, captureAppOnlyPredecessor } from "./production-app-only-contract.mjs";
@@ -18,7 +20,12 @@ import { createProductionAwsCommandRunner, createProductionGithubCommandRunner, 
 import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APPROVAL } from "./production-github-environment-approval.mjs";
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
-import { readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
+import { forwardManifestSha, rollbackManifestSha, readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
+import { executeCoordinatedRelease, prepareCoordinatedTasks } from "./production-coordinated-activation.mjs";
+import { verifyCoordinatedWebRelease } from "./verify-production-web-release-authorization.mjs";
+import { verifyImageEvidenceSignature } from "./production-green-stage-b-image-evidence.mjs";
+import { createPinnedRootAttestationVerifier } from "./production-root-attestation-key.mjs";
+import { CANONICAL_PRODUCTION_ORIGIN, CANONICAL_PRODUCTION_READINESS_URL, assertProductionBackendReadiness } from "./production-backend-readiness-contract.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const repository = PRODUCTION_ENVIRONMENT_APPROVAL.repository;
@@ -131,6 +138,7 @@ export async function runBackendCliActivation({ reference, profile = "mscqr-ops-
   const run = awsRun || createBackendCliAwsRunner();
   const downloaded = downloadAppOnlyArtifact({ kind: "backendCliAuthorization", reference, repositoryRoot: root, githubRun });
   const authorization = readJson(downloaded.bytes.toString("utf8"));
+  assert.ok(!authorization.coordinatedReleaseSha256, "Coordinated approval cannot authorize the app-only route");
   const assertFresh = () => {
     assertProtectedCheckout({ sourceSha: authorization.sourceSha, repositoryRoot: root });
     const main = readJson(githubRun("gh", ["api", `repos/${repository}/branches/main`]));
@@ -205,14 +213,214 @@ export async function runBackendCliActivation({ reference, profile = "mscqr-ops-
     authenticate, writeEvidence }));
 }
 
+
+const fileSha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const dbaRunnerSha = "795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182";
+const iamRole = "mscqr-production-release-deployer";
+const policyPrefix = "arn:aws:iam::368992683803:policy/";
+
+function coordinatedAws() {
+  const deploy = createProductionAwsCommandRunner({
+    credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: iamRole,
+    exec: (file, args, options) => execFileSync(file, args, { ...options, timeout: 11 * 60_000,
+      env: { ...options.env, AWS_MAX_ATTEMPTS: "1", AWS_RETRY_MODE: "standard" } }),
+  });
+  const audit = createBackendCliAwsRunner();
+  const json = (run, args) => readJson(run([...args, "--output", "json", "--no-cli-pager"]));
+  assert.match(json(deploy, ["sts", "get-caller-identity"]).Arn,
+    /^arn:aws:sts::368992683803:assumed-role\/mscqr-production-release-deployer\/[\w+=,.@-]+$/);
+  assert.equal(json(audit, ["sts", "get-caller-identity"]).Arn, "arn:aws:iam::368992683803:user/mscqr-ops-admin");
+  return { audit, deploy, aws: args => json(["logs", "cloudtrail"].includes(args[0]) ? audit : deploy, args) };
+}
+
+function checkCoordinatedPolicies(aws, expected) {
+  const observed = {};
+  for (const name of ["MSCQRProductionGreenStageBFinalApplyWrite", "MSCQRProductionGreenStageBTaskDefinitionRegistration"]) {
+    const arn = policyPrefix + name;
+    const version = aws(["iam", "get-policy", "--policy-arn", arn]).Policy.DefaultVersionId;
+    observed[name] = canonicalSha256(aws(["iam", "get-policy-version", "--policy-arn", arn, "--version-id", version]).PolicyVersion.Document);
+  }
+  for (const name of ["MSCQRProductionFrontendActivation", "MSCQRProductionSupportEmailWorkerActivation"]) {
+    observed[name] = canonicalSha256(aws(["iam", "get-role-policy", "--role-name", iamRole, "--policy-name", name]).PolicyDocument);
+  }
+  assert.deepEqual(observed, expected, "The approved ECS authorization is not installed");
+}
+
+async function coordinatedCli(values) {
+  const { aws, audit, deploy } = coordinatedAws();
+  const scopeBytes = fs.readFileSync(values["coordinated-manifest"]);
+  assert.ok(scopeBytes.length <= 65536, "Oversized coordinated manifest");
+  const scope = readJson(scopeBytes);
+  if (values["prepare-coordinated"]) {
+    assert.ok(Object.keys(values).every(key => ["coordinated-manifest", "prepare-coordinated"].includes(key)));
+    const plan = prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope);
+    process.stdout.write(`${JSON.stringify({ ...scope, services: plan }, null, 2)}\n`);
+    return;
+  }
+  const githubRun = createProductionGithubCommandRunner();
+  const reference = parseAppOnlyArtifactReference(values["authorization-reference"]);
+  const downloaded = downloadAppOnlyArtifact({ kind: "backendCliAuthorization", reference, repositoryRoot: root, githubRun });
+  const authorization = readJson(downloaded.bytes);
+  assert.equal(fileSha(scopeBytes), authorization.coordinatedReleaseSha256, "Coordinated approval scope mismatch");
+  assert.equal(scope.sourceSha, authorization.sourceSha);
+  assert.equal(scope.forwardManifestSha256, forwardManifestSha);
+  assert.equal(scope.rollbackManifestSha256, rollbackManifestSha);
+  const from = Date.parse(scope.from), until = Date.parse(scope.until);
+  assert.ok(from >= Date.parse(authorization.issuedAt) - 30 * 60_000 && from < until &&
+    until <= Date.parse(authorization.issuedAt) + 30 * 60_000, "Invalid coordinated authorization window");
+  assert.equal(scope.services[0]?.previousArn, authorization.predecessorTaskDefinitionArn);
+  assert.deepEqual(Object.keys(scope.images).sort(), ["mscqr-backend", "mscqr-web", "mscqr-worker"]);
+  assert.equal(scope.images["mscqr-backend"], authorization.candidateDigest);
+  assert.equal(scope.dbaRunnerSha256, dbaRunnerSha);
+
+  const folder = fs.realpathSync(values["sealed-migration-directory"]);
+  for (const [name, expected] of [["forward-manifest.json", forwardManifestSha], ["rollback-manifest.json", rollbackManifestSha]]) {
+    assert.equal(fileSha(fs.readFileSync(path.join(folder, name))), expected, "Frozen database manifest changed");
+  }
+  const runner = fs.realpathSync(values["dba-runner"]);
+  const tooling = fs.realpathSync(values["dba-tooling-checkout"]);
+  assert.equal(fileSha(fs.readFileSync(runner)), dbaRunnerSha, "Unexpected private DBA runner");
+  const journalDir = fs.realpathSync(values["journal-dir"]);
+  const stat = fs.statSync(journalDir);
+  assert.ok(stat.isDirectory() && !(stat.mode & 0o077) && !journalDir.startsWith(root), "Private external journal required");
+  const journal = createAppOnlyEvidenceWriter({ repositoryRoot: root, sourceSha: scope.sourceSha,
+    preparationSha256: authorization.coordinatedReleaseSha256, directory: journalDir });
+  const evidence = (event) => {
+    const local = journal.writeEvidence(event);
+    const key = `production-backend-cli-activation/${authorization.authorizationSha256}/journal/${path.basename(local.path)}`;
+    audit(["s3api", "put-object", "--bucket", PRODUCTION_ACTIVATION_LIFECYCLE.bucket, "--key", key,
+      "--body", local.path, "--if-none-match", "*", "--server-side-encryption", "AES256"]);
+  };
+
+  const verifyImages = async () => {
+    const stageB = authenticateAppOnlyImages({ sourceSha: scope.sourceSha, candidateDigest: authorization.candidateDigest,
+      publicationReference: authorization.publicationReference, authorizationReference: authorization.imageAuthorizationReference,
+      repositoryRoot: root, githubRun, run: deploy });
+    assert.equal(stageB.candidateSourceSha, scope.sourceSha, "Exact-source application publication required");
+    assert.equal(stageB.images.find(item => item.service === "worker")?.digest, scope.images["mscqr-worker"]);
+    const trusted = downloadAppOnlyArtifact({ kind: "imageAuthorization", reference: authorization.imageAuthorizationReference,
+      repositoryRoot: root, githubRun });
+    const rootVerifier = createPinnedRootAttestationVerifier();
+    const web = await verifyCoordinatedWebRelease({ sourceSha: scope.sourceSha, stageBAuthorization: readJson(trusted.bytes),
+      webAuthorization: readJson(fs.readFileSync(values["web-authorization"])), verifyWeb: rootVerifier,
+      verifyStageBImageEvidence: options => verifyImageEvidenceSignature({ ...options, verify: rootVerifier }) });
+    assert.equal(web.webImageRef, `368992683803.dkr.ecr.eu-west-2.amazonaws.com/mscqr-web@${scope.images["mscqr-web"]}`);
+    assert.equal(web.webAuthorizationSha256, scope.webAuthorizationSha256);
+    assert.deepEqual(Object.keys(scope.gate5).sort(), Object.keys(scope.images).sort());
+    for (const [repo, digest] of Object.entries(scope.images)) {
+      const report = scope.gate5[repo];
+      assert.equal(report.digest, digest);
+      assert.equal(report.decision, "APPROVED");
+      const reportFile = path.join(fs.realpathSync(values["gate5-directory"]), `${repo}.json`);
+      const bytes = fs.readFileSync(reportFile);
+      assert.equal(fileSha(bytes), report.reportSha256, "Gate 5 report changed");
+      const scan = readJson(bytes);
+      assert.equal(scan.Metadata?.RepoDigests?.includes(`368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`), true);
+      assert.ok(Array.isArray(scan.Results) && scan.Results.length > 0);
+      const vulnerabilities = scan.Results.flatMap(result => result.Vulnerabilities ?? []);
+      assert.ok(!vulnerabilities.some(v => v.Severity === "CRITICAL"), "Gate 5 critical finding");
+      const high = vulnerabilities.filter(v => v.Severity === "HIGH")
+        .map(v => `${v.VulnerabilityID}|${v.PkgName}|${v.InstalledVersion}`).sort();
+      assert.deepEqual(high, [...Object.keys(report.highDispositions)].sort(), "Gate 5 high findings lack approval");
+      assert.ok(Object.values(report.highDispositions).every(value => typeof value === "string" && value.trim().length >= 20),
+        "Gate 5 dispositions require a rationale");
+    }
+  };
+  const authenticate = () => {
+    assert.ok(Date.now() >= from && Date.now() <= until, "Approved execution window closed");
+    assertProtectedCheckout({ sourceSha: scope.sourceSha, repositoryRoot: root });
+    const main = readJson(githubRun("gh", ["api", `repos/${repository}/branches/main`]));
+    assert.equal(main.protected, true);
+    assert.equal(main.commit.sha, scope.sourceSha);
+    reviewReadback(githubRun, authorization, downloaded.run);
+  };
+  authenticate();
+  await verifyImages();
+  checkCoordinatedPolicies(aws, scope.iamPolicies);
+  const dba = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default" });
+  assert.equal(readJson(dba(["sts", "get-caller-identity", "--output", "json"])).Arn, scope.dbaExecutionArn,
+    "Private DBA runner identity is outside the approved scope");
+
+  const rds = aws(["rds", "describe-db-instances", "--db-instance-identifier", "mscqr-production-rls-green-phase2"]).DBInstances;
+  assert.deepEqual(rds.map(instance => [instance.DbiResourceId, instance.EngineVersion]), [["db-3C27FYJOJ2IY27X7QGQG5YB4IM", "18.4"]]);
+  const receiptDirectory = path.join(journalDir, "dba-receipts");
+  if (values["verify-coordinated-preflight"]) {
+    assert.deepEqual(prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope), scope.services);
+    process.stdout.write('COORDINATED_PREFLIGHT_VERIFIED\n');
+    return;
+  }
+  assert.ok(process.stdin.isTTY, "Run from the operator terminal");
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  const confirm = async (message, word) => (await terminal.question(`${message} Type ${word}: `)) === word;
+  try {
+    assert.ok(await confirm("Verify that print admission and scheduled callers have been stopped and accepted work is safely fenced.", "DRAIN"), "Drain not confirmed");
+    const result = await executeCoordinatedRelease({ scope, images: scope.images, aws, authenticate,
+      claim: () => {
+        const claimed = reserveAuthorization(audit, authorization);
+        fs.mkdirSync(receiptDirectory, { mode: 0o700 });
+        evidence({ status: "COORDINATED_CLAIMED", claim: claimed });
+      }, evidence,
+      confirmDrain: async () => {
+        assert.ok(await confirm("Verify zero application DB sessions and confirm no independent writer can reconnect.", "ZERO_WRITERS"),
+          "Database drain not confirmed");
+        evidence({ status: "COORDINATED_DRAIN_VERIFIED_BY_OPERATOR" });
+      },
+      waitStable: spec => deploy(["ecs", "wait", "services-stable", "--cluster", APP_ONLY.clusterArn, "--services", spec.service]),
+      runMigration: stage => {
+        assert.equal(fileSha(fs.readFileSync(runner)), dbaRunnerSha);
+        execFileSync("/bin/bash", [runner, stage], { timeout: 6 * 60_000, stdio: "ignore",
+          env: { HOME: process.env.HOME, PATH: process.env.PATH, MSCQR_FROZEN_MIGRATION_DIR: folder,
+            MSCQR_APPROVED_RECEIPT_DIRECTORY: receiptDirectory, MSCQR_APPROVED_RELEASE_SHA: scope.sourceSha,
+            MSCQR_APPROVED_TOOLING_CHECKOUT: tooling } });
+        const result = readJson(fs.readFileSync(path.join(receiptDirectory, `${stage}-receipt/run-result.json`)));
+        assert.deepEqual(result.failures, []);
+        assert.equal(result.tasks.length, 1);
+        return result.tasks[0].taskArn;
+      },
+      verifyReceipts: async (taskArns, rollbackStage) => {
+        for (let retry = 0; ; retry++) {
+          try {
+            return readNativeDbaReceipts({ aws, directory: folder, taskArns, executionArn: scope.dbaExecutionArn,
+              from: scope.from, until: scope.until, stagePrefix: true, rollbackStage });
+          } catch (error) {
+            if (retry >= 24 || !/DBA (registration|launch) audit is missing or ambiguous/.test(error.message)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 10_000));
+          }
+        }
+      },
+      health: async spec => {
+        if (spec.repository === "mscqr-worker") return; // Exact running digest and ECS health checked above.
+        const url = spec.repository === "mscqr-backend" ? CANONICAL_PRODUCTION_READINESS_URL : `${CANONICAL_PRODUCTION_ORIGIN}/login`;
+        const result = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000), cache: "no-store" });
+        assert.equal(result.status, 200, "Production HTTPS smoke failed");
+        if (spec.repository === "mscqr-backend")
+          assertProductionBackendReadiness(await result.json(), { expectedReleaseSha: scope.sourceSha });
+        else await result.body?.cancel();
+      },
+      confirmInverse: () => scope.allowPreactivationRollback === true &&
+        confirm("Verify callers remain drained, maintenance holds are absent and no successor generation state has been written.", "ROLLBACK"),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+  } finally { terminal.close(); }
+}
+
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     const { values } = parseArgs({ options: { "authorization-reference": { type: "string" }, "aws-profile": { type: "string" },
       "probe-aws-profile": { type: "string" }, "journal-dir": { type: "string" },
       "verify-native-dba-receipts": { type: "boolean" }, "sealed-migration-directory": { type: "string" },
       "dba-task-arn": { type: "string", multiple: true }, "dba-execution-arn": { type: "string" }, "execution-from": { type: "string" },
-      "execution-until": { type: "string" } }, strict: true });
-    if (values["verify-native-dba-receipts"]) {
+      "execution-until": { type: "string" },
+      "coordinated-manifest": { type: "string" }, "prepare-coordinated": { type: "boolean" },
+      "verify-coordinated-preflight": { type: "boolean" }, "dba-runner": { type: "string" },
+      "dba-tooling-checkout": { type: "string" }, "gate5-directory": { type: "string" },
+      "web-authorization": { type: "string" } }, strict: true });
+    if (values["coordinated-manifest"]) {
+      const allowed = ["coordinated-manifest", "prepare-coordinated", "verify-coordinated-preflight", "authorization-reference",
+        "sealed-migration-directory", "dba-runner", "dba-tooling-checkout", "gate5-directory", "web-authorization", "journal-dir"];
+      assert.ok(Object.keys(values).every(key => allowed.includes(key)));
+      await coordinatedCli(values);
+    } else if (values["verify-native-dba-receipts"]) {
       assert.ok(Object.keys(values).every(key => ["verify-native-dba-receipts", "sealed-migration-directory",
         "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].includes(key)));
       const run = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE,
@@ -232,6 +440,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       process.stdout.write(`${JSON.stringify({ status: "NATIVE_DBA_RECEIPTS_VERIFIED", ...result })}\n`);
     } else {
       assert.ok(!["sealed-migration-directory", "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].some(key => key in values));
+      assert.ok(!["prepare-coordinated", "verify-coordinated-preflight", "dba-runner", "dba-tooling-checkout",
+        "gate5-directory", "web-authorization"].some(key => key in values));
       const result = await runBackendCliActivation({ reference: parseAppOnlyArtifactReference(values["authorization-reference"]),
         profile: values["aws-profile"], probeProfile: values["probe-aws-profile"], journalDir: values["journal-dir"] });
       process.stdout.write(`${JSON.stringify({ status: result.status, candidateTaskDefinition: result.candidateTaskDefinition,

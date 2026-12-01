@@ -141,6 +141,18 @@ jobs:
         with: { image-ref: '${{ env.RLS_EXECUTOR_IMAGE }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
       - uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: '${{ env.RLS_CANARY_IMAGE }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with: { image-ref: '${{ env.BACKEND_IMAGE }}', scanners: vuln, severity: 'HIGH,CRITICAL', format: json, output: '${{ runner.temp }}/mscqr-backend.json', exit-code: '0' }
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with: { image-ref: '${{ env.WORKER_IMAGE }}', scanners: vuln, severity: 'HIGH,CRITICAL', format: json, output: '${{ runner.temp }}/mscqr-worker.json', exit-code: '0' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-green-stage-b-gate5-scans
+          path: |
+            ${{ runner.temp }}/mscqr-backend.json
+            ${{ runner.temp }}/mscqr-worker.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Generate SBOMs, sign, and attest provenance
         env:
           IMAGES_FILE: ${{ runner.temp }}/stage-b-images.jsonl

@@ -19,10 +19,12 @@ assert.deepEqual(bridge.certification.upgradeSources.map(({ version }) => versio
 assert.notEqual(bridge.version, LOCAL_PRINT_AGENT_SOURCE_VERSION);
 const release = { ...bridge };
 const candidate = release.certification;
-const recovery = { ...bridge, version: LOCAL_PRINT_AGENT_SOURCE_VERSION, certification: {
-  ...candidate, targetSourceSha: '2'.repeat(40), installerSha256: '3'.repeat(64), runtimeSha256: '4'.repeat(64),
-  upgradeSources: [{ version: bridge.version, runtimeSha256: candidate.runtimeSha256 }],
-} };
+const recovery = JSON.parse(readFileSync(join(__dirname, '../local-print-agent/releases/manifest.json')))
+  .releases.find(item => item.version === LOCAL_PRINT_AGENT_SOURCE_VERSION);
+assert.equal(recovery.certification.targetSourceSha, '43aaa3dd239f57ae77021017a9cc4a9605d27c21');
+assert.equal(recovery.publishedAt, null);
+assert.deepEqual(recovery.platforms, {});
+assert.deepEqual(recovery.certification.upgradeSources.map(({ version }) => version), targets[recovery.version]);
 const filename = require.resolve('../dist/services/connectorReleaseService');
 require.cache[filename] = { id: filename, filename, loaded: true, exports: {
   getConnectorReleaseManifest: () => ({ releases: [historicalRelease, release, recovery] }),

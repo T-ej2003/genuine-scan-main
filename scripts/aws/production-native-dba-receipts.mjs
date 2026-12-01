@@ -10,8 +10,8 @@ const taskArnPattern = /^arn:aws:ecs:eu-west-2:368992683803:task\/mscqr-prod-euw
 const databaseResourceId = "db-3C27FYJOJ2IY27X7QGQG5YB4IM";
 const databaseInstance = "mscqr-production-rls-green-phase2";
 const toolingSource = "25900e17e8a51e6811171d13095fa5507cbb0eb0";
-const forwardManifestSha = "d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492";
-const rollbackManifestSha = "ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe";
+export const forwardManifestSha = "d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492";
+export const rollbackManifestSha = "ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe";
 const byTag = (tags) => tags.map(({ key, value }) => [key, value]).sort();
 const timestamp = (value) => {
   const time = Date.parse(value);
@@ -96,13 +96,15 @@ export function verifyNativeDbaTask({ aws, taskArn, expected, network, execution
 
 // Evidence readback only. This is not an approval, a drain check, or a grant
 // of migration or ECS write authority.
-export function readNativeDbaReceipts({ aws, directory, taskArns, executionArn, from, until }) {
+export function readNativeDbaReceipts({ aws, directory, taskArns, executionArn, from, until, stagePrefix = false, rollbackStage }) {
   const authorizedFrom = timestamp(from), authorizedUntil = timestamp(until);
   assert.ok(authorizedFrom < authorizedUntil, "Invalid DBA execution window");
-  assert.equal(taskArns.length, stages.length, "All three committed migration receipts are required");
-  assert.equal(new Set(taskArns).size, stages.length, "Duplicate DBA task receipt");
+  const count = rollbackStage ? 1 : stagePrefix ? taskArns.length : stages.length;
+  assert.ok(count > 0 && count <= stages.length);
+  assert.equal(taskArns.length, count, "Wrong number of committed migration receipts");
+  assert.equal(new Set(taskArns).size, count, "Duplicate DBA task receipt");
   const manifest = JSON.parse(readSealedFile(directory, "forward-manifest.json", forwardManifestSha));
-  readSealedFile(directory, "rollback-manifest.json", rollbackManifestSha);
+  const rollback = JSON.parse(readSealedFile(directory, "rollback-manifest.json", rollbackManifestSha));
   const network = JSON.parse(readSealedFile(directory, "network.json", manifest.networkSha256));
   assert.match(executionArn, /^arn:aws:(?:iam|sts)::368992683803:\S+$/);
   assert.deepEqual(manifest.stageTransactions.map(({ stage }) => stage), stages);
@@ -113,7 +115,10 @@ export function readNativeDbaReceipts({ aws, directory, taskArns, executionArn, 
   assert.equal(database[0].Engine, "postgres");
   assert.equal(database[0].EngineVersion, "18.4");
   const receipts = [];
-  for (const { stage, sqlSha256, taskSha256 } of manifest.stageTransactions) {
+  const selected = rollbackStage ? rollback.stageTransactions.filter(({ stage }) => stage === rollbackStage) :
+    manifest.stageTransactions.slice(0, count);
+  assert.equal(selected.length, count);
+  for (const { stage, sqlSha256, taskSha256 } of selected) {
     readSealedFile(directory, `${stage}.sql`, sqlSha256);
     const expected = JSON.parse(readSealedFile(directory, `${stage}.task.json`, taskSha256));
     // RDS DBName describes the instance's initial database. The sealed task
