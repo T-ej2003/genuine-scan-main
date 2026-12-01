@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 
 const workflow = require("../dist/services/printReissueRequestWorkflowService");
 const repository = require("../dist/rls-waves/session-c/c02/printingLifecycleRepository");
+const { authenticate } = require("../dist/middleware/auth");
 const { localAgentErrorResponse } = require("../dist/controllers/printerAgentJobController");
 const { createManufacturerPrintReissueRequest, getManufacturerPrintJobStatus, listManufacturerPrintJobs } = require("../dist/controllers/print-job/queryHandlers");
 
@@ -48,6 +49,47 @@ async function main() {
     await getManufacturerPrintJobStatus(req, response);
     assert.equal(response.statusCode, 500);
     assert.equal(response.body.error, "Print job status could not be loaded.");
+    const job = { id: req.params.id };
+    const denial = Object.assign(new Error("SENSITIVE_SQL_DETAIL"), {
+      code: "P2010",
+      meta: { code: "42501", message: "ERROR: PRINTING_BOUNDARY_DENIED\n" },
+    });
+    let reads = 0;
+    repository.readPrintingProjection = async ({ capability, operation }) => {
+      assert.equal(operation, "JOB");
+      reads += 1;
+      if (capability === "other-tenant") throw denial;
+      return capability === "missing-job" ? null : { job };
+    };
+    await getManufacturerPrintJobStatus({ ...req, databaseSessionCapability: "missing-job" }, response);
+    assert.equal(response.statusCode, 404);
+    assert.deepEqual(response.body, { success: false, error: "Print job not found" });
+    const missing = response.body;
+    await getManufacturerPrintJobStatus({ ...req, user: { ...req.user, userId: "50000000-0000-4000-8000-000000000302" },
+      databaseSessionCapability: "other-tenant" }, response);
+    assert.equal(response.statusCode, 404);
+    assert.deepEqual(response.body, missing);
+    await authenticate({ headers: {}, cookies: {} }, response, () => assert.fail("anonymous request reached the controller"));
+    assert.equal(response.statusCode, 401);
+    assert.equal(reads, 2, "anonymous request never reaches the projection");
+    response.statusCode = 200;
+    await getManufacturerPrintJobStatus(req, response);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body, { success: true, data: { job } });
+    for (const [code, sqlstate, message] of [
+      ["P2010", "42501", "ERROR: permission denied for table SENSITIVE_SQL_DETAIL"],
+      ["P2010", "42501", "ERROR: PRINTING_BOUNDARY_DENIED_EXTRA"],
+      ["P2010", "55000", denial.meta.message],
+      ["P2028", "42501", denial.meta.message],
+    ]) {
+      repository.readPrintingProjection = async () => {
+        throw Object.assign(new Error("SENSITIVE_SQL_DETAIL"), { code, meta: { code: sqlstate, message } });
+      };
+      await getManufacturerPrintJobStatus({ ...req, query: { licenseeId: `${code}-${sqlstate}-${message}` } }, response);
+      assert.equal(response.statusCode, 500);
+      assert.deepEqual(response.body, { success: false, error: "Print job status could not be loaded.", message: "Print job status could not be loaded." });
+    }
+
     localAgentErrorResponse(response, { message: "SENSITIVE_SQL_DETAIL", errorCode: "P2010" });
     assert.equal(response.statusCode, 500);
     assert.equal(response.body.error, "Internal server error");
