@@ -341,7 +341,7 @@ jobs:
           verifier="$RUNNER_TEMP/verify-connector.mjs"
           git show "$GITHUB_SHA:backend/scripts/preserve-production-connector-download.mjs" > "$verifier"
           verify_connector() {
-            docker run --rm --network none --entrypoint node -v "$verifier:/tmp/verify-connector.mjs:ro" \
+            docker run --rm --net none --entrypoint node -v "$verifier:/tmp/verify-connector.mjs:ro" \
               "$BACKEND_IMAGE" /tmp/verify-connector.mjs verify /app/local-print-agent/releases "$@"
           }
           if [[ "$CONNECTOR_DISTRIBUTION" == "true" ]]; then

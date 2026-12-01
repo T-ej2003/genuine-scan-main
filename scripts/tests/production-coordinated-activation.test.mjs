@@ -121,6 +121,24 @@ test("a failed health check stops owned candidate writers without reversing the 
   assert.equal([...f.services.values()][0].desiredCount, 0);
 });
 
+test("a later ambiguous ECS update contains confirmed writers without touching the ambiguous service", async () => {
+  const f = fixture();
+  const aws = f.options.aws;
+  f.options.aws = args => {
+    const answer = aws(args);
+    if (args[1] === "update-service" && args.includes(`${ecs}:service/mscqr-prod-euw2-main/mscqr-frontend-servi-euw2`))
+      throw Error("Lost update response");
+    return answer;
+  };
+  f.options.confirmInverse = () => { throw Error("Post-activation inverse must not be attempted"); };
+  await assert.rejects(executeCoordinatedRelease(f.options), /Lost update response/);
+  const [backend, frontend] = f.services.values();
+  assert.equal(backend.desiredCount, 0);
+  assert.equal(frontend.desiredCount, 2);
+  assert.match(frontend.taskDefinition, /:2$/);
+  assert.deepEqual(f.receiptList, stages);
+});
+
 test("a known pre-activation stop permits only the approved verified inverse and then restores predecessors", async () => {
   const f = fixture();
   let stop = true;

@@ -143,6 +143,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
   const taskArns = [];
   const applied = [];
   const registered = new Map();
+  const admitted = [];
   const drained = [];
   let mutationInFlight = false;
   let admissionStarted = false;
@@ -192,6 +193,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       admissionStarted = true;
       mutationInFlight = true;
       update(aws, entry, candidateArn, entry.spec.count);
+      admitted.push(entry);
       mutationInFlight = false;
       await waitStable(entry.spec);
       assertService(aws, entry, candidateArn, entry.spec.count);
@@ -203,11 +205,10 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
     })) };
   } catch (error) {
     await event("COORDINATED_STOPPED", { applied, admissionStarted, mutationInFlight });
-    if (mutationInFlight) throw error;
     if (admissionStarted) {
       // Recovery-generation writes may have begun. Keep database successor and
       // stop only owned writer services. Never guess an ambiguous ECS result.
-      for (const entry of entries.filter(({ spec }) => spec.repository !== "mscqr-web")) {
+      for (const entry of admitted.filter(({ spec }) => spec.repository !== "mscqr-web")) {
         const current = readService(aws, entry.spec);
         if (current.taskDefinition !== registered.get(entry)) continue;
         await authenticate();
@@ -217,7 +218,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
         await waitStable(entry.spec);
         assertService(aws, entry, current.taskDefinition, 0);
       }
-    } else if (applied.length && await confirmInverse(applied)) {
+    } else if (!mutationInFlight && applied.length && await confirmInverse(applied)) {
       for (const entry of drained) assertService(aws, entry, entry.scope.previousArn, 0);
       for (const stage of inverse.slice(0, applied.length).reverse()) {
         await authenticate();

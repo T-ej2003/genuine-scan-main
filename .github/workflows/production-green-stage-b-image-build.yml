@@ -130,7 +130,7 @@ jobs:
           set -euo pipefail
           version=$(jq -er .version "$RUNNER_TEMP/current-connector.json")
           digest=$(jq -er .sha256 "$RUNNER_TEMP/current-connector.json")
-          docker run --rm --network none --entrypoint node \
+          docker run --rm --net none --entrypoint node \
             -v "$GITHUB_WORKSPACE/backend/scripts/preserve-production-connector-download.mjs:/tmp/verify-connector.mjs:ro" \
             "$BACKEND_IMAGE" /tmp/verify-connector.mjs verify /app/local-print-agent/releases "$version" "$digest"
       - uses: aquasecurity/trivy-action@v0.36.0
