@@ -133,7 +133,7 @@ function update(aws, entry, definition, count) {
 const forward = ["bridge-forward", "recovery-forward", "support-forward"];
 const inverse = ["bridge-rollback", "recovery-rollback-preactivation", "support-rollback"];
 
-export async function executeCoordinatedRelease({ scope, images, aws, authenticate, claim, evidence, confirmDrain,
+export async function executeCoordinatedRelease({ scope, images, aws, authenticate, authenticateContainment, claim, evidence, confirmDrain,
   waitStable, runMigration, verifyReceipts, health, confirmInverse }) {
   await authenticate();
   const entries = prepareCoordinatedTasks({ aws, images });
@@ -216,7 +216,7 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
         await attempt(async () => {
           const current = readService(aws, entry.spec);
           if (current.taskDefinition !== registered.get(entry)) return;
-          await authenticate();
+          await authenticateContainment();
           assertService(aws, entry, current.taskDefinition, entry.spec.count, { stable: false });
           // These emergency stops are part of the already claimed release. A
           // failed journal upload must not keep a confirmed writer running.

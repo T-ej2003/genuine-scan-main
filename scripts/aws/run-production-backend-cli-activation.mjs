@@ -227,10 +227,11 @@ function coordinatedAws() {
   });
   const audit = createBackendCliAwsRunner();
   const json = (run, args) => readJson(run([...args, "--output", "json", "--no-cli-pager"]));
-  assert.match(json(deploy, ["sts", "get-caller-identity"]).Arn,
+  const deployerArn = json(deploy, ["sts", "get-caller-identity"]).Arn;
+  assert.match(deployerArn,
     /^arn:aws:sts::368992683803:assumed-role\/mscqr-production-release-deployer\/[\w+=,.@-]+$/);
   assert.equal(json(audit, ["sts", "get-caller-identity"]).Arn, "arn:aws:iam::368992683803:user/mscqr-ops-admin");
-  return { audit, deploy, aws: args => json(["logs", "cloudtrail"].includes(args[0]) ? audit : deploy, args) };
+  return { audit, deploy, deployerArn, aws: args => json(["logs", "cloudtrail"].includes(args[0]) ? audit : deploy, args) };
 }
 
 function checkCoordinatedPolicies(aws, expected) {
@@ -247,7 +248,7 @@ function checkCoordinatedPolicies(aws, expected) {
 }
 
 async function coordinatedCli(values) {
-  const { aws, audit, deploy } = coordinatedAws();
+  const { aws, audit, deploy, deployerArn } = coordinatedAws();
   const scopeBytes = fs.readFileSync(values["coordinated-manifest"]);
   assert.ok(scopeBytes.length <= 65536, "Oversized coordinated manifest");
   const scope = readJson(scopeBytes);
@@ -361,6 +362,9 @@ async function coordinatedCli(values) {
   try {
     assert.ok(await confirm("Verify that print admission and scheduled callers have been stopped and accepted work is safely fenced.", "DRAIN"), "Drain not confirmed");
     const result = await executeCoordinatedRelease({ scope, images: scope.images, aws, authenticate,
+      authenticateContainment: () => {
+        assert.equal(aws(["sts", "get-caller-identity"]).Arn, deployerArn, "Claimed deployer session changed");
+      },
       claim: () => {
         const claimed = reserveAuthorization(audit, authorization);
         fs.mkdirSync(receiptDirectory, { mode: 0o700 });

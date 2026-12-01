@@ -63,7 +63,7 @@ function fixture() {
   const servicesScope = prepareCoordinatedTasks({ aws, images }).map(entry => entry.scope);
   const receiptList = [];
   const options = { aws, images, scope: { services: servicesScope, forwardManifestSha256: "a".repeat(64), rollbackManifestSha256: "b".repeat(64) },
-    authenticate: () => {}, claim: () => calls.push("claim"), evidence: ({ status }) => calls.push(status),
+    authenticate: () => {}, authenticateContainment: () => {}, claim: () => calls.push("claim"), evidence: ({ status }) => calls.push(status),
     confirmDrain: () => calls.push("operator-drain"), waitStable: () => {}, health: () => {},
     runMigration: stage => { calls.push(stage); receiptList.push(stage); return stage; },
     verifyReceipts: taskArns => ({ receipts: taskArns.map(stage => ({ stage })) }), confirmInverse: () => false };
@@ -148,6 +148,18 @@ test("a journal upload failure does not prevent containment", async () => {
   await assert.rejects(executeCoordinatedRelease(f.options), error =>
     error instanceof AggregateError && error.errors.every(failure => failure.message === "Journal unavailable"));
   assert.equal([...f.services.values()][0].desiredCount, 0);
+});
+
+test("an expired forward approval still permits only claimed containment", async () => {
+  const f = fixture();
+  let expired = false;
+  f.options.authenticate = () => { if (expired) throw Error("Approval expired"); };
+  f.options.health = () => { expired = true; };
+  f.options.authenticateContainment = () => { assert.equal(expired, true); f.calls.push("bound-containment"); };
+  await assert.rejects(executeCoordinatedRelease(f.options), /Approval expired/);
+  assert.equal([...f.services.values()][0].desiredCount, 0);
+  assert.equal(f.calls.filter(call => call === "bound-containment").length, 1);
+  assert.deepEqual(f.receiptList, stages);
 });
 
 test("an ambiguous containment call leaves that service alone and drains the other confirmed writers", async () => {
