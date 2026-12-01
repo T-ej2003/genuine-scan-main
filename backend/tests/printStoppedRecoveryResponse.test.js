@@ -59,7 +59,12 @@ async function main() {
       assert.equal(operation, "JOB");
       reads += 1;
       if (capability === "other-tenant") throw denial;
-      return capability === "missing-job" ? null : { job };
+      if (capability === "missing-job") {
+        throw Object.assign(new Error("SENSITIVE_SQL_DETAIL"), {
+          code: "P2010", meta: { code: "P0002", message: "ERROR: query returned no rows" },
+        });
+      }
+      return { job };
     };
     await getManufacturerPrintJobStatus({ ...req, databaseSessionCapability: "missing-job" }, response);
     assert.equal(response.statusCode, 404);
@@ -81,6 +86,7 @@ async function main() {
       ["P2010", "42501", "ERROR: PRINTING_BOUNDARY_DENIED_EXTRA"],
       ["P2010", "55000", denial.meta.message],
       ["P2028", "42501", denial.meta.message],
+      ["P2010", "P0002", "ERROR: unrelated projection failure"],
     ]) {
       repository.readPrintingProjection = async () => {
         throw Object.assign(new Error("SENSITIVE_SQL_DETAIL"), { code, meta: { code: sqlstate, message } });
