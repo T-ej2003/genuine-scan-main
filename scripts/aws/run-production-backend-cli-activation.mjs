@@ -16,7 +16,8 @@ import { authenticateAppOnlyImages } from "./production-app-only-images.mjs";
 import { deriveAppOnlyImpact } from "./production-app-only-impact.mjs";
 import { assertAppOnlyRequirements } from "./production-app-only-requirements.mjs";
 import { assertBackendCliActivationAuthorization } from "./production-backend-cli-authorization.mjs";
-import { createProductionAwsCommandRunner, createProductionGithubCommandRunner, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./production-credential-source-contract.mjs";
+import { createAssumedRoleSessionEnvironment, createProductionAwsCommandRunner, createProductionGithubCommandRunner,
+  normalizeProductionAwsCommandArguments, productionAwsExecutable, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./production-credential-source-contract.mjs";
 import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APPROVAL } from "./production-github-environment-approval.mjs";
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
@@ -219,19 +220,32 @@ const dbaRunnerSha = "795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7
 const iamRole = "mscqr-production-release-deployer";
 const policyPrefix = "arn:aws:iam::368992683803:policy/";
 
-function coordinatedAws() {
-  const deploy = createProductionAwsCommandRunner({
-    credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: iamRole,
-    exec: (file, args, options) => execFileSync(file, args, { ...options, timeout: 11 * 60_000,
-      env: { ...options.env, AWS_MAX_ATTEMPTS: "1", AWS_RETRY_MODE: "standard" } }),
+export function pinCoordinatedDeployer(namedDeployer, { execute = execFileSync, executable = productionAwsExecutable(), now = Date.now } = {}) {
+  // Freeze the temporary credentials in memory. An assumed-role ARN can be
+  // reused by a new session whose operator-configured name is unchanged.
+  const credentials = readJson(namedDeployer(["configure", "export-credentials", "--format", "process"]));
+  const expiration = Date.parse(credentials.Expiration);
+  assert.ok(expiration > now(), "A live deployment session is required");
+  const credentialEnvironment = createAssumedRoleSessionEnvironment({ credentials });
+  const deploy = args => execute(executable, normalizeProductionAwsCommandArguments(args), {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 11 * 60_000,
+    env: { ...credentialEnvironment, AWS_MAX_ATTEMPTS: "1", AWS_RETRY_MODE: "standard" },
   });
+  return { deploy, expiration };
+}
+
+function coordinatedAws() {
+  const namedDeployer = createProductionAwsCommandRunner({
+    credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: iamRole,
+  });
+  const { deploy, expiration } = pinCoordinatedDeployer(namedDeployer);
   const audit = createBackendCliAwsRunner();
   const json = (run, args) => readJson(run([...args, "--output", "json", "--no-cli-pager"]));
   const deployerArn = json(deploy, ["sts", "get-caller-identity"]).Arn;
   assert.match(deployerArn,
     /^arn:aws:sts::368992683803:assumed-role\/mscqr-production-release-deployer\/[\w+=,.@-]+$/);
   assert.equal(json(audit, ["sts", "get-caller-identity"]).Arn, "arn:aws:iam::368992683803:user/mscqr-ops-admin");
-  return { audit, deploy, deployerArn, aws: args => json(["logs", "cloudtrail"].includes(args[0]) ? audit : deploy, args) };
+  return { audit, deploy, deployerArn, expiration, aws: args => json(["logs", "cloudtrail"].includes(args[0]) ? audit : deploy, args) };
 }
 
 function checkCoordinatedPolicies(aws, expected) {
@@ -248,7 +262,7 @@ function checkCoordinatedPolicies(aws, expected) {
 }
 
 async function coordinatedCli(values) {
-  const { aws, audit, deploy, deployerArn } = coordinatedAws();
+  const { aws, audit, deploy, deployerArn, expiration } = coordinatedAws();
   const scopeBytes = fs.readFileSync(values["coordinated-manifest"]);
   assert.ok(scopeBytes.length <= 65536, "Oversized coordinated manifest");
   const scope = readJson(scopeBytes);
@@ -270,6 +284,7 @@ async function coordinatedCli(values) {
   const from = Date.parse(scope.from), until = Date.parse(scope.until);
   assert.ok(from >= Date.parse(authorization.issuedAt) - 30 * 60_000 && from < until &&
     until <= Date.parse(authorization.issuedAt) + 30 * 60_000, "Invalid coordinated authorization window");
+  assert.ok(expiration >= until, "The pinned AWS session must cover the approved forward window");
   assert.equal(scope.services[0]?.previousArn, authorization.predecessorTaskDefinitionArn);
   assert.deepEqual(Object.keys(scope.images).sort(), ["mscqr-backend", "mscqr-web", "mscqr-worker"]);
   assert.equal(scope.images["mscqr-backend"], authorization.candidateDigest);

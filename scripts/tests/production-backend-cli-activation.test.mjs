@@ -8,7 +8,26 @@ import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APP
 import { canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 import { APP_ONLY_DOMAINS } from "../aws/production-app-only-contract.mjs";
 import { createBackendCliActivationAuthorization, assertBackendCliActivationAuthorization } from "../aws/production-backend-cli-authorization.mjs";
-import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, createBackendCliAwsRunner, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+
+test("coordinated release retains the claimed STS credentials when the profile is refreshed", () => {
+  let sourceSession = "original-fixture-session";
+  let exports = 0;
+  const named = args => {
+    assert.deepEqual(args, ["configure", "export-credentials", "--format", "process"]);
+    exports++;
+    return JSON.stringify({ AccessKeyId: "test-key", SecretAccessKey: "test-secret", SessionToken: sourceSession,
+      Expiration: new Date(180_000).toISOString() });
+  };
+  const observed = [];
+  const { deploy } = pinCoordinatedDeployer(named, { executable: "/usr/bin/aws", now: () => 0,
+    execute: (_file, _args, options) => observed.push(options.env.AWS_SESSION_TOKEN) });
+  deploy(["sts", "get-caller-identity"]);
+  sourceSession = "replacement-fixture-session";
+  deploy(["ecs", "describe-services"]);
+  assert.deepEqual(observed, ["original-fixture-session", "original-fixture-session"]);
+  assert.equal(exports, 1);
+});
 
 const sourceSha = "a".repeat(40), candidateSourceSha = "b".repeat(40), candidateDigest = `sha256:${"c".repeat(64)}`;
 const now = Date.parse("2026-11-08T19:00:00.000Z");
