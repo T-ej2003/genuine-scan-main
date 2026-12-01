@@ -120,11 +120,11 @@ test("scoped minimatch remediation resolves patched copies through every owning 
   const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
   const copies = Object.entries(lock.packages).filter(([name]) => name.endsWith("/minimatch"));
   assert.ok(copies.length > 0);
-  for (const [, copy] of copies) { assert.equal(copy.version, "11.0.3"); assert.equal(copy.dev, true); }
+  for (const [, copy] of copies) { assert.equal(copy.version, "11.0.8"); assert.equal(copy.dev, true); }
   for (const owner of ["eslint", "@eslint/config-array", "@eslint/eslintrc", "@typescript-eslint/typescript-estree"]) {
-    assert.deepEqual(manifest.overrides[owner], { minimatch: "11.0.3" });
+    assert.deepEqual(manifest.overrides[owner], { minimatch: "11.0.8" });
     const resolve = createRequire(require.resolve(owner));
-    assert.equal(resolve("minimatch/package.json").version, "11.0.3");
+    assert.equal(resolve("minimatch/package.json").version, "11.0.8");
     const { Minimatch, minimatch } = resolve("minimatch");
     assert.equal(minimatch(".hidden.ts", "*.ts", { dot: true }), true);
     assert.equal(new Minimatch("src/**/!(*.test).{js,ts}", { dot: true }).match("src/nested/app.ts"), true);
