@@ -146,8 +146,7 @@ export const issueVerifiedConnectorMaintenanceEvidence = async (req: AuthRequest
         input.binding.targetVersion !== challenge.targetVersion ||
         input.binding.installerSha256 !== expectedInstallerSha256 ||
         typeof attempt.historicalSession !== "boolean" ||
-        (attempt.historicalSession === true &&
-          !(certification || isCertifiedUpgradeSource(challenge.targetVersion, challenge.sourceVersion, String(input.binding.sourceSha256 || "")))) ||
+        !(certification || isCertifiedUpgradeSource(challenge.targetVersion, challenge.sourceVersion, String(input.binding.sourceSha256 || ""))) ||
         input.binding.publicKeySha256 !== createHash("sha256").update(String(proof.publicKeyPem || "")).digest("hex") ||
         input.binding.protocolVersion !== LOCAL_AGENT_DIRECT_PROTOCOL_VERSION ||
         (attempt.fenceRequestId && input.binding.fenceRequestId !== attempt.fenceRequestId))
@@ -282,9 +281,9 @@ export const requestConnectorMaintenance = async (req: AuthRequest, res: Respons
       if (!attemptRaw || typeof JSON.parse(attemptRaw).historicalSession !== "boolean" ||
           Object.entries(JSON.parse(attemptRaw)).some(([key, value]) => !["fenceRequestId", "historicalSession"].includes(key) && binding[key] !== value))
         throw new Error("CONNECTOR_UPGRADE_ATTEMPT_MISMATCH");
-      if (JSON.parse(attemptRaw).historicalSession === true &&
-          !isCertifiedUpgradeSource(binding.targetVersion, binding.sourceVersion, binding.sourceSha256) &&
-          !matchesConnectorUpgradeCertification(binding, Date.now(), true))
+      const target = getConnectorReleaseManifest().releases.find(item => item.version === binding.targetVersion);
+      if (target?.publishedAt === null ? !matchesConnectorUpgradeCertification(binding, Date.now(), true) :
+          !isCertifiedUpgradeSource(binding.targetVersion, binding.sourceVersion, binding.sourceSha256))
         throw new Error("CONNECTOR_UPGRADE_SOURCE_NOT_CERTIFIED");
       // The database gate serializes AUTHORIZE and rejects a second live token.
       // Keep the short-lived proof retryable until that transaction commits.

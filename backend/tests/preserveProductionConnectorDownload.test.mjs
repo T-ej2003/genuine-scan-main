@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { preserveProductionConnectorDownload } from "../scripts/preserve-production-connector-download.mjs";
+import { preserveProductionConnectorDownload, verifyPackagedConnectorDownload } from "../scripts/preserve-production-connector-download.mjs";
 
 const currentVersion = "2026.11.19.1";
 const bytes = Buffer.from("existing signed installer fixture");
@@ -56,10 +56,14 @@ test("backend-only publication retains the existing release as latest", async ()
     f.target.certification = { targetSourceSha: "1".repeat(40), installerSha256: "2".repeat(64), runtimeSha256: "3".repeat(64) };
     fs.writeFileSync(f.file, JSON.stringify({ latestVersion: f.target.version, releases: [f.target,
       { version: currentVersion, publishedAt: null, platforms: {} }] }));
-    await preserveProductionConnectorDownload(f.root, f.origin);
+    const preserved = await preserveProductionConnectorDownload(f.root, f.origin);
     const manifest = JSON.parse(fs.readFileSync(f.file, "utf8"));
     assert.equal(manifest.latestVersion, currentVersion);
     assert.deepEqual(manifest.releases.find((release) => release.version === f.target.version), f.target);
+    assert.doesNotThrow(() => verifyPackagedConnectorDownload(f.root, currentVersion, digest));
+    assert.throws(() => verifyPackagedConnectorDownload(f.root, currentVersion, digest, f.target.version));
+    fs.writeFileSync(path.join(f.root, preserved.relativePath), "changed installer");
+    assert.throws(() => verifyPackagedConnectorDownload(f.root, currentVersion, digest));
   } finally { await f.close(); }
 });
 

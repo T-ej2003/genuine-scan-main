@@ -18,6 +18,7 @@ import { createProductionAwsCommandRunner, createProductionGithubCommandRunner, 
 import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APPROVAL } from "./production-github-environment-approval.mjs";
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
+import { readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const repository = PRODUCTION_ENVIRONMENT_APPROVAL.repository;
@@ -207,11 +208,35 @@ export async function runBackendCliActivation({ reference, profile = "mscqr-ops-
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     const { values } = parseArgs({ options: { "authorization-reference": { type: "string" }, "aws-profile": { type: "string" },
-      "probe-aws-profile": { type: "string" }, "journal-dir": { type: "string" } }, strict: true });
-    const result = await runBackendCliActivation({ reference: parseAppOnlyArtifactReference(values["authorization-reference"]),
-      profile: values["aws-profile"], probeProfile: values["probe-aws-profile"], journalDir: values["journal-dir"] });
-    process.stdout.write(`${JSON.stringify({ status: result.status, candidateTaskDefinition: result.candidateTaskDefinition,
-      deployedBackendDigest: result.deployedBackendDigest, journalDir: values["journal-dir"] })}\n`);
+      "probe-aws-profile": { type: "string" }, "journal-dir": { type: "string" },
+      "verify-native-dba-receipts": { type: "boolean" }, "sealed-migration-directory": { type: "string" },
+      "dba-task-arn": { type: "string", multiple: true }, "dba-execution-arn": { type: "string" }, "execution-from": { type: "string" },
+      "execution-until": { type: "string" } }, strict: true });
+    if (values["verify-native-dba-receipts"]) {
+      assert.ok(Object.keys(values).every(key => ["verify-native-dba-receipts", "sealed-migration-directory",
+        "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].includes(key)));
+      const run = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE,
+        profile: "mscqr-production-release-deployer" });
+      const audit = createBackendCliAwsRunner();
+      const jsonResponse = (runner, args) => readJson(runner([...args, "--output", "json", "--no-cli-pager"]));
+      const caller = jsonResponse(run, ["sts", "get-caller-identity"]);
+      assert.equal(caller.Account, APP_ONLY.account);
+      assert.match(caller.Arn, /^arn:aws:sts::368992683803:assumed-role\/mscqr-production-release-deployer\/[\w+=,.@-]+$/);
+      const reader = jsonResponse(audit, ["sts", "get-caller-identity"]);
+      assert.equal(reader.Account, APP_ONLY.account);
+      assert.equal(reader.Arn, `arn:aws:iam::${APP_ONLY.account}:user/mscqr-ops-admin`);
+      const aws = args => jsonResponse(["logs", "cloudtrail"].includes(args[0]) ? audit : run, args);
+      const result = readNativeDbaReceipts({ aws, directory: values["sealed-migration-directory"],
+        taskArns: values["dba-task-arn"], executionArn: values["dba-execution-arn"],
+        from: values["execution-from"], until: values["execution-until"] });
+      process.stdout.write(`${JSON.stringify({ status: "NATIVE_DBA_RECEIPTS_VERIFIED", ...result })}\n`);
+    } else {
+      assert.ok(!["sealed-migration-directory", "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].some(key => key in values));
+      const result = await runBackendCliActivation({ reference: parseAppOnlyArtifactReference(values["authorization-reference"]),
+        profile: values["aws-profile"], probeProfile: values["probe-aws-profile"], journalDir: values["journal-dir"] });
+      process.stdout.write(`${JSON.stringify({ status: result.status, candidateTaskDefinition: result.candidateTaskDefinition,
+        deployedBackendDigest: result.deployedBackendDigest, journalDir: values["journal-dir"] })}\n`);
+    }
   } catch {
     process.stderr.write("Backend CLI activation stopped. Preserve the journal; do not retry an ambiguous mutation.\n");
     process.exitCode = 1;

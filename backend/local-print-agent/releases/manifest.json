@@ -36,7 +36,20 @@
       "requiredProtocolVersion": "local-agent-direct-v2",
       "minimumBuildVersion": "2026.11.6.1",
       "transportDiagnosticsVersion": "transport-diagnostics-v1",
-      "summary": "Maintenance-only Windows connector pending signing, qualification and publication.",
+      "summary": "Maintenance-only Windows connector pending qualification and publication.",
+      "certification": {
+        "targetSourceSha": "4f03dca98702d5ba6a61e9651c849ebce20120bd",
+        "installerSha256": "e16083ee4cc6637b7c1bd7e1c49751bed6d6602b3fceb0227f484403644e57fc",
+        "runtimeSha256": "29ff26afb3319eab0cae34cfdb22fb9b48060cb750565cae1d648ea23076b1db",
+        "apiOrigin": "https://mscqr.com",
+        "uiOrigin": "https://mscqr.com",
+        "upgradeSources": [
+          {
+            "version": "2026.11.24.1",
+            "runtimeSha256": "b1441b8b618645d36311e5ec9d02727c9e643f9618a2365e10ca94bcb001e704"
+          }
+        ]
+      },
       "platforms": {}
     },
     {

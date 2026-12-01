@@ -135,7 +135,8 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
     targetInstallerSha256: 'c'.repeat(64), targetSourceSha, backendSourceSha,
     issuedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() };
   candidateProvenance = { targetSourceSha, installerSha256: permit.targetInstallerSha256,
-    runtimeSha256: permit.targetRuntimeSha256 };
+    runtimeSha256: permit.targetRuntimeSha256, apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
+    upgradeSources: [{ version: permit.sourceVersion, runtimeSha256: permit.sourceRuntimeSha256 }] };
   process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
   const preflightBody = { agentId: binding.agentId, deviceFingerprint: binding.deviceFingerprint,
     sourceVersion: binding.sourceVersion, sourceSha256: permit.sourceRuntimeSha256,
@@ -153,7 +154,8 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
   await controller.preflightConnectorUpgradeCertification(request(preflightBody), forgedSource);
   assert.equal(forgedSource.code, 403);
   candidateProvenance = { targetSourceSha, installerSha256: permit.targetInstallerSha256,
-    runtimeSha256: permit.targetRuntimeSha256 };
+    runtimeSha256: permit.targetRuntimeSha256, apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
+    upgradeSources: [{ version: permit.sourceVersion, runtimeSha256: permit.sourceRuntimeSha256 }] };
   publishedFreshOnly = true;
   const published = response();
   await controller.preflightConnectorUpgradeCertification(request(preflightBody), published);

@@ -59,7 +59,9 @@ mock('services/connectorReleaseService.js', { getConnectorReleaseManifest: () =>
   productionSignedAvailable: !controlledCertification,
   platforms: { windows: controlledCertification ? null : { installationScope: 'certified-upgrade', sha256: hash('installer') } },
   certification: controlledCertification ? { targetSourceSha: '2'.repeat(40),
-    installerSha256: hash('installer'), runtimeSha256: hash('replacement') } : null }] }),
+    installerSha256: hash('installer'), runtimeSha256: hash('replacement'),
+    apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
+    upgradeSources: [{ version: attempt.sourceVersion, runtimeSha256: hash('certified source') }] } : null }] }),
   isCertifiedUpgradeSource: (target, source, digest) => !controlledCertification && target === attempt.targetVersion &&
     source === attempt.sourceVersion && digest === hash('certified source') });
 mock('controllers/connectorUpgradeDeviceProofController.js', { trustedBinding: async () => ({

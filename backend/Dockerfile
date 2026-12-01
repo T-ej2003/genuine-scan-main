@@ -1,12 +1,23 @@
 # syntax=docker/dockerfile:1.7
 
-FROM docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS deps
+FROM docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS patched-debian
+
+# Use authenticated HTTPS before the base APT downloads any package.
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+  && ! grep -q 'http://' /etc/apt/sources.list.d/debian.sources \
+  && apt-get -o Acquire::Retries=0 update \
+  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
+    apt=2.6.2 libapt-pkg6.0=2.6.2 \
+    libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 \
+    libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 \
+    libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1 \
+    openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM patched-debian AS deps
 
 WORKDIR /workspace/backend
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends openssl ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
 
 COPY backend/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline --no-audit --no-fund \
@@ -39,7 +50,7 @@ COPY shared ../shared
 RUN if [ "$RUN_VERIFY" = "true" ]; then npm test; else npm run build; fi \
   && npm prune --omit=dev --no-audit --no-fund
 
-FROM docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS runtime
+FROM patched-debian AS runtime
 
 WORKDIR /app
 ARG GIT_SHA=unknown
@@ -57,7 +68,7 @@ LABEL org.opencontainers.image.revision=${RELEASE_GIT_SHA} \
   com.mscqr.rls.source-contract-sha256=${SOURCE_CONTRACT_SHA256} \
   com.mscqr.rls.migration-set-digest=${MIGRATION_SET_DIGEST}
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends openssl ca-certificates postgresql-client \
+  && apt-get install -y --no-install-recommends postgresql-client \
   && rm -rf /var/lib/apt/lists/* \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
   && rm -rf /root/.npm
@@ -104,7 +115,7 @@ USER node
 
 CMD ["/usr/local/bin/start-runtime.sh"]
 
-FROM docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS production-rls-executor
+FROM patched-debian AS production-rls-executor
 
 WORKDIR /app
 ARG GIT_SHA=unknown
@@ -121,7 +132,7 @@ LABEL org.opencontainers.image.revision=${RELEASE_GIT_SHA} \
   com.mscqr.rls.migration-set-digest=${MIGRATION_SET_DIGEST} \
   org.opencontainers.image.title=mscqr-production-rls-executor
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends openssl ca-certificates postgresql-client \
+  && apt-get install -y --no-install-recommends postgresql-client \
   && rm -rf /var/lib/apt/lists/* \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
   && rm -rf /root/.npm
