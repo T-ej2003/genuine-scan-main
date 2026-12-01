@@ -204,21 +204,35 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       service: entry.spec.service, candidateArn: registered.get(entry), digest: entry.scope.digest,
     })) };
   } catch (error) {
-    await event("COORDINATED_STOPPED", { applied, admissionStarted, mutationInFlight });
     if (admissionStarted) {
       // Recovery-generation writes may have begun. Keep database successor and
       // stop only owned writer services. Never guess an ambiguous ECS result.
+      const containmentErrors = [];
+      const attempt = async (operation) => {
+        try { await operation(); } catch (failure) { containmentErrors.push(failure); }
+      };
+      await attempt(() => event("COORDINATED_STOPPED", { applied, admissionStarted, mutationInFlight }));
       for (const entry of admitted.filter(({ spec }) => spec.repository !== "mscqr-web")) {
-        const current = readService(aws, entry.spec);
-        if (current.taskDefinition !== registered.get(entry)) continue;
-        await authenticate();
-        assertService(aws, entry, current.taskDefinition, entry.spec.count, { stable: false });
-        await event("COORDINATED_CONTAINMENT_INTENT", { service: entry.spec.service });
-        update(aws, entry, current.taskDefinition, 0);
-        await waitStable(entry.spec);
-        assertService(aws, entry, current.taskDefinition, 0);
+        await attempt(async () => {
+          const current = readService(aws, entry.spec);
+          if (current.taskDefinition !== registered.get(entry)) return;
+          await authenticate();
+          assertService(aws, entry, current.taskDefinition, entry.spec.count, { stable: false });
+          // These emergency stops are part of the already claimed release. A
+          // failed journal upload must not keep a confirmed writer running.
+          await attempt(() => event("COORDINATED_CONTAINMENT_INTENT", { service: entry.spec.service }));
+          update(aws, entry, current.taskDefinition, 0);
+          await waitStable(entry.spec);
+          assertService(aws, entry, current.taskDefinition, 0);
+          await attempt(() => event("COORDINATED_CONTAINED", { service: entry.spec.service }));
+        });
       }
-    } else if (!mutationInFlight && applied.length && await confirmInverse(applied)) {
+      if (containmentErrors.length)
+        throw new AggregateError([error, ...containmentErrors], "Coordinated release stopped with containment errors", { cause: error });
+      throw error;
+    }
+    await event("COORDINATED_STOPPED", { applied, admissionStarted, mutationInFlight });
+    if (!mutationInFlight && applied.length && await confirmInverse(applied)) {
       for (const entry of drained) assertService(aws, entry, entry.scope.previousArn, 0);
       for (const stage of inverse.slice(0, applied.length).reverse()) {
         await authenticate();

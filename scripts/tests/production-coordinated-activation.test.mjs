@@ -139,6 +139,35 @@ test("a later ambiguous ECS update contains confirmed writers without touching t
   assert.deepEqual(f.receiptList, stages);
 });
 
+test("a journal upload failure does not prevent containment", async () => {
+  const f = fixture();
+  f.options.evidence = ({ status }) => {
+    if (["COORDINATED_ACTIVE", "COORDINATED_STOPPED", "COORDINATED_CONTAINMENT_INTENT"].includes(status))
+      throw Error("Journal unavailable");
+  };
+  await assert.rejects(executeCoordinatedRelease(f.options), error =>
+    error instanceof AggregateError && error.errors.every(failure => failure.message === "Journal unavailable"));
+  assert.equal([...f.services.values()][0].desiredCount, 0);
+});
+
+test("an ambiguous containment call leaves that service alone and drains the other confirmed writers", async () => {
+  const f = fixture();
+  const aws = f.options.aws;
+  f.options.aws = args => {
+    if (args[1] === "update-service" && args.at(-1) === "0" &&
+        args.includes(`${ecs}:service/mscqr-prod-euw2-main/mscqr-backend-servi-euw2`) &&
+        args.includes(`${ecs}:task-definition/mscqr-production-rls-green-backend-candidate:2`))
+      throw Error("Ambiguous containment");
+    return aws(args);
+  };
+  f.options.health = ({ service }) => {
+    if (service === "mscqr-support-email-worker") throw Error("Support health failed");
+  };
+  await assert.rejects(executeCoordinatedRelease(f.options), error =>
+    error instanceof AggregateError && error.errors.some(failure => failure.message === "Ambiguous containment"));
+  assert.deepEqual([...f.services.values()].map(service => service.desiredCount), [2, 2, 0, 0]);
+});
+
 test("a known pre-activation stop permits only the approved verified inverse and then restores predecessors", async () => {
   const f = fixture();
   let stop = true;
