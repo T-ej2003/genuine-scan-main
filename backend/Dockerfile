@@ -4,14 +4,16 @@ FROM docker.io/library/node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca9
 
 # Use authenticated HTTPS before the base APT downloads any package.
 RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
-  && ! grep -q 'http://' /etc/apt/sources.list.d/debian.sources \
-  && apt-get -o Acquire::Retries=0 update \
-  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
+  && awk '/^URIs:/ { seen=1; if ($0 !~ /^URIs: https:\/\/deb.debian.org\/(debian|debian-security) *$/) exit 1 } END { if (!seen) exit 1 }' /etc/apt/sources.list.d/debian.sources \
+  && node -e 'require("node:fs").writeFileSync("/tmp/apt-ca.pem", require("node:tls").getCACertificates("bundled").join("\n") + "\n")' \
+  && apt-get -o Acquire::https::CAInfo=/tmp/apt-ca.pem -o Acquire::https::AllowRedirect=false -o Acquire::Retries=0 update \
+  && apt-get -o Acquire::https::CAInfo=/tmp/apt-ca.pem -o Acquire::https::AllowRedirect=false -o Acquire::Retries=0 install -y --no-install-recommends \
     apt=2.6.2 libapt-pkg6.0=2.6.2 \
     libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 \
     libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 \
     libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1 \
     openssl ca-certificates \
+  && rm -f /tmp/apt-ca.pem \
   && rm -rf /var/lib/apt/lists/*
 
 FROM patched-debian AS deps
