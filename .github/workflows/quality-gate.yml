@@ -839,19 +839,20 @@ jobs:
           timeout 30 sh -c 'until docker exec mscqr-frontend-security-smoke wget -qO- http://127.0.0.1/healthz; do sleep 1; done'
           docker exec mscqr-frontend-security-smoke nginx -t
           docker exec mscqr-frontend-security-smoke sh -ec '
-            wget -qO /tmp/root http://127.0.0.1/
-            wget -qO /tmp/route http://127.0.0.1/release-smoke/client-route
+            wget -S -O /tmp/root http://127.0.0.1/ 2>/tmp/root-headers
+            wget -S -O /tmp/route http://127.0.0.1/release-smoke/client-route 2>/tmp/route-headers
             cmp /tmp/root /tmp/route
+            for headers in /tmp/root-headers /tmp/route-headers; do
+              grep -i "X-Content-Type-Options: nosniff" "$headers"
+              grep -i "Content-Security-Policy:" "$headers"
+            done
             asset=$(grep -oE "/assets/[a-zA-Z0-9._-]+\.js" /tmp/root | head -1)
             test -n "$asset"
             wget -qO /dev/null "http://127.0.0.1$asset"
-            mkdir -p /tmp/upstream/health
-            printf "%s\n" proxy-ready > /tmp/upstream/health/ready
-            busybox httpd -p 127.0.0.1:4000 -h /tmp/upstream
-            test "$(wget -S -O- http://127.0.0.1/api/health/ready 2>/tmp/headers)" = proxy-ready
-            grep -i "X-Content-Type-Options: nosniff" /tmp/headers
-            grep -i "Content-Security-Policy:" /tmp/headers
+            printf "%s\n" "server { listen 127.0.0.1:4000; location = /health/ready { return 200 proxy-ready; } }" > /etc/nginx/conf.d/release-smoke.conf
+            nginx -s reload
           '
+          timeout 15 sh -c 'until [ "$(docker exec mscqr-frontend-security-smoke wget -qO- http://127.0.0.1/api/health/ready)" = proxy-ready ]; do sleep 1; done'
 
       - name: Reject critical production frontend vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
