@@ -140,6 +140,28 @@ test("a later ambiguous ECS update contains confirmed writers without touching t
   assert.deepEqual(f.receiptList, stages);
 });
 
+test("containment drains an admitted writer after ECS rolls it back to the scoped predecessor", async () => {
+  const f = fixture();
+  const worker = coordinatedServices[2];
+  const service = [...f.services.values()][2];
+  const previousArn = service.taskDefinition;
+  f.options.waitStable = spec => {
+    if (spec === worker && service.taskDefinition !== previousArn) {
+      service.taskDefinition = previousArn;
+      service.deployments = [{ id: "rollback", taskDefinition: previousArn, rolloutState: "COMPLETED" }];
+      throw Error("ECS circuit breaker rolled the worker back");
+    }
+  };
+  f.options.confirmInverse = () => { throw Error("Post-activation inverse must not be attempted"); };
+  await assert.rejects(executeCoordinatedRelease(f.options), /ECS circuit breaker rolled the worker back/);
+  assert.equal(service.taskDefinition, previousArn);
+  assert.equal(service.desiredCount, 0);
+  assert.equal(service.runningCount, 0);
+  assert.deepEqual([...f.services.values()].map(item => item.desiredCount), [0, 2, 0, 0]);
+  assert.equal(f.calls.filter(call => call === "COORDINATED_CONTAINED").length, 2);
+  assert.deepEqual(f.receiptList, stages);
+});
+
 test("a journal upload failure does not prevent containment", async () => {
   const f = fixture();
   f.options.evidence = ({ status }) => {

@@ -220,20 +220,22 @@ export async function executeCoordinatedRelease({ scope, images, aws, authentica
       for (const entry of admitted.filter(({ spec }) => spec.repository !== "mscqr-web")) {
         await attempt(async () => {
           const current = readService(aws, entry.spec);
-          if (current.taskDefinition !== registered.get(entry)) return;
+          const definition = current.taskDefinition;
+          const rolledBack = definition === entry.scope.previousArn;
+          if (!rolledBack && definition !== registered.get(entry)) return;
           await authenticateContainment();
-          assertService(aws, entry, current.taskDefinition, entry.spec.count, { stable: false });
+          assertService(aws, entry, definition, rolledBack && current.desiredCount === 0 ? 0 : entry.spec.count, { stable: false });
           // These emergency stops are part of the already claimed release. A
           // failed journal upload must not keep a confirmed writer running.
           await attempt(() => event("COORDINATED_CONTAINMENT_INTENT", { service: entry.spec.service }));
-          update(aws, entry, current.taskDefinition, 0);
-          stopping.push(entry);
+          update(aws, entry, definition, 0);
+          stopping.push({ entry, definition });
         });
       }
-      if (stopping.length) await attempt(() => waitStable(stopping.map(entry => entry.spec)));
-      for (const entry of stopping) {
+      if (stopping.length) await attempt(() => waitStable(stopping.map(({ entry }) => entry.spec)));
+      for (const { entry, definition } of stopping) {
         await attempt(async () => {
-          assertService(aws, entry, registered.get(entry), 0);
+          assertService(aws, entry, definition, 0);
           await event("COORDINATED_CONTAINED", { service: entry.spec.service });
         });
       }
