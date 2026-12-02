@@ -156,10 +156,15 @@ export function verifyDirectEcsStage({ aws, scope, resultArn, registeredArn, ver
   assert.deepEqual(verifyReceipts().receipts.map(item => item.stage), forward, "Database successor receipt chain is incomplete or out of order");
   const entry = entries.find(value => value.spec === step);
   const backend = entries[0];
-  if (step !== backend.spec) {
-    const previousActivation = readService(aws, backend.spec).taskDefinition;
-    assert.equal(appOnlyDefinitionSha256(readDefinition(aws, backend.spec, previousActivation)), backend.scope.candidateSha256);
-    assertService(aws, backend, previousActivation, backend.spec.count);
+  for (const writer of writers.filter(value => value !== entry)) {
+    const observed = readService(aws, writer.spec).taskDefinition;
+    if (entry === backend || (writer !== backend && observed === writer.scope.previousArn)) {
+      assertService(aws, writer, writer.scope.previousArn, 0);
+    } else {
+      assert.equal(appOnlyDefinitionSha256(readDefinition(aws, writer.spec, observed)), writer.scope.candidateSha256,
+        "Writer is not running its approved successor");
+      assertService(aws, writer, observed, writer.spec.count);
+    }
   }
   const candidateArn = resultArn ?? registeredArn;
   if (candidateArn) {
