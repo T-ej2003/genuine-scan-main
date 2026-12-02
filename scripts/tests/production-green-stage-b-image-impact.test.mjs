@@ -139,6 +139,12 @@ test("a release checkout mutation requires fresh images in PR evidence and remai
   assert.deepEqual(report.trustedToolingOnlyPaths, []);
   assert.equal(report.trustedWorkflowProof, undefined);
   assert.throws(() => imageReuseCompatibility(inputs), /effective image publication inputs/);
+  const readFile = (sha) => {
+    const source = execFileSync("git", ["show", `${sha}:${workflow}`], { encoding: "utf8" });
+    return sha === toolingSha ? source.replace("npm ci && npm --prefix backend ci", "npm --prefix backend ci && npm ci") : source;
+  };
+  assert.throws(() => assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile }), /dependency installation/);
+  assert.equal(assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile, reportImageChanges: true }), null);
 });
 
 test("trustedToolingOnly reuse requires the authenticated current publication proof", () => {

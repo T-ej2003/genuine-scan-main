@@ -178,7 +178,14 @@ export function stageBPublicationInputs(source) {
 
 function trustedWorkflowProof(releaseWorkflowSource, toolingWorkflowSource, reportImageChanges) {
   const releaseInputs = stageBPublicationInputs(releaseWorkflowSource);
-  const toolingInputs = stageBPublicationInputs(toolingWorkflowSource);
+  let toolingInputs;
+  try {
+    toolingInputs = stageBPublicationInputs(toolingWorkflowSource);
+  } catch (error) {
+    // An unrecognized candidate cannot qualify for reuse. PR reports can still require a rebuild.
+    if (reportImageChanges && error instanceof assert.AssertionError) return null;
+    throw error;
+  }
   const releaseFingerprint = sha256(Buffer.from(canonicalJson(releaseInputs)));
   const toolingFingerprint = sha256(Buffer.from(canonicalJson(toolingInputs)));
   // PR impact evidence can require fresh images. Production reuse still requires identical inputs.
