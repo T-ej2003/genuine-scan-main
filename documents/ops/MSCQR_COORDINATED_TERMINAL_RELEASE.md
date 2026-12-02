@@ -60,7 +60,42 @@ Create a private `release-input.json` containing these fields. These values come
 - `forwardManifestSha256` is `d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492`. `rollbackManifestSha256` is `ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe`. `dbaRunnerSha256` is `795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182`.
 - `dbaExecutionArn` is the exact separately approved private DBA caller. `from` and `until` are UTC timestamps inside the protected authorization's 30-minute validity. Use a forward window that leaves 32 minutes on the pinned AWS session for containment. Set `allowPreactivationRollback` to `true` only when the approved window explicitly covers the inverses.
 - `iamPolicies` is the contents of the policy bundle's `after-hashes.json`. `webAuthorizationSha256` is the signed web authorization's `authorizationSha256`.
-- `gate5` maps the same three repository names to `{digest, decision, reportSha256, highDispositions}`. Only the approved operator can set `decision` to `APPROVED`. Each present HIGH finding needs a reason under its exact `VulnerabilityID|PkgName|InstalledVersion` key. CRITICAL findings block the terminal.
+- `gate5` maps the same three repository names to `{digest, decision, reportSha256, highDispositions}`. Only the approved operator can set `decision` to `APPROVED`. Each present HIGH finding needs a reason under its exact `VulnerabilityID|PkgName|InstalledVersion` key. CRITICAL findings block the terminal unless authenticated evidence establishes non-applicability.
+
+### Gate 5 applicability evidence
+
+Retain the unmodified protected publisher scans, including findings assessed as non-applicable. For each image with a proposed exclusion, the established root attestation signer must first verify the image, the signed SPDX statement, vendor evidence and component bytes. Keep the verified in-toto SPDX statement as `<repository>.sbom.json` in the existing Gate 5 directory. Preserve the vendor advisory snapshot and component verification alongside the evidence. Verify that the component is captured by the signed SBOM with its SHA-256 and a package containment relationship. Use the exact vulnerability identifier, binary package name, installed version and PURL from the raw Trivy finding.
+
+Write a statement JSON containing:
+
+- `kind` set to `MSCQR_GATE5_APPLICABILITY_V1`, `issuer` set to `arn:aws:iam::368992683803:root`, and `imageRef` set to the full digest-pinned image reference.
+- `scanSha256` and `sbomSha256` as SHA-256 of the exact input files. The signer attests that the SBOM bytes came from successful verification against the protected publisher identity.
+- `issuedAt` and `expiresAt` as UTC timestamps at most 24 hours apart, covering the full authorized execution window.
+- `findings` as an array. Each entry includes `VulnerabilityID`, `PkgName`, `InstalledVersion`, `packagePurl`, `status: "not_affected"`, `justification`, `vendor: {url, sha256}`, and `component: {path, sha256}`. The vendor hash binds the retained advisory snapshot. The component path and hash must match the signed SPDX statement.
+
+Use the existing root-only KMS evidence signer after the operator reviews the statement. From the protected checkout, pass the exact statement path and envelope destination to the following command.
+
+```bash
+node --input-type=module - "$statement_path" "$envelope_path" <<'NODE'
+import fs from "node:fs";
+import { canonicalSha256 } from "./scripts/aws/production-green-stage-b-contract.mjs";
+import { createRootAttestationKmsSigner } from "./scripts/aws/production-root-attestation-signer.mjs";
+import { createProductionAwsCommandRunner, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./scripts/aws/production-credential-source-contract.mjs";
+const [input, output] = process.argv.slice(2);
+const run = createProductionAwsCommandRunner({
+  credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default",
+});
+const identity = JSON.parse(run(["sts", "get-caller-identity", "--output", "json"]));
+if (identity.Arn !== "arn:aws:iam::368992683803:root") throw Error("Existing root evidence identity required");
+const statement = JSON.parse(fs.readFileSync(input));
+const signatureBase64 = createRootAttestationKmsSigner({ run })({
+  digest: Buffer.from(canonicalSha256(statement), "hex"),
+});
+fs.writeFileSync(output, JSON.stringify({ statement, signatureBase64 }) + "\n", { mode: 0o600, flag: "wx" });
+NODE
+```
+
+Store the envelope as `<repository>.applicability.json`. Add its SHA-256 as `applicabilitySha256` in that repository's Gate 5 scope before protected approval. The runner verifies the signature with the pinned root attestation key and records accepted findings in the coordinated journal. Every remaining HIGH still requires its own operator disposition. A CRITICAL finding without valid applicable evidence blocks the release. If an image digest changes, verify the new image and signed SBOM before signing a new statement.
 
 ```bash
 export RELEASE_DIR="$HOME/MSCQR-Recovery/pr898-release"

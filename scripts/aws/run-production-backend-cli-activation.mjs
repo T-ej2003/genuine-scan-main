@@ -23,6 +23,7 @@ import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-g
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
 import { assertFrozenDbaPackage, forwardManifestSha, rollbackManifestSha, readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
 import { executeCoordinatedRelease, prepareCoordinatedTasks } from "./production-coordinated-activation.mjs";
+import { verifyGate5Image } from "./production-app-only-gate5.mjs";
 import { verifyCoordinatedWebRelease } from "./verify-production-web-release-authorization.mjs";
 import { verifyImageEvidenceSignature } from "./production-green-stage-b-image-evidence.mjs";
 import { createPinnedRootAttestationVerifier } from "./production-root-attestation-key.mjs";
@@ -343,24 +344,15 @@ async function coordinatedCli(values) {
     assert.equal(web.webImageRef, `368992683803.dkr.ecr.eu-west-2.amazonaws.com/mscqr-web@${scope.images["mscqr-web"]}`);
     assert.equal(web.webAuthorizationSha256, scope.webAuthorizationSha256);
     assert.deepEqual(Object.keys(scope.gate5).sort(), Object.keys(scope.images).sort());
-    for (const [repo, digest] of Object.entries(scope.images)) {
+    const directory = fs.realpathSync(values["gate5-directory"]);
+    return Object.entries(scope.images).flatMap(([repo, digest]) => {
       const report = scope.gate5[repo];
-      assert.equal(report.digest, digest);
-      assert.equal(report.decision, "APPROVED");
-      const reportFile = path.join(fs.realpathSync(values["gate5-directory"]), `${repo}.json`);
-      const bytes = fs.readFileSync(reportFile);
-      assert.equal(fileSha(bytes), report.reportSha256, "Gate 5 report changed");
-      const scan = readJson(bytes);
-      assert.equal(scan.Metadata?.RepoDigests?.includes(`368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`), true);
-      assert.ok(Array.isArray(scan.Results) && scan.Results.length > 0);
-      const vulnerabilities = scan.Results.flatMap(result => result.Vulnerabilities ?? []);
-      assert.ok(!vulnerabilities.some(v => v.Severity === "CRITICAL"), "Gate 5 critical finding");
-      const high = vulnerabilities.filter(v => v.Severity === "HIGH")
-        .map(v => `${v.VulnerabilityID}|${v.PkgName}|${v.InstalledVersion}`).sort();
-      assert.deepEqual(high, [...Object.keys(report.highDispositions)].sort(), "Gate 5 high findings lack approval");
-      assert.ok(Object.values(report.highDispositions).every(value => typeof value === "string" && value.trim().length >= 20),
-        "Gate 5 dispositions require a rationale");
-    }
+      const read = suffix => fs.readFileSync(path.join(directory, `${repo}${suffix}.json`));
+      return verifyGate5Image({ imageRef: `368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`, report,
+        scanBytes: read(""), ...(report.applicabilitySha256 !== undefined && {
+          applicabilityBytes: read(".applicability"), sbomBytes: read(".sbom"),
+        }), requiredUntil: until, verify: rootVerifier });
+    });
   };
   const assertForwardWindow = () => {
     assert.ok(Date.now() >= from && Date.now() <= until, "Approved execution window closed");
@@ -376,7 +368,7 @@ async function coordinatedCli(values) {
     assertForwardWindow();
   };
   authenticate();
-  await verifyImages();
+  const verifiedApplicability = await verifyImages();
   checkCoordinatedPolicies(aws, scope.iamPolicies);
   const dba = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default" });
   assert.equal(readJson(dba(["sts", "get-caller-identity", "--output", "json"])).Arn, scope.dbaExecutionArn,
@@ -388,6 +380,7 @@ async function coordinatedCli(values) {
   if (values["verify-coordinated-preflight"]) {
     assert.deepEqual(prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope), scope.services);
     process.stdout.write('COORDINATED_PREFLIGHT_VERIFIED\n');
+    for (const finding of verifiedApplicability) process.stdout.write(`${JSON.stringify(finding)}\n`);
     return;
   }
   assert.ok(process.stdin.isTTY, "Run from the operator terminal");
@@ -402,7 +395,7 @@ async function coordinatedCli(values) {
       claim: () => {
         const claimed = reserveAuthorization(audit, authorization);
         fs.mkdirSync(receiptDirectory, { mode: 0o700 });
-        evidence({ status: "COORDINATED_CLAIMED", claim: claimed });
+        evidence({ status: "COORDINATED_CLAIMED", claim: claimed, verifiedApplicability });
       }, evidence,
       confirmDrain: async () => {
         assert.ok(await confirm("Verify zero application DB sessions and confirm no independent writer can reconnect.", "ZERO_WRITERS"),
