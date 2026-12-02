@@ -12,7 +12,18 @@ const images = readApprovedImages();
 test("frontend runtimes retain the exact signed security updates", () => {
   for (const file of ["Dockerfile", "Dockerfile.ecs-frontend"]) {
     const runtime = readFileSync(file, "utf8").split(`FROM ${images.nginx.reference}`)[1];
-    assert.match(runtime, /^\s*# CVE-2026-111497[^\n]*\nRUN sed -i 's\|\^http:\/\/\|https:\/\/\|' \/etc\/apk\/repositories \\\n  && apk add --no-cache brotli-libs=1\.2\.1-r0 zlib=1\.4-r0\n/);
+    assert.ok(runtime.includes("RUN sed -i 's|^http://|https://|' /etc/apk/repositories"));
+    const install = runtime.split("\n\n").find(block => block.includes("apk add --no-cache"));
+    const pins = install.split("apk add --no-cache ")[1].replaceAll("\\", "").trim().split(/\s+/);
+    const expected = ["brotli-libs=1.2.1-r0", "zlib=1.4-r0"];
+    if (file === "Dockerfile.ecs-frontend") expected.push(
+      "busybox=1.37.0-r31", "busybox-binsh=1.37.0-r31", "ssl_client=1.37.0-r31",
+      "c-ares=1.34.9-r0", "curl=8.23.0-r0", "libcurl=8.23.0-r0",
+      "libcrypto3=3.5.10-r0", "libssl3=3.5.10-r0", "libexpat=2.11.0-r0", "libuuid=2.41.6-r1",
+      "libxml2=2.13.9-r2", "libxslt=1.1.43-r4", "musl=1.2.5-r24", "musl-utils=1.2.5-r24",
+      "nghttp2-libs=1.69.0-r0", "pcre2=10.49-r0", "tiff=4.7.2-r0",
+    );
+    assert.deepEqual(pins.sort(), expected.sort(), `Unexpected vendor fixes in ${file}`);
     assert.doesNotMatch(runtime, /--allow-untrusted|apk upgrade/);
   }
 });

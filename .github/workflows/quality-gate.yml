@@ -830,11 +830,29 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build --platform linux/amd64 --load --file "$RUNNER_TEMP/ecs-frontend.Dockerfile" --tag mscqr-frontend-security:ci .
-          docker run --rm --entrypoint sh mscqr-frontend-security:ci -ec 'apk info --installed --exists brotli-libs=1.2.1-r0 zlib=1.4-r0'
+          pins=$(sed -n '/apk add --no-cache brotli-libs=/,/ tiff=/p' "$RUNNER_TEMP/ecs-frontend.Dockerfile" | tr '\n' ' ' | sed -E 's/.*apk add --no-cache //; s/\\//g' | xargs)
+          test "$(wc -w <<< "$pins")" -eq 19
+          docker run --rm --entrypoint apk mscqr-frontend-security:ci info --installed --exists $pins
+          docker run --rm --entrypoint apk mscqr-frontend-security:ci info --verbose > "$RUNNER_TEMP/frontend-apk-versions.txt"
           trap 'docker rm -f mscqr-frontend-security-smoke >/dev/null 2>&1 || true' EXIT
           docker run -d --name mscqr-frontend-security-smoke -e BACKEND_UPSTREAM=http://127.0.0.1:4000 mscqr-frontend-security:ci
           timeout 30 sh -c 'until docker exec mscqr-frontend-security-smoke wget -qO- http://127.0.0.1/healthz; do sleep 1; done'
           docker exec mscqr-frontend-security-smoke nginx -t
+          docker exec mscqr-frontend-security-smoke sh -ec '
+            wget -S -O /tmp/root http://127.0.0.1/ 2>/tmp/root-headers
+            wget -S -O /tmp/route http://127.0.0.1/release-smoke/client-route 2>/tmp/route-headers
+            cmp /tmp/root /tmp/route
+            for headers in /tmp/root-headers /tmp/route-headers; do
+              grep -i "X-Content-Type-Options: nosniff" "$headers"
+              grep -i "Content-Security-Policy:" "$headers"
+            done
+            asset=$(grep -oE "/assets/[a-zA-Z0-9._-]+\.js" /tmp/root | head -1)
+            test -n "$asset"
+            wget -qO /dev/null "http://127.0.0.1$asset"
+            printf "%s\n" "server { listen 127.0.0.1:4000; location = /health/ready { return 200 proxy-ready; } }" > /etc/nginx/conf.d/release-smoke.conf
+            nginx -s reload
+          '
+          timeout 15 sh -c 'until [ "$(docker exec mscqr-frontend-security-smoke wget -qO- http://127.0.0.1/api/health/ready)" = proxy-ready ]; do sleep 1; done'
 
       - name: Reject critical production frontend vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
@@ -843,3 +861,34 @@ jobs:
           image-ref: mscqr-frontend-security:ci
           severity: CRITICAL
           exit-code: '1'
+
+      - name: Scan all production frontend HIGH and CRITICAL findings
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: mscqr-frontend-security:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          format: json
+          output: ${{ runner.temp }}/frontend-high-critical.json
+          exit-code: '0'
+
+      - name: Verify affected frontend packages have no fixable HIGH findings
+        run: |
+          jq -e '
+            [.Results[]?.Vulnerabilities[]?
+              | select(.Severity == "HIGH" and (.FixedVersion // "") != "")
+              | select(.PkgName | IN("busybox","busybox-binsh","ssl_client","c-ares","curl","libcurl",
+                "libcrypto3","libssl3","libexpat","libuuid","libxml2","libxslt","musl","musl-utils",
+                "nghttp2-libs","pcre2","tiff"))] | if length == 0 then true else error(tostring) end
+          ' "$RUNNER_TEMP/frontend-high-critical.json"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: frontend-runtime-security-evidence
+          path: |
+            ${{ runner.temp }}/frontend-apk-versions.txt
+            ${{ runner.temp }}/frontend-high-critical.json
+          if-no-files-found: error
