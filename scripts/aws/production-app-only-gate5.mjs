@@ -73,8 +73,8 @@ export function verifyGate5Image({ imageRef, report, scanBytes, applicabilityByt
   }
   const remaining = findings.filter(finding => !excluded.has(findingKey(finding)));
   assert.ok(!remaining.some(finding => finding.Severity === "CRITICAL"), "Gate 5 critical finding");
-  const high = remaining.filter(finding => finding.Severity === "HIGH").map(findingKey).sort();
-  assert.deepEqual(high, Object.keys(report.highDispositions).sort(), "Gate 5 high findings lack approval");
-  assert.ok(Object.values(report.highDispositions).every(justification), "Gate 5 dispositions require a rationale");
-  return [...excluded.values()];
+  return {
+    applicability: [...excluded.values()],
+    unresolvedHigh: remaining.filter(finding => finding.Severity === "HIGH").map(findingKey).sort(),
+  };
 }

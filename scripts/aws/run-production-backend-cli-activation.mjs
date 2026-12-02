@@ -345,13 +345,14 @@ async function coordinatedCli(values) {
     assert.equal(web.webAuthorizationSha256, scope.webAuthorizationSha256);
     assert.deepEqual(Object.keys(scope.gate5).sort(), Object.keys(scope.images).sort());
     const directory = fs.realpathSync(values["gate5-directory"]);
-    return Object.entries(scope.images).flatMap(([repo, digest]) => {
+    return Object.entries(scope.images).map(([repo, digest]) => {
       const report = scope.gate5[repo];
       const read = suffix => fs.readFileSync(path.join(directory, `${repo}${suffix}.json`));
-      return verifyGate5Image({ imageRef: `368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`, report,
+      const findings = verifyGate5Image({ imageRef: `368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`, report,
         scanBytes: read(""), ...(report.applicabilitySha256 !== undefined && {
           applicabilityBytes: read(".applicability"), sbomBytes: read(".sbom"),
         }), requiredUntil: until, verify: rootVerifier });
+      return { repository: repo, digest, reportSha256: report.reportSha256, ...findings };
     });
   };
   const assertForwardWindow = () => {
@@ -368,7 +369,7 @@ async function coordinatedCli(values) {
     assertForwardWindow();
   };
   authenticate();
-  const verifiedApplicability = await verifyImages();
+  const gate5Evidence = await verifyImages();
   checkCoordinatedPolicies(aws, scope.iamPolicies);
   const dba = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default" });
   assert.equal(readJson(dba(["sts", "get-caller-identity", "--output", "json"])).Arn, scope.dbaExecutionArn,
@@ -380,7 +381,7 @@ async function coordinatedCli(values) {
   if (values["verify-coordinated-preflight"]) {
     assert.deepEqual(prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope), scope.services);
     process.stdout.write('COORDINATED_PREFLIGHT_VERIFIED\n');
-    for (const finding of verifiedApplicability) process.stdout.write(`${JSON.stringify(finding)}\n`);
+    for (const image of gate5Evidence) process.stdout.write(`${JSON.stringify(image)}\n`);
     return;
   }
   assert.ok(process.stdin.isTTY, "Run from the operator terminal");
@@ -395,7 +396,7 @@ async function coordinatedCli(values) {
       claim: () => {
         const claimed = reserveAuthorization(audit, authorization);
         fs.mkdirSync(receiptDirectory, { mode: 0o700 });
-        evidence({ status: "COORDINATED_CLAIMED", claim: claimed, verifiedApplicability });
+        evidence({ status: "COORDINATED_CLAIMED", claim: claimed, gate5Evidence });
       }, evidence,
       confirmDrain: async () => {
         assert.ok(await confirm("Verify zero application DB sessions and confirm no independent writer can reconnect.", "ZERO_WRITERS"),
