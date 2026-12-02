@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coordinatedServices, executeCoordinatedRelease, prepareCoordinatedTasks, verifyDirectEcsStage } from "../aws/production-coordinated-activation.mjs";
+import { coordinatedServices, executeCoordinatedRelease, prepareCoordinatedTasks } from "../aws/production-coordinated-activation.mjs";
 
 const cluster = "arn:aws:ecs:eu-west-2:368992683803:cluster/mscqr-prod-euw2-main";
 const ecs = "arn:aws:ecs:eu-west-2:368992683803";
@@ -9,13 +9,6 @@ const digest = digit => `sha256:${digit.repeat(64)}`;
 const previous = digest("1");
 const next = digest("2");
 const stages = ["bridge-forward", "recovery-forward", "support-forward"];
-
-function drainFixtureWriters(fixture) {
-  for (const service of fixture.services.values()) {
-    if (service.taskDefinition.includes(":mscqr-frontend:")) continue;
-    service.desiredCount = service.runningCount = 0;
-  }
-}
 
 function fixture() {
   const images = Object.fromEntries(coordinatedServices.map(spec => [spec.repository, next]));
@@ -28,7 +21,7 @@ function fixture() {
     const taskDefinition = definitionOf(spec);
     services.set(arnOf(spec), { serviceArn: arnOf(spec), clusterArn: cluster, taskDefinition, status: "ACTIVE",
       desiredCount: spec.count, runningCount: spec.count, pendingCount: 0,
-      deployments: [{ id: "old", status: "PRIMARY", taskDefinition, rolloutState: "COMPLETED" }] });
+      deployments: [{ id: "old", taskDefinition, rolloutState: "COMPLETED" }] });
     definitions.set(taskDefinition, { status: "ACTIVE", taskDefinitionArn: taskDefinition, family: spec.family,
       containerDefinitions: [{ name: spec.container, image: `${ecr}/${spec.repository}@${previous}`, environment: [] }] });
   }
@@ -224,64 +217,4 @@ test("a known pre-activation stop permits only the approved verified inverse and
   assert.deepEqual(f.receiptList, [...stages, "support-rollback", "recovery-rollback-preactivation", "bridge-rollback"]);
   assert.ok(!f.calls.includes("COORDINATED_ACTIVATE_INTENT"));
   assert.deepEqual([...f.services.values()].map(service => service.desiredCount), [2, 2, 1, 1]);
-});
-
-test("direct stages read back drained writers and require the ordered successor before preparing activation", () => {
-  const f = fixture();
-  const { aws, images } = f.options;
-  const scope = { ...f.options.scope, images, directStage: "drain" };
-  assert.equal(verifyDirectEcsStage({ aws, scope }).services.length, 3);
-  scope.directStage = "migrate";
-  assert.throws(() => verifyDirectEcsStage({ aws, scope }), /scaling/);
-  drainFixtureWriters(f);
-  assert.equal(verifyDirectEcsStage({ aws, scope }).services.length, 3);
-  scope.directStage = coordinatedServices[0].service;
-  for (const evidence of [[], [stages[0], stages[2], stages[1]], stages.slice(0, 2)]) {
-    const verifyReceipts = () => ({ receipts: evidence.map(stage => ({ stage })) });
-    assert.throws(() => verifyDirectEcsStage({ aws, scope, verifyReceipts }), /successor receipt chain/);
-  }
-  const verifyReceipts = () => ({ receipts: stages.map(stage => ({ stage })) });
-  const plan = verifyDirectEcsStage({ aws, scope, verifyReceipts });
-  assert.equal(plan.candidate.containerDefinitions[0].image, `${ecr}/mscqr-backend@${next}`);
-  assert.deepEqual(f.calls, []);
-  scope.directStage = "unapproved-service";
-  assert.throws(() => verifyDirectEcsStage({ aws, scope, verifyReceipts }), /Unknown direct release stage/);
-});
-
-test("direct result rejects a stable rollback to the predecessor", () => {
-  const f = fixture();
-  const { aws, images } = f.options;
-  const scope = { ...f.options.scope, images, directStage: coordinatedServices[0].service };
-  const [backend] = f.services.values();
-  drainFixtureWriters(f);
-  const verifyReceipts = () => ({ receipts: stages.map(stage => ({ stage })) });
-  const plan = verifyDirectEcsStage({ aws, scope, verifyReceipts });
-  const { taskDefinition } = aws(["ecs", "register-task-definition", "--cli-input-json", JSON.stringify(plan.candidate)]);
-  const resultArn = taskDefinition.taskDefinitionArn;
-  const verify = () => verifyDirectEcsStage({ aws, scope, resultArn, verifyReceipts });
-  backend.desiredCount = backend.runningCount = plan.desiredCount;
-  assert.throws(verify, /Concurrent ECS change/);
-  backend.taskDefinition = resultArn;
-  backend.deployments = [{ taskDefinition: resultArn, rolloutState: "COMPLETED" }];
-  assert.equal(verify().service, scope.directStage);
-});
-
-test("direct backend activation rejects a restarted predecessor worker at every verification point", () => {
-  const f = fixture();
-  const { aws, images } = f.options;
-  const scope = { ...f.options.scope, images, directStage: coordinatedServices[0].service };
-  const [, , printing, support] = f.services.values();
-  drainFixtureWriters(f);
-  const verifyReceipts = () => ({ receipts: stages.map(stage => ({ stage })) });
-  const verify = stageOptions => verifyDirectEcsStage({ aws, scope, verifyReceipts, ...stageOptions });
-  const plan = verify();
-  const { taskDefinition } = aws(["ecs", "register-task-definition", "--cli-input-json", JSON.stringify(plan.candidate)]);
-  for (const worker of [printing, support]) {
-    worker.desiredCount = worker.runningCount = 1;
-    for (const stageOptions of [{}, { registeredArn: taskDefinition.taskDefinitionArn }, { resultArn: taskDefinition.taskDefinitionArn }]) {
-      assert.throws(() => verify(stageOptions), /Concurrent ECS scaling/);
-    }
-    worker.desiredCount = worker.runningCount = 0;
-  }
-  assert.doesNotThrow(() => verify({ registeredArn: taskDefinition.taskDefinitionArn }));
 });

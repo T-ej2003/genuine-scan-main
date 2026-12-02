@@ -112,5 +112,5 @@ test("signed HIGH applicability remains visible and an unrelated HIGH is still u
 test("terminal verifies published artifacts and Gate 5 before admitting any production writes", () => {
   const source = readFileSync(new URL("../aws/run-production-backend-cli-activation.mjs", import.meta.url), "utf8");
   assert.match(source, /const verifyImages = async[\s\S]+authenticateAppOnlyImages\([\s\S]+verifyCoordinatedWebRelease\([\s\S]+verifyGate5Image\(/);
-  assert.match(source, /const verifiedApplicability = await verifyImages\(\);[\s\S]+await confirm\([\s\S]+await executeCoordinatedRelease\(/);
+  assert.match(source, /const gate5Evidence = await verifyImages\(\);[\s\S]+await confirm\([\s\S]+await executeCoordinatedRelease\(/);
 });

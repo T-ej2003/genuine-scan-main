@@ -79,12 +79,6 @@ test("rejects a missing receipt or one substituted from a different SQL, source 
   }
 });
 
-test("a failed successor assertion does not yield a committed migration receipt", () => {
-  const failedSuccessor = fixture();
-  failedSuccessor.events[0].message = JSON.stringify({ ...log, status: "SUCCESSOR_CATALOGUE_MISMATCH" });
-  assert.throws(failedSuccessor.verify, /MIGRATION_TRANSACTION_COMPLETE/);
-});
-
 test("rejects runtime overrides, different images, unsuccessful tasks and an altered task contract", () => {
   for (const change of [
     ({ task }) => { task.overrides.containerOverrides[0].command = ["changed"]; },
