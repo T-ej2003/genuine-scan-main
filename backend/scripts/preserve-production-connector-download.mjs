@@ -6,6 +6,25 @@ import path from "node:path";
 const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const versionPattern = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
 
+export function verifyPackagedConnectorDownload(root, version, installerSha256, latestVersion = version, scope) {
+  assert.match(version, versionPattern);
+  assert.match(installerSha256, /^[a-f0-9]{64}$/);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+  assert.equal(manifest.latestVersion, latestVersion);
+  const matching = manifest.releases.filter(release => release.version === version);
+  assert.equal(matching.length, 1);
+  const [release] = matching;
+  const platform = release.platforms?.windows;
+  assert.ok(release.publishedAt && platform);
+  assert.equal(platform.signatureStatus, "signed");
+  assert.equal(platform.trustLevel, "production");
+  if (scope) assert.equal(platform.installationScope, scope);
+  assert.equal(platform.sha256, installerSha256);
+  const expectedPath = `${version}/windows/MSCQR-Connector-Windows-${version}.exe`;
+  assert.equal(platform.relativePath, expectedPath);
+  assert.equal(sha256(fs.readFileSync(path.join(root, expectedPath))), installerSha256);
+}
+
 export async function preserveProductionConnectorDownload(releaseRoot, origin = "https://www.mscqr.com", targetStaged = false) {
   assert.ok(origin === "https://www.mscqr.com" || /^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
   const response = await fetch(`${origin}/api/public/connector/releases/latest`);
@@ -60,6 +79,10 @@ export async function preserveProductionConnectorDownload(releaseRoot, origin = 
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  const result = await preserveProductionConnectorDownload(process.argv[2], "https://www.mscqr.com", process.argv[3] === "staged");
-  console.log(JSON.stringify(result));
+  if (process.argv[2] === "verify") {
+    verifyPackagedConnectorDownload(...process.argv.slice(3));
+  } else {
+    const result = await preserveProductionConnectorDownload(process.argv[2], "https://www.mscqr.com", process.argv[3] === "staged");
+    console.log(JSON.stringify(result));
+  }
 }

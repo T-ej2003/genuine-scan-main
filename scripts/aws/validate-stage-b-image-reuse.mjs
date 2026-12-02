@@ -176,11 +176,20 @@ export function stageBPublicationInputs(source) {
   };
 }
 
-function trustedWorkflowProof(releaseWorkflowSource, toolingWorkflowSource) {
+function trustedWorkflowProof(releaseWorkflowSource, toolingWorkflowSource, reportImageChanges) {
   const releaseInputs = stageBPublicationInputs(releaseWorkflowSource);
-  const toolingInputs = stageBPublicationInputs(toolingWorkflowSource);
+  let toolingInputs;
+  try {
+    toolingInputs = stageBPublicationInputs(toolingWorkflowSource);
+  } catch (error) {
+    // An unrecognized candidate cannot qualify for reuse. PR reports can still require a rebuild.
+    if (reportImageChanges && error instanceof assert.AssertionError) return null;
+    throw error;
+  }
   const releaseFingerprint = sha256(Buffer.from(canonicalJson(releaseInputs)));
   const toolingFingerprint = sha256(Buffer.from(canonicalJson(toolingInputs)));
+  // PR impact evidence can require fresh images. Production reuse still requires identical inputs.
+  if (reportImageChanges && toolingFingerprint !== releaseFingerprint) return null;
   assert.equal(toolingFingerprint, releaseFingerprint, "Trusted workflow changes altered the effective image publication inputs.");
   return Object.freeze({
     schemaVersion: 1,
@@ -207,14 +216,15 @@ function reusableTrustedWorkflowProof(boundary) {
   });
 }
 
-export function assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile } = {}) {
+export function assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile, reportImageChanges = false } = {}) {
   assert(SHA.test(imageReleaseSha || ""), "Image release SHA must be a full commit SHA.");
   assert(SHA.test(toolingSha || ""), "Trusted tooling SHA must be a full commit SHA.");
   const read = readFile || ((sha) => git(["show", `${sha}:${STAGE_B_TRUSTED_IMAGE_WORKFLOW_PATH}`]));
   const releaseWorkflow = read(imageReleaseSha);
   const toolingWorkflow = read(toolingSha);
   assert.notEqual(releaseWorkflow, toolingWorkflow, "Trusted workflow separation requires a changed workflow boundary.");
-  const proof = trustedWorkflowProof(releaseWorkflow, toolingWorkflow);
+  const proof = trustedWorkflowProof(releaseWorkflow, toolingWorkflow, reportImageChanges);
+  if (!proof) return null;
 
   const releasePublishStep = workflowStep(releaseWorkflow, "Publish immutable backend, worker, executor, and canary images", "Bind image digest outputs");
   const toolingPublishStep = workflowStep(toolingWorkflow, "Publish immutable backend, worker, executor, and canary images", "Bind image digest outputs");
@@ -228,10 +238,13 @@ export function assertStageBTrustedWorkflowSeparation({ imageReleaseSha, tooling
   return Object.freeze({ file: STAGE_B_TRUSTED_IMAGE_WORKFLOW_PATH, category: "trustedToolingOnly", imageAffecting: false, ...proof, publicationInputFingerprint: proof.toolingFingerprint });
 }
 
-function classifyChangedFiles({ imageReleaseSha, toolingSha, changedFiles }) {
+function classifyChangedFiles({ imageReleaseSha, toolingSha, changedFiles, reportImageChanges = false }) {
   const hasTrustedWorkflow = changedFiles.some((entry) => (typeof entry === "string" ? entry : entry?.file) === STAGE_B_TRUSTED_IMAGE_WORKFLOW_PATH);
-  const trustedWorkflow = hasTrustedWorkflow ? assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha }) : undefined;
-  return { classifiedChangedFiles: normalizeClassifiedFiles(changedFiles, { trustedWorkflow }), trustedWorkflow };
+  const trustedWorkflow = hasTrustedWorkflow ? assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, reportImageChanges }) : undefined;
+  const classification = hasTrustedWorkflow
+    ? trustedWorkflow || classifyStageBImageReusePath(STAGE_B_TRUSTED_IMAGE_WORKFLOW_PATH)
+    : undefined;
+  return { classifiedChangedFiles: normalizeClassifiedFiles(changedFiles, { trustedWorkflow: classification }), trustedWorkflow };
 }
 
 export function classifyStageBImageReusePath(file) {
@@ -320,7 +333,7 @@ export function imageReuseCompatibility({ imageReleaseSha, toolingSha, changedFi
 export function imageImpactReportFor({ imageReleaseSha, toolingSha, changedFiles, toolingInputTreeSha256 }) {
   assert(SHA.test(imageReleaseSha || ""), "Image release SHA must be a full commit SHA.");
   assert(SHA.test(toolingSha || ""), "Tooling SHA must be a full commit SHA.");
-  const { classifiedChangedFiles, trustedWorkflow } = classifyChangedFiles({ imageReleaseSha, toolingSha, changedFiles });
+  const { classifiedChangedFiles, trustedWorkflow } = classifyChangedFiles({ imageReleaseSha, toolingSha, changedFiles, reportImageChanges: true });
   const unclassifiedFiles = classifiedChangedFiles.filter(({ category }) => category === "unknown").map(({ file }) => file);
   assert.equal(unclassifiedFiles.length, 0, `Stage B image-impact report contains unclassified files: ${unclassifiedFiles.join(", ")}`);
   const imageAffectingFiles = classifiedChangedFiles.filter(({ imageAffecting }) => imageAffecting).map(({ file }) => file);

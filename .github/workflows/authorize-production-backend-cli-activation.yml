@@ -6,10 +6,11 @@ on:
       candidate_source_sha: { description: Published backend source SHA, required: true, type: string }
       candidate_digest: { description: Immutable backend image digest, required: true, type: string }
       predecessor_task_definition_arn: { description: Current backend task definition ARN, required: true, type: string }
-      requirements_sha256: { description: Current-source database requirements hash, required: true, type: string }
+      requirements_sha256: { description: App-only database requirements hash, required: false, type: string }
       publication_reference: { description: Authenticated four-image publication reference JSON, required: true, type: string }
       image_authorization_reference: { description: Signed image authorization reference JSON, required: true, type: string }
-      requirements_reference: { description: Current-source database requirements reference JSON, required: true, type: string }
+      requirements_reference: { description: App-only database requirements reference JSON, required: false, type: string }
+      coordinated_release_sha256: { description: Exact coordinated terminal release manifest SHA-256, required: false, type: string }
 permissions:
   contents: read
   actions: read
@@ -62,16 +63,23 @@ jobs:
           PUBLICATION_REFERENCE: ${{ inputs.publication_reference }}
           IMAGE_AUTHORIZATION_REFERENCE: ${{ inputs.image_authorization_reference }}
           REQUIREMENTS_REFERENCE: ${{ inputs.requirements_reference }}
+          COORDINATED_RELEASE_SHA256: ${{ inputs.coordinated_release_sha256 }}
         run: |
           set -euo pipefail
           test "$SOURCE_SHA" = "$(gh api repos/T-ej2003/genuine-scan-main/branches/main --jq .commit.sha)"
+          scope=()
+          if [[ -n "$COORDINATED_RELEASE_SHA256" ]]; then
+            test -z "$REQUIREMENTS_SHA256$REQUIREMENTS_REFERENCE"
+            scope=(--coordinated-release-sha256 "$COORDINATED_RELEASE_SHA256")
+          else
+            scope=(--requirements-sha256 "$REQUIREMENTS_SHA256" --requirements-reference "$REQUIREMENTS_REFERENCE")
+          fi
           node scripts/aws/production-backend-cli-authorization.mjs \
             --source-sha "$SOURCE_SHA" --candidate-source-sha "$CANDIDATE_SOURCE_SHA" \
             --candidate-digest "$CANDIDATE_DIGEST" --predecessor-task-definition-arn "$PREDECESSOR_TASK_DEFINITION_ARN" \
-            --requirements-sha256 "$REQUIREMENTS_SHA256" --publication-reference "$PUBLICATION_REFERENCE" \
-            --image-authorization-reference "$IMAGE_AUTHORIZATION_REFERENCE" --requirements-reference "$REQUIREMENTS_REFERENCE" \
+            --publication-reference "$PUBLICATION_REFERENCE" --image-authorization-reference "$IMAGE_AUTHORIZATION_REFERENCE" \
             --approval "$RUNNER_TEMP/backend-cli-authorization/approval.json" --approval-sha256 "${{ steps.approval.outputs.sha256 }}" \
-            --output "$RUNNER_TEMP/backend-cli-authorization/authorization.json"
+            --output "$RUNNER_TEMP/backend-cli-authorization/authorization.json" "${scope[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: production-backend-cli-activation-authorization

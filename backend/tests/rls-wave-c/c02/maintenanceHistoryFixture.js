@@ -1,6 +1,6 @@
 // PostgreSQL 18 + actual authenticated HTTP/SQL maintenance paths. Only the
 // independently trusted isolation signer is a disposable fixture authority.
-module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capability,templateJobId,postMaintenance,binding:baseBinding,statement:baseStatement,signedEvidence,hash}) {
+module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capability,templateJobId,postMaintenance,binding:baseBinding,statement:baseStatement,signedEvidence,hash,authorizeFixtureHop}) {
   const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
   const printer=randomUUID(),registration=randomUUID(),job=randomUUID(),session=randomUUID(),historyJob=randomUUID(),historySession=randomUUID();
   const device=`history-device-${registration}`,agent=`history-agent-${registration}`;
@@ -50,7 +50,7 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
   psql(admin,`UPDATE public."Printer" SET metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('pendingLocalAgentTestLabel',jsonb_build_object('testJobId','${randomUUID()}','recovery',repeat('x',1000001))) WHERE id='${printer}'`);
   assert.equal((await call({action:'inventory'},409)).code,'MAINTENANCE_WORKSET_TOO_LARGE','diagnostic evidence is part of the same inventory byte bound');
   psql(admin,`UPDATE public."Printer" SET metadata=metadata-'pendingLocalAgentTestLabel' WHERE id='${printer}'`);
-  const binding={...baseBinding,printerId:printer,registrationId:registration,agentId:agent,deviceFingerprint:device,fenceRequestId:snapshot.requestId,attemptId:randomUUID()};
+  const binding=authorizeFixtureHop({...baseBinding,printerId:printer,registrationId:registration,agentId:agent,deviceFingerprint:device,fenceRequestId:snapshot.requestId,attemptId:randomUUID()});
   const reconciliations=snapshot.inventory.items.map(i=>({itemId:i.id,outcome:'VOID_NO_REPLAY',reference:'independently-verified-synthetic-isolation'}));
   const statement={...baseStatement,binding,workDigest:snapshot.workDigest,verifiedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+600000).toISOString(),reconciliations};
   for(const size of [0,1,2])await call({action:'authorize',evidence:signedEvidence({...statement,reconciliations:reconciliations.slice(0,size)})},409);

@@ -163,6 +163,7 @@ jobs:
       - name: Test app-only contracts against real PostgreSQL
         run: |
           node --test scripts/tests/production-app-only-*.test.mjs
+          node --test scripts/tests/production-coordinated-activation.test.mjs scripts/tests/production-native-dba-receipts.test.mjs
           node --test scripts/tests/production-c02-session-prerequisite.test.mjs scripts/tests/production-printing-release-boundary.test.mjs
       - name: Certify full production package on disposable PostgreSQL
         env:
@@ -818,13 +819,18 @@ jobs:
           node scripts/ci/render-pinned-dockerfiles.mjs "$RUNNER_TEMP"
           docker buildx build --platform linux/amd64 --load --file "$RUNNER_TEMP/frontend.Dockerfile" --build-arg VITE_API_URL=/api --tag "mscqr-frontend-ci:${GITHUB_SHA:-local}" .
           docker buildx build --platform linux/amd64 --load --file "$RUNNER_TEMP/backend.Dockerfile" --build-arg GIT_SHA="ci-${GITHUB_SHA:-local}" --tag "mscqr-backend-ci:${GITHUB_SHA:-local}" .
+          docker run --rm --entrypoint dpkg-query "mscqr-backend-ci:${GITHUB_SHA:-local}" -W -f='${Package}=${Version}\n' \
+            apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g | sort > "$RUNNER_TEMP/debian-patched-packages"
+          diff -u <(printf '%s\n' apt=2.6.2 libapt-pkg6.0=2.6.2 libpam-modules=1.5.2-6+deb12u3 \
+            libpam-modules-bin=1.5.2-6+deb12u3 libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 \
+            libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1 | sort) "$RUNNER_TEMP/debian-patched-packages"
           node --test scripts/tests/root-compose-proxy-runtime.test.mjs scripts/tests/asg-compose-proxy-runtime.test.mjs
 
       - name: Verify patched production frontend runtime
         run: |
           set -euo pipefail
           docker buildx build --platform linux/amd64 --load --file "$RUNNER_TEMP/ecs-frontend.Dockerfile" --tag mscqr-frontend-security:ci .
-          docker run --rm --entrypoint sh mscqr-frontend-security:ci -ec 'apk info --installed --exists brotli-libs=1.2.1-r0'
+          docker run --rm --entrypoint sh mscqr-frontend-security:ci -ec 'apk info --installed --exists brotli-libs=1.2.1-r0 zlib=1.4-r0'
           trap 'docker rm -f mscqr-frontend-security-smoke >/dev/null 2>&1 || true' EXIT
           docker run -d --name mscqr-frontend-security-smoke -e BACKEND_UPSTREAM=http://127.0.0.1:4000 mscqr-frontend-security:ci
           timeout 30 sh -c 'until docker exec mscqr-frontend-security-smoke wget -qO- http://127.0.0.1/healthz; do sleep 1; done'

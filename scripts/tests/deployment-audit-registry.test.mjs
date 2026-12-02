@@ -9,10 +9,10 @@ import { load } from "js-yaml";
 import { readApprovedImages, ciImageReference, assertPinnedDockerfiles, assertPinnedImageInputs, assertDisposablePostgresImage, verifyApprovedImage } from "../lib/container-image-identity.mjs";
 
 const images = readApprovedImages();
-test("frontend runtimes retain the exact signed Brotli security update", () => {
+test("frontend runtimes retain the exact signed security updates", () => {
   for (const file of ["Dockerfile", "Dockerfile.ecs-frontend"]) {
     const runtime = readFileSync(file, "utf8").split(`FROM ${images.nginx.reference}`)[1];
-    assert.match(runtime, /^\s*# CVE-2026-111497[^\n]*\nRUN apk add --no-cache brotli-libs=1\.2\.1-r0\n/);
+    assert.match(runtime, /^\s*# CVE-2026-111497[^\n]*\nRUN sed -i 's\|\^http:\/\/\|https:\/\/\|' \/etc\/apk\/repositories \\\n  && apk add --no-cache brotli-libs=1\.2\.1-r0 zlib=1\.4-r0\n/);
     assert.doesNotMatch(runtime, /--allow-untrusted|apk upgrade/);
   }
 });

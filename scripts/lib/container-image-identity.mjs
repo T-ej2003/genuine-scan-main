@@ -117,9 +117,16 @@ export function assertPinnedDockerfiles(repository = root) {
     const stages = dockerfileStages(readFileSync(path.join(repository, file), "utf8"));
     const backend = file === "backend/Dockerfile";
     assert.ok(stages.every(stage => stage.internal || [images.node.reference, ...(backend ? [] : [images.nginx.reference])].includes(stage.reference)), `${file}: unapproved base image`);
-    assert.equal(stages.length, backend ? 5 : 2, `${file}: unexpected stage count`);
+    assert.equal(stages.length, backend ? 6 : 2, `${file}: unexpected stage count`);
     const external = stages.filter(stage => !stage.internal);
-    assert.equal(external.filter(stage => stage.reference === images.node.reference).length, backend ? 3 : 1, `${file}: unapproved node stage set`);
+    assert.equal(external.filter(stage => stage.reference === images.node.reference).length, 1, `${file}: unapproved node stage set`);
+    if (backend) {
+      assert.deepEqual(stages.map(({ alias, reference }) => [alias, reference]), [
+        ["patched-debian", images.node.reference], ["deps", "patched-debian"],
+        ["builder", "deps"], ["runtime", "patched-debian"],
+        ["production-rls-executor", "patched-debian"], ["production-rls-canary", "runtime"],
+      ], `${file}: unapproved backend stage graph`);
+    }
     if (!backend) {
       assert.equal(external.filter(stage => stage.reference === images.nginx.reference).length, 1, `${file}: unapproved nginx stage set`);
       assert.equal(stages[0].reference, images.node.reference, `${file}: unapproved frontend builder family`);

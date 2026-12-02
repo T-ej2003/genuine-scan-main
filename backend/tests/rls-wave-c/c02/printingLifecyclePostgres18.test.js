@@ -1899,6 +1899,35 @@ async function main() {
   // Real authenticated route and FORCE-RLS database; disposable evidence key.
   const authority=generateKeyPairSync('ed25519');
   process.env.CONNECTOR_ISOLATION_AUTHORITY_PUBLIC_KEY_PEM=authority.publicKey.export({type:'spki',format:'pem'}).toString();
+  const { getConnectorReleaseManifest } = require('../../../dist/services/connectorReleaseService');
+  const { getConnectorUpgradeCertificationPermit } = require('../../../dist/services/connectorUpgradeCertification');
+  const releases = getConnectorReleaseManifest().releases;
+  const bridge = releases.find(release => release.version === '2026.11.29.3');
+  const recoveryRelease = releases.find(release => release.version === '2026.11.29.4');
+  const permitEnv = ['GIT_SHA', 'RELEASE_GIT_SHA', 'CONNECTOR_UPGRADE_CERTIFICATION_PERMIT'];
+  const previousPermitEnv = permitEnv.map(key => process.env[key]);
+  const backendSourceSha = process.env.GIT_SHA || hash('disposable-backend').slice(0, 40);
+  process.env.GIT_SHA = process.env.RELEASE_GIT_SHA = backendSourceSha;
+
+  const certifyHop = (identity, release, sourceVersion) => {
+    const candidate = release.certification;
+    const binding = {
+      ...identity, sourceVersion, targetVersion: release.version,
+      sourceSha256: candidate.upgradeSources.find(source => source.version === sourceVersion).runtimeSha256,
+      targetSha256: candidate.runtimeSha256, installerSha256: candidate.installerSha256,
+    };
+    const { attemptId, manufacturerId, tenantId, agentId, deviceFingerprint, printerId, registrationId } = binding;
+    const permit = {
+      attemptId, manufacturerId, tenantId, agentId, deviceFingerprint, printerId, registrationId,
+      sourceVersion, targetVersion: release.version, sourceRuntimeSha256: binding.sourceSha256,
+      targetRuntimeSha256: binding.targetSha256, targetInstallerSha256: binding.installerSha256,
+      targetSourceSha: candidate.targetSourceSha, backendSourceSha,
+      issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+    };
+    process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
+    assert.deepEqual(getConnectorUpgradeCertificationPermit(), permit, 'fixture must use the manifest-qualified upgrade hop');
+    return binding;
+  };
   const maintenanceServer=await new Promise(resolve=>{const server=createBackendApp().listen(0,'127.0.0.1',()=>resolve(server));});
   let lastAuthorizeEvidence;
   const postMaintenance=async(name,body,expected,printerId=ids.printer)=>{
@@ -1950,9 +1979,9 @@ async function main() {
     assert(snapshot.inventory.settledDiagnostics>=1,'completed diagnostic history remains auditable without individual reconciliation');
     assert.equal(snapshot.inventory.diagnostics[diagnosticReservation],undefined);
     assert.equal(snapshot.inventory.diagnostics[nextDiagnostic].state,'ACCEPTED','expired ambiguous diagnostic remains unresolved');
-    const binding={printerId:ids.printer,registrationId:ids.registration,tenantId:ids.orgA,manufacturerId:ids.maker,
+    const binding=certifyHop({printerId:ids.printer,registrationId:ids.registration,tenantId:ids.orgA,manufacturerId:ids.maker,
       agentId:'printing-agent',deviceFingerprint:'printing-device',publicKeySha256:hash(signingPublicKey),fenceRequestId:snapshot.requestId,attemptId:randomUUID(),
-      statePath:'C:\\isolated-fixture\\.authenticqr\\local-print-agent-state.json',sourceVersion:'2026.6.26',targetVersion:'2026.10.29.1',protocolVersion:'local-agent-direct-v2',...Object.fromEntries(['sourceSha256','targetSha256','installerSha256','stateSha256','stateDiscoverySha256','configurationSha256','startupSha256','wrapperSha256','payloadSha256','sourcePayloadSha256','uninstallerSha256','uninstallDataSha256','uninstallRegistrationSha256'].map(field=>[field,hash(field)]))};
+      statePath:'C:\\isolated-fixture\\.authenticqr\\local-print-agent-state.json',protocolVersion:'local-agent-direct-v2',...Object.fromEntries(['stateSha256','stateDiscoverySha256','configurationSha256','startupSha256','wrapperSha256','payloadSha256','sourcePayloadSha256','uninstallerSha256','uninstallDataSha256','uninstallRegistrationSha256'].map(field=>[field,hash(field)]))}, bridge, '2026.11.24.1');
     const reconciliations=[...snapshot.inventory.items.map(item=>({itemId:item.id,outcome:'VOID_NO_REPLAY',reference:'isolated-synthetic-reconciliation'})),
       ...Object.keys(snapshot.inventory.diagnostics).map(diagnosticId=>({diagnosticId,outcome:'VOID_NO_REPLAY',reference:'isolated-synthetic-diagnostic'})),
       ...snapshot.inventory.localDiagnostics.map(entry=>({diagnosticId:entry.job.testJobId,outcome:'VOID_NO_REPLAY',reference:'isolated-synthetic-local-diagnostic'}))];
@@ -1963,6 +1992,7 @@ async function main() {
     // Empty reconciliation is valid for this now-settled workset. The history
     // fixture below requires every entry for a real three-item unresolved set.
     await postMaintenance('maker',{action:'authorize',evidence:signedEvidence({...statement,binding:{...binding,tenantId:ids.orgB}})},409);
+    await postMaintenance('maker',{action:'authorize',evidence:signedEvidence({...statement,binding:{...binding,deviceFingerprint:'wrong-device'}})},409);
     // Earlier lifecycle cases share the same actor quota; isolate the renewal
     // assertions without changing the production rate limit.
     const rateRedis=await require('../../../dist/services/redisService').getRedisClient();
@@ -2012,11 +2042,16 @@ async function main() {
     assert.equal(json(app,maintenanceSql(caps.maker,'MAINTENANCE_STATUS')).state,'ACTIVE');
     assert.deepEqual(json(app,releaseStatusSql(binding)),{released:true,dispatchFenced:false,binding});
     denied(app,releaseStatusSql({...binding,printerId:randomUUID()}),/UPGRADE_HANDOFF_DENIED/);
-    await require('./maintenanceHistoryFixture')({admin,app,psql,psqlAsync,ids,capability:caps.maker,templateJobId:created.job.id,postMaintenance,binding,statement,signedEvidence,hash});
+    await require('./maintenanceHistoryFixture')({admin,app,psql,psqlAsync,ids,capability:caps.maker,templateJobId:created.job.id,postMaintenance,binding,statement,signedEvidence,hash,
+      authorizeFixtureHop: identity => certifyHop(identity, recoveryRelease, bridge.version)});
   } finally {
     await new Promise(resolve=>maintenanceServer.close(resolve));
     await require('../../../dist/services/redisService').closeRedisConnections();
     delete process.env.CONNECTOR_ISOLATION_AUTHORITY_PUBLIC_KEY_PEM;
+    for (const [index, key] of permitEnv.entries()) {
+      if (previousPermitEnv[index] === undefined) delete process.env[key];
+      else process.env[key] = previousPermitEnv[index];
+    }
   }
 
   const stopJobId = "50000000-0000-4000-8000-000000000597";

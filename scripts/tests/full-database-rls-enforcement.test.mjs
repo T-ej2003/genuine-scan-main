@@ -1,4 +1,3 @@
-import { readApprovedImages } from "../lib/container-image-identity.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -400,10 +399,22 @@ test("generated package assigns every artifact to one exact executor phase", () 
   ]) assert.doesNotMatch(migrationSql, forbidden, `migration package contains administrative SQL: ${forbidden}`);
 
   const dockerfile = fs.readFileSync(path.join(root, "backend/Dockerfile"), "utf8");
-  const [runtimeImage, executorImage] = dockerfile.split(`FROM ${readApprovedImages().node.reference} AS production-rls-executor`);
-  assert.doesNotMatch(runtimeImage, /scripts\/rls\/sql\/generated|documents\/security\/rls-program\/generated/,
-    "the blue application image must not contain the green administrative package");
-  assert.match(executorImage, /scripts\/rls\/sql\/generated[\s\S]*documents\/security\/rls-program\/generated/);
+  const stages = dockerfile.split(/(?=^[ \t]*FROM[ \t])/im).filter((stage) => /^[ \t]*FROM[ \t]/i.test(stage));
+  const stageNames = stages.map((stage) => stage.split("\n", 1)[0].match(/\sAS\s+(\S+)\s*$/i)?.[1]);
+  const executorIndex = stageNames.indexOf("production-rls-executor");
+  assert.ok(stageNames.includes("runtime") && executorIndex >= 0, "both named build targets must exist");
+  for (const asset of ["scripts/rls/sql/generated", "documents/security/rls-program/generated"]) {
+    assert.ok(stages[executorIndex].split("\n").some((line) =>
+      /^\s*COPY\s/i.test(line) && line.trim().split(/\s+/).includes(asset)), `executor must copy ${asset}`);
+    for (const [index, stage] of stages.entries()) {
+      if (index !== executorIndex) assert.ok(!stage.includes(asset), `${stageNames[index]} must not include ${asset}`);
+    }
+  }
+  const executorReference = new RegExp(
+    `(?:^[ \t]*FROM\\s+(?:--platform=\\S+\\s+)?|--from=|[,=]from=)(?:production-rls-executor|${executorIndex})(?=[\\s,]|$)`, "im");
+  for (const [index, stage] of stages.entries()) {
+    if (index !== executorIndex) assert.doesNotMatch(stage, executorReference, "application stages must not import executor layers");
+  }
   const publisher = fs.readFileSync(path.join(root, "scripts/aws/publish-ecs-images.sh"), "utf8");
   assert.match(publisher, /backend\|worker\) printf 'runtime'/);
   assert.match(publisher, /rls-executor\) printf 'production-rls-executor'/);

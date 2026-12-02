@@ -385,10 +385,12 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.match(text, /connector-contract\.json/);
   assert.match(text, /CONNECTOR_VERSION=\\"\$\(cat \\"\$RUNNER_TEMP\/connector-version\\"\)\\"/);
   assert.match(text, /INSTALLER_SHA256/);
-  assert.match(text, /--env CONNECTOR_VERSION --env INSTALLER_SHA256 .*--env CURRENT_CONNECTOR_SHA256 --entrypoint node/);
+  const verifier = steps.find(step => step.name === "Verify certified connector bytes inside the published image").run;
+  assert.match(verifier, /docker run --rm --net none --entrypoint node/);
+  assert.match(verifier, /verify_connector "\$CURRENT_CONNECTOR_VERSION" "\$CURRENT_CONNECTOR_SHA256" "\$CONNECTOR_VERSION"/);
+  assert.match(verifier, /verify_connector "\$CONNECTOR_VERSION" "\$INSTALLER_SHA256" "\$CONNECTOR_VERSION" "\$CONNECTOR_SCOPE"/);
   assert.match(text, /backend-only/);
   assert.match(text, /SOURCE_RELEASE_SHA/);
-  assert.doesNotMatch(text, /IMAGE_TAG=\"\$RELEASE_SHA\"/);
   assert.match(text, /@sha256:/);
   assert.equal(job.steps.some((step) => step.uses === "aquasecurity/trivy-action@v0.36.0" && step.with?.severity === "CRITICAL" && step.with?.["exit-code"] === "1"), true);
   assert.equal(job.steps.some((step) => step.uses === "aquasecurity/trivy-action@v0.36.0" && step.with?.severity === "HIGH" && step.with?.output?.endsWith("trivy-high.json")), true);
@@ -431,14 +433,22 @@ test("backend publication binds bare or prefixed upload-artifact digests to one 
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
-test("backend-only and Stage B publishers use disjoint immutable tag namespaces", () => {
+test("current protected main publishes one canonical backend with an exact immutable alias", () => {
   const backendPublish = backendPublisher.jobs["publish-and-verify"].steps.find((step) => step.name === "Publish fixed backend image and bind immutable digest").run;
   const stageBPublish = reusable.jobs["build-and-attest"].steps.find((step) => /Publish immutable backend/.test(step.name)).run;
   assert.match(backendPublish, /IMAGE_TAG=\"\$BACKEND_IMAGE_TAG\"/);
   assert.match(backendPublish, /SOURCE_RELEASE_SHA=\"\$RELEASE_SHA\"/);
+  assert.match(backendPublish, /"\$RELEASE_SHA" == "\$GITHUB_SHA"/);
+  assert.match(backendPublish, /IMAGE_TAG="\$RELEASE_SHA" SOURCE_RELEASE_SHA="\$RELEASE_SHA"/);
+  assert.match(backendPublish, /aws ecr batch-get-image.*imageTag=\$RELEASE_SHA/);
+  assert.match(backendPublish, /--image-digest "\$digest"/);
+  assert.match(backendPublish, /test "\$alias_digest" = "\$digest"/);
   assert.match(stageBPublish, /publish-ecs-images\.sh production-green-stage-b/);
   assert.doesNotMatch(stageBPublish, /backend-only/);
   assert.match(JSON.stringify(reusable), /production-green-stage-b-images/);
+  const verify = reusable.jobs["build-and-attest"].steps.find(step => step.name === "Verify preserved installer inside the immutable backend");
+  assert.match(verify.run, /--net none.*--entrypoint node/);
+  assert.match(verify.run, /\/tmp\/verify-connector\.mjs verify \/app\/local-print-agent\/releases "\$version" "\$digest"/);
 });
 
 test("Stage B signing recovers only through constrained existing-entry verification", () => {

@@ -125,6 +125,28 @@ test("trusted workflow publication inputs are complete and inherited image input
   assert.doesNotThrow(() => assertStageBTrustedWorkflowSeparation({ imageReleaseSha: releaseSha, toolingSha: protectedSha, readFile: read((source) => source.replace("attest \"$image_ref\" spdxjson", "attest \"$image_ref\" spdxjson # attestation-only")) }));
 });
 
+test("a release checkout mutation requires fresh images in PR evidence and remains blocked for reuse", () => {
+  const imageReleaseSha = "d53b21b3ae47177f39c4056732dcac061cd94898";
+  const toolingSha = "897234d09008d3d99cbc4526cb6a0eee6e872d6b";
+  const workflow = STAGE_B_TRUSTED_IMAGE_WORKFLOW_PATH;
+  const inputs = { imageReleaseSha, toolingSha, toolingInputTreeSha256: "d".repeat(64),
+    changedFiles: [{ file: workflow, category: "trustedToolingOnly", imageAffecting: false }] };
+  const report = imageImpactReportFor(inputs);
+  assert.equal(report.newImagesRequired, true);
+  assert.equal(report.imageReuseCompatible, false);
+  assert.equal(report.deploymentAuthorized, false);
+  assert.deepEqual(report.imageAffectingFiles, [workflow]);
+  assert.deepEqual(report.trustedToolingOnlyPaths, []);
+  assert.equal(report.trustedWorkflowProof, undefined);
+  assert.throws(() => imageReuseCompatibility(inputs), /effective image publication inputs/);
+  const readFile = (sha) => {
+    const source = execFileSync("git", ["show", `${sha}:${workflow}`], { encoding: "utf8" });
+    return sha === toolingSha ? source.replace("npm ci && npm --prefix backend ci", "npm --prefix backend ci && npm ci") : source;
+  };
+  assert.throws(() => assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile }), /dependency installation/);
+  assert.equal(assertStageBTrustedWorkflowSeparation({ imageReleaseSha, toolingSha, readFile, reportImageChanges: true }), null);
+});
+
 test("trustedToolingOnly reuse requires the authenticated current publication proof", () => {
   const releaseSha = "29bf92a14d5e832575009bd76b16886feff62cbd";
   const toolingSha = "a37fe2559f15094494122825a7d7365ca1218120";

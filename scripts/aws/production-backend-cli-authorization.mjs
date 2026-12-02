@@ -15,22 +15,26 @@ const HASH = /^[a-f0-9]{64}$/;
 const TASK = /^arn:aws:ecs:eu-west-2:368992683803:task-definition\/mscqr-production-rls-green-backend-candidate:[1-9][0-9]*$/;
 const referenceFields = ["sourceSha", "runId", "runAttempt", "artifactId", "artifactDigest", "fileSha256"];
 const fields = ["schemaVersion", "kind", "sourceSha", "candidateSourceSha", "candidateDigest", "predecessorTaskDefinitionArn",
-  "requirementsSha256", "publicationReference", "imageAuthorizationReference", "requirementsReference", "approval", "approvedBy", "issuedAt"];
+  "publicationReference", "imageAuthorizationReference", "approval", "approvedBy", "issuedAt"];
 
 export function assertBackendCliActivationAuthorization(value, { run, now = Date.now() } = {}) {
-  assert.deepEqual(Object.keys(value || {}).sort(), [...fields, "authorizationSha256"].sort());
+  const coordinated = Object.hasOwn(value || {}, "coordinatedReleaseSha256");
+  assert.deepEqual(Object.keys(value || {}).sort(), [...fields, "authorizationSha256",
+    ...(coordinated ? ["coordinatedReleaseSha256"] : ["requirementsSha256", "requirementsReference"])].sort());
   const { authorizationSha256, ...body } = value;
   assert.equal(authorizationSha256, canonicalSha256(body));
   assert.equal(body.schemaVersion, 1); assert.equal(body.kind, "BACKEND_CLI_ACTIVATION_AUTHORIZATION");
+  if (coordinated) assert.match(body.coordinatedReleaseSha256, HASH);
   assert.match(body.sourceSha, SHA); assert.match(body.candidateSourceSha, SHA); assert.match(body.candidateDigest, DIGEST);
-  assert.match(body.predecessorTaskDefinitionArn, TASK); assert.match(body.requirementsSha256, HASH);
-  for (const ref of [body.publicationReference, body.imageAuthorizationReference, body.requirementsReference]) {
+  assert.match(body.predecessorTaskDefinitionArn, TASK);
+  if (!coordinated) assert.match(body.requirementsSha256, HASH);
+  for (const ref of [body.publicationReference, body.imageAuthorizationReference, ...(!coordinated ? [body.requirementsReference] : [])]) {
     assert.deepEqual(Object.keys(ref || {}).sort(), [...referenceFields].sort());
     assert.match(ref.sourceSha, SHA); assert.match(String(ref.runId), /^[1-9][0-9]*$/);
     assert.match(String(ref.runAttempt), /^[1-9][0-9]*$/); assert.match(String(ref.artifactId), /^[1-9][0-9]*$/);
     assert.match(ref.artifactDigest, DIGEST); assert.match(ref.fileSha256, HASH);
   }
-  assert.equal(body.requirementsReference.sourceSha, body.sourceSha);
+  if (!coordinated) assert.equal(body.requirementsReference.sourceSha, body.sourceSha);
   const age = now - Date.parse(body.issuedAt);
   assert.ok(Number.isFinite(age) && age >= 0 && age <= 30 * 60 * 1000, "CLI activation authorization expired");
   assert.equal(body.approval?.sourceSha, body.sourceSha);
@@ -70,15 +74,16 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   try {
     const { values } = parseArgs({ options: Object.fromEntries(["source-sha", "candidate-source-sha", "candidate-digest",
       "predecessor-task-definition-arn", "requirements-sha256", "publication-reference", "image-authorization-reference",
-      "requirements-reference", "approval", "approval-sha256", "output"].map((name) => [name, { type: "string" }])) });
+      "requirements-reference", "coordinated-release-sha256", "approval", "approval-sha256", "output"].map((name) => [name, { type: "string" }])) });
     const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
     const approval = readBoundStageBPrivateJson({ filePath: values.approval, expectedSha256: values["approval-sha256"], repositoryRoot });
     const ref = (name) => JSON.parse(values[name]);
     const authorization = createBackendCliActivationAuthorization({ sourceSha: values["source-sha"],
       candidateSourceSha: values["candidate-source-sha"], candidateDigest: values["candidate-digest"],
-      predecessorTaskDefinitionArn: values["predecessor-task-definition-arn"], requirementsSha256: values["requirements-sha256"],
+      predecessorTaskDefinitionArn: values["predecessor-task-definition-arn"],
       publicationReference: ref("publication-reference"), imageAuthorizationReference: ref("image-authorization-reference"),
-      requirementsReference: ref("requirements-reference"), approval }, process.env);
+      approval, ...(values["coordinated-release-sha256"] ? { coordinatedReleaseSha256: values["coordinated-release-sha256"] } :
+        { requirementsSha256: values["requirements-sha256"], requirementsReference: ref("requirements-reference") }) }, process.env);
     writeStageBPrivateFileExclusive({ repositoryRoot, filePath: values.output, bytes: Buffer.from(`${JSON.stringify(authorization)}\n`) });
   } catch { process.stderr.write("Backend CLI authorization stopped; no approval artifact was issued.\n"); process.exitCode = 1; }
 }

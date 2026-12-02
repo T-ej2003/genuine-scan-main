@@ -1,0 +1,141 @@
+# Coordinated terminal release
+
+The existing backend CLI supports a coordinated, four-service release. The protected backend CLI authorization workflow approves the exact manifest digest. It performs no migration or deployment. The terminal authenticates the existing signed image releases and verifies the private DBA task's native AWS receipt after each committed stage.
+
+## Prepare ECS authorization
+
+Generate a fresh policy bundle using the existing named roles. The command only reads IAM and runs its simulator.
+
+```bash
+export IAM_BUNDLE="$HOME/MSCQR-Recovery/pr898-iam-$(date -u +%Y%m%dT%H%M%SZ)"
+node scripts/aws/prepare-production-coordinated-ecs-policy.mjs "$IAM_BUNDLE"
+for p in MSCQRProductionFrontendActivation MSCQRProductionSupportEmailWorkerActivation; do
+  diff -u "$IAM_BUNDLE/$p.before.json" "$IAM_BUNDLE/$p.after.json" || test "$?" -eq 1
+done
+jq . "$IAM_BUNDLE/simulator-results.json"
+```
+
+Both managed policies already have five versions. Keep their history and use the two existing inline policies. Frontend registration is constrained to its existing nonprivileged Fargate shape. Updates require the exact cluster, service and its own task-definition family. Existing worker and backend PassRole restrictions are unchanged.
+
+After separate IAM approval, run the following from the named IAM operator account. Use `after` to apply and `before` to reverse. The precondition compares both current policies against the corresponding snapshots before writing either. If the second write fails, inspect both policies before continuing.
+
+```bash
+aws sts get-caller-identity --profile mscqr-ops-admin --region eu-west-2
+export IAM_DIRECTION=after       # use before only for separately approved IAM rollback
+bash <<'SH'
+set -euo pipefail
+aws_iam=(aws --profile mscqr-ops-admin --region eu-west-2 --no-cli-pager)
+role=mscqr-production-release-deployer
+policies=(MSCQRProductionFrontendActivation MSCQRProductionSupportEmailWorkerActivation)
+case "$IAM_DIRECTION" in after) expected=before ;; before) expected=after ;; *) exit 2 ;; esac
+for p in "${policies[@]}"; do
+  cmp <("${aws_iam[@]}" iam get-role-policy --role-name "$role" --policy-name "$p" --query PolicyDocument --output json | jq -Sc .) \
+      <(jq -Sc . "$IAM_BUNDLE/$p.$expected.json")
+done
+for p in "${policies[@]}"; do
+  "${aws_iam[@]}" iam put-role-policy --role-name "$role" --policy-name "$p" --policy-document "file://$IAM_BUNDLE/$p.$IAM_DIRECTION.json"
+  cmp <("${aws_iam[@]}" iam get-role-policy --role-name "$role" --policy-name "$p" --query PolicyDocument --output json | jq -Sc .) \
+      <(jq -Sc . "$IAM_BUNDLE/$p.$IAM_DIRECTION.json")
+done
+SH
+```
+
+## Authenticate and assemble the approved release
+
+Refresh the existing MFA-backed terminal session. Keep the named release-deployer for ECS writes. The existing audit profile authenticates CloudTrail and CloudWatch, and the exact private DBA runner uses its separately authorized identity.
+
+```bash
+serial=$(aws iam list-mfa-devices --profile mscqr-production-bootstrap-operator --user-name mscqr-production-bootstrap-operator --query 'MFADevices[0].SerialNumber' --output text)
+aws configure mfa-login --profile mscqr-production-bootstrap-operator --update-profile mscqr-production-bootstrap-mfa --serial-number "$serial" --duration-seconds 129600 --region eu-west-2
+aws sts get-caller-identity --profile mscqr-production-release-deployer --region eu-west-2
+aws sts get-caller-identity --profile mscqr-ops-admin --region eu-west-2
+aws sts get-caller-identity --profile default --region eu-west-2
+```
+
+Use a clean checkout of the protected release commit. Publish and verify the exact application digests through the existing Stage B and production web publishers. Retain their signed image authorizations, immutable publication references, and the exact Trivy files named `mscqr-backend.json`, `mscqr-worker.json` and `mscqr-web.json`. The backend-only publisher may attach its legacy tag to the canonical image without rebuilding it. Keep the existing .24.1 signed download in the verified image.
+
+Create a private `release-input.json` containing these fields. These values come from the approved release evidence and cannot be filled with older digests.
+
+- `sourceSha` is the exact protected release commit. `images` maps `mscqr-backend`, `mscqr-web` and `mscqr-worker` to their signed digests.
+- `forwardManifestSha256` is `d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492`. `rollbackManifestSha256` is `ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe`. `dbaRunnerSha256` is `795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182`.
+- `dbaExecutionArn` is the exact separately approved private DBA caller. `from` and `until` are UTC timestamps inside the protected authorization's 30-minute validity. Use a forward window that leaves 32 minutes on the pinned AWS session for containment. Set `allowPreactivationRollback` to `true` only when the approved window explicitly covers the inverses.
+- `iamPolicies` is the contents of the policy bundle's `after-hashes.json`. `webAuthorizationSha256` is the signed web authorization's `authorizationSha256`.
+- `gate5` maps the same three repository names to `{digest, decision, reportSha256, highDispositions}`. Only the approved operator can set `decision` to `APPROVED`. Each present HIGH finding needs a reason under its exact `VulnerabilityID|PkgName|InstalledVersion` key. CRITICAL findings block the terminal.
+
+```bash
+export RELEASE_DIR="$HOME/MSCQR-Recovery/pr898-release"
+install -d -m 700 "$RELEASE_DIR/journal"
+export FROZEN="$HOME/MSCQR-Recovery/2026-12-01/migration"
+export DBA_RUNNER="$HOME/MSCQR-Recovery/compatibility-2026-12-01/pr897-ci/run-approved-stage.review-only.sh"
+export DBA_TOOLING="$HOME/MSCQR-Recovery/post-pr897-d53b21b3/tooling-25900e17"
+git -C "$DBA_TOOLING" fetch origin main
+(cd "$(dirname "$FROZEN")" && shasum -a 256 -c CHECKPOINT_SHA256SUMS --quiet)
+node scripts/aws/run-production-backend-cli-activation.mjs --prepare-coordinated \
+  --coordinated-manifest "$RELEASE_DIR/release-input.json" > "$RELEASE_DIR/release.json"
+scope_hash=$(shasum -a 256 "$RELEASE_DIR/release.json" | cut -d ' ' -f1)
+source_sha=$(jq -er .sourceSha "$RELEASE_DIR/release.json")
+gh workflow run authorize-production-backend-cli-activation.yml --ref main \
+  -f source_sha="$source_sha" -f candidate_source_sha="$source_sha" \
+  -f candidate_digest="$(jq -er '.images["mscqr-backend"]' "$RELEASE_DIR/release.json")" \
+  -f predecessor_task_definition_arn="$(jq -er '.services[0].previousArn' "$RELEASE_DIR/release.json")" \
+  -f publication_reference="$(jq -c . "$RELEASE_DIR/stage-b-publication-reference.json")" \
+  -f image_authorization_reference="$(jq -c . "$RELEASE_DIR/stage-b-authorization-reference.json")" \
+  -f coordinated_release_sha256="$scope_hash"
+```
+
+After the protected approval succeeds, save the immutable backend CLI authorization artifact reference as `terminal-authorization-reference.json`, using the existing artifact fields `sourceSha, runId, runAttempt, artifactId, artifactDigest, fileSha256`. Build the same command for read-only preflight and execution.
+
+```bash
+release=(node scripts/aws/run-production-backend-cli-activation.mjs
+  --coordinated-manifest "$RELEASE_DIR/release.json"
+  --authorization-reference "$(jq -c . "$RELEASE_DIR/terminal-authorization-reference.json")"
+  --sealed-migration-directory "$FROZEN"
+  --dba-runner "$DBA_RUNNER" --dba-tooling-checkout "$DBA_TOOLING"
+  --gate5-directory "$RELEASE_DIR/gate5" --web-authorization "$RELEASE_DIR/web-authorization.json"
+  --journal-dir "$RELEASE_DIR/journal")
+"${release[@]}" --verify-coordinated-preflight
+# Only after explicit production database and ECS approval:
+"${release[@]}"
+```
+
+Use Bash for the array commands. Before `DRAIN`, keep new printing and independent scheduled writers blocked and settle accepted work. The terminal scales the three writer services to zero and verifies that their ECS tasks stopped. Before typing `ZERO_WRITERS`, independently verify that database sessions drained and that no other caller can reconnect. This observation is operator-confirmed and recorded in the journal. The executor then runs the exact Bridge → Recovery → Support transactions, authenticates each committed receipt and its in-transaction successor guards, registers the four task definitions, and verifies immutable running digests and HTTPS health. Keep the external printing admission hold until the existing signed .24.1 session and fences are healthy.
+
+The authorization is consumed once. When a call has an ambiguous outcome, stop and reconcile CloudTrail, ECS, the DBA receipt folder and the durable journal. Before any successor admission, only verified committed transactions can be reversed, with an explicitly authorized drained inverse and fresh maintenance verification. After any successor admission, the executor retains the database successor. The original claimed deployer session may scale its confirmed writer tasks to zero even after the forward window closes. Continue through governed forward recovery. Preserve unresolved identities and fences.
+
+## Windows qualification
+
+Configure the existing `CONNECTOR_UPGRADE_CERTIFICATION_PERMIT` on the current backend under a separate production approval. Issue one permit at a time for the exact live manufacturer, printer, registration, agent and device. Its `backendSourceSha` is the deployed application SHA. Use a fresh attempt UUID and at most four hours of validity. Read the exact permitted predecessor, installer and runtime digests from the two unpublished catalogue entries. Do not install or publish either candidate without its separate authorization.
+
+On the original Windows user account, verify the installer before launching. Keep the existing maintenance hold and preserve the local state and dispatch journal. Run this once per approved hop, setting `$releaseDirectory` to the folder holding the authentic signed production installers.
+
+```powershell
+$hops = @{
+  '2026.11.29.3' = @{
+    Before = 'b1441b8b618645d36311e5ec9d02727c9e643f9618a2365e10ca94bcb001e704'
+    Installer = 'e16083ee4cc6637b7c1bd7e1c49751bed6d6602b3fceb0227f484403644e57fc'
+    After = '29ff26afb3319eab0cae34cfdb22fb9b48060cb750565cae1d648ea23076b1db'
+  }
+  '2026.11.29.4' = @{
+    Before = '29ff26afb3319eab0cae34cfdb22fb9b48060cb750565cae1d648ea23076b1db'
+    Installer = 'f40c6c6e2e0f5ad648b729925ef2124a8b17b72a272903e4a6e94eada07ed45e'
+    After = 'ad486d1bf40172188bf8f9dbe7ebf7b4119f405afb746867d5f5a55ea3e21308'
+  }
+}
+$version = Read-Host 'Enter the separately approved target version'
+if (-not $hops.ContainsKey($version)) { throw 'Unsupported version' }
+$hop = $hops[$version]
+$runtime = Join-Path $env:LOCALAPPDATA 'MSCQR\local-print-agent\bin\mscqr-local-print-agent.exe'
+$installer = Join-Path $releaseDirectory "MSCQR-Connector-Windows-$version.exe"
+if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ine $hop.Before) { throw 'Wrong predecessor' }
+if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $hop.Installer) { throw 'Wrong installer' }
+$signature = Get-AuthenticodeSignature -LiteralPath $installer
+if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
+    $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne 'L&D Health Ltd') {
+  throw 'Installer signature or timestamp is invalid'
+}
+$result = Start-Process -FilePath $installer -Wait -PassThru
+if ($result.ExitCode -ne 0) { throw "Installer stopped with exit code $($result.ExitCode)" }
+if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ine $hop.After) { throw 'Wrong installed runtime' }
+```
+
+Complete manufacturer sensitive authentication and keep the same printer and registration. Compare identity, public key, journal and startup state, then verify the authenticated maintenance release. Qualify the .29.3 runtime before requesting the .29.4 permit. Keep the recovery allowlist empty until the existing Zebra passes separately authorized physical recovery and quiescence qualification. [Existing connector acceptance procedure](../internal/connector-offline-upgrade-certification.md)

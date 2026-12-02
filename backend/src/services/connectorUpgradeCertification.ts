@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { LOCAL_PRINT_AGENT_SOURCE_VERSION } from "../local-print-agent/version";
 import { getConnectorReleaseManifest } from "./connectorReleaseService";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -27,16 +26,19 @@ export const getConnectorUpgradeCertificationPermit = (now = Date.now()): Permit
     const permit = permitSchema.parse(JSON.parse(raw));
     const issued = Date.parse(permit.issuedAt), expires = Date.parse(permit.expiresAt);
     const release = getConnectorReleaseManifest().releases.find(item => item.version === permit.targetVersion);
+    const candidate = release?.certification;
     if (issued > now || expires <= now || expires - issued > 4 * 60 * 60_000 ||
-        permit.targetVersion !== LOCAL_PRINT_AGENT_SOURCE_VERSION ||
         permit.backendSourceSha !== process.env.GIT_SHA ||
         permit.backendSourceSha !== process.env.RELEASE_GIT_SHA ||
         release?.publishedAt !== null || release.productionSignedAvailable ||
         Object.values(release.platforms).some(Boolean) ||
-        release.certification?.targetSourceSha !== permit.targetSourceSha ||
-        release.certification.installerSha256 !== permit.targetInstallerSha256 ||
-        release.certification.runtimeSha256 !== permit.targetRuntimeSha256 ||
-        permit.sourceVersion === permit.targetVersion) return null;
+        candidate?.targetSourceSha !== permit.targetSourceSha ||
+        candidate.installerSha256 !== permit.targetInstallerSha256 ||
+        candidate.runtimeSha256 !== permit.targetRuntimeSha256 ||
+        candidate.apiOrigin !== "https://mscqr.com" || candidate.uiOrigin !== "https://mscqr.com" ||
+        permit.sourceVersion === permit.targetVersion ||
+        !candidate.upgradeSources?.some(source => source.version === permit.sourceVersion &&
+          source.runtimeSha256 === permit.sourceRuntimeSha256)) return null;
     return permit;
   } catch { return null; }
 };

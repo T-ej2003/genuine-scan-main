@@ -109,6 +109,14 @@ jobs:
           echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
       - uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: '${{ steps.image.outputs.image_ref }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with: { image-ref: '${{ steps.image.outputs.image_ref }}', scanners: vuln, severity: 'HIGH,CRITICAL', format: json, output: '${{ runner.temp }}/mscqr-web.json', exit-code: '0' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-web-gate5-scan
+          path: ${{ runner.temp }}/mscqr-web.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Sign and attest immutable web image
         env:
           IMAGE_REF: ${{ steps.image.outputs.image_ref }}

@@ -82,6 +82,11 @@ jobs:
           test -z "$(git status --porcelain)"
           echo "source_contract=$(node -p 'require("./documents/security/rls-program/generated/checksums.json").sourceContractSha256')" >> "$GITHUB_OUTPUT"
           echo "migration_digest=$(node -p 'require("./documents/security/rls-program/generated/checksums.json").migrationSetDigest')" >> "$GITHUB_OUTPUT"
+      - name: Preserve signed production connector download
+        working-directory: release-source
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/backend/scripts/preserve-production-connector-download.mjs" backend/local-print-agent/releases > "$RUNNER_TEMP/current-connector.json"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: eu-west-2
@@ -120,6 +125,14 @@ jobs:
           for image in "$BACKEND_IMAGE" "$WORKER_IMAGE" "$RLS_EXECUTOR_IMAGE" "$RLS_CANARY_IMAGE"; do
             docker pull "$image"
           done
+      - name: Verify preserved installer inside the immutable backend
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version "$RUNNER_TEMP/current-connector.json")
+          digest=$(jq -er .sha256 "$RUNNER_TEMP/current-connector.json")
+          docker run --rm --net none --entrypoint node \
+            -v "$GITHUB_WORKSPACE/backend/scripts/preserve-production-connector-download.mjs:/tmp/verify-connector.mjs:ro" \
+            "$BACKEND_IMAGE" /tmp/verify-connector.mjs verify /app/local-print-agent/releases "$version" "$digest"
       - uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: '${{ env.BACKEND_IMAGE }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
       - uses: aquasecurity/trivy-action@v0.36.0
@@ -128,6 +141,18 @@ jobs:
         with: { image-ref: '${{ env.RLS_EXECUTOR_IMAGE }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
       - uses: aquasecurity/trivy-action@v0.36.0
         with: { image-ref: '${{ env.RLS_CANARY_IMAGE }}', severity: CRITICAL, ignore-unfixed: true, exit-code: '1' }
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with: { image-ref: '${{ env.BACKEND_IMAGE }}', scanners: vuln, severity: 'HIGH,CRITICAL', format: json, output: '${{ runner.temp }}/mscqr-backend.json', exit-code: '0' }
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with: { image-ref: '${{ env.WORKER_IMAGE }}', scanners: vuln, severity: 'HIGH,CRITICAL', format: json, output: '${{ runner.temp }}/mscqr-worker.json', exit-code: '0' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-green-stage-b-gate5-scans
+          path: |
+            ${{ runner.temp }}/mscqr-backend.json
+            ${{ runner.temp }}/mscqr-worker.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Generate SBOMs, sign, and attest provenance
         env:
           IMAGES_FILE: ${{ runner.temp }}/stage-b-images.jsonl
@@ -144,7 +169,7 @@ jobs:
             id="$(printf '%s' "$image_ref" | sha256sum | cut -c1-16)"
             docker save "$image_ref" -o "$RUNNER_TEMP/$id.tar"
             docker run --rm -v "$RUNNER_TEMP:/workspace:ro" anchore/syft:v1.38.0 "/workspace/$id.tar" -o spdx-json > "$RUNNER_TEMP/$id.spdx.json"
-            node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({releaseSha:process.env.IMAGE_TAG,checkoutSha:require("child_process").execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),workflowDefinitionRef:process.env.WORKFLOW_DEFINITION_REF,workflowDefinitionSha:process.env.WORKFLOW_DEFINITION_SHA,workflowRunId:process.env.GITHUB_RUN_ID,sourceContractSha256:process.env.SOURCE_CONTRACT_SHA256,migrationSetDigest:process.env.MIGRATION_SET_DIGEST,builtAt:new Date().toISOString()}))' "$RUNNER_TEMP/$id.provenance.json"
+            node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({releaseSha:process.env.IMAGE_TAG,checkoutSha:require("child_process").execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),workflowDefinitionRef:process.env.WORKFLOW_DEFINITION_REF,workflowDefinitionSha:process.env.WORKFLOW_DEFINITION_SHA,workflowRunId:process.env.GITHUB_RUN_ID,sourceContractSha256:process.env.SOURCE_CONTRACT_SHA256,migrationSetDigest:process.env.MIGRATION_SET_DIGEST,builtAt:new Date().toISOString(),...(JSON.parse(process.argv[2]).service === "backend" ? {preservedConnectorDownload:JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP+"/current-connector.json"))} : {})}))' "$RUNNER_TEMP/$id.provenance.json" "$record"
             "$GITHUB_WORKSPACE/scripts/aws/cosign-idempotent-sign-and-attest.sh" sign "$image_ref"
             "$GITHUB_WORKSPACE/scripts/aws/cosign-idempotent-sign-and-attest.sh" attest "$image_ref" spdxjson "$RUNNER_TEMP/$id.spdx.json"
             "$GITHUB_WORKSPACE/scripts/aws/cosign-idempotent-sign-and-attest.sh" attest "$image_ref" https://mscqr.com/attestations/stage-b-provenance/v1 "$RUNNER_TEMP/$id.provenance.json"
