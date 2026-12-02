@@ -283,6 +283,13 @@ export function assertDirectApproval(scope, authorization, deployerArn) {
   }
 }
 
+export function directStageJournalPhase({ claimDirect, registeredArn, resultArn }) {
+  if (claimDirect) return "claim";
+  if (registeredArn) return "registration";
+  if (resultArn) return "result";
+  return null;
+}
+
 async function coordinatedCli(values) {
   const { aws, audit, deploy, deployerArn, expiration } = coordinatedAws();
   const scopeBytes = fs.readFileSync(values["coordinated-manifest"]);
@@ -346,11 +353,16 @@ async function coordinatedCli(values) {
   const journalDir = fs.realpathSync(values["journal-dir"]);
   const stat = fs.statSync(journalDir);
   assert.ok(stat.isDirectory() && !(stat.mode & 0o077) && !journalDir.startsWith(root), "Private external journal required");
-  const journal = createAppOnlyEvidenceWriter({ repositoryRoot: root, sourceSha: scope.sourceSha,
-    preparationSha256: authorization.coordinatedReleaseSha256, directory: journalDir });
+  const phase = directStageJournalPhase({ claimDirect, registeredArn, resultArn });
+  const outputDirectory = phase ? path.join(journalDir, authorization.authorizationSha256, phase) : journalDir;
+  let journal;
   const evidence = (event) => {
+    journal ??= createAppOnlyEvidenceWriter({ repositoryRoot: root, sourceSha: scope.sourceSha,
+      preparationSha256: authorization.coordinatedReleaseSha256, directory: outputDirectory });
+    assert.equal(fs.realpathSync(outputDirectory), outputDirectory, "Symlinked release evidence directory");
     const local = journal.writeEvidence(event);
-    const key = `production-backend-cli-activation/${authorization.authorizationSha256}/journal/${path.basename(local.path)}`;
+    const suffix = phase ? `${phase}/` : "";
+    const key = `production-backend-cli-activation/${authorization.authorizationSha256}/journal/${suffix}${path.basename(local.path)}`;
     audit(["s3api", "put-object", "--bucket", PRODUCTION_ACTIVATION_LIFECYCLE.bucket, "--key", key,
       "--body", local.path, "--if-none-match", "*", "--server-side-encryption", "AES256"]);
   };

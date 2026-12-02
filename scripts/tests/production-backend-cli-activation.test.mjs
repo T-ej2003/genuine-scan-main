@@ -8,7 +8,7 @@ import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APP
 import { canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 import { APP_ONLY_DOMAINS } from "../aws/production-app-only-contract.mjs";
 import { createBackendCliActivationAuthorization, assertBackendCliActivationAuthorization } from "../aws/production-backend-cli-authorization.mjs";
-import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, assertDirectApproval, assertCoordinatedSessionLifetime, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, assertDirectApproval, assertCoordinatedSessionLifetime, createBackendCliAwsRunner, directStageJournalPhase, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
 
 test("release preflight reserves STS lifetime for bounded containment after the forward window", () => {
   const until = 30 * 60_000;
@@ -223,4 +223,13 @@ test("direct stage approval binds the exact deployer session, artifact and opera
   assert.throws(() => assertDirectApproval(scope, authorization, deployerArn + "-other"), /deployer session/);
   assert.throws(() => assertDirectApproval(scope, { candidateSourceSha: "d".repeat(40) }, deployerArn), /artifact source/);
   assert.throws(() => assertDirectApproval({ ...scope, quiescenceEvidenceSha256: "" }, authorization, deployerArn), /quiescence/);
+});
+
+test("separate direct CLI invocations have distinct immutable audit destinations", () => {
+  assert.deepEqual([
+    directStageJournalPhase({ claimDirect: true }),
+    directStageJournalPhase({ registeredArn: "candidate" }),
+    directStageJournalPhase({ resultArn: "candidate" }),
+    directStageJournalPhase({}),
+  ], ["claim", "registration", "result", null]);
 });
