@@ -410,9 +410,11 @@ async function coordinatedCli(values) {
   authenticate();
   const verifiedApplicability = await verifyImages();
   checkCoordinatedPolicies(aws, scope.iamPolicies);
-  const dba = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default" });
-  assert.equal(readJson(dba(["sts", "get-caller-identity", "--output", "json"])).Arn, scope.dbaExecutionArn,
-    "Private DBA runner identity is outside the approved scope");
+  if (!direct || scope.directStage === "migrate") {
+    const dba = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "default" });
+    assert.equal(readJson(dba(["sts", "get-caller-identity", "--output", "json"])).Arn, scope.dbaExecutionArn,
+      "Private DBA runner identity is outside the approved scope");
+  }
 
   const rds = aws(["rds", "describe-db-instances", "--db-instance-identifier", "mscqr-production-rls-green-phase2"]).DBInstances;
   assert.deepEqual(rds.map(instance => [instance.DbiResourceId, instance.EngineVersion]), [["db-3C27FYJOJ2IY27X7QGQG5YB4IM", "18.4"]]);
