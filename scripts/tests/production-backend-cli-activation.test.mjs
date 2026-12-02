@@ -8,7 +8,7 @@ import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APP
 import { canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 import { APP_ONLY_DOMAINS } from "../aws/production-app-only-contract.mjs";
 import { createBackendCliActivationAuthorization, assertBackendCliActivationAuthorization } from "../aws/production-backend-cli-authorization.mjs";
-import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, assertCoordinatedSessionLifetime, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
+import { assertBackendCliApprovalReadback, assertBackendCliProbe, assertBackendCliSourceImpact, assertDirectApproval, assertCoordinatedSessionLifetime, createBackendCliAwsRunner, pinCoordinatedDeployer, readBackendCliPredecessorSource, reserveAuthorization, runBackendCliActivation } from "../aws/run-production-backend-cli-activation.mjs";
 
 test("release preflight reserves STS lifetime for bounded containment after the forward window", () => {
   const until = 30 * 60_000;
@@ -212,4 +212,15 @@ test("symlinked journal directory is rejected before consuming approval", async 
       awsRun: () => { calls++; throw Error("AWS reached"); }, githubRun: () => { calls++; throw Error("GitHub reached"); } }), /private external journal directory/);
     assert.equal(calls, 0);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("direct stage approval binds the exact deployer session, artifact and operational evidence", () => {
+  const deployerArn = "arn:aws:sts::368992683803:assumed-role/mscqr-production-release-deployer/session";
+  const scope = { deployerArn, directStage: "migrate", artifactSourceSha: "a".repeat(40),
+    admissionEvidenceSha256: "b".repeat(64), quiescenceEvidenceSha256: "c".repeat(64) };
+  const authorization = { candidateSourceSha: scope.artifactSourceSha };
+  assert.doesNotThrow(() => assertDirectApproval(scope, authorization, deployerArn));
+  assert.throws(() => assertDirectApproval(scope, authorization, deployerArn + "-other"), /deployer session/);
+  assert.throws(() => assertDirectApproval(scope, { candidateSourceSha: "d".repeat(40) }, deployerArn), /artifact source/);
+  assert.throws(() => assertDirectApproval({ ...scope, quiescenceEvidenceSha256: "" }, authorization, deployerArn), /quiescence/);
 });

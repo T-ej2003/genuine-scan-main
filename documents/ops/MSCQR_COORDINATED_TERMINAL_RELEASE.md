@@ -2,6 +2,8 @@
 
 The existing backend CLI supports a coordinated, four-service release. The protected backend CLI authorization workflow approves the exact manifest digest. It performs no migration or deployment. The terminal authenticates the existing signed image releases and verifies the private DBA task's native AWS receipt after each committed stage.
 
+Direct AWS CLI execution is also supported through the stage verification procedure below. Both paths use the protected publication, approval and audit contracts.
+
 ## Prepare ECS authorization
 
 Generate a fresh policy bundle using the existing named roles. The command only reads IAM and runs its simulator.
@@ -60,7 +62,7 @@ Create a private `release-input.json` containing these fields. These values come
 - `forwardManifestSha256` is `d4d117960d9d792c4518f07e2bc231dd47a2b290a58abd5a8ddc9d3a068a2492`. `rollbackManifestSha256` is `ce7b97f2700e4214c7551267d65f056b873544559637be7dca1a1c2bb475d5fe`. `dbaRunnerSha256` is `795d3dc2aa0849920687d9037e766327a90eba1b410df2336f8d6d46b7205182`.
 - `dbaExecutionArn` is the exact separately approved private DBA caller. `from` and `until` are UTC timestamps inside the protected authorization's 30-minute validity. Use a forward window that leaves 32 minutes on the pinned AWS session for containment. Set `allowPreactivationRollback` to `true` only when the approved window explicitly covers the inverses.
 - `iamPolicies` is the contents of the policy bundle's `after-hashes.json`. `webAuthorizationSha256` is the signed web authorization's `authorizationSha256`.
-- `gate5` maps the same three repository names to `{digest, decision, reportSha256, highDispositions}`. Only the approved operator can set `decision` to `APPROVED`. Each present HIGH finding needs a reason under its exact `VulnerabilityID|PkgName|InstalledVersion` key. CRITICAL findings block the terminal unless authenticated evidence establishes non-applicability.
+- `gate5` maps the same three repository names to `{digest, decision, reportSha256}`. Only the approved operator can set `decision` to `APPROVED`. Unresolved HIGH findings remain visible under the exact `VulnerabilityID|PkgName|InstalledVersion` keys and do not represent accepted risk. CRITICAL findings block the terminal unless authenticated evidence establishes non-applicability.
 
 ### Gate 5 applicability evidence
 
@@ -95,7 +97,7 @@ fs.writeFileSync(output, JSON.stringify({ statement, signatureBase64 }) + "\n", 
 NODE
 ```
 
-Store the envelope as `<repository>.applicability.json`. Add its SHA-256 as `applicabilitySha256` in that repository's Gate 5 scope before protected approval. The runner verifies the signature with the pinned root attestation key and records accepted findings in the coordinated journal. Every remaining HIGH still requires its own operator disposition. A CRITICAL finding without valid applicable evidence blocks the release. If an image digest changes, verify the new image and signed SBOM before signing a new statement.
+Store the envelope as `<repository>.applicability.json`. Add its SHA-256 as `applicabilitySha256` in that repository's Gate 5 scope before protected approval. The runner verifies the signature with the pinned root attestation key and records accepted findings in the coordinated journal. The verifier records every remaining HIGH key and the original report hash. A CRITICAL finding without valid applicable evidence blocks the release. If an image digest changes, verify the new image and signed SBOM before signing a new statement.
 
 ```bash
 export RELEASE_DIR="$HOME/MSCQR-Recovery/pr898-release"
@@ -136,6 +138,53 @@ release=(node scripts/aws/run-production-backend-cli-activation.mjs
 Use Bash for the array commands. Before `DRAIN`, keep new printing and independent scheduled writers blocked and settle accepted work. The terminal scales the three writer services to zero and verifies that their ECS tasks stopped. Before typing `ZERO_WRITERS`, independently verify that database sessions drained and that no other caller can reconnect. This observation is operator-confirmed and recorded in the journal. The executor then runs the exact Bridge → Recovery → Support transactions, authenticates each committed receipt and its in-transaction successor guards, registers the four task definitions, and verifies immutable running digests and HTTPS health. Keep the external printing admission hold until the existing signed .24.1 session and fences are healthy.
 
 The authorization is consumed once. When a call has an ambiguous outcome, stop and reconcile CloudTrail, ECS, the DBA receipt folder and the durable journal. Before any successor admission, only verified committed transactions can be reversed, with an explicitly authorized drained inverse and fresh maintenance verification. After any successor admission, the executor retains the database successor. The original claimed deployer session may scale its confirmed writer tasks to zero even after the forward window closes. Continue through governed forward recovery. Preserve unresolved identities and fences.
+
+## Direct AWS CLI by stage
+
+Use the same protected authorization workflow, artifact references, named identities, journal and frozen packages. The approval binds exact JSON bytes. The verifier does not perform ECS or database writes. Its claim operation uses the existing conditional activation audit claim. It fails on replay. A lost claim or AWS response requires reconciliation against the journal, S3 audit record, CloudTrail and ECS before any retry.
+
+1. Prepare the initial service baseline as shown above before draining. Preserve its four `services` entries across stage approvals. Use separate private manifests. Set `sourceSha` to protected main (the release policy), `artifactSourceSha` to the actual protected build SHA and `deployerArn` to the exact current release-deployer STS ARN. Supply `artifactSourceSha` as `candidate_source_sha` in the approval dispatch. The verifier checks Stage B image-impact reuse across that range and authenticates the signed Stage B and web authorizations for the actual artifact source. Follow the existing authorization expiry requirements. Runtime or publication input changes require fresh publication. Preserve original scanner bytes and applicable signed evidence.
+2. Use `directStage: "drain"`, then `"migrate"`, then the exact ECS service name for each activation. Bind the SHA-256 of the independently verified admission evidence as `admissionEvidenceSha256`. For migration and activation, bind `quiescenceEvidenceSha256` as well. The operator verifies that the documented control covers all printing, diagnostics, pairing, upgrades, maintenance, independent writers and in-flight work. The verifier binds the evidence bytes. Its ECS checks alone cannot establish global quiescence.
+3. Use fresh protection for each independent stage. Prepare and verify the exact scope before consuming the approval. Keep the stage's authorized `from` and `until` and the named deployer session valid through the commands. Verify the same STS ARN from the shell before issuing AWS writes. Never use an expired stage claim to issue further writes. A subsequent authorized stage can use a fresh session. This separates waiting for quiescence from database and ECS authorization.
+
+Use the existing `release` array with the current stage manifest and authorization reference. Add the applicable evidence files and claim only at execution:
+
+```bash
+release+=(--admission-evidence "$ADMISSION_EVIDENCE")
+# For migrate and ECS activation stages:
+release+=(--quiescence-evidence "$QUIESCENCE_EVIDENCE")
+umask 077
+"${release[@]}" --verify-coordinated-preflight
+"${release[@]}" --claim-direct-stage > "$STAGE_PLAN.json"
+```
+
+For the drain stage, omit the quiescence argument until its evidence exists. Using the named release-deployer, scale only the three writers named by the stage plan to zero using `aws ecs update-service --cluster mscqr-prod-euw2-main --service "$service" --task-definition "$previous_arn" --desired-count 0`. Wait with `aws ecs wait services-stable` for those exact services. Settle accepted work and prevent independent writers from reconnecting. If relying on transient handoff expiry, record the last possible write and wait the full 900 seconds from that point. Independently verify zero application, pre-auth and worker database sessions before approving migration. Preserve unresolved print identities, diagnostics and journals.
+
+For migration, use the existing independently authorized private DBA runner and set `MSCQR_FROZEN_MIGRATION_DIR`, `MSCQR_APPROVED_RECEIPT_DIRECTORY`, `MSCQR_APPROVED_RELEASE_SHA` and `MSCQR_APPROVED_TOOLING_CHECKOUT` to the approved paths and policy SHA. Run `bash "$DBA_RUNNER" bridge-forward`, then `recovery-forward`, then `support-forward`. **After each command**, authenticate its ordered receipt prefix before starting the next:
+
+```bash
+# dba_tasks contains repeated --dba-task-arn arguments in committed order.
+node scripts/aws/run-production-backend-cli-activation.mjs --verify-native-dba-receipts   --dba-stage-prefix --sealed-migration-directory "$FROZEN"   --dba-execution-arn "$DBA_EXECUTION_ARN" --execution-from "$DBA_FROM"   --execution-until "$DBA_UNTIL" "${dba_tasks[@]}"
+```
+
+The approved ECS manifests bind the exact three ordered `dbaTaskArns`, `dbaFrom` and `dbaUntil` from that earlier execution. The verifier authenticates all three native receipts against the sealed SQL and task definitions. The sealed transactions verify their catalogue successors before committing. Keep other database writers fenced through the first activation. Any intervening database mutation invalidates the activation preparation.
+
+For each ECS approval, run the following with its own stage plan and `release` array. Backend readiness precedes the other services. Keep printing admission closed until the original signed .24.1 connector, printer state and fences are verified. Windows qualification is independent and separately authorized.
+
+```bash
+ecs=(aws --profile mscqr-production-release-deployer --region eu-west-2 --no-cli-pager ecs)
+cluster=mscqr-prod-euw2-main
+service=$(jq -er .service "$STAGE_PLAN.json")
+desired=$(jq -er .desiredCount "$STAGE_PLAN.json")
+jq -e .candidate "$STAGE_PLAN.json" > "$CANDIDATE_JSON"
+candidate_arn=$("${ecs[@]}" register-task-definition --cli-input-json "file://$CANDIDATE_JSON"   --query taskDefinition.taskDefinitionArn --output text)
+"${release[@]}" --direct-registered-task-definition "$candidate_arn"
+"${ecs[@]}" update-service --cluster "$cluster" --service "$service"   --task-definition "$candidate_arn" --desired-count "$desired"
+"${ecs[@]}" wait services-stable --cluster "$cluster" --services "$service"
+"${release[@]}" --direct-result-task-definition "$candidate_arn"
+```
+
+The final readback requires the approved candidate and exact running digest, with backend readiness or frontend HTTP smoke where applicable. Complete the existing authenticated functional acceptance before reopening admission. After a failed or ambiguous update, reconcile before making further changes. Before successor writer admission, use only explicitly approved qualified inverse stages for verified committed transactions, in reverse order while drained. Use `--dba-rollback-stage` with the exact inverse task receipt. After a successor writer could have started, retain the database successor and contain affected writers. Restore an application predecessor only if compatible with the catalogue that remains serving.
 
 ## Windows qualification
 

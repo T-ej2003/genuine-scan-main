@@ -125,6 +125,56 @@ function assertService(aws, entry, definition, count, { stable = true } = {}) {
   return service;
 }
 
+// Direct execution uses the same task shapes and readback checks as coordinated execution.
+export function verifyDirectEcsStage({ aws, scope, resultArn, registeredArn, verifyReceipts }) {
+  const { directStage, services, images } = scope;
+  const step = coordinatedServices.find(spec => spec.service === directStage);
+  assert.ok(step || ["drain", "migrate"].includes(directStage), "Unknown direct release stage");
+  assert.deepEqual(services.map(entry => entry.service), coordinatedServices.map(spec => spec.service));
+  const entries = coordinatedServices.map((spec, index) => {
+    const approved = services[index];
+    assert.equal(approved.digest, images[spec.repository]);
+    const previous = readDefinition(aws, spec, approved.previousArn);
+    assert.equal(appOnlyDefinitionSha256(previous), approved.predecessorSha256);
+    assert.equal(previous.containerDefinitions[0].image, imageRef(spec, approved.previousDigest));
+    const candidate = candidateFor(spec, previous, approved.digest);
+    assert.equal(appOnlyDefinitionSha256(candidate), approved.candidateSha256);
+    requireImages(aws, spec, [approved.digest, approved.previousDigest]);
+    return { spec, scope: approved, candidate };
+  });
+  const writers = entries.filter(({ spec }) => spec.repository !== "mscqr-web");
+  if (!step) {
+    assert.ok(!resultArn && !registeredArn);
+    for (const entry of writers) {
+      const drained = directStage === "migrate";
+      const service = assertService(aws, entry, entry.scope.previousArn, drained ? 0 : entry.spec.count);
+      if (!drained) assert.equal(service.deployments.find(item => item.status === "PRIMARY")?.id, entry.scope.deploymentId);
+    }
+    return { services: writers.map(({ spec, scope }) => ({ service: spec.service, previousArn: scope.previousArn })) };
+  }
+  // All four services depend on the authenticated full migration chain.
+  assert.deepEqual(verifyReceipts().receipts.map(item => item.stage), forward, "Database successor receipt chain is incomplete or out of order");
+  const entry = entries.find(value => value.spec === step);
+  const backend = entries[0];
+  if (step !== backend.spec) {
+    const previousActivation = readService(aws, backend.spec).taskDefinition;
+    assert.equal(appOnlyDefinitionSha256(readDefinition(aws, backend.spec, previousActivation)), backend.scope.candidateSha256);
+    assertService(aws, backend, previousActivation, backend.spec.count);
+  }
+  const candidateArn = resultArn ?? registeredArn;
+  if (candidateArn) {
+    assert.equal(appOnlyDefinitionSha256(readDefinition(aws, step, candidateArn)), entry.scope.candidateSha256, "Wrong candidate definition");
+  }
+  if (resultArn) {
+    const service = assertService(aws, entry, resultArn, step.count);
+    assert.equal(service.deployments.length, 1, "ECS candidate has not reached steady state");
+    assert.equal(service.deployments[0].rolloutState, "COMPLETED", "ECS candidate rollout is incomplete");
+  } else {
+    assertService(aws, entry, entry.scope.previousArn, step.repository === "mscqr-web" ? step.count : 0);
+  }
+  return { service: step.service, previousArn: entry.scope.previousArn, desiredCount: step.count, candidate: entry.candidate };
+}
+
 function update(aws, entry, definition, count) {
   return aws(["ecs", "update-service", "--cluster", APP_ONLY.clusterArn, "--service", serviceArn(entry.spec),
     "--task-definition", definitionArn(entry.spec, definition), "--desired-count", String(count)]);

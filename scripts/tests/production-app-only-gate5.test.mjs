@@ -52,7 +52,7 @@ function fixture({ editStatement = () => {}, editScan = () => {}, editEnvelope =
 test("a real signed, scoped MiniZip non-applicability statement passes and preserves raw scan bytes", () => {
   const input = fixture();
   const before = Buffer.from(input.scanBytes);
-  const [accepted] = verifyGate5Image(input);
+  const { applicability: [accepted] } = verifyGate5Image(input);
   assert.equal(accepted.finding, "CVE-2023-45853|zlib1g|1:1.2.13.dfsg-1+deb12u1");
   assert.equal(accepted.status, "not_affected");
   assert.equal(accepted.scannerSha256, sha(before));
@@ -78,7 +78,7 @@ test("Gate 5 rejects unsigned and invalid signatures", () => {
   assert.throws(() => verifyGate5Image(fixture({ editEnvelope: e => { e.signatureBase64 = "A".repeat(512); } })), /signature verification failed/);
 });
 
-test("missing evidence, unrelated CRITICAL findings and omitted HIGH dispositions fail closed", () => {
+test("missing evidence and unrelated CRITICAL findings fail closed", () => {
   const missing = fixture();
   delete missing.report.applicabilitySha256;
   assert.throws(() => verifyGate5Image(missing), /critical finding/);
@@ -86,16 +86,27 @@ test("missing evidence, unrelated CRITICAL findings and omitted HIGH disposition
     VulnerabilityID: "CVE-2026-12345", PkgName: "other", InstalledVersion: "1.0", Severity: "CRITICAL",
   }) });
   assert.throws(() => verifyGate5Image(unrelated), /critical finding/);
-  const high = fixture();
-  high.report.highDispositions = {};
-  assert.throws(() => verifyGate5Image(high), /HIGH|high findings/);
 });
 
-test("an authenticated HIGH non-applicability does not consume the operator disposition for another HIGH", () => {
+test("92 unresolved HIGH findings are reported without dispositions or risk acceptance", () => {
+  const input = fixture({ editScan: scan => {
+    const [critical, high] = scan.Results[0].Vulnerabilities;
+    scan.Results[0].Vulnerabilities = [critical, ...Array.from({ length: 92 }, (_, index) =>
+      ({ ...high, PkgName: `package-${index}` }))];
+  } });
+  delete input.report.highDispositions;
+  const result = verifyGate5Image(input);
+  assert.equal(result.unresolvedHigh.length, 92);
+  assert.ok(result.unresolvedHigh.includes("CVE-2025-6020|package-91|1.5.2"));
+  assert.equal(result.applicability.length, 1);
+});
+
+test("signed HIGH applicability remains visible and an unrelated HIGH is still unresolved", () => {
   const input = fixture({ editScan: scan => { scan.Results[0].Vulnerabilities[0].Severity = "HIGH"; } });
-  assert.equal(verifyGate5Image(input)[0].severity, "HIGH");
-  input.report.highDispositions = {};
-  assert.throws(() => verifyGate5Image(input), /high findings lack approval/);
+  delete input.report.highDispositions;
+  const result = verifyGate5Image(input);
+  assert.equal(result.applicability[0].severity, "HIGH");
+  assert.deepEqual(result.unresolvedHigh, ["CVE-2025-6020|libpam0g|1.5.2"]);
 });
 
 test("terminal verifies published artifacts and Gate 5 before admitting any production writes", () => {

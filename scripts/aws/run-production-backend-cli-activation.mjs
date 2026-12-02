@@ -22,7 +22,7 @@ import { createProductionEnvironmentApprovalEvidence, PRODUCTION_ENVIRONMENT_APP
 import { canonicalSha256, PRODUCTION_ACTIVATION_LIFECYCLE } from "./production-green-stage-b-contract.mjs";
 import { assertProtectedCheckout } from "./prepare-production-initial-activation-reconciler-installation.mjs";
 import { assertFrozenDbaPackage, forwardManifestSha, rollbackManifestSha, readNativeDbaReceipts } from "./production-native-dba-receipts.mjs";
-import { executeCoordinatedRelease, prepareCoordinatedTasks } from "./production-coordinated-activation.mjs";
+import { executeCoordinatedRelease, prepareCoordinatedTasks, verifyDirectEcsStage } from "./production-coordinated-activation.mjs";
 import { verifyGate5Image } from "./production-app-only-gate5.mjs";
 import { verifyCoordinatedWebRelease } from "./verify-production-web-release-authorization.mjs";
 import { verifyImageEvidenceSignature } from "./production-green-stage-b-image-evidence.mjs";
@@ -104,7 +104,7 @@ const reviewReadback = (githubRun, authorization, run) => {
     environment: api("environments/production"), approvals: api(`actions/runs/${run.id}/approvals`) });
 };
 
-export const reserveAuthorization = (run, authorization) => {
+export const reserveAuthorization = (run, authorization, { readOnly = false } = {}) => {
   const key = `production-backend-cli-activation/${authorization.authorizationSha256}/claim.json`;
   const body = { schemaVersion: 1, kind: "BACKEND_CLI_ACTIVATION_CLAIM", sourceSha: authorization.sourceSha,
     candidateSourceSha: authorization.candidateSourceSha, candidateDigest: authorization.candidateDigest,
@@ -117,7 +117,7 @@ export const reserveAuthorization = (run, authorization) => {
     const bytes = Buffer.from(`${JSON.stringify(body)}\n`);
     fs.writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
     // Conditional create is the one-use distributed claim. An ambiguous result stops; never retry.
-    run(["s3api", "put-object", "--bucket", PRODUCTION_ACTIVATION_LIFECYCLE.bucket,
+    if (!readOnly) run(["s3api", "put-object", "--bucket", PRODUCTION_ACTIVATION_LIFECYCLE.bucket,
       "--key", key, "--body", file, "--if-none-match", "*", "--server-side-encryption", "AES256", "--output", "json", "--no-cli-pager"]);
     const readback = path.join(directory, "readback.json");
     run(["s3api", "get-object", "--bucket", PRODUCTION_ACTIVATION_LIFECYCLE.bucket,
@@ -274,11 +274,28 @@ function checkCoordinatedPolicies(aws, expected) {
   assert.deepEqual(observed, expected, "The approved ECS authorization is not installed");
 }
 
+export function assertDirectApproval(scope, authorization, deployerArn) {
+  assert.equal(scope.deployerArn, deployerArn, "Wrong approved release-deployer session");
+  assert.equal(scope.artifactSourceSha, authorization.candidateSourceSha, "Wrong approved artifact source");
+  assert.match(scope.admissionEvidenceSha256 ?? "", /^[a-f0-9]{64}$/, "Approved admission evidence required");
+  if (scope.directStage !== "drain") {
+    assert.match(scope.quiescenceEvidenceSha256 ?? "", /^[a-f0-9]{64}$/, "Approved quiescence evidence required");
+  }
+}
+
 async function coordinatedCli(values) {
   const { aws, audit, deploy, deployerArn, expiration } = coordinatedAws();
   const scopeBytes = fs.readFileSync(values["coordinated-manifest"]);
   assert.ok(scopeBytes.length <= 65536, "Oversized coordinated manifest");
   const scope = readJson(scopeBytes);
+  const direct = Object.hasOwn(scope, "directStage");
+  const claimDirect = values["claim-direct-stage"];
+  const resultArn = values["direct-result-task-definition"];
+  const registeredArn = values["direct-registered-task-definition"];
+  assert.ok(direct || (!claimDirect && !resultArn && !registeredArn && !values["admission-evidence"] && !values["quiescence-evidence"]),
+    "Direct operation requires direct stage scope");
+  assert.ok([claimDirect, resultArn, registeredArn, values["verify-coordinated-preflight"]].filter(Boolean).length <= 1);
+  const artifactSourceSha = direct ? scope.artifactSourceSha : scope.sourceSha;
   if (values["prepare-coordinated"]) {
     assert.ok(Object.keys(values).every(key => ["coordinated-manifest", "prepare-coordinated"].includes(key)));
     const plan = prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope);
@@ -293,13 +310,22 @@ async function coordinatedCli(values) {
   const authorization = readJson(downloaded.bytes);
   assert.equal(fileSha(scopeBytes), authorization.coordinatedReleaseSha256, "Coordinated approval scope mismatch");
   assert.equal(scope.sourceSha, authorization.sourceSha);
+  assert.equal(artifactSourceSha, authorization.candidateSourceSha);
+  if (direct) {
+    assertDirectApproval(scope, authorization, deployerArn);
+    assert.equal(fileSha(fs.readFileSync(values["admission-evidence"])), scope.admissionEvidenceSha256, "Admission evidence changed");
+    if (scope.directStage !== "drain") {
+      assert.equal(fileSha(fs.readFileSync(values["quiescence-evidence"])), scope.quiescenceEvidenceSha256, "Quiescence evidence changed");
+    }
+  }
   assert.match(scope.sourceSha, /^[a-f0-9]{40}$/);
   assert.equal(scope.forwardManifestSha256, forwardManifestSha);
   assert.equal(scope.rollbackManifestSha256, rollbackManifestSha);
   const from = Date.parse(scope.from), until = Date.parse(scope.until);
   assert.ok(from >= Date.parse(authorization.issuedAt) - 30 * 60_000 && from < until &&
     until <= Date.parse(authorization.issuedAt) + 30 * 60_000, "Invalid coordinated authorization window");
-  assertCoordinatedSessionLifetime(expiration, until);
+  if (direct) assert.ok(expiration >= until, "AWS session expires inside the stage window");
+  else assertCoordinatedSessionLifetime(expiration, until);
   assert.equal(scope.services[0]?.previousArn, authorization.predecessorTaskDefinitionArn);
   assert.deepEqual(Object.keys(scope.images).sort(), ["mscqr-backend", "mscqr-web", "mscqr-worker"]);
   assert.equal(scope.images["mscqr-backend"], authorization.candidateDigest);
@@ -333,25 +359,27 @@ async function coordinatedCli(values) {
     const stageB = authenticateAppOnlyImages({ sourceSha: scope.sourceSha, candidateDigest: authorization.candidateDigest,
       publicationReference: authorization.publicationReference, authorizationReference: authorization.imageAuthorizationReference,
       repositoryRoot: root, githubRun, run: deploy });
-    assert.equal(stageB.candidateSourceSha, scope.sourceSha, "Exact-source application publication required");
+    assert.equal(stageB.candidateSourceSha, artifactSourceSha, "Wrong attested application source");
+    if (direct) assert.equal(stageB.imageImpact.webPublicationRequired, false, "Web inputs changed after publication");
     assert.equal(stageB.images.find(item => item.service === "worker")?.digest, scope.images["mscqr-worker"]);
     const trusted = downloadAppOnlyArtifact({ kind: "imageAuthorization", reference: authorization.imageAuthorizationReference,
       repositoryRoot: root, githubRun });
     const rootVerifier = createPinnedRootAttestationVerifier();
-    const web = await verifyCoordinatedWebRelease({ sourceSha: scope.sourceSha, stageBAuthorization: readJson(trusted.bytes),
+    const web = await verifyCoordinatedWebRelease({ sourceSha: artifactSourceSha, stageBAuthorization: readJson(trusted.bytes),
       webAuthorization: readJson(fs.readFileSync(values["web-authorization"])), verifyWeb: rootVerifier,
       verifyStageBImageEvidence: options => verifyImageEvidenceSignature({ ...options, verify: rootVerifier }) });
     assert.equal(web.webImageRef, `368992683803.dkr.ecr.eu-west-2.amazonaws.com/mscqr-web@${scope.images["mscqr-web"]}`);
     assert.equal(web.webAuthorizationSha256, scope.webAuthorizationSha256);
     assert.deepEqual(Object.keys(scope.gate5).sort(), Object.keys(scope.images).sort());
     const directory = fs.realpathSync(values["gate5-directory"]);
-    return Object.entries(scope.images).flatMap(([repo, digest]) => {
+    return Object.entries(scope.images).map(([repo, digest]) => {
       const report = scope.gate5[repo];
       const read = suffix => fs.readFileSync(path.join(directory, `${repo}${suffix}.json`));
-      return verifyGate5Image({ imageRef: `368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`, report,
+      const findingEvidence = verifyGate5Image({ imageRef: `368992683803.dkr.ecr.eu-west-2.amazonaws.com/${repo}@${digest}`, report,
         scanBytes: read(""), ...(report.applicabilitySha256 !== undefined && {
           applicabilityBytes: read(".applicability"), sbomBytes: read(".sbom"),
         }), requiredUntil: until, verify: rootVerifier });
+      return { repository: repo, digest, reportSha256: report.reportSha256, ...findingEvidence };
     });
   };
   const assertForwardWindow = () => {
@@ -377,6 +405,42 @@ async function coordinatedCli(values) {
   const rds = aws(["rds", "describe-db-instances", "--db-instance-identifier", "mscqr-production-rls-green-phase2"]).DBInstances;
   assert.deepEqual(rds.map(instance => [instance.DbiResourceId, instance.EngineVersion]), [["db-3C27FYJOJ2IY27X7QGQG5YB4IM", "18.4"]]);
   const receiptDirectory = path.join(journalDir, "dba-receipts");
+  if (direct) {
+    assert.ok(claimDirect || resultArn || registeredArn || values["verify-coordinated-preflight"], "Choose direct preflight, claim or result verification");
+    const plan = verifyDirectEcsStage({ aws, scope, resultArn, registeredArn, verifyReceipts: () => {
+      assert.ok(Date.parse(scope.dbaUntil) <= from, "Migration receipts must precede this stage");
+      return readNativeDbaReceipts({ aws, directory: folder, taskArns: scope.dbaTaskArns,
+        executionArn: scope.dbaExecutionArn, from: scope.dbaFrom, until: scope.dbaUntil });
+    } });
+    if (resultArn && scope.directStage === APP_ONLY.service) {
+      const readiness = await fetch(CANONICAL_PRODUCTION_READINESS_URL, {
+        redirect: "error", signal: AbortSignal.timeout(15000), cache: "no-store",
+      });
+      assert.equal(readiness.status, 200);
+      assertProductionBackendReadiness(await readiness.json(), { expectedReleaseSha: artifactSourceSha });
+    }
+    if (resultArn && scope.directStage === "mscqr-frontend-servi-euw2") {
+      const response = await fetch(`${CANONICAL_PRODUCTION_ORIGIN}/login`, {
+        redirect: "error", signal: AbortSignal.timeout(15000), cache: "no-store",
+      });
+      assert.equal(response.status, 200);
+      await response.body?.cancel();
+    }
+    const status = claimDirect ? "DIRECT_STAGE_CLAIMED" : resultArn ? "DIRECT_STAGE_RESULT_VERIFIED" :
+      registeredArn ? "DIRECT_REGISTRATION_VERIFIED" : "DIRECT_PREFLIGHT_VERIFIED";
+    if (claimDirect) {
+      authenticate();
+      const claim = reserveAuthorization(audit, authorization);
+      evidence({ status, claim, stage: scope.directStage, deployerArn, artifactSourceSha, verifiedApplicability });
+    }
+    if (resultArn || registeredArn) {
+      reserveAuthorization(audit, authorization, { readOnly: true });
+      evidence({ status, stage: scope.directStage, taskDefinitionArn: resultArn ?? registeredArn, artifactSourceSha });
+    }
+    process.stdout.write(`${JSON.stringify({ status, stage: scope.directStage, from: scope.from, until: scope.until,
+      releasePolicySha: scope.sourceSha, artifactSourceSha, verifiedApplicability, ...plan }, null, 2)}\n`);
+    return;
+  }
   if (values["verify-coordinated-preflight"]) {
     assert.deepEqual(prepareCoordinatedTasks({ aws, images: scope.images }).map(entry => entry.scope), scope.services);
     process.stdout.write('COORDINATED_PREFLIGHT_VERIFIED\n');
@@ -451,17 +515,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       "dba-task-arn": { type: "string", multiple: true }, "dba-execution-arn": { type: "string" }, "execution-from": { type: "string" },
       "execution-until": { type: "string" },
       "coordinated-manifest": { type: "string" }, "prepare-coordinated": { type: "boolean" },
-      "verify-coordinated-preflight": { type: "boolean" }, "dba-runner": { type: "string" },
+      "verify-coordinated-preflight": { type: "boolean" }, "claim-direct-stage": { type: "boolean" },
+      "direct-result-task-definition": { type: "string" }, "direct-registered-task-definition": { type: "string" }, "admission-evidence": { type: "string" },
+      "quiescence-evidence": { type: "string" }, "dba-stage-prefix": { type: "boolean" },
+      "dba-rollback-stage": { type: "string" }, "dba-runner": { type: "string" },
       "dba-tooling-checkout": { type: "string" }, "gate5-directory": { type: "string" },
       "web-authorization": { type: "string" } }, strict: true });
     if (values["coordinated-manifest"]) {
-      const allowed = ["coordinated-manifest", "prepare-coordinated", "verify-coordinated-preflight", "authorization-reference",
+      const allowed = ["coordinated-manifest", "prepare-coordinated", "verify-coordinated-preflight", "claim-direct-stage", "direct-result-task-definition", "direct-registered-task-definition", "admission-evidence", "quiescence-evidence", "authorization-reference",
         "sealed-migration-directory", "dba-runner", "dba-tooling-checkout", "gate5-directory", "web-authorization", "journal-dir"];
       assert.ok(Object.keys(values).every(key => allowed.includes(key)));
       await coordinatedCli(values);
     } else if (values["verify-native-dba-receipts"]) {
       assert.ok(Object.keys(values).every(key => ["verify-native-dba-receipts", "sealed-migration-directory",
-        "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].includes(key)));
+        "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until", "dba-stage-prefix", "dba-rollback-stage"].includes(key)));
       const run = createProductionAwsCommandRunner({ credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE,
         profile: "mscqr-production-release-deployer" });
       const audit = createBackendCliAwsRunner();
@@ -475,11 +542,12 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       const aws = args => jsonResponse(["logs", "cloudtrail"].includes(args[0]) ? audit : run, args);
       const result = readNativeDbaReceipts({ aws, directory: values["sealed-migration-directory"],
         taskArns: values["dba-task-arn"], executionArn: values["dba-execution-arn"],
-        from: values["execution-from"], until: values["execution-until"] });
+        from: values["execution-from"], until: values["execution-until"],
+        stagePrefix: values["dba-stage-prefix"], rollbackStage: values["dba-rollback-stage"] });
       process.stdout.write(`${JSON.stringify({ status: "NATIVE_DBA_RECEIPTS_VERIFIED", ...result })}\n`);
     } else {
-      assert.ok(!["sealed-migration-directory", "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until"].some(key => key in values));
-      assert.ok(!["prepare-coordinated", "verify-coordinated-preflight", "dba-runner", "dba-tooling-checkout",
+      assert.ok(!["sealed-migration-directory", "dba-task-arn", "dba-execution-arn", "execution-from", "execution-until", "dba-stage-prefix", "dba-rollback-stage"].some(key => key in values));
+      assert.ok(!["prepare-coordinated", "verify-coordinated-preflight", "claim-direct-stage", "direct-result-task-definition", "direct-registered-task-definition", "admission-evidence", "quiescence-evidence", "dba-runner", "dba-tooling-checkout",
         "gate5-directory", "web-authorization"].some(key => key in values));
       const result = await runBackendCliActivation({ reference: parseAppOnlyArtifactReference(values["authorization-reference"]),
         profile: values["aws-profile"], probeProfile: values["probe-aws-profile"], journalDir: values["journal-dir"] });
