@@ -37,6 +37,7 @@ try {
     @{name='partial';identity=$true;partial=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='orphan journal';journal=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='orphan payload';orphan=$true;expected='INCONSISTENT_INSTALLATION'},
+    @{name='retained with empty bin';identity=$true;emptyBin=$true;expected='RETAINED_STATE_REINSTALL'},
     @{name='corrupt retained';identity=$true;corrupt=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='retained running';identity=$true;running=$true;expected='INCONSISTENT_INSTALLATION'}
   )) {
@@ -63,6 +64,7 @@ try {
     }
     if($case.journal) {New-Item -ItemType Directory -Path (Join-Path $profile '.mscqr\dispatch-journal') -Force | Out-Null}
     if($case.orphan) {[IO.File]::WriteAllText((Join-Path $live 'unknown.exe'),'synthetic fixture')}
+    if($case.emptyBin) {New-Item -ItemType Directory -Path (Join-Path $live 'bin') -Force | Out-Null}
     if($case.complete) {
       foreach($name in @('bin\mscqr-local-print-agent.exe','bin\start-local-print-agent.cmd',
         'unins000.exe','unins000.dat','Install Connector.cmd','connector-upgrade-transaction.ps1')) {

@@ -142,6 +142,9 @@ function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveD
   }
   if(Test-Path -LiteralPath $live -PathType Container) {
     foreach($entry in @(Get-ChildItem -LiteralPath $live -Force)) {
+      if($entry.Name -eq 'bin' -and $entry.PSIsContainer -and
+         -not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+         -not @(Get-ChildItem -LiteralPath $entry.FullName -Force).Count) {continue}
       if($entry.Name -notin @('agent.env','install-result.json','logs') -or
          ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'INCONSISTENT_INSTALLATION: unexpected files remain in the connector application directory.'

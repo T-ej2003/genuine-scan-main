@@ -225,6 +225,11 @@ function Invoke-MscqrUninstallPreflight {
     Remove-Item -LiteralPath $startup -Force
   }
   if(@(Get-MscqrOwnedRuntime).Count) {throw 'Connector restarted before application removal.'}
+  if(Test-Path -LiteralPath $wrapper -PathType Leaf) {
+    Assert-MscqrPlainPath $wrapper
+    if(-not (Get-Content -LiteralPath $wrapper -Raw).Contains($runtime)) {throw 'Startup wrapper changed before removal.'}
+    Remove-Item -LiteralPath $wrapper -Force
+  }
   $lock=Join-Path $live 'mscqr-local-print-agent.lock'
   Assert-MscqrPlainPath $lock
   if(Test-Path -LiteralPath $lock -PathType Leaf) {Remove-Item -LiteralPath $lock -Force}

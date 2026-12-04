@@ -72,13 +72,13 @@ try {
   [IO.File]::WriteAllText($staleLock,'{"pid":0,"version":"2026.12.4.1","startedAt":"2026-12-04T00:00:00Z"}')
   Invoke-MscqrUninstallPreflight
   if(Test-Path -LiteralPath $staleLock) {throw 'An owned stale runtime lock survived preflight.'}
-  if((Test-Path -LiteralPath $startup) -or -not (Test-Path -LiteralPath $wrapper)) {throw 'Uninstall preflight did not detach startup before binary removal.'}
+  if((Test-Path -LiteralPath $startup) -or (Test-Path -LiteralPath $wrapper)) {throw 'Uninstall preflight did not remove owned startup files before binary removal.'}
   Write-MscqrUninstallResult 'removal' 'UNINSTALL_INCOMPLETE' 'Synthetic interrupted Inno removal.' $false $true 'failure'
   Invoke-MscqrUninstallPreflight
-  if((Test-Path -LiteralPath $startup) -or -not (Test-Path -LiteralPath $wrapper)) {throw 'Retry preflight did not keep startup detached.'}
+  if((Test-Path -LiteralPath $startup) -or (Test-Path -LiteralPath $wrapper)) {throw 'Retry preflight did not keep startup detached.'}
   try {Invoke-MscqrUninstallComplete;throw 'Uninstall completion accepted an installation Inno had not removed.'}
   catch {if($_.Exception.Message -ne 'Inno did not remove the owned executable and installation registration.'){throw}}
-  if(-not (Test-Path -LiteralPath $wrapper)) {throw 'Failed completion removed the wrapper.'}
+  if(-not (Test-Path -LiteralPath $runtime)) {throw 'Failed completion removed the runtime.'}
   foreach($path in $tracked) {Microsoft.PowerShell.Management\Remove-Item -LiteralPath $path -Force}
   $script:registryPresent=$false
   Invoke-MscqrUninstallComplete
