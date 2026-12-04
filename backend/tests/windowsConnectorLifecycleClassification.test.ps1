@@ -37,6 +37,7 @@ try {
     @{name='partial';identity=$true;partial=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='orphan journal';journal=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='orphan payload';orphan=$true;expected='INCONSISTENT_INSTALLATION'},
+    @{name='retained with empty bin';identity=$true;emptyBin=$true;expected='RETAINED_STATE_REINSTALL'},
     @{name='corrupt retained';identity=$true;corrupt=$true;expected='INCONSISTENT_INSTALLATION'},
     @{name='retained running';identity=$true;running=$true;expected='INCONSISTENT_INSTALLATION'}
   )) {
@@ -63,6 +64,7 @@ try {
     }
     if($case.journal) {New-Item -ItemType Directory -Path (Join-Path $profile '.mscqr\dispatch-journal') -Force | Out-Null}
     if($case.orphan) {[IO.File]::WriteAllText((Join-Path $live 'unknown.exe'),'synthetic fixture')}
+    if($case.emptyBin) {New-Item -ItemType Directory -Path (Join-Path $live 'bin') -Force | Out-Null}
     if($case.complete) {
       foreach($name in @('bin\mscqr-local-print-agent.exe','bin\start-local-print-agent.cmd',
         'unins000.exe','unins000.dat','Install Connector.cmd','connector-upgrade-transaction.ps1')) {
@@ -82,6 +84,33 @@ try {
     if($actual -cne $case.expected) {throw "Classification $($case.name): expected $($case.expected), got $actual"}
     Write-Host "PASS classification $($case.name)"
   }
+  $profile=Join-Path $root 'repair'
+  $live=Join-Path $profile 'app'
+  $env:USERPROFILE=$profile
+  $env:APPDATA=Join-Path $profile 'Roaming'
+  $script:registryPresent=$true
+  $script:running=$false
+  $startup=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\MSCQR Connector.vbs'
+  $wrapper=Join-Path $live 'bin\start-local-print-agent.cmd'
+  $candidate=Join-Path $profile 'candidate.exe'
+  New-Item -ItemType Directory -Path (Split-Path $startup),$live -Force | Out-Null
+  $launcher=@("Set WshShell = CreateObject(`"WScript.Shell`")", "WshShell.Run chr(34) & `"$wrapper`" & chr(34), 0, False") -join "`r`n"
+  [IO.File]::WriteAllText($startup,'unrelated launcher')
+  try {
+    Get-MscqrInstallationClassification $profile $live $candidate '2026.11.24.1' -Repair | Out-Null
+    throw 'Unrelated launcher was accepted.'
+  } catch {if($_.Exception.Message -ne 'Startup registration does not match the generated connector launcher.') {throw}}
+  if([IO.File]::ReadAllText($startup) -ne 'unrelated launcher') {throw 'Unrelated launcher was changed.'}
+  [IO.File]::WriteAllText($startup,$launcher)
+  if((Get-MscqrInstallationClassification $profile $live $candidate '2026.11.24.1') -cne 'PARTIAL_INSTALL_REPAIR') {throw 'Owned stopped remnant was not classified for repair.'}
+  try {
+    Get-MscqrInstallationClassification $profile $live $candidate '2026.11.20.1' -Repair | Out-Null
+    throw 'A downgrade was accepted.'
+  } catch {if($_.Exception.Message -ne 'Connector setup cannot install an older version.') {throw}}
+  if(-not (Test-Path -LiteralPath $startup)) {throw 'Classification or downgrade refusal removed the launcher.'}
+  if((Get-MscqrInstallationClassification $profile $live $candidate '2026.11.24.1' -Repair) -cne 'CLEAN_INSTALL' -or
+      (Test-Path -LiteralPath $startup)) {throw 'Repair of owned registration and stale launcher did not permit a clean install.'}
+  Write-Host 'PASS missing runtime repair removes only the owned launcher, preserves unrelated startup files and refuses downgrade'
 } finally {
   $env:USERPROFILE=$originalProfile
   $env:APPDATA=$originalAppData

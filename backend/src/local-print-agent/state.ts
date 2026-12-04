@@ -1,7 +1,9 @@
+import { execFile } from "child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
+import { promisify } from "util";
 const STATE_SOURCE = Symbol("connector-state-source");
 const STATE_CONTENT_HASH = Symbol("connector-state-content-hash");
 
@@ -33,6 +35,38 @@ export type AgentState = {
 const DEFAULT_STATE_FILE = path.join(os.homedir(), ".mscqr", "local-print-agent-state.json");
 const LEGACY_STATE_FILE = path.join(os.homedir(), ".authenticqr", "local-print-agent-state.json");
 const STATE_FILE = process.env.PRINT_AGENT_STATE_FILE || DEFAULT_STATE_FILE;
+const invoke = promisify(execFile);
+
+const protectWindowsStateOwner = async (file: string) => {
+  if (process.platform !== "win32") return;
+  const windows = process.env.SystemRoot || process.env.WINDIR;
+  if (!windows || !path.isAbsolute(windows)) throw new Error("Windows identity ownership cannot be verified.");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')",
+    "$file = $env:MSCQR_STATE_OWNER_FILE",
+    "$item = Get-Item -LiteralPath $file -Force",
+    "if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Expected a regular identity file.' }",
+    "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+    "$acl = Get-Acl -LiteralPath $file",
+    "$owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+    "if ($owner -eq $user.Value) { exit 0 }",
+    "if ($owner -ne 'S-1-5-32-544') { throw 'Unexpected owner for a new identity file.' }",
+    "$acl.SetOwner($user)",
+    "Set-Acl -LiteralPath $file -AclObject $acl",
+    "if ((Get-Acl -LiteralPath $file).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value) { throw 'Identity owner verification failed.' }",
+  ].join("; ");
+  try {
+    await invoke(path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command", script], {
+        env: { ...process.env, MSCQR_STATE_OWNER_FILE: path.resolve(file) },
+        windowsHide: true,
+        timeout: 10000,
+      });
+  } catch {
+    throw new Error("Windows identity ownership cannot be verified.");
+  }
+};
 
 const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
 const normalizeBackendUrl = (value: string | null) => {
@@ -81,6 +115,7 @@ const initializeAgentState = async (): Promise<AgentState> => {
   await fs.mkdir(path.dirname(STATE_FILE), { recursive: true });
   try {
     await fs.writeFile(STATE_FILE, JSON.stringify(initial, null, 2), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    await protectWindowsStateOwner(STATE_FILE);
     return initial;
   } catch (error: any) {
     if (error?.code !== "EEXIST") throw error;
@@ -172,6 +207,8 @@ export const saveAgentState = async (state: AgentState) => {
       ),
       { encoding: "utf8", mode: 0o600, flag: "wx" }
     );
+    // Windows renames the temporary file with its owner. Set it before replacing the identity.
+    await protectWindowsStateOwner(temporaryFile);
     await fs.rename(temporaryFile, destination);
   } finally {
     await fs.rm(temporaryFile, { force: true });

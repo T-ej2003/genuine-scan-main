@@ -20,7 +20,7 @@ assert.notEqual(bridge.version, LOCAL_PRINT_AGENT_SOURCE_VERSION);
 const release = { ...bridge };
 const candidate = release.certification;
 const recovery = JSON.parse(readFileSync(join(__dirname, '../local-print-agent/releases/manifest.json')))
-  .releases.find(item => item.version === LOCAL_PRINT_AGENT_SOURCE_VERSION);
+  .releases.find(item => item.version === '2026.11.29.4');
 assert.equal(recovery.certification.targetSourceSha, '43aaa3dd239f57ae77021017a9cc4a9605d27c21');
 assert.equal(recovery.publishedAt, null);
 assert.deepEqual(recovery.platforms, {});
@@ -58,6 +58,10 @@ assert.equal(getConnectorUpgradeCertificationPermit(now), null, 'skipping the br
 const nextFromBridge = { ...next, sourceVersion: bridge.version, sourceRuntimeSha256: candidate.runtimeSha256 };
 process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(nextFromBridge);
 assert.deepEqual(getConnectorUpgradeCertificationPermit(now), nextFromBridge);
+if (LOCAL_PRINT_AGENT_SOURCE_VERSION !== recovery.version) {
+  process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...nextFromBridge, targetVersion: LOCAL_PRINT_AGENT_SOURCE_VERSION });
+  assert.equal(getConnectorUpgradeCertificationPermit(now), null, 'a local candidate needs its own certification record');
+}
 process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...nextFromBridge, sourceRuntimeSha256: '9'.repeat(64) });
 assert.equal(getConnectorUpgradeCertificationPermit(now), null, 'wrong installed runtime is denied');
 recovery.certification.uiOrigin = 'https://127.0.0.1:18443';

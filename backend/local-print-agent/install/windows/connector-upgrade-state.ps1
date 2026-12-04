@@ -68,7 +68,17 @@ function Resolve-MscqrUpgradeState([string]$UserProfile,[string]$LiveDirectory,[
 # Classify only the installation owned by this AppId. A retained identity is
 # deliberately distinct from a complete installation and is never initialized
 # again by the reinstall path.
-function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveDirectory,[string]$Candidate) {
+function Assert-MscqrOwnedStartupLauncher([string]$Startup,[string]$Wrapper) {
+  Assert-MscqrPlainPath $Startup
+  if(-not (Test-Path -LiteralPath $Startup)) {return}
+  $expected=@("Set WshShell = CreateObject(`"WScript.Shell`")", "WshShell.Run chr(34) & `"$Wrapper`" & chr(34), 0, False") -join "`n"
+  if(-not (Test-Path -LiteralPath $Startup -PathType Leaf) -or
+      (Get-Content -LiteralPath $Startup -Raw).Replace("`r`n","`n").TrimEnd() -cne $expected) {
+    throw 'Startup registration does not match the generated connector launcher.'
+  }
+}
+
+function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveDirectory,[string]$Candidate,[string]$TargetVersion,[switch]$Repair) {
   $live=[IO.Path]::GetFullPath($LiveDirectory).TrimEnd('\')
   $startup=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\MSCQR Connector.vbs'
   $registry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
@@ -79,6 +89,11 @@ function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveD
   foreach($item in $required) {Assert-MscqrPlainPath $item}
   $present=@($required | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
   $registered=Test-Path -LiteralPath $registry
+  if($registered -and $TargetVersion) {
+    $version=(Get-MscqrUninstallSnapshot $live | Where-Object name -eq 'DisplayVersion').value
+    if($version -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {throw 'Connector setup requires a verified installed version.'}
+    if([version]$version -gt [version]$TargetVersion) {throw 'Connector setup cannot install an older version.'}
+  }
   $modern=Join-Path $UserProfile '.mscqr\local-print-agent-state.json'
   $legacy=Join-Path $UserProfile '.authenticqr\local-print-agent-state.json'
   $environment=Join-Path $live 'agent.env'
@@ -87,6 +102,8 @@ function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveD
   $identityCandidatePresent=(Test-Path -LiteralPath $modern) -or (Test-Path -LiteralPath $legacy) -or
     (Test-Path -LiteralPath $environment)
   $journal=Join-Path $UserProfile '.mscqr\dispatch-journal'
+  $outbox="$journal.completion-receipts-v1"
+  Assert-MscqrPlainPath $outbox
   if($present.Count -eq $required.Count -and $registered) {
     if(-not $identityCandidatePresent) {throw 'INCONSISTENT_INSTALLATION: installed connector identity is missing.'}
     Get-MscqrUninstallSnapshot $live | Out-Null
@@ -95,10 +112,39 @@ function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveD
     return 'EXISTING_INSTALL_UPGRADE'
   }
   if($present.Count -gt 0 -or $registered) {
-    throw 'INCONSISTENT_INSTALLATION: installed executable, startup or AppId registration is incomplete. Preserve all files for review.'
+    $runtime=$required[0];$wrapper=$required[1];$uninstaller=$required[2]
+    if(-not $TargetVersion -or (Test-Path -LiteralPath $runtime)) {
+      throw 'INCONSISTENT_INSTALLATION: installed executable, startup or AppId registration is incomplete. Preserve all files for review.'
+    }
+    Assert-MscqrStoppedInstallation
+    if(Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+      Assert-MscqrSignedFile $uninstaller (Get-FileHash -LiteralPath $uninstaller -Algorithm SHA256).Hash
+    } elseif(-not $registered -and -not (Test-Path -LiteralPath $startup -PathType Leaf)) {
+      throw 'Partial application files have no verified connector registration.'
+    }
+    Assert-MscqrOwnedStartupLauncher $startup $wrapper
+    $upgradeRecord=Join-Path (Split-Path $live) 'connector-upgrade\transaction.json'
+    Assert-MscqrPlainPath $upgradeRecord
+    if((Test-Path -LiteralPath $upgradeRecord) -and (Read-MscqrJson $upgradeRecord).phase -cne 'COMMITTED') {
+      throw 'Interrupted upgrade must use the existing authenticated recovery path.'
+    }
+    $retain=$identityCandidatePresent
+    if($retain) {Resolve-MscqrUpgradeState $UserProfile $live $Candidate | Out-Null}
+    if((Test-Path -LiteralPath $journal) -or (Test-Path -LiteralPath $outbox)) {
+      if(-not $retain) {throw 'Retained dispatch journal has no verified connector identity.'}
+      Get-MscqrDispatchJournalFiles $journal | Out-Null
+    }
+    if(-not $Repair) {return 'PARTIAL_INSTALL_REPAIR'}
+    if(Test-Path -LiteralPath $startup) {Remove-Item -LiteralPath $startup -Force}
+    # Inno reuses the canonical AppId and rewrites its installation registration.
+    if($retain) {return 'RETAINED_STATE_REINSTALL'}
+    return 'CLEAN_INSTALL'
   }
   if(Test-Path -LiteralPath $live -PathType Container) {
     foreach($entry in @(Get-ChildItem -LiteralPath $live -Force)) {
+      if($entry.Name -eq 'bin' -and $entry.PSIsContainer -and
+         -not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+         -not @(Get-ChildItem -LiteralPath $entry.FullName -Force).Count) {continue}
       if($entry.Name -notin @('agent.env','install-result.json','logs') -or
          ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'INCONSISTENT_INSTALLATION: unexpected files remain in the connector application directory.'
@@ -112,7 +158,7 @@ function Get-MscqrInstallationClassification([string]$UserProfile,[string]$LiveD
     Get-MscqrDispatchJournalFiles $journal | Out-Null
     return 'RETAINED_STATE_REINSTALL'
   }
-  if(Test-Path -LiteralPath $journal) {
+  if((Test-Path -LiteralPath $journal) -or (Test-Path -LiteralPath $outbox)) {
     throw 'INCONSISTENT_INSTALLATION: retained configuration or journal exists without a valid identity.'
   }
   return 'CLEAN_INSTALL'

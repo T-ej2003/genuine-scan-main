@@ -228,7 +228,7 @@ const run = async () => {
     "Windows installer must expand the supported per-user profile environment constant before signing"
   );
   const supportedInnoConstants = new Set([
-    "app", "cmd", "tmp", "srcexe", "sys", "localappdata", "userstartup", "%USERPROFILE",
+    "app", "cmd", "tmp", "srcexe", "sys", "sysnative", "localappdata", "userstartup", "%USERPROFILE",
     "param:MSCQRRECOVER|",
   ]);
   assert(installerTemplate.includes("RunUpgrade('Acquire')") &&
@@ -244,23 +244,44 @@ const run = async () => {
     !installerTemplate.includes("[UninstallRun]") &&
       installerTemplate.includes("InitializeUninstall") &&
       installerTemplate.includes("CurUninstallStepChanged") &&
-      installerTemplate.includes("-Operation Preflight") &&
-      installerTemplate.includes("-Operation Complete"),
+      installerTemplate.includes("RunUninstallHelper('Preflight', Code)") &&
+      installerTemplate.includes("'Complete', Code)"),
     "Windows removal must finish safety preflight before Inno deletes owned files and verify preservation afterwards"
   );
   const uninstallInitialization = installerTemplate.split("function InitializeUninstall(): Boolean;")[1]
-    ?.split("procedure CurUninstallStepChanged")[0] || "";
+    ?.split("function PowerShellLiteral")[0] || "";
   const uninstallStart = installerTemplate.split("if CurUninstallStep = usUninstall then begin")[1]
     ?.split("if CurUninstallStep <> usPostUninstall then exit;")[0] || "";
   assert(/Result := True;/.test(uninstallInitialization),
     "Uninstall initialization must permit the standard Inno confirmation");
   assert(!/CopyFile|Exec\(|-Operation Preflight|UninstallPrepared := True/.test(uninstallInitialization),
     "Declining the Inno uninstall confirmation must leave the installed connector usable");
-  assert(uninstallStart.indexOf('CopyFile(ScriptPath, CompletionCopy') >= 0 &&
-    uninstallStart.indexOf('-Operation Preflight') > uninstallStart.indexOf('CopyFile(ScriptPath, CompletionCopy') &&
-    uninstallStart.indexOf('UninstallPrepared := True') > uninstallStart.indexOf('-Operation Preflight') &&
+  assert(uninstallStart.indexOf("RunUninstallHelper('Preflight', Code)") >= 0 &&
+    uninstallStart.indexOf('UninstallPrepared := True') > uninstallStart.indexOf("RunUninstallHelper('Preflight', Code)") &&
     uninstallStart.includes('RaiseException('),
   "Uninstall preflight must start only after the user confirms removal and fail before Inno deletes files");
+  assert(installationTrustPins(), "Uninstall must pin the helper and every sourced dependency from the compiled payload.");
+  assert(installerTemplate.split('function RunUninstallHelper')[1]?.split('procedure CurUninstallStepChanged')[0]
+    .includes("ExpandConstant('{sysnative}\\WindowsPowerShell\\v1.0\\powershell.exe')"),
+    "Uninstall must inspect the connector process through native Windows PowerShell");
+  assert(installerTemplate.includes("Exec(ExpandConstant('{sysnative}\\cmd.exe'), Parameters"),
+    "Retained-state reinstall must use native Windows PowerShell for its verified restart");
+  const retainedInitializer = installScript.split("function Initialize-AgentIdentity {")[1]?.split("function Register-StartupLauncher")[0];
+  const retainedEntrypoint = installScript.split("$script:InstallStage = 'identity'")[1]?.split("$script:InstallStage = 'startup'")[0];
+  assert(retainedInitializer && !retainedInitializer.includes("connector-upgrade-transaction.ps1") &&
+    retainedEntrypoint?.includes("$signature.SignerCertificate.Thumbprint -cne $runtimeSignature.SignerCertificate.Thumbprint") &&
+    retainedEntrypoint.indexOf(". (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')") < retainedEntrypoint.indexOf("Initialize-AgentIdentity") &&
+    retainedEntrypoint.indexOf(". (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')") >= 0,
+    "Install must load verified retained-state helpers in the scope shared by identity and fence checks");
+  function installationTrustPins() {
+    const expected = ["Helper", "Transaction", "Staging", "Backup", "State"];
+    return expected.every((part) => installerTemplate.includes(`#define Removal${part}Hash GetSHA256OfFile(`) &&
+      installerTemplate.includes(`{#Removal${part}Hash}`)) &&
+      installerTemplate.includes("Hash -ine $pins[$file]") &&
+      installerTemplate.includes("[IO.FileAttributes]::ReparsePoint") &&
+      installerTemplate.includes("$signature.Status -ne ''Valid''") &&
+      installerTemplate.includes("#ifndef MSCQR_SIGNED_RELEASE");
+  }
   assert(installScript.includes("setupVerification"), "Canonical Windows installer should inspect setupVerification from the local agent status payload");
   assert(
     installScript.includes('state -eq "READY"'),
@@ -400,8 +421,10 @@ const run = async () => {
       installerTemplate.includes('connector-upgrade-staging.ps1') &&
       installerTemplate.includes('connector-upgrade-backup.ps1') &&
       installerTemplate.includes('connector-upgrade-state.ps1') &&
-      installerTemplate.includes('-ExecutionPolicy RemoteSigned -File') &&
-      installerTemplate.indexOf('-ExecutionPolicy AllSigned -File') > installerTemplate.indexOf('function InitializeUninstall'),
+      installerTemplate.includes("$env:PSModulePath = [IO.Path]::Combine($PSHOME, ''Modules'')") &&
+      installerTemplate.includes("Command := NativePowerShellModulePath + '& '") &&
+      installerTemplate.includes('-ExecutionPolicy RemoteSigned -Command') &&
+      !installerTemplate.includes('-ExecutionPolicy AllSigned -File'),
     "Upgrade execution must verify the signed transaction and sourced helper scripts before noninteractive launch"
   );
   assert(upgradeTransaction.includes('Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live') &&
@@ -415,7 +438,8 @@ const run = async () => {
   "Stopped legacy upgrades must preserve the fence and journal without starting the legacy connector");
   assert(installerTemplate.includes('AppId={{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}') &&
     installerTemplate.includes('UsePreviousAppDir=yes') &&
-    installerTemplate.includes("ExpandConstant('{app}') + '\" -AuthorizationFile") &&
+    installerTemplate.includes("PowerShellLiteral(ExpandConstant('{app}')) +") &&
+    installerTemplate.includes("' -AuthorizationFile ' + PowerShellLiteral") &&
     upgradeTransaction.includes('Previous connector installation directory requires separate compatibility verification.') &&
     upgradeTransaction.includes('Uninstall\\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1') &&
     upgradeTransaction.includes("Get-MscqrRuntimeVersion $runtime") &&
@@ -424,8 +448,8 @@ const run = async () => {
     upgradeTransaction.includes("$uri.AbsolutePath -cne '/api/connector-upgrade/handoff'") &&
     upgradeTransaction.includes("Handoff cannot carry browser credentials.") &&
     !upgradeTransaction.includes('X-Database-Session-Capability') &&
-    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -Method Options") > 0 &&
-    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -Method Options") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") &&
+    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -UseBasicParsing -Method Options") > 0 &&
+    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -UseBasicParsing -Method Options") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") > 0 &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/checkpoint'") &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/checkpoint'") > 0 &&
