@@ -489,6 +489,32 @@ function Ensure-AgentEnvFile {
   }
 }
 
+function Set-FreshIdentityOwner([string]$StateFile,[string]$ExpectedHash) {
+  $part=[IO.Path]::GetFullPath($StateFile)
+  while($part) {
+    $item=Get-Item -LiteralPath $part -Force -ErrorAction Stop
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Connector identity path is redirected.'}
+    $parent=[IO.Directory]::GetParent($part)
+    $part=if($parent){$parent.FullName}else{''}
+  }
+  $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User
+  $acl=Get-Acl -LiteralPath $StateFile
+  $previous=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  if($previous -eq $owner.Value) {return}
+  if($previous -ne 'S-1-5-32-544' -or
+      (Get-FileHash -LiteralPath $StateFile -Algorithm SHA256).Hash -ine $ExpectedHash) {
+    throw 'The newly created connector identity cannot be assigned to the installation user.'
+  }
+  # Elevated Windows sessions can use Administrators as the default owner.
+  # Change only ownership of the new, verified identity. Keep its bytes and access rules.
+  $acl.SetOwner($owner)
+  Set-Acl -LiteralPath $StateFile -AclObject $acl
+  if((Get-Acl -LiteralPath $StateFile).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner.Value -or
+     (Get-FileHash -LiteralPath $StateFile -Algorithm SHA256).Hash -ine $ExpectedHash) {
+    throw 'The new connector identity ownership or bytes could not be verified.'
+  }
+}
+
 function Initialize-AgentIdentity {
   $retainedDiscovery = $null
   $previousStateOverride = $env:PRINT_AGENT_STATE_FILE
@@ -521,7 +547,10 @@ function Initialize-AgentIdentity {
     $script:RetainedStateFile = $retainedDiscovery.selectedPath
     Write-UpgradeLog 'Retained connector identity validated and reused.'
   }
-  else { Write-UpgradeLog 'Connector first-install identity initialized and validated at the canonical state location.' }
+  else {
+    Set-FreshIdentityOwner $expectedStateFile $evidence.stateSha256
+    Write-UpgradeLog 'Connector first-install identity initialized and validated at the canonical state location.'
+  }
   } finally { $env:PRINT_AGENT_STATE_FILE = $previousStateOverride }
 }
 
