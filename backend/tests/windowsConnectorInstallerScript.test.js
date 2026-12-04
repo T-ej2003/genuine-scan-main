@@ -244,23 +244,32 @@ const run = async () => {
     !installerTemplate.includes("[UninstallRun]") &&
       installerTemplate.includes("InitializeUninstall") &&
       installerTemplate.includes("CurUninstallStepChanged") &&
-      installerTemplate.includes("-Operation Preflight") &&
-      installerTemplate.includes("-Operation Complete"),
+      installerTemplate.includes("RunUninstallHelper('Preflight', Code)") &&
+      installerTemplate.includes("'Complete', Code)"),
     "Windows removal must finish safety preflight before Inno deletes owned files and verify preservation afterwards"
   );
   const uninstallInitialization = installerTemplate.split("function InitializeUninstall(): Boolean;")[1]
-    ?.split("procedure CurUninstallStepChanged")[0] || "";
+    ?.split("function PowerShellLiteral")[0] || "";
   const uninstallStart = installerTemplate.split("if CurUninstallStep = usUninstall then begin")[1]
     ?.split("if CurUninstallStep <> usPostUninstall then exit;")[0] || "";
   assert(/Result := True;/.test(uninstallInitialization),
     "Uninstall initialization must permit the standard Inno confirmation");
   assert(!/CopyFile|Exec\(|-Operation Preflight|UninstallPrepared := True/.test(uninstallInitialization),
     "Declining the Inno uninstall confirmation must leave the installed connector usable");
-  assert(uninstallStart.indexOf('CopyFile(ScriptPath, CompletionCopy') >= 0 &&
-    uninstallStart.indexOf('-Operation Preflight') > uninstallStart.indexOf('CopyFile(ScriptPath, CompletionCopy') &&
-    uninstallStart.indexOf('UninstallPrepared := True') > uninstallStart.indexOf('-Operation Preflight') &&
+  assert(uninstallStart.indexOf("RunUninstallHelper('Preflight', Code)") >= 0 &&
+    uninstallStart.indexOf('UninstallPrepared := True') > uninstallStart.indexOf("RunUninstallHelper('Preflight', Code)") &&
     uninstallStart.includes('RaiseException('),
   "Uninstall preflight must start only after the user confirms removal and fail before Inno deletes files");
+  assert(installationTrustPins(), "Uninstall must pin the helper and every sourced dependency from the compiled payload.");
+  function installationTrustPins() {
+    const expected = ["Helper", "Transaction", "Staging", "Backup", "State"];
+    return expected.every((part) => installerTemplate.includes(`#define Removal${part}Hash GetSHA256OfFile(`) &&
+      installerTemplate.includes(`{#Removal${part}Hash}`)) &&
+      installerTemplate.includes("Hash -ine $pins[$file]") &&
+      installerTemplate.includes("[IO.FileAttributes]::ReparsePoint") &&
+      installerTemplate.includes("$signature.Status -ne ''Valid''") &&
+      installerTemplate.includes("#ifndef MSCQR_SIGNED_RELEASE");
+  }
   assert(installScript.includes("setupVerification"), "Canonical Windows installer should inspect setupVerification from the local agent status payload");
   assert(
     installScript.includes('state -eq "READY"'),
@@ -401,7 +410,8 @@ const run = async () => {
       installerTemplate.includes('connector-upgrade-backup.ps1') &&
       installerTemplate.includes('connector-upgrade-state.ps1') &&
       installerTemplate.includes('-ExecutionPolicy RemoteSigned -File') &&
-      installerTemplate.indexOf('-ExecutionPolicy AllSigned -File') > installerTemplate.indexOf('function InitializeUninstall'),
+      installerTemplate.includes('-ExecutionPolicy RemoteSigned -Command') &&
+      !installerTemplate.includes('-ExecutionPolicy AllSigned -File'),
     "Upgrade execution must verify the signed transaction and sourced helper scripts before noninteractive launch"
   );
   assert(upgradeTransaction.includes('Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live') &&

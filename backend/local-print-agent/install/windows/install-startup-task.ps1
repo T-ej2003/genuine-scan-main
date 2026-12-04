@@ -619,12 +619,17 @@ function Assert-PostInstallProcessState {
 function Assert-RetainedReinstallFence {
   if (-not $RetainedReinstall) { return }
   $script:RetainedFencePresent = $false
+  $script:RetainedFenceCanRelease = $false
   if ([string]::IsNullOrWhiteSpace([string]$script:RetainedStateFile)) { throw 'Retained connector state path was not verified.' }
   $marker = Join-Path ([IO.Path]::GetDirectoryName($script:RetainedStateFile)) 'maintenance-fence.json'
   $pending = "$marker.release-pending"
+  $holdPending = "$marker.hold-release-pending"
   Assert-MscqrPlainPath $marker
   Assert-MscqrPlainPath $pending
+  Assert-MscqrPlainPath $holdPending
   if (Test-Path -LiteralPath $pending) { throw 'Interrupted maintenance fence release requires reviewed recovery.' }
+  $holdReleasePending = Test-Path -LiteralPath $holdPending -PathType Leaf
+  if ($holdReleasePending) { $marker = $holdPending }
   if (-not (Test-Path -LiteralPath $marker)) { return }
   $fence = Read-MscqrJson $marker
   if ($fence.version -ne 1 -or $fence.state -cne 'FENCED') { throw 'Retained maintenance fence is invalid.' }
@@ -634,13 +639,10 @@ function Assert-RetainedReinstallFence {
   Assert-MscqrPlainPath $snapshotPath
   Assert-MscqrPlainPath $resultPath
   if (-not (Test-Path -LiteralPath $snapshotPath -PathType Leaf) -or
-      -not (Test-Path -LiteralPath $resultPath -PathType Leaf)) {
-    throw 'Retained fence lacks a completed local uninstall record.'
-  }
+      -not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Retained fence lacks a completed local uninstall record.' }
   $snapshot = Read-MscqrJson $snapshotPath
   $uninstall = Read-MscqrJson $resultPath
-  if ($uninstall.operation -cne 'uninstall' -or $uninstall.stage -cne 'complete' -or
-      $uninstall.outcome -cne 'success' -or
+  if ($uninstall.operation -cne 'uninstall' -or
       -not (Test-SamePath -Left $snapshot.live -Right $AgentHome) -or
       -not (Test-SamePath -Left $snapshot.wrapper -Right $Wrapper) -or
       -not (Test-SamePath -Left $snapshot.startup -Right $StartupLauncher) -or
@@ -660,11 +662,17 @@ function Assert-RetainedReinstallFence {
   if (-not $stateRecorded) { throw 'Retained identity is missing from the uninstall preservation record.' }
   $script:RetainedFenceHash = $snapshot.fenceSha256
   $script:RetainedFencePresent = $true
+  $script:RetainedFenceCanRelease = $uninstall.stage -ceq 'complete' -and $uninstall.outcome -ceq 'success' -and
+    -not $holdReleasePending -and ($snapshot.allowFenceRelease -eq $true -or -not $snapshot.shutdown)
 }
 
 function Complete-RetainedReinstallFence {
   param($VerifiedStatus)
   if (-not $RetainedReinstall -or -not $script:RetainedFencePresent) { return $VerifiedStatus }
+  if (-not $script:RetainedFenceCanRelease) {
+    Write-UpgradeLog 'Connector reinstalled with the local print fence retained after an interrupted or forced shutdown.'
+    return $VerifiedStatus
+  }
   Assert-MscqrNoTemporaryMaintenanceHold $script:RetainedStateFile
   $marker = Join-Path ([IO.Path]::GetDirectoryName($script:RetainedStateFile)) 'maintenance-fence.json'
   $pending = "$marker.release-pending"
@@ -714,7 +722,7 @@ function Complete-Install {
   )
 
   Write-InstallResult `
-    -Outcome $(if ($ExitCode -eq 0) { "success" } elseif ($ExitCode -eq 10) { "partial" } else { "failure" }) `
+    -Outcome $(if ($ExitCode -eq 0) { "success" } elseif ($ExitCode -in @(10,11)) { "partial" } else { "failure" }) `
     -State $State `
     -Message $Message `
     -PrinterName $PrinterName `
@@ -792,6 +800,11 @@ Remove-LegacyStartupEntries
     $verificationResult = Complete-RetainedReinstallFence -VerifiedStatus $verificationResult
   }
   Write-UpgradeLog "Post-install status verification passed for agentVersion/buildVersion $ResolvedVersion."
+
+  if ($RetainedReinstall -and $script:RetainedFencePresent -and -not $script:RetainedFenceCanRelease) {
+    Complete-Install -ExitCode 11 -State 'MAINTENANCE_FENCED' -Icon 'Information' `
+      -Message 'MSCQR Connector is installed and running. Printing remains paused while the previous print state is unresolved.'
+  }
 
   $setupVerification = $verificationResult.setupVerification
   $printerName = [string]$setupVerification.selectedPrinterName

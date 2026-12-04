@@ -1,4 +1,4 @@
-param([ValidateSet('Preflight','Complete')][string]$Operation='Preflight')
+param([ValidateSet('Preflight','Complete')][string]$Operation='Preflight',[string]$LiveDirectory)
 $ErrorActionPreference='Stop'
 $lifecycleRoot=Join-Path $env:LOCALAPPDATA 'MSCQR\lifecycle'
 $resultFile=Join-Path $lifecycleRoot 'uninstall-result.json'
@@ -21,11 +21,27 @@ function Write-MscqrUninstallResult([string]$Stage,[string]$ErrorId,[string]$Mes
 }
 
 function Get-MscqrPreservedHashes([string]$StateFile,[string]$EnvironmentFile) {
-  $files=@(Get-MscqrDispatchJournalFiles $journalDirectory)
+  # Preserve interrupted writes and original receipts as bytes, including outbox acknowledgements.
+  $files=@(foreach($directory in @($journalDirectory,"$journalDirectory.completion-receipts-v1")) {
+    Assert-MscqrPlainPath $directory
+    if(Test-Path -LiteralPath $directory -PathType Container) {
+      Get-ChildItem -LiteralPath $directory -Force -File | Where-Object {
+        ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0
+      } | Select-Object -ExpandProperty FullName
+    }
+  })
   if(-not [string]::IsNullOrWhiteSpace($StateFile)) {$files+=@($StateFile)}
   foreach($candidate in @((Join-Path $env:USERPROFILE '.mscqr\local-print-agent-state.json'),
       (Join-Path $env:USERPROFILE '.authenticqr\local-print-agent-state.json'))) {
     if(Test-Path -LiteralPath $candidate -PathType Leaf) {$files+=@($candidate)}
+  }
+  if($StateFile) {
+    foreach($name in @('windows-execution-stop.json','maintenance-hold.json',
+        'maintenance-fence.json.hold-release-pending','maintenance-fence.json.release-pending')) {
+      $evidence=Join-Path (Split-Path $StateFile) $name
+      Assert-MscqrPlainPath $evidence
+      if(Test-Path -LiteralPath $evidence -PathType Leaf) {$files+=@($evidence)}
+    }
   }
   if($EnvironmentFile -and (Test-Path -LiteralPath $EnvironmentFile -PathType Leaf)) {$files+=@($EnvironmentFile)}
   return @($files | Sort-Object -Unique | ForEach-Object {
@@ -33,44 +49,26 @@ function Get-MscqrPreservedHashes([string]$StateFile,[string]$EnvironmentFile) {
   })
 }
 
-function Get-MscqrFailedInstallStateFile([string]$EnvironmentFile) {
+function Get-MscqrRemovalStateFile([string]$EnvironmentFile) {
   $paths=@((Join-Path $env:USERPROFILE '.mscqr\local-print-agent-state.json'),
     (Join-Path $env:USERPROFILE '.authenticqr\local-print-agent-state.json'))
   if(Test-Path -LiteralPath $EnvironmentFile -PathType Leaf) {
     Assert-MscqrPlainPath $EnvironmentFile
     $settings=@([IO.File]::ReadAllLines($EnvironmentFile) | Where-Object {
       $_ -match '(?i)^(?:PRINT_AGENT_STATE_FILE|"PRINT_AGENT_STATE_FILE")='})
-    if($settings.Count -gt 1) {throw 'Failed installation has conflicting state locations.'}
+    if($settings.Count -gt 1) {throw 'Installation has conflicting state locations.'}
     if($settings.Count -eq 1) {
       $configured=$settings[0].Substring($settings[0].IndexOf('=')+1).Trim('"')
-      if([string]::IsNullOrWhiteSpace($configured)) {throw 'Failed installation has an empty configured state location.'}
+      if([string]::IsNullOrWhiteSpace($configured)) {throw 'Installation has an empty configured state location.'}
       if(-not [IO.Path]::IsPathRooted($configured)) {$configured=Join-Path (Join-Path $live 'bin') $configured}
-      $paths+=@([IO.Path]::GetFullPath($configured))
+      $paths=@([IO.Path]::GetFullPath($configured))
     }
   }
-  $existing=@($paths | Sort-Object -Unique | Where-Object {
+  $existing=@($paths | Where-Object {
     Assert-MscqrPlainPath $_
     Test-Path -LiteralPath $_ -PathType Leaf
   })
-  if($existing.Count -gt 1) {throw 'Failed installation has multiple retained identity locations; manual reconciliation is required.'}
-  return $(if($existing.Count -eq 1) {$existing[0]} else {''})
-}
-
-function Assert-MscqrFailedInstallOwnership {
-  $failurePath=Join-Path $lifecycleRoot 'installer-result.json'
-  Assert-MscqrPlainPath $failurePath
-  if(-not(Test-Path -LiteralPath $failurePath -PathType Leaf)) {throw 'Failed installation has no durable initialization failure record.'}
-  $failure=Read-MscqrJson $failurePath
-  if($failure.operation -cne 'install' -or $failure.outcome -cne 'failure' -or
-     $failure.errorId -cnotin @('CONNECTOR_INITIALIZATION_START_FAILED','CONNECTOR_INITIALIZATION_FAILED')) {
-    throw 'Installation failure record does not authorize partial-install removal.'
-  }
-  Get-MscqrUninstallSnapshot $live | Out-Null
-  $uninstaller=Join-Path $live 'unins000.exe'
-  Assert-MscqrSignedFile $uninstaller (Get-FileHash -LiteralPath $uninstaller -Algorithm SHA256).Hash
-  if(Test-Path -LiteralPath $runtime -PathType Leaf) {
-    Assert-MscqrSignedFile $runtime (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
-  }
+  return $(if($existing.Count) {$existing[0]} else {''})
 }
 
 function Test-MscqrEmptyGeneratedEnv([string]$EnvironmentFile) {
@@ -86,11 +84,20 @@ function Test-MscqrEmptyGeneratedEnv([string]$EnvironmentFile) {
     $default.Replace("`r`n","`n").Trim())
 }
 
-function Enter-MscqrStoppedFence([string]$StateFile) {
+function Get-MscqrRemovalFencePath([string]$StateFile) {
   $marker=Join-Path ([IO.Path]::GetDirectoryName($StateFile)) 'maintenance-fence.json'
   Assert-MscqrPlainPath $marker
+  $pending="$marker.hold-release-pending"
+  Assert-MscqrPlainPath $pending
+  if(Test-Path -LiteralPath $pending) {return $pending}
+  return $marker
+}
+
+function Enter-MscqrStoppedFence([string]$StateFile) {
+  $marker=Get-MscqrRemovalFencePath $StateFile
   if(Test-Path -LiteralPath $marker) {
-    if((Read-MscqrJson $marker).state -cne 'FENCED') {throw 'Existing maintenance fence is invalid.'}
+    $fence=Read-MscqrJson $marker
+    if($fence.version -ne 1 -or $fence.state -cne 'FENCED') {throw 'Existing maintenance fence is invalid.'}
     return
   }
   $stream=[IO.File]::Open($marker,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
@@ -107,64 +114,120 @@ function Enter-MscqrStoppedFence([string]$StateFile) {
   Assert-MscqrPrivatePath $marker
 }
 
+function Get-MscqrOwnedRuntime {
+  Get-MscqrRuntimeProcesses | Where-Object { $_.ExecutablePath -ieq $runtime }
+}
+
+function Stop-MscqrLocalRuntime([string]$StateFile,[int]$Port) {
+  $owned=@(Get-MscqrOwnedRuntime)
+  if($owned.Count -eq 0) {return 'already-stopped'}
+  if($owned.Count -ne 1 -or -not $StateFile) {throw 'Running connector has no unique verified process or state location.'}
+  Assert-MscqrSignedFile $runtime (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
+  $process=Get-Process -Id $owned[0].ProcessId -ErrorAction Stop
+  # Keep the process handle open through the wait and fallback. Never terminate by name or by a newly resolved PID.
+  try {
+    $null=$process.Handle
+    if($process.Path -ine $runtime) {throw 'Connector process identity changed.'}
+    $listeners=@(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    $localEndpoint=@($listeners | Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.OwningProcess -eq $process.Id }).Count -eq 1
+    $uri="http://127.0.0.1:$Port/maintenance"
+    if($localEndpoint -and (Get-MscqrRemovalFencePath $StateFile) -notlike '*.hold-release-pending') {
+      try {
+        Invoke-RestMethod -Uri "$uri/fence" -Method Post -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
+      } catch { }
+    }
+    Enter-MscqrStoppedFence $StateFile
+    if($localEndpoint) {
+      $deadline=[Diagnostics.Stopwatch]::StartNew()
+      while(-not $process.HasExited -and $deadline.Elapsed.TotalSeconds -lt 12) {
+        if(-not @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Where-Object {
+          $_.LocalAddress -eq '127.0.0.1' -and $_.OwningProcess -eq $process.Id
+        }).Count) {break}
+        try {
+          $checkpoint=Invoke-RestMethod -Uri "$uri/checkpoint" -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0
+          if($checkpoint.fenced -eq $true -and $checkpoint.idle -eq $true -and
+             $checkpoint.socketClosed -eq $true -and $checkpoint.active -eq 0) {
+            Invoke-RestMethod -Uri "$uri/shutdown" -Method Post -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0 | Out-Null
+            if($process.WaitForExit(3000)) {return 'graceful'}
+            break
+          }
+        } catch { }
+        Start-Sleep -Milliseconds 250
+      }
+    }
+    if($process.HasExited) {return 'exited'}
+    try {$process.Kill()} catch {if(-not $process.HasExited) {throw}}
+    if(-not $process.WaitForExit(5000)) {throw 'Verified connector did not stop within the removal window.'}
+    return 'forced-after-fence'
+  } finally {$process.Dispose()}
+}
+
 function Invoke-MscqrUninstallPreflight {
   . (Join-Path $PSScriptRoot 'connector-upgrade-transaction.ps1')
-  $failedInitialization=$false
-  try {$classification=Get-MscqrInstallationClassification $env:USERPROFILE $live $runtime}
-  catch {
-    if($_.Exception.Message -cnotlike 'INCONSISTENT_INSTALLATION: installed executable, startup or AppId registration is incomplete*') {throw}
-    Assert-MscqrFailedInstallOwnership
-    $failedInitialization=$true
-  }
-  if(-not $failedInitialization -and $classification -cne 'EXISTING_INSTALL_UPGRADE') {
-    throw 'The owned connector installation is incomplete; removal was not started.'
-  }
+  Get-MscqrUninstallSnapshot $live | Out-Null
+  Assert-MscqrPlainPath $lifecycleRoot
+  Assert-MscqrPlainPath $snapshotFile
   $environmentFile=Join-Path $live 'agent.env'
-  $stateFile=if($failedInitialization){Get-MscqrFailedInstallStateFile $environmentFile}
-    else {(Resolve-MscqrUpgradeState $env:USERPROFILE $live $runtime).selectedPath}
-  if($stateFile) {Assert-MscqrNoTemporaryMaintenanceHold $stateFile}
-  $hash=if(Test-Path -LiteralPath $runtime -PathType Leaf){(Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash}else{''}
-  if(-not $failedInitialization) {Assert-MscqrSignedFile $runtime $hash}
+  $stateFile=Get-MscqrRemovalStateFile $environmentFile
+  Assert-MscqrPlainPath $runtime
+  if(Test-Path -LiteralPath $runtime -PathType Leaf) {
+    Assert-MscqrSignedFile $runtime (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
+  }
   Assert-MscqrPlainPath $wrapper
-  if(((-not $failedInitialization) -and -not(Test-Path -LiteralPath $wrapper -PathType Leaf)) -or
-     ((Test-Path -LiteralPath $wrapper -PathType Leaf) -and
-       -not (Get-Content -LiteralPath $wrapper -Raw).Contains($runtime))) {
-    throw 'Owned startup wrapper is missing or does not target the verified connector.'
+  if((Test-Path -LiteralPath $wrapper) -and
+     (-not (Test-Path -LiteralPath $wrapper -PathType Leaf) -or -not (Get-Content -LiteralPath $wrapper -Raw).Contains($runtime))) {
+    throw 'Startup wrapper does not target the verified connector.'
   }
-  Assert-MscqrPlainPath $startup
-  if(((-not $failedInitialization) -and -not(Test-Path -LiteralPath $startup -PathType Leaf)) -or
-     ((Test-Path -LiteralPath $startup -PathType Leaf) -and
-       -not (Get-Content -LiteralPath $startup -Raw).Contains($wrapper))) {
-    throw 'Startup launcher is not owned by the installed connector.'
-  }
-  $removeEmptyGeneratedEnv=$failedInitialization -and -not $stateFile -and
-    @(Get-MscqrDispatchJournalFiles $journalDirectory).Count -eq 0 -and
+  Assert-MscqrOwnedStartupLauncher $startup $wrapper
+  $removeEmptyGeneratedEnv=-not $stateFile -and
+    -not (Test-Path -LiteralPath $journalDirectory) -and
+    -not (Test-Path -LiteralPath "$journalDirectory.completion-receipts-v1") -and
     (Test-MscqrEmptyGeneratedEnv $environmentFile)
   $preservedEnvironmentFile=if($removeEmptyGeneratedEnv){''}else{$environmentFile}
-  $before=@(Get-MscqrPreservedHashes $stateFile $preservedEnvironmentFile)
-  if(@(Get-MscqrRuntimeProcesses).Count -eq 0) {
-    Assert-MscqrStoppedInstallation
-    if($stateFile) {Enter-MscqrStoppedFence $stateFile}
-  } else {
-    if(-not $stateFile -or -not $hash) {throw 'Active failed installation lacks a verified runtime or retained state.'}
-    Stop-MscqrVerifiedRuntime $runtime $hash
+  $port=17866
+  if(Test-Path -LiteralPath $environmentFile -PathType Leaf) {
+    $settings=@([IO.File]::ReadAllLines($environmentFile) | Where-Object {$_ -match '(?i)^"?PRINT_AGENT_PORT"?='})
+    if($settings.Count -eq 1 -and $settings[0].Substring($settings[0].IndexOf('=')+1).Trim('"') -match '^\d{1,5}$') {
+      $port=[int]$Matches[0]
+    }
   }
-  $fencePath=if($stateFile){Join-Path ([IO.Path]::GetDirectoryName($stateFile)) 'maintenance-fence.json'}else{''}
+  $fencePath=if($stateFile){Get-MscqrRemovalFencePath $stateFile}else{''}
+  $allowFenceRelease=$true
+  if($fencePath -and (Test-Path -LiteralPath $fencePath)) {
+    $allowFenceRelease=$false
+    if(Test-Path -LiteralPath $snapshotFile -PathType Leaf) {
+      $previous=Read-MscqrJson $snapshotFile
+      $allowFenceRelease=$previous.allowFenceRelease -eq $true -and $previous.live -ieq $live -and
+        $previous.fenceSha256 -ieq (Get-FileHash -LiteralPath $fencePath -Algorithm SHA256).Hash
+    }
+  }
+  $shutdown=Stop-MscqrLocalRuntime $stateFile $port
+  if($stateFile) {Enter-MscqrStoppedFence $stateFile}
+  if($stateFile) {
+    $fencePath=Get-MscqrRemovalFencePath $stateFile
+    try {Assert-MscqrNoTemporaryMaintenanceHold $stateFile} catch {$allowFenceRelease=$false}
+  }
+  if(@(Get-MscqrOwnedRuntime).Count) {throw 'Connector restarted before application removal.'}
   if($stateFile -and -not(Test-Path -LiteralPath $fencePath -PathType Leaf)) {
     throw 'Local maintenance fence was not retained after shutdown.'
   }
+  # A graceful drain can legitimately write the last receipt or journal update.
   $after=@(Get-MscqrPreservedHashes $stateFile $preservedEnvironmentFile)
-  if(($before | ConvertTo-Json -Depth 5 -Compress) -cne ($after | ConvertTo-Json -Depth 5 -Compress)) {
-    throw 'Persistent evidence changed during connector shutdown.'
-  }
   [IO.Directory]::CreateDirectory($lifecycleRoot) | Out-Null
-  [IO.File]::WriteAllText($snapshotFile,(@{files=$before;live=$live;wrapper=$wrapper;startup=$startup;
+  [IO.File]::WriteAllText($snapshotFile,(@{files=$after;live=$live;wrapper=$wrapper;startup=$startup;shutdown=$shutdown;
+    allowFenceRelease=($allowFenceRelease -and $shutdown -ne 'forced-after-fence');
     removedEmptyEnv=$removeEmptyGeneratedEnv;
     wrapperSha256=$(if(Test-Path -LiteralPath $wrapper -PathType Leaf){(Get-FileHash -LiteralPath $wrapper -Algorithm SHA256).Hash.ToLowerInvariant()}else{''});
     startupSha256=$(if(Test-Path -LiteralPath $startup -PathType Leaf){(Get-FileHash -LiteralPath $startup -Algorithm SHA256).Hash.ToLowerInvariant()}else{''});
     fenceSha256=$(if($stateFile){(Get-FileHash -LiteralPath $fencePath -Algorithm SHA256).Hash.ToLowerInvariant()}else{''})} | ConvertTo-Json -Depth 8),[Text.Encoding]::UTF8)
+  if(Test-Path -LiteralPath $startup -PathType Leaf) {
+    Assert-MscqrOwnedStartupLauncher $startup $wrapper
+    Remove-Item -LiteralPath $startup -Force
+  }
+  if(@(Get-MscqrOwnedRuntime).Count) {throw 'Connector restarted before application removal.'}
   if($removeEmptyGeneratedEnv) {Remove-Item -LiteralPath $environmentFile -Force -ErrorAction Stop}
-  Write-MscqrUninstallResult 'preflight' 'NONE' 'Connector stopped; Inno can remove owned application files. Persistent state is retained.' $false $false 'ready'
+  Write-MscqrUninstallResult 'preflight' 'NONE' "Connector shutdown: $shutdown. Persistent state is retained. Accepted physical output may still complete." $false $false 'ready'
+  return $shutdown
 }
 
 function Invoke-MscqrUninstallComplete {
@@ -201,12 +264,15 @@ function Invoke-MscqrUninstallComplete {
   if((Test-Path -LiteralPath $startup) -or (Test-Path -LiteralPath $wrapper)) {
     throw 'Owned startup files could not be removed.'
   }
-  Write-MscqrUninstallResult 'complete' 'NONE' 'Connector application removed; persistent identity, configuration and journal retained.' $false $false 'success'
+  Write-MscqrUninstallResult 'complete' 'NONE' "Connector application removed after shutdown ($($snapshot.shutdown)). Persistent identity, configuration and journal retained. Accepted physical output may still complete." $false $false 'success'
 }
 
 if($MyInvocation.InvocationName -ne '.') {
   try {
-    if($Operation -eq 'Preflight') {Invoke-MscqrUninstallPreflight}
+    if($LiveDirectory -and [IO.Path]::GetFullPath($LiveDirectory).TrimEnd('\') -ine $live) {throw 'Uninstall directory does not match the per-user connector installation.'}
+    if($Operation -eq 'Preflight') {
+      if((Invoke-MscqrUninstallPreflight) -eq 'forced-after-fence') {exit 10}
+    }
     else {Invoke-MscqrUninstallComplete}
     exit 0
   } catch {

@@ -55,6 +55,11 @@ if "%EXITCODE%"=="10" (
   exit /b 10
 )
 
+if "%EXITCODE%"=="11" (
+  echo MSCQR Connector installed. Printing remains paused while the previous print state is unresolved.
+  exit /b 11
+)
+
 if not "%EXITCODE%"=="0" (
   echo.
   echo MSCQR Connector setup did not complete.

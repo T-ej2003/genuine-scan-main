@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('Acquire','Prepare','Activate','Commit','Recover','Classify')][string]$Operation,
+  [ValidateSet('Acquire','Prepare','Activate','Commit','Recover','Classify','Repair')][string]$Operation,
   [string]$PayloadDirectory,
   [string]$InstallerFile,
   [string]$LiveDirectory,
@@ -867,12 +867,16 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($live -ine [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'MSCQR\local-print-agent'))) {
       throw 'Previous connector installation directory requires separate compatibility verification.'
     }
-    if($Operation -eq 'Classify') {
-      $classification=Get-MscqrInstallationClassification $env:USERPROFILE $live (Join-Path $PayloadDirectory 'bin\mscqr-local-print-agent.exe')
+    if($Operation -in @('Classify','Repair')) {
+      if($Operation -eq 'Repair') {
+        Assert-MscqrSignedFile $InstallerFile (Get-FileHash -LiteralPath $InstallerFile -Algorithm SHA256).Hash
+      }
+      $classification=Get-MscqrInstallationClassification $env:USERPROFILE $live (Join-Path $PayloadDirectory 'bin\mscqr-local-print-agent.exe') $TargetVersion -Repair:($Operation -eq 'Repair')
       switch($classification) {
         'CLEAN_INSTALL' {exit 30}
         'RETAINED_STATE_REINSTALL' {exit 31}
         'EXISTING_INSTALL_UPGRADE' {exit 32}
+        'PARTIAL_INSTALL_REPAIR' {exit 33}
         default {throw 'INCONSISTENT_INSTALLATION: unsupported installation classification.'}
       }
     }
