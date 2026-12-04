@@ -1139,7 +1139,7 @@ jobs:
           SIGNED_SOURCE: ${{ inputs.signed_candidate_source_sha }}
           SIGNED_INSTALLER_HASH: ${{ inputs.signed_installer_sha256 }}
         run: |
-          if ($env:SIGNED_RUN -notmatch '^[1-9][0-9]{0,17}$' -or $env:SIGNED_SOURCE -cne '2e2069fb8b0df52a666e94b632d67d3663705f85' -or
+          if ($env:SIGNED_RUN -notmatch '^[1-9][0-9]{0,17}$' -or $env:SIGNED_SOURCE -cne 'f482ab9022a8aa41ab61753f383062e804c6e78e' -or
               $env:SIGNED_INSTALLER_HASH -notmatch '^[a-f0-9]{64}$') { throw 'Invalid signed candidate inputs.' }
           $proof = gh run view $env:SIGNED_RUN --json headSha,headBranch,event,conclusion --repo $env:GITHUB_REPOSITORY | ConvertFrom-Json
           if ($LASTEXITCODE -or $proof.headSha -cne $env:SIGNED_SOURCE -or $proof.headBranch -cne 'fix/windows-connector-consolidated' -or
