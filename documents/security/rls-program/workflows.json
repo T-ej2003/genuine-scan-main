@@ -15389,13 +15389,18 @@
         "harnessFile": "scripts/rls/certify-clean-room-database.mjs",
         "runtimeRole": "identity-authenticated-app",
         "positiveActors": [
-          "manufacturer"
+          "manufacturer",
+          "manufacturer-admin",
+          "manufacturer-user"
         ],
         "deniedCases": [
-          "deprecated-role",
+          "non-manufacturer-role",
+          "non-admin-scope-switch",
           "missing-membership",
+          "inactive-membership",
           "stale-membership",
-          "foreign-scope"
+          "foreign-scope",
+          "foreign-manufacturer"
         ],
         "atomicAttributionVerified": true,
         "exactColumnPrivilegesVerified": true
