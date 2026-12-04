@@ -260,13 +260,6 @@ test.describe.serial("Enterprise smoke flows", () => {
     );
 
     await installLocalPrintAgentMock(page);
-    // Allow the normal UI dismissal to persist for this isolated browser actor.
-    await goto(page, "/login");
-    await page.getByRole("button", { name: "Manage preferences" }).click();
-    const cookiePreferences = page.getByRole("dialog", { name: "Cookie preferences" });
-    await cookiePreferences.getByRole("switch", { name: "Functional preferences consent" }).setChecked(true);
-    await cookiePreferences.getByRole("button", { name: "Save preferences" }).click();
-    await expect(cookiePreferences).toBeHidden();
     await login(page, env.manufacturerEmail, env.manufacturerPassword, {
       mfaBackupCode: backupCodeForRetry(env.manufacturerMfaBackupCodes, testInfo),
     });
@@ -281,28 +274,12 @@ test.describe.serial("Enterprise smoke flows", () => {
     await expect.poll(async () => (await page.request.get("/api/auth/me")).status(), {
       timeout: 20_000, intervals: [500, 1000, 2000],
     }).toBe(200);
-    const currentActor = await page.request.get("/api/auth/me");
-    expect(currentActor.ok()).toBe(true);
-    const actorPayload = await currentActor.json();
-    expect(actorPayload.success).toBe(true);
-    const actorId = actorPayload.data?.user?.id || actorPayload.data?.id;
-    expect(actorId).toBeTruthy();
-    const onboardingKey = await page.evaluate((userId) => {
-      const deviceCookie = document.cookie.split(";").map(cookie => cookie.trim())
-        .find(cookie => cookie.startsWith("aq_vid="));
-      if (!deviceCookie) throw new Error("Printer onboarding device identity is missing");
-      return `manufacturer-printer-onboarding:v1:${userId}:${decodeURIComponent(deviceCookie.slice("aq_vid=".length))}`;
-    }, actorId);
     const printerOnboarding = page.getByRole("dialog", { name: "Set up printing on this computer" });
-    // Only a persisted terminal marker proves the initialization hook settled.
-    await expect(async () => {
-      if (await page.evaluate(key => localStorage.getItem(key) === "shown", onboardingKey)
-        && await printerOnboarding.isVisible()) {
-        await printerOnboarding.getByRole("button", { name: "Close for now" }).click();
-      }
-      expect(await page.evaluate(key => localStorage.getItem(key), onboardingKey))
-        .toMatch(/^(dismissed|completed)$/);
-    }).toPass({ timeout: 20_000 });
+    const headerPrinting = page.getByRole("banner").getByRole("button", { name: "Printing Ready", exact: true });
+    await expect(headerPrinting).toBeVisible({ timeout: 20_000 });
+    const readiness = await page.request.get("/api/manufacturer/printer-agent/status");
+    expect(readiness.status()).toBe(200);
+    expect((await readiness.json()).data).toMatchObject({ registrationId, eligibleForPrinting: true });
     await expect(printerOnboarding).toBeHidden();
     await closeTransientDialogs(page);
     await expect(page.getByTestId("batches-search-input")).toBeVisible({ timeout: 30_000 });
@@ -311,8 +288,6 @@ test.describe.serial("Enterprise smoke flows", () => {
     await expect(targetBatchRow).toBeVisible({ timeout: 30_000 });
     const createPrintJobButton = targetBatchRow.getByTestId("manufacturer-create-print-job").first();
     await expect(createPrintJobButton).toBeVisible();
-    const headerPrinting = page.getByRole("banner").getByRole("button", { name: "Printing Ready", exact: true });
-    await expect(headerPrinting).toBeVisible({ timeout: 20_000 });
     await headerPrinting.click();
     const printingStatus = page.getByRole("dialog", { name: "Printing Status" });
     await expect(printingStatus.getByText("Ready", { exact: true }).first()).toBeVisible();

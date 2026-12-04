@@ -201,8 +201,9 @@ BEGIN
       ) AS users
     ),''),true);
   END IF;
+  -- Prisma DateTime columns store UTC timestamp(3). Preserve its explicit UTC JSON form.
   SELECT to_jsonb(i)||jsonb_build_object(
-    'events',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e."createdAt",e.id) FROM (
+    'events',COALESCE((SELECT jsonb_agg(to_jsonb(e)||jsonb_build_object('createdAt',to_char(e."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY e."createdAt",e.id) FROM (
       SELECT event.id,event."incidentId",event."actorType",event."actorUserId",event."eventType",
         event."eventPayload",event."createdAt",
         CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id',u.id,'name',u.name,'email',u.email) END AS "actorUser"
@@ -210,13 +211,13 @@ BEGIN
       LEFT JOIN public."User" u ON ir_read AND u.id=event."actorUserId"
       WHERE event."incidentId"=i.id
     ) e),'[]'::jsonb),
-    'communications',COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c."createdAt" DESC,c.id DESC) FROM (
+    'communications',COALESCE((SELECT jsonb_agg(to_jsonb(c)||jsonb_build_object('createdAt',to_char(c."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY c."createdAt" DESC,c.id DESC) FROM (
       SELECT comm.id,comm."incidentId",comm.direction,comm.channel,comm."toAddress",comm.subject,
         comm."bodyPreview",comm."attemptedFrom",comm."usedFrom",comm."replyTo",comm."providerMessageId",
         comm."errorMessage",comm.status,comm."createdAt"
       FROM public."IncidentCommunication" comm WHERE comm."incidentId"=i.id
     ) c),'[]'::jsonb),
-    'evidence',COALESCE((SELECT jsonb_agg(to_jsonb(v) ORDER BY v."createdAt" DESC,v.id DESC) FROM (
+    'evidence',COALESCE((SELECT jsonb_agg(to_jsonb(v)||jsonb_build_object('createdAt',to_char(v."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY v."createdAt" DESC,v.id DESC) FROM (
       SELECT evidence.id,evidence."incidentId",evidence."fileUrl",evidence."storageKey",evidence."fileType",
         evidence."uploadedByUserId",evidence."uploadedBy",evidence."createdAt"
       FROM public."IncidentEvidence" evidence WHERE evidence."incidentId"=i.id
@@ -226,12 +227,12 @@ BEGIN
       incident."reportedBy",incident."customerName",incident."customerEmail",incident."customerPhone",
       incident."customerCountry",incident."preferredContactMethod",incident."consentToContact",
       incident."incidentType",incident.severity,incident."severityOverridden",incident.description,
-      incident.photos,incident."purchasePlace",incident."purchaseDate",incident."productBatchNo",
+      incident.photos,incident."purchasePlace",to_char(incident."purchaseDate",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "purchaseDate",incident."productBatchNo",
       incident."locationLat",incident."locationLng",incident."locationName",incident."locationCountry",
       incident."locationRegion",incident."locationCity",incident."ipHash",incident."userAgentHash",
       incident."deviceFingerprintHash",incident.status,incident.priority,incident."assignedToUserId",
-      incident."slaDueAt",incident.tags,incident."internalNotes",incident."resolutionSummary",
-      incident."resolutionOutcome",incident."createdAt",incident."updatedAt"
+      to_char(incident."slaDueAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "slaDueAt",incident.tags,incident."internalNotes",incident."resolutionSummary",
+      incident."resolutionOutcome",to_char(incident."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",to_char(incident."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
     FROM public."Incident" incident
     WHERE incident.id=incident_id AND incident."licenseeId"=actor.licensee_id
   ) i;
@@ -240,23 +241,23 @@ BEGIN
       'licensee',jsonb_build_object('id',l.id,'name',l.name,'prefix',l.prefix,'supportEmail',l."supportEmail",'supportPhone',l."supportPhone"),
       'assignedToUser',CASE WHEN assignee.id IS NOT NULL THEN jsonb_build_object('id',assignee.id,'name',assignee.name,'email',assignee.email) END,
       'qrCode',CASE WHEN q.id IS NOT NULL THEN jsonb_build_object('id',q.id,'code',q.code,
-        'underInvestigationAt',q."underInvestigationAt",'underInvestigationReason',q."underInvestigationReason",
-        'batch',CASE WHEN b.id IS NOT NULL THEN jsonb_build_object('id',b.id,'name',b.name,'suspendedAt',b."suspendedAt",
+        'underInvestigationAt',to_char(q."underInvestigationAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'underInvestigationReason',q."underInvestigationReason",
+        'batch',CASE WHEN b.id IS NOT NULL THEN jsonb_build_object('id',b.id,'name',b.name,'suspendedAt',to_char(b."suspendedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'suspendedReason',b."suspendedReason",'manufacturer',CASE WHEN maker.id IS NOT NULL THEN
             jsonb_build_object('id',maker.id,'name',maker.name,'email',maker.email) END) END) END,
       'scanEvent',CASE WHEN scan.id IS NOT NULL THEN jsonb_build_object(
-        'id',scan.id,'scannedAt',scan."scannedAt",'locationCountry',scan."locationCountry",'locationCity',scan."locationCity",
+        'id',scan.id,'scannedAt',to_char(scan."scannedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'locationCountry',scan."locationCountry",'locationCity',scan."locationCity",
         'batch',CASE WHEN sb.id IS NOT NULL THEN jsonb_build_object('id',sb.id,'name',sb.name,
           'manufacturer',CASE WHEN sm.id IS NOT NULL THEN jsonb_build_object('id',sm.id,'name',sm.name,'email',sm.email) END) END) END,
       'policyAlerts',coalesce((SELECT jsonb_agg(to_jsonb(alert_row) ORDER BY alert_row."createdAt" DESC,alert_row.id DESC) FROM (
         SELECT a.id,a."licenseeId",a."alertType",a.severity,a.message,a.score,a."policyRuleId",a."incidentId",a."batchId",
-          a."qrCodeId",a."manufacturerId",a."acknowledgedAt",a."acknowledgedByUserId",a.details,a."createdAt"
+          a."qrCodeId",a."manufacturerId",to_char(a."acknowledgedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "acknowledgedAt",a."acknowledgedByUserId",a.details,to_char(a."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
         FROM public."PolicyAlert" a WHERE a."licenseeId"=i."licenseeId" AND a."incidentId"=i.id
         ORDER BY a."createdAt" DESC,a.id DESC LIMIT 25) alert_row),'[]'::jsonb),
       'customerTrustCredentials',coalesce((SELECT jsonb_agg(to_jsonb(trust_row) ORDER BY trust_row."updatedAt" DESC,trust_row.id DESC) FROM (
         SELECT c.id,c."qrCodeId",c."customerUserId",c."customerEmail",c."trustLevel",c."reviewState",c.source,c."reviewNote",
-          c."reviewedByUserId",c."reviewedAt",c."revokedAt",c."revokedReason",c."lastAssertionAt",c."lastVerifiedAt",
-          c."claimedAt",c."linkedAt",c."createdAt",c."updatedAt"
+          c."reviewedByUserId",to_char(c."reviewedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "reviewedAt",to_char(c."revokedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "revokedAt",c."revokedReason",to_char(c."lastAssertionAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "lastAssertionAt",to_char(c."lastVerifiedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "lastVerifiedAt",
+          to_char(c."claimedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "claimedAt",to_char(c."linkedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "linkedAt",to_char(c."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",to_char(c."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
         FROM public."CustomerTrustCredential" c WHERE c."qrCodeId"=q.id) trust_row),'[]'::jsonb)
     ) INTO result
     FROM public."Incident" i
@@ -329,16 +330,20 @@ BEGIN
               OR EXISTS (SELECT 1 FROM public."QrScanLog" s WHERE s.id=i."scanEventId" AND s."licenseeId"=i."licenseeId" AND s."batchId"=b.id))
         ))
       )
-      AND (NOT filters?'dateFrom' OR i."createdAt">=(filters->>'dateFrom')::timestamptz)
-      AND (NOT filters?'dateTo' OR i."createdAt"<=(filters->>'dateTo')::timestamptz)
+      AND (NOT filters?'dateFrom' OR i."createdAt">=((filters->>'dateFrom')::timestamptz AT TIME ZONE 'UTC'))
+      AND (NOT filters?'dateTo' OR i."createdAt"<=((filters->>'dateTo')::timestamptz AT TIME ZONE 'UTC'))
   ), page AS MATERIALIZED (
     SELECT * FROM matched ORDER BY "createdAt" DESC,id DESC LIMIT row_limit OFFSET row_offset
   )
   SELECT jsonb_build_object(
-    'rows',coalesce(jsonb_agg(to_jsonb(p)||CASE WHEN ir_list THEN jsonb_build_object(
+    'rows',coalesce(jsonb_agg(to_jsonb(p)||jsonb_build_object(
+      'createdAt',to_char(p."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'updatedAt',to_char(p."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'purchaseDate',to_char(p."purchaseDate",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'slaDueAt',to_char(p."slaDueAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))||CASE WHEN ir_list THEN jsonb_build_object(
       'licensee',CASE WHEN l.id IS NOT NULL THEN jsonb_build_object('id',l.id,'name',l.name,'prefix',l.prefix) END,
       'assignedToUser',CASE WHEN u.id IS NOT NULL THEN jsonb_build_object('id',u.id,'name',u.name,'email',u.email) END,
-      'qrCode',CASE WHEN q.id IS NOT NULL THEN jsonb_build_object('id',q.id,'code',q.code,'underInvestigationAt',q."underInvestigationAt") END,
+      'qrCode',CASE WHEN q.id IS NOT NULL THEN jsonb_build_object('id',q.id,'code',q.code,'underInvestigationAt',to_char(q."underInvestigationAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END,
       'latestDecision',CASE WHEN d.id IS NOT NULL THEN jsonb_build_object('decisionId',d.id,'outcome',d.outcome,'riskBand',d."riskBand",
         'proofTier',d."proofTier",'customerTrustReviewState',coalesce(trust."reviewState"::text,'UNREVIEWED')) END
     ) ELSE '{}'::jsonb END ORDER BY p."createdAt" DESC,p.id DESC),'[]'::jsonb),
@@ -369,7 +374,7 @@ DECLARE incident record;
 DECLARE handoff_stage public."IncidentHandoffStage";
 DECLARE ticket_status public."SupportTicketStatus";
 DECLARE stage_rank integer;
-DECLARE tick timestamp := transaction_timestamp();
+DECLARE tick timestamp := transaction_timestamp() AT TIME ZONE 'UTC';
 DECLARE deadline timestamp;
 DECLARE ticket_id text;
 BEGIN
@@ -469,17 +474,17 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'C03_IR_ACTOR_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.licensee_id',selected_licensee,true);
   INSERT INTO public."Incident" AS i(id,"qrCodeId","qrCodeValue","licenseeId","reportedBy","incidentType",
-    severity,"severityOverridden",priority,description,photos,tags,status,"slaDueAt","updatedAt")
+    severity,"severityOverridden",priority,description,photos,tags,status,"slaDueAt","createdAt","updatedAt")
   VALUES (incident_id,qr.id,qr_code,selected_licensee,'ADMIN',(p_input->>'incidentType')::public."IncidentType",
     severity_value,true,priority_value,p_input->>'description',ARRAY[]::text[],
     ARRAY(SELECT jsonb_array_elements_text(coalesce(p_input->'tags','[]'::jsonb))),'NEW',
-    transaction_timestamp()+make_interval(hours=>CASE severity_value WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 24 WHEN 'LOW' THEN 168 ELSE 72 END),
-    transaction_timestamp())
+    (transaction_timestamp() AT TIME ZONE 'UTC')+make_interval(hours=>CASE severity_value WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 24 WHEN 'LOW' THEN 168 ELSE 72 END),
+    transaction_timestamp() AT TIME ZONE 'UTC',transaction_timestamp() AT TIME ZONE 'UTC')
   RETURNING jsonb_build_object('id',i.id,'qrCodeId',i."qrCodeId",'qrCodeValue',i."qrCodeValue",'licenseeId',i."licenseeId",
     'reportedBy',i."reportedBy",'incidentType',i."incidentType",'severity',i.severity,'priority',i.priority,'severityOverridden',i."severityOverridden",
-    'description',i.description,'photos',i.photos,'tags',i.tags,'status',i.status,'slaDueAt',i."slaDueAt",'createdAt',i."createdAt",'updatedAt',i."updatedAt") INTO result;
-  INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
-  VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'CREATED','{"source":"ir_create"}'::jsonb);
+    'description',i.description,'photos',i.photos,'tags',i.tags,'status',i.status,'slaDueAt',to_char(i."slaDueAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'createdAt',to_char(i."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(i."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) INTO result;
+  INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload","createdAt")
+  VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'CREATED','{"source":"ir_create"}'::jsonb,transaction_timestamp() AT TIME ZONE 'UTC');
   PERFORM app_rls.c03_sync_ir_incident_workflow(incident_id);
   RETURN jsonb_build_object('incident',result);
 END
@@ -525,14 +530,14 @@ BEGIN
     tags=CASE WHEN patch?'tags' THEN ARRAY(SELECT jsonb_array_elements_text(patch->'tags')) ELSE i.tags END,
     severity=CASE WHEN patch?'severity' THEN (patch->>'severity')::public."IncidentSeverity" ELSE i.severity END,
     "slaDueAt"=CASE WHEN ir_update AND patch?'severity' THEN
-        transaction_timestamp()+make_interval(hours=>CASE patch->>'severity'
+        (transaction_timestamp() AT TIME ZONE 'UTC')+make_interval(hours=>CASE patch->>'severity'
           WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 24 WHEN 'LOW' THEN 168 ELSE 72 END)
         ELSE i."slaDueAt" END,
     "severityOverridden"=CASE WHEN patch?'severity' THEN true ELSE i."severityOverridden" END,
     priority=CASE WHEN patch?'priority' THEN (patch->>'priority')::public."IncidentPriority" ELSE i.priority END,
     "resolutionSummary"=CASE WHEN patch?'resolutionSummary' THEN NULLIF(patch->>'resolutionSummary','') ELSE i."resolutionSummary" END,
     "resolutionOutcome"=CASE WHEN patch?'resolutionOutcome' THEN NULLIF(patch->>'resolutionOutcome','')::public."IncidentResolutionOutcome" ELSE i."resolutionOutcome" END,
-    "updatedAt"=transaction_timestamp()
+    "updatedAt"=(transaction_timestamp() AT TIME ZONE 'UTC')
    WHERE i.id=incident_id
    RETURNING id,"qrCodeId","qrCodeValue","scanEventId","licenseeId","reportedBy","customerName",
      "customerEmail","customerPhone","customerCountry","preferredContactMethod","consentToContact",
@@ -543,22 +548,26 @@ BEGIN
    INTO updated;
   IF NOT FOUND THEN RAISE EXCEPTION 'C03_INCIDENT_DENIED' USING ERRCODE='42501'; END IF;
   SELECT array_agg(k) INTO changed FROM jsonb_object_keys(patch) k;
-  INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
-  VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'UPDATED_FIELDS',jsonb_build_object('changedFields',changed));
+  INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload","createdAt")
+  VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'UPDATED_FIELDS',jsonb_build_object('changedFields',changed),transaction_timestamp() AT TIME ZONE 'UTC');
   IF ir_update THEN
     IF patch?'status' THEN
-      INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
+      INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload","createdAt")
       VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'STATUS_CHANGED',
-        jsonb_build_object('from',prior.status,'to',updated.status));
+        jsonb_build_object('from',prior.status,'to',updated.status),transaction_timestamp() AT TIME ZONE 'UTC');
     END IF;
     IF patch?'assignedToUserId' THEN
-      INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
+      INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload","createdAt")
       VALUES(gen_random_uuid()::text,incident_id,'ADMIN',actor.user_id,'ASSIGNED',
-        jsonb_build_object('from',prior."assignedToUserId",'to',updated."assignedToUserId"));
+        jsonb_build_object('from',prior."assignedToUserId",'to',updated."assignedToUserId"),transaction_timestamp() AT TIME ZONE 'UTC');
     END IF;
     PERFORM app_rls.c03_sync_ir_incident_workflow(incident_id);
   END IF;
-  RETURN jsonb_build_object('incident',to_jsonb(updated),'changedFields',to_jsonb(changed));
+  RETURN jsonb_build_object('incident',to_jsonb(updated)||jsonb_build_object(
+      'createdAt',to_char(updated."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'updatedAt',to_char(updated."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'purchaseDate',to_char(updated."purchaseDate",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'slaDueAt',to_char(updated."slaDueAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),'changedFields',to_jsonb(changed));
 END;
 $$;
 
@@ -623,25 +632,25 @@ BEGIN
         incident."reportedBy",incident."customerName",incident."customerEmail",incident."customerPhone",
         incident."customerCountry",incident."preferredContactMethod",incident."consentToContact",
         incident."incidentType",incident.severity,incident."severityOverridden",incident.description,
-        incident.photos,incident."purchasePlace",incident."purchaseDate",incident."productBatchNo",
+        incident.photos,incident."purchasePlace",to_char(incident."purchaseDate",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "purchaseDate",incident."productBatchNo",
         incident."locationLat",incident."locationLng",incident."locationName",incident."locationCountry",
         incident."locationRegion",incident."locationCity",incident."ipHash",incident."userAgentHash",
         incident."deviceFingerprintHash",incident.status,incident.priority,incident."assignedToUserId",
-        incident."slaDueAt",incident.tags,incident."internalNotes",incident."resolutionSummary",
-        incident."resolutionOutcome",incident."createdAt",incident."updatedAt"
+        to_char(incident."slaDueAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "slaDueAt",incident.tags,incident."internalNotes",incident."resolutionSummary",
+        incident."resolutionOutcome",to_char(incident."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",to_char(incident."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
       FROM public."Incident" incident WHERE incident.id=incident_id AND incident."licenseeId"=actor.licensee_id
     ) i)||jsonb_build_object(
     'evidenceFingerprints',coalesce((SELECT jsonb_agg(to_jsonb(fingerprint_row) ORDER BY fingerprint_row."createdAt",fingerprint_row.id)
       FROM (SELECT f.id,f."incidentEvidenceId",f."incidentId",f.sha256,f."fileSize",f."mimeType",f.ext,f."duplicateCount",
-        f."seenInOtherIncidents",f."riskScore",f.checks,f."createdAt"
+        f."seenInOtherIncidents",f."riskScore",f.checks,to_char(f."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
         FROM public."IncidentEvidenceFingerprint" f JOIN public."IncidentEvidence" e ON e.id=f."incidentEvidenceId"
         WHERE f."incidentId"=incident_id AND e."incidentId"=incident_id) fingerprint_row),'[]'::jsonb),
-    'evidence',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e."createdAt",e.id) FROM (
+    'evidence',COALESCE((SELECT jsonb_agg(to_jsonb(e)||jsonb_build_object('createdAt',to_char(e."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY e."createdAt",e.id) FROM (
       SELECT evidence.id,evidence."incidentId",evidence."fileUrl",evidence."storageKey",evidence."fileType",
         evidence."uploadedByUserId",evidence."uploadedBy",evidence."createdAt"
       FROM public."IncidentEvidence" evidence WHERE evidence."incidentId"=incident_id
     ) e),'[]'::jsonb),
-    'events',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e."createdAt",e.id) FROM (
+    'events',COALESCE((SELECT jsonb_agg(to_jsonb(e)||jsonb_build_object('createdAt',to_char(e."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY e."createdAt",e.id) FROM (
       SELECT event.id,event."incidentId",event."actorType",event."actorUserId",event."eventType",
         event."eventPayload",event."createdAt"
       FROM public."IncidentEvent" event WHERE event."incidentId"=incident_id
@@ -763,7 +772,15 @@ BEGIN
   INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
   VALUES(gen_random_uuid()::text,p_incident_id,'ADMIN',actor.user_id,'UPDATED_FIELDS',
     jsonb_build_object('changedFields',jsonb_build_array('customerTrustReviewState'),'credentialId',p_credential_id,'reviewState',p_state));
-  RETURN jsonb_build_object('status','REVIEWED','licenseeId',actor.licensee_id,'credential',to_jsonb(updated));
+  RETURN jsonb_build_object('status','REVIEWED','licenseeId',actor.licensee_id,'credential',to_jsonb(updated)||jsonb_build_object(
+      'reviewedAt',to_char(updated."reviewedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'revokedAt',to_char(updated."revokedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'lastAssertionAt',to_char(updated."lastAssertionAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'lastVerifiedAt',to_char(updated."lastVerifiedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'claimedAt',to_char(updated."claimedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'linkedAt',to_char(updated."linkedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'createdAt',to_char(updated."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'updatedAt',to_char(updated."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
 END
 $fn$;
 
@@ -879,7 +896,7 @@ BEGIN
     WHERE r."userId"=ANY(session_subjects) AND r."revokedAt" IS NULL;
   END IF;
   result:=jsonb_build_object('action',operation,'reason',reason,'qrCodeId',target_qr,'batchId',target_batch,
-    'licenseeId',incident."licenseeId",'manufacturerId',target_manufacturer,'performedAt',tick AT TIME ZONE 'UTC');
+    'licenseeId',incident."licenseeId",'manufacturerId',target_manufacturer,'performedAt',to_char(tick,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
   IF target_users IS NOT NULL THEN result:=result||jsonb_build_object('manufacturerUserIds',target_users); END IF;
   INSERT INTO public."IncidentEvent"(id,"incidentId","actorType","actorUserId","eventType","eventPayload")
   VALUES(gen_random_uuid()::text,p_incident_id,'ADMIN',actor.user_id,'UPDATED_FIELDS',result);

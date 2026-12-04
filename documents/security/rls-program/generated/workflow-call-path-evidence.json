@@ -180,22 +180,40 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-036a478248eb50b5",
-          "source": "backend/src/services/auditCsvExportService.ts:166",
+          "accessId": "access-22ba08f51d1903b1",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.c02_read_audit_csv"
         },
         {
-          "accessId": "access-08c95dbb1f3ba675",
-          "source": "backend/src/services/auditCsvExportService.ts:149",
+          "accessId": "access-3c67a3f0d153994b",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.c02_read_audit_csv"
         },
         {
-          "accessId": "access-d8ee746d0d3895ab",
-          "source": "backend/src/services/auditCsvExportService.ts:114",
+          "accessId": "access-51af584e90b221b7",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.c02_read_audit_csv"
+        },
+        {
+          "accessId": "access-71e3781481d01337",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c02_read_audit_csv"
+        },
+        {
+          "accessId": "access-b4a9d540cc274b73",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c02_read_audit_csv"
+        },
+        {
+          "accessId": "access-e0d9c3defc73a2d6",
+          "source": "backend/src/services/auditCsvExportService.ts:116",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c02_read_audit_csv"
         }
       ],
       "implementationFamilyId": "family-audit-read-context",

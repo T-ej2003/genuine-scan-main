@@ -82,7 +82,7 @@ test.describe("Phase E public support and request-access intake", () => {
   test("public support submits a verification issue and stays responsive", async ({ page }) => {
     await page.goto("/help/support");
     await page.getByLabel("Name").fill("Jordan Lee");
-    await page.getByLabel("Email").fill("jordan@example.com");
+    await page.getByLabel("Email", { exact: true }).fill("jordan@example.com");
     await page.getByLabel("Subject").fill("Verification result looks wrong");
     await page.getByLabel("Verification code or QR token").fill("MSCQR-E2E-LABEL");
     await page.getByLabel("Product or order reference").fill("ORDER-42");

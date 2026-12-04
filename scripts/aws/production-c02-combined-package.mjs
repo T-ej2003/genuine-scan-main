@@ -42,7 +42,7 @@ export function buildC02CombinedPackage({ sourceSha, predecessor, successor, rep
   const evidenceGrants = read("scripts/rls/sql/generated/21-runtime-grants.sql").split("\n")
     .filter(line => /^GRANT (?:SELECT|UPDATE) \(.+\) ON TABLE public\."(?:PrintItemEvent|PrintJobChunk|QRCode)" TO "(?:mscqr_rls_cert_|mscqr_prd_rls_phase2_)auth_owner";$/.test(line)
       && (!line.includes('public."QRCode"') || line.startsWith('GRANT SELECT') && line.includes('"displayCode"') && line.includes('"customerVerifiableAt"') && line.includes('"printJobId"')
-        || line.startsWith('GRANT UPDATE') && line.includes('"blockedAt"')))
+        || line.startsWith('GRANT UPDATE') && line.includes('"printJobId"') && line.includes('"blockedAt"')))
     .map(line => line.replaceAll("mscqr_rls_cert_", "mscqr_prd_rls_phase2_"));
   assert.deepEqual(evidenceGrants, [
     'GRANT SELECT ("id", "code", "displayCode", "licenseeId", "batchId", "status", "printJobId", "replayEpoch", "tokenNonce", "tokenIssuedAt", "tokenExpiresAt", "tokenHash", "printedAt", "scannedAt", "scanCount", "customerVerifiableAt") ON TABLE public."QRCode" TO "mscqr_prd_rls_phase2_auth_owner";',

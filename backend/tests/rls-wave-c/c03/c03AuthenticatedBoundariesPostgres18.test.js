@@ -61,9 +61,11 @@ async function main() {
   process.env.NODE_ENV = "test";
   const prismaModule = require("../../../dist/config/database");
   const prisma = prismaModule.default || prismaModule;
-  const { withC03ActorTransaction, withC03ResourceTransaction } = require("../../../dist/rls-waves/session-c/c03/c03ActorBoundary");
+  const { c03CanonicalDbContext, withC03ActorTransaction, withC03PlatformTransaction, withC03ResourceTransaction } = require("../../../dist/rls-waves/session-c/c03/c03ActorBoundary");
   const repository = require("../../../dist/rls-waves/session-c/c03/c03CompliancePackRepository");
-  const { loadIncidentEvidenceFileInTransaction } = require("../../../dist/rls-waves/session-c/c03/c03IncidentRepository");
+  const { createIrIncidentInTransaction, getIncidentDetailInTransaction, listIncidentsInTransaction,
+    loadIncidentEvidenceFileInTransaction, patchIncidentInTransaction } = require("../../../dist/rls-waves/session-c/c03/c03IncidentRepository");
+  const { createAuditLogInTransaction } = require("../../../dist/services/auditService");
   let requestSequence = 0;
   const requestId = (label) => `c03-cert-${label}-${++requestSequence}`;
   const actorBoundary = (purpose, request = requestId(purpose)) => ({
@@ -123,6 +125,143 @@ async function main() {
   assert.equal(evidence.incidentId, ids.incidentA);
   await assert.rejects(withC03ResourceTransaction(resourceBoundary("incident-evidence-file-read", "c03-private-b", "incidentEvidenceStorage"),
     (tx, authority) => loadIncidentEvidenceFileInTransaction(tx, authority, "c03-private-b")), /C03_SCOPE_DENIED|C03_INCIDENT_EVIDENCE_DENIED/);
+
+  const winter = "2026-01-15T12:13:14.456Z";
+  const summer = "2026-07-15T12:13:14.123Z";
+  const platformCapability = crypto.randomBytes(32).toString("base64url");
+  const platformId = "00000000-0000-4000-8000-000000000307";
+  const irBoundary = (purpose, incidentId) => ({
+    ...resourceBoundary(purpose, incidentId, "incident"),
+    databaseSessionCapability: platformCapability,
+    requestId: crypto.randomUUID(),
+    allowedRoles: ["PLATFORM_SUPER_ADMIN"],
+  });
+  const platformRefreshHash = crypto.randomBytes(32).toString("hex");
+  const platformRefresh = "00000000-0000-4000-8000-000000001503";
+  runPsql(bootstrapUrl, `
+    INSERT INTO public."RefreshToken" (id,"userId","tokenHash","expiresAt","authenticatedAt","mfaVerifiedAt")
+      VALUES ('${platformRefresh}','${platformId}','${platformRefreshHash}',
+        transaction_timestamp()+interval '1 day',transaction_timestamp(),transaction_timestamp());
+    UPDATE public."Incident" SET "createdAt"=TIMESTAMP '${winter}',"updatedAt"=TIMESTAMP '${summer}',
+      "slaDueAt"=TIMESTAMP '${summer}',"purchaseDate"=NULL WHERE id='${ids.incidentA}';
+    UPDATE public."Incident" SET "createdAt"=TIMESTAMP '${winter}' WHERE id='${ids.incidentB}';
+    UPDATE public."IncidentEvidence" SET "createdAt"=TIMESTAMP '${winter}' WHERE id='${ids.evidenceA}';
+    UPDATE public."QrScanLog" SET "scannedAt"=TIMESTAMP '${winter}' WHERE id='00000000-0000-4000-8000-000000000601';
+    UPDATE public."QRCode" SET "underInvestigationAt"=TIMESTAMP '${summer}' WHERE id='00000000-0000-4000-8000-000000000501';
+    UPDATE public."Batch" SET "suspendedAt"=TIMESTAMP '${winter}' WHERE id='00000000-0000-4000-8000-000000000401';
+    INSERT INTO public."IncidentEvent" (id,"incidentId","actorType","actorUserId","eventType","createdAt") VALUES
+      ('c03-ir-utc-summer','${ids.incidentA}','ADMIN','${ids.adminA}','NOTE_ADDED',TIMESTAMP '${summer}'),
+      ('c03-ir-utc-winter','${ids.incidentA}','ADMIN','${ids.adminA}','CREATED',TIMESTAMP '${winter}');
+    INSERT INTO public."IncidentCommunication" (id,"incidentId",direction,"toAddress",subject,"bodyPreview","createdAt") VALUES
+      ('c03-ir-utc-winter','${ids.incidentA}','OUTBOUND','customer@example.invalid','Winter','Winter',TIMESTAMP '${winter}'),
+      ('c03-ir-utc-summer','${ids.incidentA}','OUTBOUND','customer@example.invalid','Summer','Summer',TIMESTAMP '${summer}');
+    INSERT INTO public."PolicyAlert" (id,"licenseeId","incidentId","alertType",message,"createdAt","acknowledgedAt") VALUES
+      ('c03-ir-utc-alert','${ids.licenseeA}','${ids.incidentA}','MULTI_SCAN','Timezone certification',TIMESTAMP '${summer}',NULL);
+    INSERT INTO public."CustomerTrustCredential" (id,"qrCodeId","trustLevel",source,"createdAt","updatedAt","reviewedAt","lastVerifiedAt") VALUES
+      ('c03-ir-utc-credential','00000000-0000-4000-8000-000000000501','ACCOUNT_TRUSTED','certification',
+        TIMESTAMP '${winter}',TIMESTAMP '${summer}',TIMESTAMP '${summer}',TIMESTAMP '${winter}');
+  `);
+  runPsql(preauthUrl, `SELECT * FROM app_auth.issue_authenticated_session_capability(
+    '${platformRefresh}','${platformRefreshHash}','${platformCapability}','ADMIN_MFA',(transaction_timestamp()+interval '12 hours')::timestamp)`);
+
+  const { PrismaClient } = require("@prisma/client");
+  const legacy = new PrismaClient({ datasources: { db: { url: bootstrapUrl } } });
+  const previousTimezone = process.env.TZ;
+  const auditForIncident = `SELECT count(*) FROM public."AuditLogOutbox" WHERE payload->>'entityId'='${ids.incidentA}'`;
+  const beforeReadAudit = runPsql(bootstrapUrl, auditForIncident);
+  try {
+    // The legacy controller returned Prisma Date fields directly through res.json.
+    const legacyDates = JSON.parse(JSON.stringify(await legacy.incident.findUniqueOrThrow({
+      where: { id: ids.incidentA },
+      select: { createdAt: true, updatedAt: true, slaDueAt: true, purchaseDate: true },
+    })));
+    assert.deepEqual(legacyDates, { createdAt: winter, updatedAt: summer, slaDueAt: summer, purchaseDate: null });
+    for (const timezone of ["UTC", "Europe/London", "Asia/Kolkata", "America/New_York"]) {
+      process.env.TZ = timezone;
+      const listInput = { filters: { licenseeId: ids.licenseeA, dateFrom: winter, dateTo: winter }, limit: 10, offset: 0 };
+      const list = await withC03PlatformTransaction(irBoundary("ir-incident-list"), async (tx) => {
+        await tx.$queryRaw`SELECT set_config('TimeZone', ${timezone}, true)`;
+        return listIncidentsInTransaction(tx, listInput);
+      });
+      assert.equal(list.total, 1, timezone);
+      assert.deepEqual(list.rows.map(({ id }) => id), [ids.incidentA], timezone);
+      const detail = await withC03ResourceTransaction(irBoundary("ir-incident-detail", ids.incidentA), async (tx) => {
+        await tx.$queryRaw`SELECT set_config('TimeZone', ${timezone}, true)`;
+        return getIncidentDetailInTransaction(tx, ids.incidentA);
+      });
+      for (const row of [list.rows[0], detail]) {
+        for (const [field, expected] of Object.entries(legacyDates)) {
+          assert.equal(row[field], expected, `${timezone}: ${field}`);
+        }
+        assert.equal(Date.parse("2026-01-15T15:13:14.456Z") - Date.parse(row.createdAt), 3 * 60 * 60 * 1000, timezone);
+        assert.equal(Date.parse("2026-07-15T15:13:14.123Z") - Date.parse(row.updatedAt), 3 * 60 * 60 * 1000, timezone);
+        assert.equal(row.qrCode.underInvestigationAt, summer, timezone);
+      }
+      assert.deepEqual(detail.events.map(({ createdAt }) => createdAt), [winter, summer], timezone);
+      assert(detail.events.every(({ actorUser }) => actorUser.id === ids.adminA), timezone);
+      assert.deepEqual(detail.communications.map(({ createdAt }) => createdAt), [summer, winter], timezone);
+      assert.equal(detail.evidence[0].createdAt, winter, timezone);
+      assert.equal(detail.qrCode.batch.suspendedAt, winter, timezone);
+      assert.equal(detail.scanEvent.scannedAt, winter, timezone);
+      const alert = detail.policyAlerts.find(({ id }) => id === "c03-ir-utc-alert");
+      assert.equal(alert.createdAt, summer, timezone);
+      assert.equal(alert.acknowledgedAt, null, timezone);
+      const credential = detail.customerTrustCredentials.find(({ id }) => id === "c03-ir-utc-credential");
+      const { createdAt, updatedAt, reviewedAt, revokedAt, lastAssertionAt, lastVerifiedAt, claimedAt, linkedAt } = credential;
+      assert.deepEqual({ createdAt, updatedAt, reviewedAt, revokedAt, lastAssertionAt, lastVerifiedAt, claimedAt, linkedAt },
+        { createdAt: winter, updatedAt: summer, reviewedAt: summer, revokedAt: null, lastAssertionAt: null,
+          lastVerifiedAt: winter, claimedAt: null, linkedAt: null }, timezone);
+      console.log(`IR timestamp projection and incident age verified in ${timezone} (summer and winter)`);
+    }
+    await assert.rejects(withC03ResourceTransaction({
+      ...irBoundary("ir-incident-detail", ids.incidentA), databaseSessionCapability: capability,
+    }, (tx) => getIncidentDetailInTransaction(tx, ids.incidentA)), /access denied/i);
+    await assert.rejects(withC03ResourceTransaction({
+      ...resourceBoundary("incident-detail", ids.incidentB, "incident"), requestId: crypto.randomUUID(),
+    }, (tx) => getIncidentDetailInTransaction(tx, ids.incidentB)), /incident not found|C03_SCOPE_DENIED/i);
+    assert.equal(runPsql(bootstrapUrl, auditForIncident), beforeReadAudit, "IR reads must not create mutation audit rows");
+
+    const created = await withC03PlatformTransaction(irBoundary("ir-incident-create"), async (tx, actor) => {
+      await tx.$queryRaw`SELECT set_config('TimeZone', 'Asia/Kolkata', true)`;
+      const [{ timestamp }] = await tx.$queryRaw`SELECT transaction_timestamp()::timestamptz(3) AS "timestamp"`;
+      const { incident } = await createIrIncidentInTransaction(tx, {
+        qrCodeValue: "A1", licenseeId: ids.licenseeA, incidentType: "DUPLICATE_SCAN", description: "UTC certification",
+      });
+      assert.equal(incident.createdAt, timestamp.toISOString());
+      assert.equal(incident.updatedAt, incident.createdAt);
+      assert.equal(Date.parse(incident.slaDueAt) - Date.parse(incident.createdAt), 72 * 60 * 60 * 1000);
+      await createAuditLogInTransaction(tx, c03CanonicalDbContext({ ...actor, licenseeId: incident.licenseeId }, true), {
+        action: "IR_INCIDENT_CREATED", entityType: "Incident", entityId: incident.id,
+      });
+      return incident;
+    });
+    const updated = await withC03ResourceTransaction(irBoundary("ir-incident-update", created.id), async (tx, actor) => {
+      await tx.$queryRaw`SELECT set_config('TimeZone', 'America/New_York', true)`;
+      const [{ timestamp }] = await tx.$queryRaw`SELECT transaction_timestamp()::timestamptz(3) AS "timestamp"`;
+      const { incident, changedFields } = await patchIncidentInTransaction(tx, created.id, { severity: "HIGH" });
+      assert.deepEqual(changedFields, ["severity"]);
+      assert.equal(incident.createdAt, created.createdAt);
+      assert.equal(incident.updatedAt, timestamp.toISOString());
+      assert.equal(Date.parse(incident.slaDueAt) - Date.parse(incident.updatedAt), 24 * 60 * 60 * 1000);
+      await createAuditLogInTransaction(tx, c03CanonicalDbContext({ ...actor, licenseeId: incident.licenseeId }, true), {
+        action: "IR_INCIDENT_UPDATED", entityType: "Incident", entityId: incident.id,
+      });
+      return incident;
+    });
+    const persisted = await withC03ResourceTransaction(irBoundary("ir-incident-detail", created.id),
+      (tx) => getIncidentDetailInTransaction(tx, created.id));
+    assert.equal(persisted.updatedAt, updated.updatedAt);
+    assert.equal(persisted.events.find(({ eventType }) => eventType === "CREATED").createdAt, created.createdAt);
+    assert.equal(persisted.events.find(({ eventType }) => eventType === "UPDATED_FIELDS").createdAt, updated.updatedAt);
+    assert.deepEqual(JSON.parse(runPsql(bootstrapUrl, `SELECT json_agg(payload->>'action' ORDER BY payload->>'action')
+      FROM public."AuditLogOutbox" WHERE payload->>'entityId'='${created.id}'
+      AND "initiatingUserId"='${platformId}' AND "licenseeId"='${ids.licenseeA}'`)),
+      ["IR_INCIDENT_CREATED", "IR_INCIDENT_UPDATED"]);
+  } finally {
+    if (previousTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimezone;
+    await legacy.$disconnect();
+  }
 
   const temporaryRoleCapability = crypto.randomBytes(32).toString("base64url");
   const temporaryRoleRefreshHash = crypto.randomBytes(32).toString("hex");

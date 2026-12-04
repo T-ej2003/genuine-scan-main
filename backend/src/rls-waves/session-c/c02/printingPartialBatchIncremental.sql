@@ -1099,8 +1099,8 @@ BEGIN
                ELSE 'mscqr_rls_cert_app' END)::regrole AND a.grantor=p.proowner
                AND a.privilege_type='EXECUTE' AND NOT a.is_grantable)=1
            FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a)
-      AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='5acf5031c74368da3e26aa3d801411a1b31b409e2782e40f237777ddb8492266'
-      AND encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex')='2413d9c3b14b933170ae19b03214291932ca9b4a7d5b1f689129c020f2abe5f1'
+      AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='0a9d973aac6d5b250b2793680d8a0d789eec5aed4557ce7309e2021057d4efc0'
+      AND encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex')='45bbfc8dab56d6796761b1f9a87844b34da0aaa1cd59402bfa9cd206a6fc064f'
   ) THEN RAISE EXCEPTION 'PRINT_JOB_MIGRATION_SUCCESSOR_INVALID' USING ERRCODE='42501'; END IF;
 END
 $postflight$;
