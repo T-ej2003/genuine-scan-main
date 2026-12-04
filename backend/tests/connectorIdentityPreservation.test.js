@@ -17,6 +17,16 @@ const { generateKeyPairSync, randomUUID } = require('node:crypto');
     first.calibrationProfiles = { 'synthetic-printer': { dpi: 300, offsetXmm: 1 } };
     first.unknownRecovery = { uncertainJob: 'synthetic-do-not-replay' };
     await saveAgentState(first);
+    if (process.platform === 'win32') {
+      const windows = process.env.SystemRoot || process.env.WINDIR;
+      const shell = path.join(windows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const ownerCheck = require('node:child_process').spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command',
+        "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules'); $ErrorActionPreference='Stop'; " +
+        '$acl=Get-Acl -LiteralPath $env:PRINT_AGENT_STATE_FILE; ' +
+        'if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 1 }'],
+        { encoding: 'utf8', timeout: 10000 });
+      assert.equal(ownerCheck.status, 0, 'a Windows state replacement must remain owned by the current user');
+    }
     const restored = await loadAgentState();
     for (const key of ['agentId', 'deviceFingerprint', 'publicKeyPem', 'privateKeyPem', 'selectedPrinterId']) {
       assert.equal(restored[key], first[key], `preserved field ${key}`);

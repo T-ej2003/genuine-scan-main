@@ -146,6 +146,7 @@ const verifyPackagedWindowsBinary = (binaryPath) => {
     cwd: path.dirname(binaryPath),
     env: {
       ...process.env,
+      PRINT_AGENT_LOCK_DIR: path.join(path.dirname(binaryPath), "self-test-lock"),
       PRINT_AGENT_VERSION: version,
       PRINT_AGENT_BUILD_VERSION: version,
     },

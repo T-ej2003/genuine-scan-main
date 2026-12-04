@@ -40,11 +40,20 @@ try {
     [IO.File]::WriteAllText($path,'synthetic fixture')
   }
   [IO.File]::WriteAllText($wrapper,'@echo off' + "`r`n" + '"' + $runtime + '"')
-  [IO.File]::WriteAllText($startup,'owned launcher ' + $wrapper)
+  $launcher=@("Set WshShell = CreateObject(`"WScript.Shell`")", "WshShell.Run chr(34) & `"$wrapper`" & chr(34), 0, False") -join "`r`n"
+  [IO.File]::WriteAllText($startup,$launcher)
   [IO.File]::WriteAllText($state,'{"agentId":"synthetic-only"}')
   [IO.File]::WriteAllText($script:journal,'{"journalVersion":3,"state":"ATTEMPT_RESERVED"}')
-  [IO.File]::WriteAllText($config,'PRINT_AGENT_STATE_FILE=synthetic')
-  $preserved=@($state,$script:journal,$config)
+  [IO.File]::WriteAllText($config,"PRINT_AGENT_STATE_FILE=$state")
+  $outbox="$journalDirectory.completion-receipts-v1"
+  New-Item -ItemType Directory -Path $outbox | Out-Null
+  $receipt=Join-Path $outbox (('b'*64)+'.receipt')
+  $ack="$receipt.ack"
+  $generation=Join-Path (Split-Path $state) 'windows-execution-stop.json'
+  [IO.File]::WriteAllText($receipt,'synthetic original signed envelope')
+  [IO.File]::WriteAllText($ack,'synthetic acknowledgement')
+  [IO.File]::WriteAllText($generation,'synthetic generation marker')
+  $preserved=@($state,$script:journal,$config,$receipt,$ack,$generation)
   $hashes=@($preserved | ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash})
   $script:registryPresent=$true
   if((Get-MscqrInstallationClassification $env:USERPROFILE $live $runtime) -cne 'EXISTING_INSTALL_UPGRADE') {
@@ -59,17 +68,32 @@ try {
   function Enter-MscqrStoppedFence {param($StateFile)
     [IO.File]::WriteAllText((Join-Path (Split-Path $StateFile) 'maintenance-fence.json'),'{"version":1,"state":"FENCED"}')
   }
-  Invoke-MscqrUninstallPreflight
-  foreach($path in @($wrapper,$startup)) {if(-not(Test-Path -LiteralPath $path -PathType Leaf)) {throw "Uninstall preflight removed $path before Inno committed"}}
-  Write-MscqrUninstallResult 'removal' 'UNINSTALL_INCOMPLETE' 'Synthetic interrupted Inno removal.' $false $true 'failure'
-  if((Get-MscqrInstallationClassification $env:USERPROFILE $live $runtime) -cne 'EXISTING_INSTALL_UPGRADE') {
-    throw 'Interrupted uninstall lost the complete installation classification.'
+  $holdTicket=Join-Path (Split-Path $state) 'maintenance-hold.json'
+  $holdPending=Join-Path (Split-Path $state) 'maintenance-fence.json.hold-release-pending'
+  $normalFence=Join-Path (Split-Path $state) 'maintenance-fence.json'
+  foreach($activeHold in @($holdTicket,$holdPending)) {
+    [IO.File]::WriteAllText($activeHold,'{"phase":"held"}')
+    $holdHash=(Get-FileHash -LiteralPath $activeHold).Hash
+    try {Invoke-MscqrUninstallPreflight;throw 'Temporary maintenance hold allowed removal.'}
+    catch {if($_.Exception.Message -ne 'Finish the authenticated temporary maintenance release before changing the installed runtime.'){throw}}
+    if(-not (Test-Path -LiteralPath $runtime) -or -not (Test-Path -LiteralPath $startup) -or
+       -not (Test-Path -LiteralPath $wrapper) -or (Test-Path -LiteralPath $normalFence) -or
+       (Test-Path -LiteralPath $snapshotFile) -or (Get-FileHash -LiteralPath $activeHold).Hash -ne $holdHash) {
+      throw 'Refused uninstall changed the installed runtime, startup or maintenance hold.'
+    }
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $activeHold
   }
+  $staleLock=Join-Path $live 'mscqr-local-print-agent.lock'
+  [IO.File]::WriteAllText($staleLock,'{"pid":0,"version":"2026.12.4.1","startedAt":"2026-12-04T00:00:00Z"}')
   Invoke-MscqrUninstallPreflight
-  foreach($path in @($wrapper,$startup)) {if(-not(Test-Path -LiteralPath $path -PathType Leaf)) {throw "Retry preflight removed $path before Inno committed"}}
+  if(Test-Path -LiteralPath $staleLock) {throw 'An owned stale runtime lock survived preflight.'}
+  if((Test-Path -LiteralPath $startup) -or (Test-Path -LiteralPath $wrapper)) {throw 'Uninstall preflight did not remove owned startup files before binary removal.'}
+  Write-MscqrUninstallResult 'removal' 'UNINSTALL_INCOMPLETE' 'Synthetic interrupted Inno removal.' $false $true 'failure'
+  Invoke-MscqrUninstallPreflight
+  if((Test-Path -LiteralPath $startup) -or (Test-Path -LiteralPath $wrapper)) {throw 'Retry preflight did not keep startup detached.'}
   try {Invoke-MscqrUninstallComplete;throw 'Uninstall completion accepted an installation Inno had not removed.'}
   catch {if($_.Exception.Message -ne 'Inno did not remove the owned executable and installation registration.'){throw}}
-  foreach($path in @($wrapper,$startup)) {if(-not(Test-Path -LiteralPath $path -PathType Leaf)) {throw "Failed completion removed $path"}}
+  if(-not (Test-Path -LiteralPath $runtime)) {throw 'Failed completion removed the runtime.'}
   foreach($path in $tracked) {Microsoft.PowerShell.Management\Remove-Item -LiteralPath $path -Force}
   $script:registryPresent=$false
   Invoke-MscqrUninstallComplete
@@ -151,6 +175,13 @@ try {
   catch {if($_.Exception.Message -ne 'Retained fence is not bound to this completed uninstall.'){throw}}
   if($script:stopCount -ne 1) {throw 'Foreign fence reached runtime shutdown.'}
   [IO.File]::WriteAllText($marker,'{"version":1,"state":"FENCED"}')
+  $completedResult=[IO.File]::ReadAllText($resultFile)
+  Write-MscqrUninstallResult 'removal' 'UNINSTALL_INCOMPLETE' 'Synthetic interrupted removal.' $false $true 'failure'
+  Assert-RetainedReinstallFence
+  $result=Complete-RetainedReinstallFence -VerifiedStatus $verified
+  if($script:RetainedFenceCanRelease -or $script:stopCount -ne 1 -or $script:startCount -ne 1 -or
+      -not (Test-Path -LiteralPath $marker)) {throw 'Interrupted removal opened the retained print fence.'}
+  [IO.File]::WriteAllText($resultFile,$completedResult)
   $script:failRestart=$true
   Assert-RetainedReinstallFence
   try {Complete-RetainedReinstallFence -VerifiedStatus $verified | Out-Null;throw 'Failed restart was accepted.'}
@@ -164,7 +195,7 @@ try {
   # A failed first initialization may leave Inno's owned payload and uninstall
   # registration, but no identity or startup launcher. The standard uninstaller
   # must remove it without treating the empty generated env as user config.
-  foreach($path in @($state,$script:journal,$config,$wrapper,$startup,$marker)) {
+  foreach($path in @($state,$script:journal,$config,$wrapper,$startup,$marker,$receipt,$ack,$generation,$outbox)) {
     if(Test-Path -LiteralPath $path) {Microsoft.PowerShell.Management\Remove-Item -LiteralPath $path -Force}
   }
   $journalFolder=Split-Path $script:journal

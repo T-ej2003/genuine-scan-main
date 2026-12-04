@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('Acquire','Prepare','Activate','Commit','Recover','Classify')][string]$Operation,
+  [ValidateSet('Acquire','Prepare','Activate','Commit','Recover','Classify','Repair')][string]$Operation,
   [string]$PayloadDirectory,
   [string]$InstallerFile,
   [string]$LiveDirectory,
@@ -451,7 +451,7 @@ function Stop-MscqrVerifiedRuntime([string]$Runtime, [string]$Hash) {
     $listeners=@(Get-NetTCPConnection -LocalPort 17866 -State Listen -ErrorAction Stop)
     if ($listeners.Count -eq 0 -or @($listeners | Where-Object { $_.OwningProcess -ne $processes[0].ProcessId -or
           $_.LocalAddress -notin @('127.0.0.1','::1') }).Count) { throw 'Connector checkpoint listener ownership is unverified.' }
-    $shutdownRoute=Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -Method Options -TimeoutSec 5 -MaximumRedirection 0 -ErrorAction Stop
+    $shutdownRoute=Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -UseBasicParsing -Method Options -TimeoutSec 5 -MaximumRedirection 0 -ErrorAction Stop
     if ($shutdownRoute.StatusCode -ne 200 -or [string]$shutdownRoute.Headers['Allow'] -notmatch '(^|,\s*)POST($|,)') {
       throw 'Installed connector does not support verified maintenance shutdown.'
     }
@@ -867,12 +867,16 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($live -ine [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'MSCQR\local-print-agent'))) {
       throw 'Previous connector installation directory requires separate compatibility verification.'
     }
-    if($Operation -eq 'Classify') {
-      $classification=Get-MscqrInstallationClassification $env:USERPROFILE $live (Join-Path $PayloadDirectory 'bin\mscqr-local-print-agent.exe')
+    if($Operation -in @('Classify','Repair')) {
+      if($Operation -eq 'Repair') {
+        Assert-MscqrSignedFile $InstallerFile (Get-FileHash -LiteralPath $InstallerFile -Algorithm SHA256).Hash
+      }
+      $classification=Get-MscqrInstallationClassification $env:USERPROFILE $live (Join-Path $PayloadDirectory 'bin\mscqr-local-print-agent.exe') $TargetVersion -Repair:($Operation -eq 'Repair')
       switch($classification) {
         'CLEAN_INSTALL' {exit 30}
         'RETAINED_STATE_REINSTALL' {exit 31}
         'EXISTING_INSTALL_UPGRADE' {exit 32}
+        'PARTIAL_INSTALL_REPAIR' {exit 33}
         default {throw 'INCONSISTENT_INSTALLATION: unsupported installation classification.'}
       }
     }
