@@ -177,9 +177,12 @@ BEGIN
   PERFORM app_rls.session_c_set_target(NULL,NULL,target,NULL,NULL),pg_advisory_xact_lock(hashtextextended(target,0));
 
   IF p_command IN ('update-licensee','delete-licensee') THEN
-    SELECT id,"orgId" INTO target_licensee,target_org FROM public."Licensee" WHERE id=target FOR UPDATE;
+    PERFORM app_rls.session_c_set_target(target,NULL,NULL,NULL,NULL);
+    SELECT id,"orgId" INTO target_licensee,target_org FROM public."Licensee" WHERE id=target;
     IF NOT FOUND THEN RAISE EXCEPTION 'SESSION_C_LICENSEE_NOT_FOUND'; END IF;
     PERFORM app_rls.session_c_set_target(target_licensee,target_org,NULL,NULL,NULL);
+    PERFORM 1 FROM public."Licensee" WHERE id=target AND "orgId"=target_org FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'SESSION_C_LICENSEE_NOT_FOUND'; END IF;
     IF p_command='update-licensee' THEN
       patch:=coalesce(payload->'patch','{}'::jsonb);
       IF jsonb_typeof(patch)<>'object' OR EXISTS (SELECT 1 FROM jsonb_object_keys(patch) k WHERE k NOT IN ('name','description','brandName','location','website','supportEmail','supportPhone','isActive')) THEN RAISE EXCEPTION 'SESSION_C_INVALID_INPUT'; END IF;

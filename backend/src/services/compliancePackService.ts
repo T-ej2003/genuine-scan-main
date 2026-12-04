@@ -293,8 +293,7 @@ export const listCompliancePackJobs = async (params: {
       allowedRoles: complianceRoles,
       requiredAssurance: "mfa-verified",
     },
-    (tx) => listCompliancePackJobsInTransaction(tx, {
-      licenseeId: security.licenseeId,
+    (tx, authority) => listCompliancePackJobsInTransaction(tx, authority, {
       limit: params.limit,
       offset: params.offset,
     })

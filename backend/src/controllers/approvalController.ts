@@ -1,4 +1,5 @@
 import { Response } from "express";
+import { UserRole } from "@prisma/client";
 import { z } from "zod";
 
 import { AuthRequest } from "../middleware/auth";
@@ -17,6 +18,7 @@ const approvalListQuerySchema = z.object({
   status: z.string().trim().max(40).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).max(20000).optional(),
+  licenseeId: z.string().uuid().optional(),
 }).strict();
 
 const approvalIdParamSchema = z.object({
@@ -47,8 +49,13 @@ export const listApprovalsController = async (req: AuthRequest, res: Response) =
       return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid filters" });
     }
 
+    const platform = actor.role === UserRole.SUPER_ADMIN || actor.role === UserRole.PLATFORM_SUPER_ADMIN;
+    if (!platform && parsed.data.licenseeId && parsed.data.licenseeId !== actor.licenseeId) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
     const rows = await listSensitiveActionApprovals({
       actor,
+      licenseeId: parsed.data.licenseeId,
       status: parsed.data.status || null,
       limit: parsed.data.limit,
       offset: parsed.data.offset,
@@ -67,6 +74,9 @@ export const listApprovalsController = async (req: AuthRequest, res: Response) =
       },
     });
   } catch (error) {
+    if (error instanceof C03AccessError) {
+      return res.status(error.statusCode).json({ success: false, error: error.message });
+    }
     console.error("listApprovalsController error:", error);
     return res.status(500).json({ success: false, error: "Failed to load approvals" });
   }

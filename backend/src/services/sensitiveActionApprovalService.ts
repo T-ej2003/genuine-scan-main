@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 
 import { hashIp, hashToken, normalizeUserAgent } from "../utils/security";
 import {
@@ -106,6 +106,10 @@ const isApprovalDenied = (error: any) =>
   error?.meta?.code === "42501" &&
   approvalDenials.has(String(error?.meta?.message || "").trim());
 
+const isStaleApproval = (error: any) =>
+  error?.code === "P2010" && error?.meta?.code === "55000" &&
+  /^ERROR:\s+C03_APPROVAL_STALE(?:\r?\n|$)/.test(String(error.meta.message || ""));
+
 const userAgentHash = (value?: string | null) => {
   const normalized = normalizeUserAgent(value || undefined);
   return normalized ? hashToken(normalized) : null;
@@ -192,9 +196,11 @@ export const approveSensitiveActionApproval = async (input: {
         requiredAssurance: "mfa-verified",
         allowTemporaryRolePassword: true,
       },
-      (tx) => approveSensitiveApprovalInTransaction<any>(tx, input.approvalId, note)
+      (tx) => approveSensitiveApprovalInTransaction<any>(tx, input.approvalId, note),
+      Prisma.TransactionIsolationLevel.ReadCommitted
     );
   } catch (error) {
+    if (isStaleApproval(error)) throw new C03AccessError("This approval is expired or already reviewed", 409);
     if (isApprovalDenied(error)) throw new C03AccessError("This actor cannot approve this request", 400);
     throw error;
   }
@@ -222,9 +228,11 @@ export const rejectSensitiveActionApproval = async (input: {
         requiredAssurance: "mfa-verified",
         allowTemporaryRolePassword: true,
       },
-      (tx) => rejectSensitiveApprovalInTransaction<any>(tx, input.approvalId, note)
+      (tx) => rejectSensitiveApprovalInTransaction<any>(tx, input.approvalId, note),
+      Prisma.TransactionIsolationLevel.ReadCommitted
     );
   } catch (error) {
+    if (isStaleApproval(error)) throw new C03AccessError("This approval is expired or already reviewed", 409);
     if (isApprovalDenied(error)) throw new C03AccessError("This actor cannot reject this request", 400);
     throw error;
   }

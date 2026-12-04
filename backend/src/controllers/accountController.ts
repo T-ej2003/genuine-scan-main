@@ -1,12 +1,12 @@
 import { Response } from "express";
 import { z } from "zod";
-import { AuthRequest } from "../middleware/auth";
+import { AuthRequest, stepUpRequired } from "../middleware/auth";
 import { hashPassword, verifyPassword } from "../services/auth/passwordService";
 import { requestEmailChangeVerification } from "../services/auth/emailVerificationService";
 import { normalizeEmailAddress } from "../utils/email";
 import { withDatabaseAuthenticatedSession } from "../rls-waves/session-b/b01/canonicalAuthContext";
 import { installCanonicalDbContext } from "../lib/canonicalDbContext";
-import { getAdminStepUpWindowMinutes, getPasswordReauthWindowMinutes } from "../services/auth/authService";
+import { getAdminStepUpWindowMinutes, getPasswordReauthWindowMinutes, getSensitiveActionStepUpMethod } from "../services/auth/authService";
 import {
   changeAuthenticatedPassword,
   loadAuthenticatedPasswordActor,
@@ -95,7 +95,10 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
       }, tx);
       return { updated, emailChange };
     });
-    await result.emailChange?.deliver();
+    const deliveryStatus = await result.emailChange?.deliver().catch(() => {
+      console.error("Email verification delivery outcome is unknown", { requestId: requestId(req) });
+      return "UNCONFIRMED" as const;
+    });
     const { updated, emailChange: emailChangeResult } = result;
 
     return res.json({
@@ -117,11 +120,25 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
                 verificationRequired: true,
                 pendingEmail: emailChangeResult.pendingEmail,
                 expiresAt: emailChangeResult.expiresAt,
+                deliveryStatus,
               }
             : null,
       },
     });
   } catch (e) {
+    if (e instanceof Error && e.message === "STEP_UP_REQUIRED") {
+      if (req.user?.role === "LICENSEE_ADMIN") {
+        return res.status(403).json({
+          success: false,
+          code: "ACCOUNT_ASSURANCE_UNAVAILABLE",
+          error: "This account cannot complete the required verification under the current sign-in policy.",
+        });
+      }
+      return stepUpRequired(res, {
+        message: "Recent authentication is required",
+        method: getSensitiveActionStepUpMethod(req.user!.role),
+      });
+    }
     console.error("updateMyProfile error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }

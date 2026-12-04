@@ -14,7 +14,7 @@ export function ManufacturerPrintRunFacts({ job }: { job: PrintJobRow }) {
         <div>Failed {printRunCount(summary?.failedCount)}</div>
         <div>Uncertain {printRunCount(summary?.uncertainCount)}</div>
         <div>Cancelled / retired {printRunCount(summary?.cancelledOrRetiredCount)}</div>
-        <div>Range {Array.from(new Set(serials)).join(" to ") || "Not recorded"}</div>
+        <div>Range {range?.kind === "sparse" ? "Non-contiguous" : Array.from(new Set(serials)).join(" to ") || "Not recorded"}</div>
         <div>Printer {summary?.printer?.name || summary?.printer?.id || "Not recorded"}</div>
         <div>Operator {summary?.operator?.name || summary?.operator?.id || "Not recorded"}</div>
       </div>

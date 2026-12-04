@@ -147,7 +147,7 @@ const administrationErrorResponse = (error: unknown) => {
     return { status: 409, error: "A brand or admin with these details already exists." };
   }
   if (/SESSION_C_LICENSEE_LINKED_DATA/.test(message)) {
-    return { status: 400, error: "Licensee has linked data. Deactivate it instead of hard deleting." };
+    return { status: 409, error: "Licensee has linked data. Deactivate it instead of hard deleting." };
   }
   if (/SESSION_C_LICENSEE_NOT_FOUND/.test(message)) {
     return { status: 404, error: "Licensee not found" };
@@ -439,19 +439,19 @@ export const deleteLicensee = async (req: AuthRequest, res: Response) => {
 
 export { resendLicenseeAdminInvite } from "./licenseeInviteController";
 
-export const exportLicenseesCsv = async (_req: AuthRequest, res: Response) => {
+export const exportLicenseesCsv = async (req: AuthRequest, res: Response) => {
   try {
-    const licensees = await prisma.licensee.findMany({
-      orderBy: { createdAt: "desc" },
-      include: {
-        _count: { select: { users: true, qrCodes: true, batches: true } },
-        qrRanges: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: { startCode: true, endCode: true, totalCodes: true },
-        },
-      },
-    });
+    if (req.user?.role !== UserRole.SUPER_ADMIN && req.user?.role !== UserRole.PLATFORM_SUPER_ADMIN) {
+      return res.status(403).json({ success: false, error: "Insufficient permissions" });
+    }
+    const licensees = await readLicenseeDirectory({
+      capability: String(req.databaseSessionCapability || ""),
+      requestId: administrationRequestId(req),
+    }) as Array<{
+      id: string; name: string; prefix: string; isActive: boolean; description: string | null; createdAt: string;
+      _count: { users: number; qrCodes: number; batches: number };
+      latestRange: { startCode: string; endCode: string; totalCodes: number } | null;
+    }>;
 
     const header = [
       "id",
@@ -469,7 +469,7 @@ export const exportLicenseesCsv = async (_req: AuthRequest, res: Response) => {
     ];
 
     const rows = licensees.map((l) => {
-      const latest = l.qrRanges?.[0];
+      const latest = l.latestRange;
       return [
         l.id,
         l.name,
@@ -482,7 +482,7 @@ export const exportLicenseesCsv = async (_req: AuthRequest, res: Response) => {
         latest?.startCode ?? "",
         latest?.endCode ?? "",
         latest?.totalCodes ?? "",
-        l.createdAt.toISOString(),
+        l.createdAt,
       ].map(escapeCsv);
     });
 

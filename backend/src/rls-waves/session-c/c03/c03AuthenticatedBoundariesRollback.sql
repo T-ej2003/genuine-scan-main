@@ -1,3 +1,4 @@
+DROP FUNCTION IF EXISTS app_rls.c03_list_compliance_pack_jobs(text,text,text,integer,integer);
 DROP FUNCTION IF EXISTS app_rls.c03_get_incident_evidence_file_by_storage_key(text,text,text,text);
 DROP FUNCTION IF EXISTS app_rls.c03_complete_compliance_pack_rebuild(text,text,text,text,jsonb);
 DROP FUNCTION IF EXISTS app_rls.c03_get_compliance_pack_job(text,text,text,text);

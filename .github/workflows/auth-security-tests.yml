@@ -98,6 +98,19 @@ jobs:
           P2_TEST_DB_NAME: mscqr_p2_ci_admin_test
         run: npm run test:p2:release-readiness
 
+      - name: Run Phase E2 role, tenant, export, printing and Support regressions
+        env:
+          NODE_ENV: test
+          EMAIL_USE_JSON_TRANSPORT: "true"
+          EMAIL_DRY_RUN: "true"
+          P2_TEST_DATABASE_REQUIRED: "true"
+          P2_TEST_DB_PROTOCOL: postgresql
+          P2_TEST_DB_USER: postgres
+          P2_TEST_DB_HOST: 127.0.0.1
+          P2_TEST_DB_PORT: "5432"
+          P2_TEST_DB_NAME: mscqr_p2_ci_admin_test
+        run: npm --prefix backend run test:phase-e2-authz
+
       - name: Run P2 email capture proof
         env:
           NODE_ENV: test

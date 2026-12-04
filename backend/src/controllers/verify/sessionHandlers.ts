@@ -1,9 +1,9 @@
 import { Response } from "express";
-import { CustomerVerificationEntryMethod } from "@prisma/client";
+import { CustomerVerificationEntryMethod, Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { CustomerVerifyRequest } from "../../middleware/customerVerifyAuth";
-import { createAuditLogSafely } from "../../services/auditService";
+import { readCustomerVerifyCsrfCookie, setCustomerVerifyCsrfCookie } from "../../services/customerVerifyCookieService";
 import {
   createCustomerVerificationSession,
   getCustomerVerificationSession,
@@ -99,6 +99,11 @@ export const startCustomerVerificationSession = async (req: CustomerVerifyReques
       customerCapability: req.customerDatabaseCapability || null,
     });
 
+    if (!req.customer && !readCustomerVerifyCsrfCookie(req)) {
+      const proofLifetime = Math.max(0, Date.parse(session.proofBindingExpiresAt) - Date.now());
+      setCustomerVerifyCsrfCookie(res, proofLifetime);
+    }
+    res.setHeader("Cache-Control", "no-store");
     return res.status(201).json({
       success: true,
       data: session,
@@ -161,7 +166,7 @@ export const submitCustomerVerificationIntake = async (req: CustomerVerifyReques
     const customer = requireCustomerIdentity(req, res);
     if (!customer) return;
 
-    const intake = await saveCustomerTrustIntake({
+    await saveCustomerTrustIntake({
       sessionId: params.data.id,
       intake: {
         ...parsed.data,
@@ -173,20 +178,6 @@ export const submitCustomerVerificationIntake = async (req: CustomerVerifyReques
       proofToken: req.get("x-verification-session-proof") || null,
     });
 
-    await createAuditLogSafely({
-      action: "CUSTOMER_VERIFICATION_INTAKE_SUBMITTED",
-      entityType: "CustomerVerificationSession",
-      entityId: params.data.id,
-      details: {
-        customerUserId: customer.userId,
-        purchaseChannel: intake.purchaseChannel,
-        scanReason: intake.scanReason,
-        ownershipIntent: intake.ownershipIntent,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
-    });
-
     return res.json({
       success: true,
       data: {
@@ -194,9 +185,25 @@ export const submitCustomerVerificationIntake = async (req: CustomerVerifyReques
       },
     });
   } catch (error) {
-    return res.status(resolveSessionErrorStatus(error)).json({
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2010") {
+      const detail = String(error.meta?.message || "");
+      if (error.meta?.code === "42501" && /^ERROR: PUBLIC_VERIFICATION_SESSION_INVALID\s*$/.test(detail)) {
+        return res.status(403).json({ success: false, error: "Verification session proof is invalid or expired" });
+      }
+      if (error.meta?.code === "22023" && /^ERROR: PUBLIC_VERIFICATION_INTAKE_INVALID\s*$/.test(detail)) {
+        return res.status(400).json({ success: false, error: "Invalid verification intake" });
+      }
+      console.error("Verification intake database failure", {
+        requestId: res.getHeader("x-request-id"),
+        sqlState: error.meta?.code,
+        boundary: /\b(CustomerAuthSession|CustomerTrustIntake|CustomerVerificationSession)\b/.exec(detail)?.[1],
+      });
+      return res.status(500).json({ success: false, error: "Could not save verification intake" });
+    }
+    const status = resolveSessionErrorStatus(error);
+    return res.status(status).json({
       success: false,
-      error: getErrorMessage(error) || "Could not save verification intake",
+      error: status === 500 ? "Could not save verification intake" : getErrorMessage(error),
     });
   }
 };
@@ -219,17 +226,6 @@ export const revealCustomerVerificationResult = async (req: CustomerVerifyReques
       customer,
       customerCapability: req.customerDatabaseCapability || "",
       proofToken: req.get("x-verification-session-proof") || null,
-    });
-
-    await createAuditLogSafely({
-      action: "CUSTOMER_VERIFICATION_RESULT_REVEALED",
-      entityType: "CustomerVerificationSession",
-      entityId: params.data.id,
-      details: {
-        customerUserId: customer.userId,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
     });
 
     return res.json({

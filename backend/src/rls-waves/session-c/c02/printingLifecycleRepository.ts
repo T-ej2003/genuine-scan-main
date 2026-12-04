@@ -203,6 +203,12 @@ export const mutatePrintingTestLabelJob = (input: {
     ) AS result
   `);
 
+export const readPrintingIssuanceTime = async (): Promise<Date> => {
+  const [row] = await prisma.$queryRaw<Array<{ issuedAt: Date }>>`SELECT clock_timestamp() AS "issuedAt"`;
+  if (!row) throw new Error("PRINTING_ISSUANCE_TIME_UNAVAILABLE");
+  return row.issuedAt;
+};
+
 export const createPrintingJob = (input: {
   capability: string;
   requestId: string;

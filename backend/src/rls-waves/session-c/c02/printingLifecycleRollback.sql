@@ -3,6 +3,7 @@ DROP POLICY IF EXISTS manufacturer_batch_history_printauditevent_select ON publi
 DROP POLICY IF EXISTS manufacturer_batch_history_printjob_select ON public."PrintJob";
 DROP POLICY IF EXISTS manufacturer_batch_history_printreissuerequest_select ON public."PrintReissueRequest";
 DROP POLICY IF EXISTS manufacturer_batch_history_traceevent_select ON public."TraceEvent";
+DROP POLICY IF EXISTS printing_run_projection_auditlog_select ON public."AuditLog";
 DROP POLICY IF EXISTS printing_run_projection_batch_select ON public."Batch";
 DROP POLICY IF EXISTS printing_run_projection_printjob_select ON public."PrintJob";
 DROP POLICY IF EXISTS printing_run_projection_printitem_select ON public."PrintItem";

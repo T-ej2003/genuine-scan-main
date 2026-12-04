@@ -1,5 +1,5 @@
 import { Response } from "express";
-import { AlertSeverity, NotificationAudience, NotificationChannel, PolicyAlertType, UserRole } from "@prisma/client";
+import { AlertSeverity, PolicyAlertType, Prisma, UserRole } from "@prisma/client";
 import { z } from "zod";
 import prisma from "../config/database";
 import { AuthRequest } from "../middleware/auth";
@@ -9,11 +9,16 @@ import {
   getRiskAnalytics,
   RiskAnalyticsAccessError,
 } from "../services/analyticsService";
-import { getOrCreateSecurityPolicy } from "../services/policyEngineService";
-import { createAuditLog } from "../services/auditService";
+import { readRiskAnalyticsSnapshot, RiskAnalyticsBoundaryDenied } from "../rls-waves/session-c/c02/riskAnalyticsRepository";
+import { createAuditLog, createAuditLogInTransaction } from "../services/auditService";
 import { buildImmutableBatchAuditPackage } from "../services/immutableAuditExportService";
-import { createRoleNotifications } from "../services/notificationService";
-import { withCanonicalDbContext } from "../lib/canonicalDbContext";
+import { announcePolicyAlertAcknowledgement } from "../services/notificationService";
+import { installCanonicalDbContext, withCanonicalDbContext } from "../lib/canonicalDbContext";
+import { CanonicalAuthDenial, isCanonicalAuthDenial, withDatabaseAuthenticatedSession } from "../rls-waves/session-b/b01/canonicalAuthContext";
+import { getAdminStepUpWindowMinutes } from "../services/auth/authService";
+import { hashIp } from "../utils/security";
+import { getRequestId } from "./authControllerShared";
+import { acknowledgePolicyAlert, listPolicyAlerts, patchSecurityPolicy } from "../rls-waves/session-b/b03/repositoryFunctions";
 import { b03BoundaryForRequest } from "../rls-waves/session-b/b03/requestBoundary";
 
 const policyUpdateSchema = z
@@ -117,13 +122,15 @@ export const getBatchSlaAnalyticsController = async (req: AuthRequest, res: Resp
       return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid filters" });
     }
 
-    const licenseeId = resolveScopedLicenseeId(req, parsed.data.licenseeId);
-    const limit = parsed.data.limit ?? 200;
-    const stuckBatchHours = parsed.data.stuckBatchHours;
-
-    const data = await getBatchSlaAnalytics({ licenseeId, limit, stuckBatchHours });
+    const data = await getBatchSlaAnalytics(b03BoundaryForRequest(req, "batch-sla-read"), {
+      ...parsed.data, limit: parsed.data.limit ?? 200,
+    });
     return res.json({ success: true, data });
   } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" &&
+        e.meta?.code === "42501" && String(e.meta.message).includes("B03_TENANT_SCOPE_DENIED")) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
     console.error("getBatchSlaAnalyticsController error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -183,9 +190,21 @@ export const getPolicyConfigController = async (req: AuthRequest, res: Response)
       });
     }
 
-    const policy = await getOrCreateSecurityPolicy(licenseeId);
+    const policy = await readRiskAnalyticsSnapshot({
+      capability: String(req.databaseSessionCapability || ""),
+      requestId: getRequestId(req),
+      expectedUserId: req.user.userId,
+      licenseeId,
+      purpose: "tenant-policy-config-read",
+      lookbackHours: 1,
+      limit: 1,
+      checkedAt: new Date(),
+    });
     return res.json({ success: true, data: policy });
   } catch (e) {
+    if (e instanceof RiskAnalyticsBoundaryDenied) {
+      return res.status(403).json({ success: false, error: "Access denied to the selected policy" });
+    }
     console.error("getPolicyConfigController error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -204,37 +223,23 @@ export const updatePolicyConfigController = async (req: AuthRequest, res: Respon
     if (!queryParsed.success) {
       return res.status(400).json({ success: false, error: queryParsed.error.issues[0]?.message || "Invalid filters" });
     }
-    const licenseeId = requirePolicyLicenseeId(req, parsed.data.licenseeId, queryParsed.data.licenseeId);
+    const requestedLicenseeId = parsed.data.licenseeId || queryParsed.data.licenseeId;
+    const licenseeId = requestedLicenseeId || req.user.licenseeId;
     if (!licenseeId) {
-      return res
-        .status(400)
-        .json({ success: false, error: "licenseeId is required for super admin policy updates" });
+      return res.status(400).json({ success: false, error: "licenseeId is required for policy updates" });
     }
 
-    const { licenseeId: _ignore, ...updateFields } = parsed.data;
-    const policy = await prisma.securityPolicy.upsert({
-      where: { licenseeId },
-      update: updateFields,
-      create: {
-        licenseeId,
-        ...updateFields,
-      },
+    const { licenseeId: _ignore, ...patch } = parsed.data;
+    const policy = await patchSecurityPolicy(b03BoundaryForRequest(req, "security-policy-update"), {
+      licenseeId, patch, ipHash: hashIp(req.ip) || null, mfaAgeMinutes: getAdminStepUpWindowMinutes(),
     });
-
-    await createAuditLog({
-      userId: req.user.userId,
-      licenseeId,
-      action: "UPDATE_SECURITY_POLICY",
-      entityType: "SecurityPolicy",
-      entityId: policy.id,
-      details: {
-        updated: updateFields,
-      },
-      ipAddress: req.ip,
-    });
-
     return res.json({ success: true, data: policy });
   } catch (e) {
+    if (e instanceof CanonicalAuthDenial ||
+        (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" && e.meta?.code === "42501" &&
+         /^ERROR:\s+(B03_TENANT_SCOPE_DENIED|RECENT_MFA_DENIED)(?:\r?\n|$)/.test(String(e.meta.message)))) {
+      return res.status(403).json({ success: false, error: "Access denied to the selected policy" });
+    }
     console.error("updatePolicyConfigController error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -255,39 +260,21 @@ export const getPolicyAlertsController = async (req: AuthRequest, res: Response)
     const alertType = parsed.data.alertType;
     const severity = parsed.data.severity;
 
-    const where: any = {};
-    if (licenseeId) where.licenseeId = licenseeId;
-    if (alertType) where.alertType = alertType;
-    if (severity) where.severity = severity;
-    if (acknowledged === true) where.acknowledgedAt = { not: null };
-    if (acknowledged === false) where.acknowledgedAt = null;
-
-    const [alerts, total] = await Promise.all([
-      prisma.policyAlert.findMany({
-        where,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: limit,
-        skip: offset,
-        include: {
-          batch: { select: { id: true, name: true } },
-          manufacturer: { select: { id: true, name: true, email: true } },
-          qrCode: { select: { id: true, code: true } },
-          acknowledgedByUser: { select: { id: true, name: true, email: true } },
-        },
-      }),
-      prisma.policyAlert.count({ where }),
-    ]);
-
-    return res.json({
-      success: true,
-      data: {
-        alerts,
-        total,
-        limit,
-        offset,
-      },
+    if (req.user.role === UserRole.LICENSEE_ADMIN &&
+        parsed.data.licenseeId && parsed.data.licenseeId !== licenseeId) {
+      return res.status(403).json({ success: false, error: "Access denied to the selected alerts" });
+    }
+    const data = await listPolicyAlerts(b03BoundaryForRequest(req, "policy-alert-list"), {
+      licenseeId, alertType, severity, acknowledged, limit, offset,
     });
+    return res.json({ success: true, data });
   } catch (e) {
+    if (e instanceof CanonicalAuthDenial) return res.status(403).json({ success: false, error: "Access denied" });
+    if (e instanceof Error && "meta" in e &&
+        (e.meta as { code?: string; message?: string })?.code === "42501" &&
+        String((e.meta as { message?: string })?.message).includes("B03_TENANT_SCOPE_DENIED")) {
+      return res.status(403).json({ success: false, error: "Access denied to the selected alerts" });
+    }
     console.error("getPolicyAlertsController error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -302,78 +289,14 @@ export const acknowledgePolicyAlertController = async (req: AuthRequest, res: Re
     }
     const id = paramsParsed.data.id;
 
-    const licenseeId = resolveScopedLicenseeId(req);
-
-    const existing = await prisma.policyAlert.findFirst({
-      where: {
-        id,
-        ...(licenseeId ? { licenseeId } : {}),
-      },
-      select: { id: true, licenseeId: true, acknowledgedAt: true },
+    const result = await acknowledgePolicyAlert(b03BoundaryForRequest(req, "policy-alert-ack"), {
+      alertId: id, ipHash: hashIp(req.ip) || null, mfaAgeMinutes: getAdminStepUpWindowMinutes(),
     });
-    if (!existing) {
-      return res.status(404).json({ success: false, error: "Alert not found" });
-    }
-
-    const updated = await prisma.policyAlert.update({
-      where: { id: existing.id },
-      data: {
-        acknowledgedAt: existing.acknowledgedAt || new Date(),
-        acknowledgedByUserId: req.user.userId,
-      },
-    });
-
-    await createAuditLog({
-      userId: req.user.userId,
-      licenseeId: updated.licenseeId,
-      action: "ACKNOWLEDGE_POLICY_ALERT",
-      entityType: "PolicyAlert",
-      entityId: updated.id,
-      details: {
-        alertType: updated.alertType,
-        severity: updated.severity,
-      },
-      ipAddress: req.ip,
-    });
-
-    await Promise.all([
-      createRoleNotifications({
-        databaseBoundary: b03BoundaryForRequest(req, "notification-write"),
-        audience: NotificationAudience.SUPER_ADMIN,
-        type: "policy_alert_acknowledged",
-        title: "Policy alert acknowledged",
-        body: `Alert ${updated.id.slice(0, 8)} was acknowledged.`,
-        incidentId: updated.incidentId || null,
-        data: {
-          alertId: updated.id,
-          alertType: updated.alertType,
-          severity: updated.severity,
-          licenseeId: updated.licenseeId,
-          targetRoute: "/ir",
-        },
-        channels: [NotificationChannel.WEB],
-      }),
-      createRoleNotifications({
-        databaseBoundary: b03BoundaryForRequest(req, "notification-write"),
-        audience: NotificationAudience.LICENSEE_ADMIN,
-        licenseeId: updated.licenseeId,
-        type: "policy_alert_acknowledged",
-        title: "Policy alert acknowledged",
-        body: `Alert ${updated.id.slice(0, 8)} was acknowledged by admin review.`,
-        incidentId: updated.incidentId || null,
-        data: {
-          alertId: updated.id,
-          alertType: updated.alertType,
-          severity: updated.severity,
-          licenseeId: updated.licenseeId,
-          targetRoute: "/ir",
-        },
-        channels: [NotificationChannel.WEB],
-      }),
-    ]);
-
-    return res.json({ success: true, data: updated });
+    if (!result) return res.status(404).json({ success: false, error: "Alert not found" });
+    if (result.changed) announcePolicyAlertAcknowledgement(result.alert.licenseeId, result.alert.incidentId);
+    return res.json({ success: true, data: result.alert });
   } catch (e) {
+    if (e instanceof CanonicalAuthDenial) return res.status(403).json({ success: false, error: "Access denied" });
     console.error("acknowledgePolicyAlertController error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -385,27 +308,33 @@ export const exportBatchAuditPackageController = async (req: AuthRequest, res: R
     const parsed = batchAuditExportParamSchema.safeParse(req.params || {});
     if (!parsed.success) return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid batch id" });
 
-    const pkg = await buildImmutableBatchAuditPackage(parsed.data.id,{
-      capability:String(req.databaseSessionCapability || ""),
-      requestId:String((req as AuthRequest & {requestId?:string}).requestId || req.get("x-request-id") || ""),
-    });
-
-    await createAuditLog({
-      userId: req.user.userId,
-      licenseeId: pkg.metadata.licenseeId,
-      action: "EXPORT_IMMUTABLE_AUDIT_PACKAGE",
-      entityType: "Batch",
-      entityId: parsed.data.id,
-      details: pkg.metadata,
-      ipAddress: req.ip,
-    });
+    const capability = String(req.databaseSessionCapability || "");
+    const requestId = getRequestId(req);
+    const pkg = await buildImmutableBatchAuditPackage(parsed.data.id, { capability, requestId });
+    const licenseeId = String(pkg.metadata.licenseeId || "");
+    await withDatabaseAuthenticatedSession(req.user, { capability, requestId, purpose: "batch-audit-package-export" },
+      async (tx, context) => {
+        const platform = context.role === UserRole.SUPER_ADMIN || context.role === UserRole.PLATFORM_SUPER_ADMIN;
+        if (!licenseeId || (platform ? context.authAssurance !== "mfa-verified" : context.licenseeId !== licenseeId)) {
+          throw new CanonicalAuthDenial();
+        }
+        const scope = await installCanonicalDbContext(tx, { ...context, licenseeId });
+        return createAuditLogInTransaction(tx, scope, {
+          action: "EXPORT_IMMUTABLE_AUDIT_PACKAGE",
+          entityType: "Batch",
+          entityId: parsed.data.id,
+          details: pkg.metadata,
+          ipAddress: req.ip,
+        });
+      }, prisma);
 
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${pkg.fileName}"`);
     res.setHeader("X-Audit-Integrity-Hash", String(pkg.metadata.integrityHash || ""));
     return res.status(200).send(pkg.buffer);
   } catch (e: any) {
-    console.error("exportBatchAuditPackageController error:", e);
-    return res.status(500).json({ success: false, error: e?.message || "Internal server error" });
+    if (isCanonicalAuthDenial(e)) return res.status(403).json({ success: false, error: "Access denied to this batch archive" });
+    console.error("exportBatchAuditPackageController error", { requestId: getRequestId(req), code: e?.code });
+    return res.status(500).json({ success: false, error: "Failed to export the batch audit package" });
   }
 };

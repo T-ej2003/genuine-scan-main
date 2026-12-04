@@ -3,6 +3,8 @@ import {
   readPrintingProjection,
 } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import type { PrintJobScope } from "./printJobScopeService";
+import { bumpCacheNamespaceVersion } from "./versionedCacheService";
+import { logger } from "../utils/logger";
 
 const MIN_REASON_LENGTH = 8;
 
@@ -29,6 +31,10 @@ const control = async (params: {
     jobId: params.printJobId,
     operation: params.operation,
     reason: params.reason || null,
+  });
+  // A committed control must retire cached pre-transition views before the browser reloads.
+  await bumpCacheNamespaceVersion("print-jobs").catch(() => {
+    logger.warn("Print-control cache invalidation failed", { printJobId: params.printJobId, operation: params.operation });
   });
   const view = await readPrintingProjection({
     capability: params.boundary.capability,

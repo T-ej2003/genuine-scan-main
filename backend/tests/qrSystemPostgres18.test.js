@@ -653,7 +653,9 @@ async function main(){
   denied(`SELECT app_rls.qr_scan_analytics('${dailyCaps.makerB}','qr-scan-analytics','40000000-0000-4000-8000-000000000973','${ids.licenseeB}','{"dailyCount":true}'::jsonb)`);
   denied(`SELECT app_rls.qr_scan_analytics('${dailyCaps.makerC}','qr-scan-analytics','40000000-0000-4000-8000-000000000974','${ids.otherLicensee}','{"dailyCount":true}'::jsonb)`);
   denied(`SELECT app_rls.qr_scan_analytics('${caps.manufacturer}','qr-scan-analytics','40000000-0000-4000-8000-000000000975','${ids.licenseeA}','{"dailyCount":true,"manufacturerId":"${makerB}"}'::jsonb)`,/QR_INVALID_INPUT/);
-  await require("../dist/config/database").default.$disconnect();
   console.log("QR system PostgreSQL 18 proof passed");
 }
-main().catch((error)=>{console.error(error);process.exitCode=1;});
+main().finally(async () => {
+  await require("../dist/services/redisService").closeRedisConnections();
+  await require("../dist/config/database").default.$disconnect();
+}).catch((error)=>{console.error(error);process.exitCode=1;});

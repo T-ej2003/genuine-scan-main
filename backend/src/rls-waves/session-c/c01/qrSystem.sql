@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION app_rls.qr_bind_actor(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
 DECLARE actor record; target_org text; scope_ids text;
 BEGIN
-  IF p_purpose NOT IN ('qr-range-allocate','qr-code-read','qr-code-stats','qr-code-delete','qr-code-token-bind','qr-code-scope','qr-batch-command','qr-allocation-request-approve','qr-allocation-request-list','qr-allocation-request-create','qr-allocation-request-reject','qr-inventory-read','qr-scan-analytics','qr-audit-export')
+  IF p_purpose NOT IN ('qr-range-allocate','qr-code-read','qr-code-read-enriched','qr-code-stats','qr-code-delete','qr-code-token-bind','qr-code-scope','qr-batch-command','qr-allocation-request-approve','qr-allocation-request-list','qr-allocation-request-create','qr-allocation-request-reject','qr-inventory-read','qr-scan-analytics','qr-audit-export')
      OR p_request_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR (p_target_licensee_id IS NOT NULL AND p_target_licensee_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
   THEN RAISE EXCEPTION 'QR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
@@ -715,12 +715,30 @@ CREATE OR REPLACE FUNCTION app_rls.qr_read_codes(
   p_capability text,p_purpose text,p_request_id text,p_licensee_id text,p_status text,p_query text,p_limit integer,p_offset integer
 ) RETURNS TABLE(payload jsonb,total bigint)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
-DECLARE actor record;
+DECLARE actor record; page_ids text[]; decision_ids text[];
 BEGIN
   SELECT * INTO STRICT actor FROM app_rls.qr_bind_actor(p_capability,p_purpose,p_request_id,p_licensee_id);
-  IF p_purpose<>'qr-code-read' OR p_limit NOT BETWEEN 1 AND 500000 OR p_offset<0
+  IF p_purpose NOT IN ('qr-code-read','qr-code-read-enriched')
+     OR p_limit NOT BETWEEN 1 AND (CASE WHEN p_purpose='qr-code-read-enriched' THEN 2000 ELSE 500000 END) OR p_offset<0
      OR (p_status IS NOT NULL AND p_status NOT IN ('DORMANT','ACTIVE','ALLOCATED','ACTIVATED','PRINTED','REDEEMED','BLOCKED','SCANNED'))
   THEN RAISE EXCEPTION 'QR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
+  IF p_purpose='qr-code-read-enriched' THEN
+    SELECT array_agg(selected.id) INTO page_ids FROM (
+      SELECT q.id FROM public."QRCode" q
+      JOIN public."Licensee" l ON l.id=q."licenseeId"
+      WHERE (p_licensee_id IS NULL OR q."licenseeId"=p_licensee_id)
+        AND (p_status IS NULL OR q.status::text=p_status)
+        AND (nullif(btrim(p_query),'') IS NULL OR q.code ILIKE '%'||btrim(p_query)||'%' OR q."displayCode" ILIKE '%'||btrim(p_query)||'%')
+      ORDER BY q."displayCode" NULLS LAST,q."createdAt",q.id LIMIT p_limit OFFSET p_offset
+    ) selected;
+    PERFORM set_config('app.qr_target_code_ids',coalesce(array_to_string(page_ids,','),''),true);
+    SELECT array_agg(selected.id) INTO decision_ids FROM (
+      SELECT DISTINCT ON (v."qrCodeId") v.id
+      FROM public."VerificationDecision" v JOIN public."QRCode" q ON q.id=v."qrCodeId" AND q."licenseeId"=v."licenseeId"
+      WHERE q.id=ANY(page_ids) ORDER BY v."qrCodeId",v."createdAt" DESC,v.id DESC
+    ) selected;
+    PERFORM set_config('app.qr_target_decision_ids',coalesce(array_to_string(decision_ids,','),''),true);
+  END IF;
   RETURN QUERY WITH visible AS (
     SELECT q.id,q.code,q."displayCode",q."licenseeId",q."batchId",q.status,
       q."scanCount",q."createdAt",q."scannedAt",q."printedAt",
@@ -729,13 +747,47 @@ BEGIN
     WHERE (p_licensee_id IS NULL OR q."licenseeId"=p_licensee_id)
       AND (p_status IS NULL OR q.status::text=p_status)
       AND (nullif(btrim(p_query),'') IS NULL OR q.code ILIKE '%'||btrim(p_query)||'%' OR q."displayCode" ILIKE '%'||btrim(p_query)||'%')
-  ), page AS (SELECT * FROM visible ORDER BY "displayCode" NULLS LAST,"createdAt",id LIMIT p_limit OFFSET p_offset)
+  ), page AS MATERIALIZED (
+    SELECT * FROM visible WHERE p_purpose<>'qr-code-read-enriched'
+    ORDER BY "displayCode" NULLS LAST,"createdAt",id LIMIT p_limit OFFSET p_offset
+  ), selected_page AS MATERIALIZED (
+    SELECT * FROM page UNION ALL SELECT * FROM visible WHERE p_purpose='qr-code-read-enriched' AND id=ANY(page_ids)
+  ),
+  enriched AS (
+    SELECT page.*, CASE WHEN d.id IS NOT NULL THEN jsonb_build_object(
+      'decisionId',d.id,'decisionVersion',d."decisionVersion",'outcome',d.outcome,'proofTier',d."proofTier",
+      'publicOutcome',nullif(btrim(d.metadata->>'publicOutcome'),''),'riskDisposition',nullif(btrim(d.metadata->>'riskDisposition'),''),
+      'messageKey',nullif(btrim(d.metadata->>'messageKey'),''),'riskBand',d."riskBand",'replacementStatus',d."replacementStatus",
+      'customerTrustLevel',coalesce(trust."trustLevel",d."customerTrustLevel"),'customerTrustReviewState',coalesce(trust."reviewState"::text,'UNREVIEWED'),
+      'printTrustState',nullif(btrim(snapshot."lifecycleSnapshot"->>'printTrustState'),''),'labelState',nullif(btrim(snapshot."lifecycleSnapshot"->>'labelState'),''),
+      'reasonCodes',array_remove(array_remove(d."reasonCodes",NULL),''),'verifiedAt',to_char(d."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'degradationMode',d."degradationMode",'replacementChainId',nullif(btrim(d.metadata->>'replacementChainId'),''),
+      'customerTrustCredentialId',trust.id
+    ) END AS decision
+    FROM selected_page page
+    LEFT JOIN LATERAL (
+      SELECT v.id,v."decisionVersion",v.outcome,v."proofTier",v.metadata,v."riskBand",v."replacementStatus",
+        v."customerTrustLevel",v."reasonCodes",v."createdAt",v."degradationMode"
+      FROM public."VerificationDecision" v
+      WHERE p_purpose='qr-code-read-enriched' AND v."qrCodeId"=page.id AND v."licenseeId"=page."licenseeId"
+      ORDER BY v."createdAt" DESC,v.id DESC LIMIT 1
+    ) d ON true
+    LEFT JOIN LATERAL (
+      SELECT s."lifecycleSnapshot" FROM public."VerificationEvidenceSnapshot" s WHERE s."verificationDecisionId"=d.id
+      ORDER BY s."createdAt" DESC,s.id DESC LIMIT 1
+    ) snapshot ON d.id IS NOT NULL
+    LEFT JOIN LATERAL (
+      SELECT t.id,t."trustLevel",t."reviewState" FROM public."CustomerTrustCredential" t WHERE t."qrCodeId"=page.id
+      ORDER BY t."updatedAt" DESC,t.id DESC LIMIT 1
+    ) trust ON d.id IS NOT NULL
+  )
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'id',id,'code',code,'displayCode',"displayCode",'licenseeId',"licenseeId",'batchId',"batchId",'status',status,
     'scanCount',"scanCount",'createdAt',"createdAt",'scannedAt',"scannedAt",'printedAt',"printedAt",
     'licensee',jsonb_build_object('name',licensee_name,'prefix',prefix),
     'batch',CASE WHEN "batchId" IS NULL THEN NULL ELSE jsonb_build_object('id',"batchId",'name',batch_name,'printedAt',batch_printed_at) END
-  ) ORDER BY "displayCode" NULLS LAST,"createdAt",id),'[]'::jsonb),(SELECT count(*) FROM visible) FROM page;
+  ) || CASE WHEN p_purpose='qr-code-read-enriched' THEN jsonb_build_object('latestDecision',decision) ELSE '{}'::jsonb END
+  ORDER BY "displayCode" NULLS LAST,"createdAt",id),'[]'::jsonb),(SELECT count(*) FROM visible) FROM enriched;
 END
 $fn$;
 

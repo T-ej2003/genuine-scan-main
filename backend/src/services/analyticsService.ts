@@ -1,5 +1,4 @@
 import { SecurityPolicy, UserRole } from "@prisma/client";
-import prisma from "../config/database";
 import { CanonicalDbContext } from "../lib/canonicalDbContext";
 import { AuthenticatedSessionClaims } from "../types";
 import {
@@ -8,8 +7,7 @@ import {
 } from "../rls-waves/session-c/c02/riskAnalyticsRepository";
 import { getAdminStepUpWindowMinutes } from "./auth/authService";
 import { isLicenseeAdminRole, isPlatformRole } from "./manufacturerScopeService";
-import { getOrCreateSecurityPolicy } from "./policyEngineService";
-import { getBatchScanHistoryFallback } from "./scanLogReportingService";
+import { readBatchSla, type B03AuthenticatedFunctionBoundary } from "../rls-waves/session-b/b03/repositoryFunctions";
 
 const EARTH_RADIUS_KM = 6371;
 
@@ -38,27 +36,6 @@ const scoreToLevel = (score: number): "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" => 
   if (score >= 65) return "HIGH";
   if (score >= 35) return "MEDIUM";
   return "LOW";
-};
-
-const defaultPolicy: Pick<
-  SecurityPolicy,
-  "multiScanThreshold" | "geoDriftThresholdKm" | "velocitySpikeThresholdPerMin" | "stuckBatchHours"
-> = {
-  multiScanThreshold: 2,
-  geoDriftThresholdKm: 300,
-  velocitySpikeThresholdPerMin: 80,
-  stuckBatchHours: 24,
-};
-
-const loadPolicyForScope = async (licenseeId?: string) => {
-  if (!licenseeId) return defaultPolicy;
-  const policy = await getOrCreateSecurityPolicy(licenseeId);
-  return {
-    multiScanThreshold: policy.multiScanThreshold,
-    geoDriftThresholdKm: policy.geoDriftThresholdKm,
-    velocitySpikeThresholdPerMin: policy.velocitySpikeThresholdPerMin,
-    stuckBatchHours: policy.stuckBatchHours,
-  };
 };
 
 type SlaStatus =
@@ -99,80 +76,21 @@ export type BatchSlaAnalytics = {
   stuckRows: BatchSlaRow[];
 };
 
-export const getBatchSlaAnalytics = async (opts: {
+export const getBatchSlaAnalytics = async (boundary: B03AuthenticatedFunctionBoundary, opts: {
   licenseeId?: string;
-  limit?: number;
+  limit: number;
   stuckBatchHours?: number;
 }): Promise<BatchSlaAnalytics> => {
+  const { batches, stuckBatchHours } = await readBatchSla(boundary, opts);
+  const stuckHours = Math.max(1, opts.stuckBatchHours ?? stuckBatchHours);
   const now = new Date();
-  const limit = Math.max(1, Math.min(opts.limit ?? 200, 2000));
-  const policy = await loadPolicyForScope(opts.licenseeId);
-  const stuckHours = Math.max(1, opts.stuckBatchHours ?? policy.stuckBatchHours);
-
-  const where: any = {};
-  if (opts.licenseeId) where.licenseeId = opts.licenseeId;
-
-  const batches = await prisma.batch.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit,
-    select: {
-      id: true,
-      name: true,
-      licenseeId: true,
-      manufacturerId: true,
-      createdAt: true,
-      printedAt: true,
-      manufacturer: { select: { id: true, name: true } },
-    },
-  });
-
-  if (!batches.length) {
-    return {
-      policy: { stuckBatchHours: stuckHours },
-      summary: {
-        totalBatches: 0,
-        printedBatches: 0,
-        scannedBatches: 0,
-        avgTimeToPrintMinutes: null,
-        avgTimeToFirstScanMinutes: null,
-        stuckBatches: 0,
-      },
-      rows: [],
-      stuckRows: [],
+  const rows: BatchSlaRow[] = batches.map((batch) => {
+    const b = {
+      ...batch,
+      createdAt: new Date(batch.createdAt),
+      printedAt: batch.printedAt ? new Date(batch.printedAt) : null,
     };
-  }
-
-  const batchIds = batches.map((b) => b.id);
-
-  const grouped = await prisma.scanMetricsHourlyRollup.groupBy({
-    by: ["batchId"],
-    where: { batchId: { in: batchIds } },
-    _min: { firstScannedAt: true },
-    _sum: { totalScanEvents: true },
-  });
-
-  const firstScanMap = new Map<string, Date>();
-  const scanCountMap = new Map<string, number>();
-  for (const g of grouped) {
-    if (!g.batchId) continue;
-    if (g._min.firstScannedAt) firstScanMap.set(g.batchId, g._min.firstScannedAt);
-    scanCountMap.set(g.batchId, g._sum.totalScanEvents || 0);
-  }
-
-  const missingBatchIds = batchIds.filter((batchId) => !scanCountMap.has(batchId));
-  if (missingBatchIds.length > 0) {
-    const fallbackGrouped = await getBatchScanHistoryFallback(missingBatchIds);
-
-    for (const group of fallbackGrouped) {
-      if (!group.batchId) continue;
-      if (group.firstScannedAt) firstScanMap.set(group.batchId, group.firstScannedAt);
-      scanCountMap.set(group.batchId, Number(group.totalScanEvents || 0));
-    }
-  }
-
-  const rows: BatchSlaRow[] = batches.map((b) => {
-    const firstScanAt = firstScanMap.get(b.id) || null;
+    const firstScanAt = b.firstScanAt ? new Date(b.firstScanAt) : null;
     const timeToPrintMinutes =
       b.printedAt != null ? Math.max(0, Math.round((b.printedAt.getTime() - b.createdAt.getTime()) / 60_000)) : null;
     const timeToFirstScanMinutes =
@@ -208,13 +126,13 @@ export const getBatchSlaAnalytics = async (opts: {
       name: b.name,
       licenseeId: b.licenseeId,
       manufacturerId: b.manufacturerId || null,
-      manufacturerName: b.manufacturer?.name || null,
+      manufacturerName: b.manufacturerName || null,
       createdAt: b.createdAt.toISOString(),
       printedAt: b.printedAt ? b.printedAt.toISOString() : null,
       firstScanAt: firstScanAt ? firstScanAt.toISOString() : null,
       timeToPrintMinutes,
       timeToFirstScanMinutes,
-      totalScans: scanCountMap.get(b.id) || 0,
+      totalScans: b.totalScans,
       status,
       isStuck: status === "STUCK_WAITING_PRINT" || status === "STUCK_WAITING_FIRST_SCAN",
       stuckForHours,

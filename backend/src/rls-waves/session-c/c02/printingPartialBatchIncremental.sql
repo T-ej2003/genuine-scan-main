@@ -760,23 +760,25 @@ BEGIN
       ), attestation AS (
         SELECT pa.id,pa."printerRegistrationId",pa.metadata,pa."expiresAt",pa."trustValid",
           pa."signatureValid",pa."attestedAt",pa."rejectionReason",pa."createdAt",
+          coalesce(active_session."connectionState"='CONNECTED' AND active_session."revokedAt" IS NULL
+            AND active_session."expiresAt">transaction_timestamp(),false) AS session_connected,
           ((pa.metadata->>'source' IS DISTINCT FROM 'PERSISTENT_SESSION' AND NOT EXISTS (
-            SELECT 1 FROM public."PrinterAgentSession" prior
-            WHERE prior."registrationId"=pa."printerRegistrationId"
-          )) OR EXISTS (
-            SELECT 1 FROM public."PrinterAgentSession" s
+            SELECT 1 FROM public."PrinterAgentSession" prior WHERE prior."registrationId"=pa."printerRegistrationId"
+          )) OR coalesce(active_session."connectionState"='CONNECTED' AND active_session."revokedAt" IS NULL
+            AND active_session."expiresAt">transaction_timestamp()
+            AND active_session."lastSignedHeartbeatAt">transaction_timestamp()-interval '35 seconds',false)) AS session_authorized
+        FROM public."PrinterAttestation" pa
+        JOIN registration pr ON pr.id=pa."printerRegistrationId"
+        LEFT JOIN LATERAL (
+            SELECT s."connectionState",s."revokedAt",s."expiresAt",s."lastSignedHeartbeatAt"
+            FROM public."PrinterAgentSession" s
             WHERE s.id=pa.metadata->>'sessionId' AND s."registrationId"=pa."printerRegistrationId"
-              AND s."connectionState"='CONNECTED' AND s."revokedAt" IS NULL
-              AND s."expiresAt">transaction_timestamp()
-              AND s."lastSignedHeartbeatAt">transaction_timestamp()-interval '35 seconds'
               AND s."selectedPrinterId"=pa.metadata->>'selectedPrinterId'
               AND s.metadata->>'printerId'=pa.metadata->>'printerId'
               AND s.metadata->>'manufacturerId'=pr."userId"
               AND s.metadata->>'orgId' IS NOT DISTINCT FROM pr."orgId"
               AND s.metadata->>'licenseeId' IS NOT DISTINCT FROM pr."licenseeId"
-          )) AS session_authorized
-        FROM public."PrinterAttestation" pa
-        JOIN registration pr ON pr.id=pa."printerRegistrationId"
+        ) active_session ON true
         WHERE NOT (pa.metadata ? 'operation')
           AND (pa.metadata->>'source'='PERSISTENT_SESSION' OR NOT EXISTS (
             SELECT 1 FROM public."PrinterAgentSession" prior
@@ -805,6 +807,7 @@ BEGIN
             AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized,
           'compatibilityMode',false,
           'requiredForPrinting',true,
+          'diagnosticRecoveryRequired',diagnostic.pending,
           'eligibleForPrinting',pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
             AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized
             AND coalesce((pa.metadata->>'connected')::boolean,false)
@@ -814,6 +817,7 @@ BEGIN
           WHERE newer."printerRegistrationId"=pa."printerRegistrationId"
             AND newer.metadata->>'source'='PERSISTENT_SESSION'
             AND (newer."createdAt",newer.id)>(pa."createdAt",pa.id))
+            AND NOT diagnostic.pending
             AND coalesce(pa.metadata->>'selectedPrinterId',pa.metadata->>'printerId','')<>'',
           'connectionClass',CASE WHEN pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
             AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized
@@ -829,7 +833,14 @@ BEGIN
           'missingFields','[]'::jsonb,
           'registrationId',pr.id,'agentId',pr."agentId",
           'deviceFingerprint',pr."deviceFingerprint",'trustStatus',pr."trustStatus",
-          'trustReason',CASE WHEN pa.session_authorized AND NOT coalesce((pa.metadata->>'connected')::boolean,false)
+          'persistentSessionRequired',true,
+          'persistentSessionCapable',coalesce(pa.metadata->>'source'='PERSISTENT_SESSION',false),
+          'persistentSessionDisconnected',coalesce(pa.metadata->>'source'='PERSISTENT_SESSION' AND NOT pa.session_connected,false),
+          'trustReason',CASE
+            WHEN pa.metadata->>'source'='PERSISTENT_SESSION' AND NOT pa.session_connected THEN 'Persistent printer session is disconnected.'
+            WHEN pa.metadata->>'source'='PERSISTENT_SESSION' AND NOT pa.session_authorized THEN 'Persistent printer session heartbeat is stale.'
+            WHEN pa.session_authorized AND pa."expiresAt"<=transaction_timestamp() THEN 'Printer attestation expired'
+            WHEN pa.session_authorized AND NOT coalesce((pa.metadata->>'connected')::boolean,false)
             THEN 'Selected printer health is unavailable or stale' ELSE pr."trustReason" END,'lastHeartbeatAt',pa."attestedAt",
           'ageSeconds',greatest(0,extract(epoch FROM transaction_timestamp()-pa."attestedAt")::integer),
           'signedAttestation',jsonb_build_object(
@@ -837,16 +848,32 @@ BEGIN
             'fresh',pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa.session_authorized,
             'issuedAt',pa.metadata->>'heartbeatIssuedAt','rejectReason',pa."rejectionReason"
           ),
-          'error',CASE WHEN pa.session_authorized AND NOT coalesce((pa.metadata->>'connected')::boolean,false)
+          'error',CASE
+            WHEN pa.metadata->>'source'='PERSISTENT_SESSION' AND NOT pa.session_connected THEN 'Persistent printer session is disconnected.'
+            WHEN pa.metadata->>'source'='PERSISTENT_SESSION' AND NOT pa.session_authorized THEN 'Persistent printer session heartbeat is stale.'
+            WHEN pa.session_authorized AND pa."expiresAt"<=transaction_timestamp() THEN 'Printer attestation expired'
+            WHEN pa.session_authorized AND NOT coalesce((pa.metadata->>'connected')::boolean,false)
             THEN 'Selected printer health is unavailable or stale'
             WHEN pa."trustValid" AND pa."expiresAt">transaction_timestamp() AND pa.session_authorized
-            THEN NULL WHEN NOT pa.session_authorized THEN 'Persistent printer session disconnected'
-            ELSE coalesce(pa."rejectionReason",pr."trustReason",'Printer attestation stale') END
+            THEN NULL ELSE coalesce(pa."rejectionReason",pr."trustReason",'Printer attestation stale') END
         )
       ) END
       FROM (SELECT 1) seed
       LEFT JOIN registration pr ON true
       LEFT JOIN attestation pa ON true
+      CROSS JOIN LATERAL (
+        SELECT EXISTS (
+          SELECT 1 FROM public."Printer" p
+          WHERE p.id=pa.metadata->>'printerId'
+            AND p."printerRegistrationId"=pr.id AND p."assignedUserId"=pr."userId"
+            AND p."licenseeId" IS NOT DISTINCT FROM pr."licenseeId"
+            AND p."orgId" IS NOT DISTINCT FROM pr."orgId"
+            AND p."isActive" AND p."connectionType"='LOCAL_AGENT'
+            AND p.metadata->'pendingLocalAgentTestLabel'->>'status' IS DISTINCT FROM 'CONFIRMED'
+            AND (p.metadata->'pendingLocalAgentTestLabel' ? 'claimedAt'
+              OR p.metadata->'pendingLocalAgentTestLabel'->>'status' IN ('CLAIMED','ACKED'))
+        ) AS pending
+      ) diagnostic
     );
   END IF;
 

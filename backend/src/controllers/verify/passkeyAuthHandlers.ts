@@ -3,7 +3,6 @@ import { z } from "zod";
 import { randomUUID } from "crypto";
 
 import { CustomerVerifyRequest } from "../../middleware/customerVerifyAuth";
-import { createAuditLogSafely } from "../../services/auditService";
 import {
   beginCustomerWebAuthnAssertion,
   beginCustomerWebAuthnRegistration,
@@ -89,7 +88,9 @@ const beginRegistrationSchema = z
   .strict();
 
 const handlePasskeyError = (res: Response, error: any, fallback = "Passkey request failed") => {
-  const message = String(error?.message || fallback);
+  const detail = String(error?.meta?.message || "");
+  const dbMarker = /^ERROR: (WEBAUTHN_[A-Z_]+|PUBLIC_PASSKEY_[A-Z_]+)\s*$/.exec(detail)?.[1];
+  const message = error?.code === "P2010" ? dbMarker || fallback : String(error?.message || fallback);
   if (
     message === "WEBAUTHN_NOT_ENROLLED" ||
     message === "WEBAUTHN_CREDENTIAL_NOT_FOUND" ||
@@ -108,6 +109,14 @@ const handlePasskeyError = (res: Response, error: any, fallback = "Passkey reque
   if (message === "WEBAUTHN_STORAGE_UNAVAILABLE") {
     return res.status(503).json({ success: false, error: "Passkey storage is temporarily unavailable." });
   }
+  console.error("Consumer passkey boundary failed", {
+    requestId: res.getHeader("x-request-id"),
+    sqlState: error?.meta?.code,
+    relation: /\b(CustomerWebAuthnCredential|CustomerWebAuthnChallenge|CustomerAuthSession|SecurityEventOutbox|AuditLog)\b/.exec(detail)?.[1],
+    marker: dbMarker,
+    unassignedRecord: /record "(credential|customer|challenge)" is not assigned yet/.exec(detail)?.[1],
+    errorName: error instanceof Error ? error.name : "unknown",
+  });
   return res.status(500).json({ success: false, error: fallback });
 };
 
@@ -133,18 +142,6 @@ export const beginCustomerPasskeyRegistration = async (req: CustomerVerifyReques
       requestId: requestId(req),
     });
 
-    await createAuditLogSafely({
-      action: "VERIFY_CUSTOMER_PASSKEY_REGISTER_BEGIN",
-      entityType: "CustomerVerifyPasskey",
-      entityId: customer.userId,
-      details: {
-        maskedEmail: maskEmail(customer.email),
-        label: parsed.data.label || null,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
-    });
-
     return res.json({ success: true, data: options });
   } catch (error: any) {
     return handlePasskeyError(res, error, "Could not start passkey registration");
@@ -163,7 +160,7 @@ export const finishCustomerPasskeyRegistration = async (req: CustomerVerifyReque
       return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid passkey payload" });
     }
 
-    const result = await completeCustomerWebAuthnRegistration({
+    await completeCustomerWebAuthnRegistration({
       customerCapability: req.customerDatabaseCapability,
       customerUserId: customer.userId,
       ticket: parsed.data.ticket,
@@ -188,18 +185,6 @@ export const finishCustomerPasskeyRegistration = async (req: CustomerVerifyReque
     );
     await registerCustomerVerifyDatabaseSession(token, identity);
     setCustomerVerifySessionCookie(res, token);
-
-    await createAuditLogSafely({
-      action: "VERIFY_CUSTOMER_PASSKEY_REGISTER_FINISH",
-      entityType: "CustomerVerifyPasskey",
-      entityId: result.credentialId,
-      details: {
-        customerUserId: customer.userId,
-        maskedEmail: maskEmail(customer.email),
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
-    });
 
     return res.json({
       success: true,
@@ -234,18 +219,6 @@ export const beginCustomerPasskeyAssertion = async (req: CustomerVerifyRequest, 
       ipHash: hashIp(req.ip),
       userAgent: req.get("user-agent") || null,
       requestId: requestId(req),
-    });
-
-    await createAuditLogSafely({
-      action: "VERIFY_CUSTOMER_PASSKEY_ASSERT_BEGIN",
-      entityType: "CustomerVerifyPasskey",
-      entityId: customerUserId,
-      details: {
-        maskedEmail: maskEmail(email),
-        sessionUpgrade: Boolean(req.customer),
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
     });
 
     return res.json({ success: true, data: options });
@@ -290,18 +263,6 @@ export const finishCustomerPasskeyAssertion = async (req: CustomerVerifyRequest,
     );
     await registerCustomerVerifyDatabaseSession(token, identity);
     setCustomerVerifySessionCookie(res, token);
-
-    await createAuditLogSafely({
-      action: "VERIFY_CUSTOMER_PASSKEY_ASSERT_FINISH",
-      entityType: "CustomerVerifyPasskey",
-      entityId: result.customerUserId,
-      details: {
-        maskedEmail: maskEmail(email),
-        purpose: result.purpose,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
-    });
 
     return res.json({
       success: true,
@@ -348,19 +309,6 @@ export const deleteCustomerPasskeyCredential = async (req: CustomerVerifyRequest
       customerCapability: req.customerDatabaseCapability,
       credentialId,
       requestId: requestId(req),
-    });
-
-    await createAuditLogSafely({
-      action: "VERIFY_CUSTOMER_PASSKEY_DELETE",
-      entityType: "CustomerVerifyPasskey",
-      entityId: credentialId,
-      details: {
-        customerUserId: customer.userId,
-        maskedEmail: maskEmail(customer.email),
-        deleted: result.deleted,
-      },
-      ipAddress: req.ip,
-      userAgent: req.get("user-agent") || undefined,
     });
 
     return res.json({ success: true, data: result });

@@ -1510,7 +1510,10 @@
       "columns": [
         "id",
         "code",
-        "licenseeId"
+        "licenseeId",
+        "batchId",
+        "underInvestigationAt",
+        "underInvestigationReason"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -1522,6 +1525,7 @@
         "id",
         "qrCodeId",
         "qrCodeValue",
+        "scanEventId",
         "licenseeId",
         "reportedBy",
         "customerName",
@@ -1565,6 +1569,8 @@
       "table": "Incident",
       "command": "INSERT",
       "columns": [
+        "severityOverridden",
+        "updatedAt",
         "id",
         "qrCodeId",
         "qrCodeValue",
@@ -1604,6 +1610,7 @@
       "table": "Incident",
       "command": "UPDATE",
       "columns": [
+        "slaDueAt",
         "status",
         "assignedToUserId",
         "internalNotes",
@@ -1643,6 +1650,26 @@
         "actorUserId",
         "eventType",
         "eventPayload"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "IncidentEvidenceFingerprint",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "incidentEvidenceId",
+        "incidentId",
+        "sha256",
+        "fileSize",
+        "mimeType",
+        "ext",
+        "duplicateCount",
+        "seenInOtherIncidents",
+        "riskScore",
+        "checks",
+        "createdAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -1700,6 +1727,8 @@
         "qrCodeId",
         "manufacturerId",
         "acknowledgedAt",
+        "acknowledgedByUserId",
+        "details",
         "createdAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
@@ -1710,6 +1739,301 @@
       "command": "UPDATE",
       "columns": [
         "incidentId"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "User",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "name",
+        "email"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Licensee",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "name",
+        "prefix",
+        "supportEmail",
+        "supportPhone"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Batch",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "name",
+        "manufacturerId",
+        "suspendedAt",
+        "suspendedReason"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "QrScanLog",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "batchId",
+        "scannedAt",
+        "locationCountry",
+        "locationCity"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "QRCode",
+      "command": "UPDATE",
+      "columns": [
+        "underInvestigationAt",
+        "underInvestigationReason",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Batch",
+      "command": "UPDATE",
+      "columns": [
+        "suspendedAt",
+        "suspendedReason",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Licensee",
+      "command": "UPDATE",
+      "columns": [
+        "suspendedAt",
+        "suspendedReason",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "User",
+      "command": "UPDATE",
+      "columns": [
+        "status",
+        "isActive",
+        "disabledAt",
+        "disabledReason",
+        "lockedUntil",
+        "failedLoginAttempts",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "RefreshToken",
+      "command": "SELECT",
+      "columns": [
+        "sessionCapabilityRevokedReason"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "RefreshToken",
+      "command": "UPDATE",
+      "columns": [
+        "revokedAt",
+        "revokedReason",
+        "sessionCapabilityRevokedAt",
+        "sessionCapabilityRevokedReason"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "VerificationDecision",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "qrCodeId",
+        "licenseeId",
+        "outcome",
+        "riskBand",
+        "proofTier",
+        "createdAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "CustomerTrustCredential",
+      "command": "UPDATE",
+      "columns": [
+        "reviewState",
+        "reviewNote",
+        "reviewedByUserId",
+        "reviewedAt",
+        "revokedAt",
+        "revokedReason",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "CustomerTrustCredential",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "qrCodeId",
+        "customerUserId",
+        "customerEmail",
+        "trustLevel",
+        "reviewState",
+        "source",
+        "reviewNote",
+        "reviewedByUserId",
+        "reviewedAt",
+        "revokedAt",
+        "revokedReason",
+        "lastAssertionAt",
+        "lastVerifiedAt",
+        "claimedAt",
+        "linkedAt",
+        "createdAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "IncidentHandoff",
+      "command": "SELECT",
+      "columns": [
+        "incidentId",
+        "currentStage",
+        "intakeAt",
+        "reviewAt",
+        "containmentAt",
+        "documentationAt",
+        "resolutionAt",
+        "completedAt",
+        "slaDueAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "IncidentHandoff",
+      "command": "INSERT",
+      "columns": [
+        "id",
+        "incidentId",
+        "currentStage",
+        "intakeAt",
+        "reviewAt",
+        "containmentAt",
+        "documentationAt",
+        "resolutionAt",
+        "completedAt",
+        "slaDueAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "IncidentHandoff",
+      "command": "UPDATE",
+      "columns": [
+        "currentStage",
+        "reviewAt",
+        "containmentAt",
+        "documentationAt",
+        "resolutionAt",
+        "completedAt",
+        "slaDueAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SupportTicket",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "incidentId",
+        "licenseeId",
+        "customerEmail",
+        "status",
+        "priority",
+        "slaDueAt",
+        "firstResponseAt",
+        "resolvedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SupportTicket",
+      "command": "INSERT",
+      "columns": [
+        "id",
+        "incidentId",
+        "referenceCode",
+        "licenseeId",
+        "customerEmail",
+        "subject",
+        "status",
+        "priority",
+        "slaDueAt",
+        "firstResponseAt",
+        "resolvedAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SupportTicket",
+      "command": "UPDATE",
+      "columns": [
+        "customerEmail",
+        "status",
+        "priority",
+        "slaDueAt",
+        "firstResponseAt",
+        "resolvedAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SupportTicketMessage",
+      "command": "INSERT",
+      "columns": [
+        "id",
+        "ticketId",
+        "actorType",
+        "actorUserId",
+        "message",
+        "isInternal"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -1805,6 +2129,37 @@
     },
     {
       "table": "EvidenceRetentionJob",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "status",
+        "mode",
+        "cutoffAt",
+        "recordsEvaluated",
+        "recordsPurged",
+        "recordsExported",
+        "summary",
+        "startedByUserId",
+        "startedAt",
+        "finishedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Incident",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "tags"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "EvidenceRetentionJob",
       "command": "INSERT",
       "columns": [
         "id",
@@ -1848,6 +2203,39 @@
         "status",
         "executedByUserId",
         "executedAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "Batch",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "QRCode",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "batchId",
+        "status"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "QRCode",
+      "command": "UPDATE",
+      "columns": [
+        "status",
+        "blockedAt",
         "updatedAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
@@ -1963,10 +2351,16 @@
       "table": "SecurityPolicy",
       "command": "SELECT",
       "columns": [
+        "id",
         "licenseeId",
+        "autoBlockEnabled",
+        "autoBlockBatchOnVelocity",
         "multiScanThreshold",
         "geoDriftThresholdKm",
-        "velocitySpikeThresholdPerMin"
+        "velocitySpikeThresholdPerMin",
+        "stuckBatchHours",
+        "createdAt",
+        "updatedAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -2945,6 +3339,24 @@
         "outcome",
         "riskBand",
         "replacementStatus",
+        "createdAt",
+        "decisionVersion",
+        "proofTier",
+        "metadata",
+        "customerTrustLevel",
+        "reasonCodes",
+        "degradationMode"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "VerificationEvidenceSnapshot",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "verificationDecisionId",
+        "lifecycleSnapshot",
         "createdAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
@@ -2957,6 +3369,7 @@
         "id",
         "qrCodeId",
         "reviewState",
+        "trustLevel",
         "updatedAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
@@ -5075,7 +5488,12 @@
       "table": "SupportIssueReport",
       "command": "SELECT",
       "columns": [
-        "id"
+        "id",
+        "referenceCode",
+        "reporterUserId",
+        "publicEmail",
+        "status",
+        "updatedAt"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -5627,7 +6045,10 @@
       "command": "SELECT",
       "columns": [
         "id",
-        "batchId"
+        "batchId",
+        "licenseeId",
+        "code",
+        "status"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -5638,7 +6059,72 @@
       "columns": [
         "id",
         "licenseeId",
-        "manufacturerId"
+        "manufacturerId",
+        "name",
+        "createdAt",
+        "printedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SecurityPolicy",
+      "command": "SELECT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "autoBlockEnabled",
+        "autoBlockBatchOnVelocity",
+        "multiScanThreshold",
+        "geoDriftThresholdKm",
+        "velocitySpikeThresholdPerMin",
+        "stuckBatchHours",
+        "createdAt",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SecurityPolicy",
+      "command": "INSERT",
+      "columns": [
+        "id",
+        "licenseeId",
+        "autoBlockEnabled",
+        "autoBlockBatchOnVelocity",
+        "multiScanThreshold",
+        "geoDriftThresholdKm",
+        "velocitySpikeThresholdPerMin",
+        "stuckBatchHours",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "SecurityPolicy",
+      "command": "UPDATE",
+      "columns": [
+        "autoBlockEnabled",
+        "autoBlockBatchOnVelocity",
+        "multiScanThreshold",
+        "geoDriftThresholdKm",
+        "velocitySpikeThresholdPerMin",
+        "stuckBatchHours",
+        "updatedAt"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "ScanMetricsHourlyRollup",
+      "command": "SELECT",
+      "columns": [
+        "licenseeId",
+        "batchId",
+        "firstScannedAt",
+        "totalScanEvents"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -5649,7 +6135,27 @@
       "columns": [
         "id",
         "licenseeId",
-        "batchId"
+        "batchId",
+        "scannedAt",
+        "code",
+        "qrCodeId",
+        "status",
+        "isFirstScan",
+        "scanCount",
+        "customerUserId",
+        "ownershipId",
+        "ownershipMatchMethod",
+        "isTrustedOwnerContext",
+        "ipAddress",
+        "userAgent",
+        "device",
+        "latitude",
+        "longitude",
+        "accuracy",
+        "locationName",
+        "locationCountry",
+        "locationRegion",
+        "locationCity"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"
@@ -5665,7 +6171,24 @@
         "message",
         "manufacturerId",
         "acknowledgedAt",
-        "createdAt"
+        "createdAt",
+        "score",
+        "policyRuleId",
+        "incidentId",
+        "batchId",
+        "qrCodeId",
+        "acknowledgedByUserId",
+        "details"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
+      "table": "PolicyAlert",
+      "command": "UPDATE",
+      "columns": [
+        "acknowledgedAt",
+        "acknowledgedByUserId"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"

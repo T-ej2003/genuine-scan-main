@@ -5,6 +5,7 @@ import { IncidentActorType, IncidentEventType, IncidentSeverity, IncidentStatus,
 import { z } from "zod";
 
 import { AuthRequest } from "../middleware/auth";
+import { b03BoundaryForRequest } from "../rls-waves/session-b/b03/requestBoundary";
 import { verifyCaptchaToken } from "../services/captchaService";
 import { enforceIncidentRateLimit } from "../services/incidentRateLimitService";
 import {
@@ -612,6 +613,7 @@ export const notifyIncidentCustomer = async (req: AuthRequest, res: Response) =>
     const senderMode = parsed.data.senderMode === "system" && isSuperadminSender ? "system" : "actor";
 
     const mail = await sendIncidentEmail({
+      databaseBoundary: b03BoundaryForRequest(req, "incident-email-write"),
       incidentId: incident.id,
       licenseeId: incident.licenseeId || null,
       toAddress: incident.customerEmail,

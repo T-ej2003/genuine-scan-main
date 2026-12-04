@@ -107,14 +107,8 @@ export const revokeSessionController = async (req: Request, res: Response) => {
       req,
       "auth-session-revoke",
       async (tx, context) => {
-        const revoked = await revokeRefreshTokenById({
-          sessionId,
-          userId: context.userId,
-          reason: "SESSION_REVOKED_BY_USER",
-        }, tx);
-        if (!revoked) return { revoked: false as const, currentSessionRevoked: false };
         const currentSessionRevoked = sessionId === claims.sessionId;
-        await queueAuditLogOutbox({
+        const auditRevocation = () => queueAuditLogOutbox({
           userId: context.userId,
           action: "AUTH_SESSION_REVOKED",
           entityType: "RefreshToken",
@@ -123,6 +117,15 @@ export const revokeSessionController = async (req: Request, res: Response) => {
           ipHash: hashIp(req.ip) || undefined,
           userAgent: normalizeUserAgent(req.get("user-agent")) || undefined,
         } as any, undefined, tx, auditAuthority(requestId, context));
+        if (currentSessionRevoked) await auditRevocation();
+        const revoked = await revokeRefreshTokenById({
+          sessionId,
+          userId: context.userId,
+          reason: "SESSION_REVOKED_BY_USER",
+        }, tx);
+        if (!revoked && currentSessionRevoked) throw new Error("Verified current session changed during revocation");
+        if (!revoked) return { revoked: false as const, currentSessionRevoked: false };
+        if (!currentSessionRevoked) await auditRevocation();
         return { revoked: true as const, currentSessionRevoked };
       }
     );

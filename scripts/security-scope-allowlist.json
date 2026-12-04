@@ -136,57 +136,6 @@
       "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
     },
     {
-      "path": "backend/src/services/ir/incidentActionsService.ts",
-      "model": "incident",
-      "methods": [
-        "findUnique"
-      ],
-      "reason": "IR actions are platform-admin/system scoped.",
-      "cannotWidenAccess": "IR actions are platform-admin/system scoped. This exception is bound to the exact file, Prisma model, and method list; it does not authorize client-provided tenant, platform, manufacturer, licensee, or user IDs to widen access beyond the route/service's authenticated scope or public sanitized response contract.",
-      "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
-    },
-    {
-      "path": "backend/src/services/ir/incidentActionsService.ts",
-      "model": "qRCode",
-      "methods": [
-        "update"
-      ],
-      "reason": "IR actions are platform-admin/system scoped.",
-      "cannotWidenAccess": "IR actions are platform-admin/system scoped. This exception is bound to the exact file, Prisma model, and method list; it does not authorize client-provided tenant, platform, manufacturer, licensee, or user IDs to widen access beyond the route/service's authenticated scope or public sanitized response contract.",
-      "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
-    },
-    {
-      "path": "backend/src/services/ir/incidentActionsService.ts",
-      "model": "batch",
-      "methods": [
-        "update"
-      ],
-      "reason": "IR actions are platform-admin/system scoped.",
-      "cannotWidenAccess": "IR actions are platform-admin/system scoped. This exception is bound to the exact file, Prisma model, and method list; it does not authorize client-provided tenant, platform, manufacturer, licensee, or user IDs to widen access beyond the route/service's authenticated scope or public sanitized response contract.",
-      "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
-    },
-    {
-      "path": "backend/src/services/ir/incidentActionsService.ts",
-      "model": "licensee",
-      "methods": [
-        "update"
-      ],
-      "reason": "IR actions are platform-admin/system scoped.",
-      "cannotWidenAccess": "IR actions are platform-admin/system scoped. This exception is bound to the exact file, Prisma model, and method list; it does not authorize client-provided tenant, platform, manufacturer, licensee, or user IDs to widen access beyond the route/service's authenticated scope or public sanitized response contract.",
-      "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
-    },
-    {
-      "path": "backend/src/services/ir/incidentActionsService.ts",
-      "model": "user",
-      "methods": [
-        "findMany",
-        "updateMany"
-      ],
-      "reason": "IR actions are platform-admin/system scoped.",
-      "cannotWidenAccess": "IR actions are platform-admin/system scoped. This exception is bound to the exact file, Prisma model, and method list; it does not authorize client-provided tenant, platform, manufacturer, licensee, or user IDs to widen access beyond the route/service's authenticated scope or public sanitized response contract.",
-      "followUp": "Security owner: platform/backend. Replace this exact exception with a scoped repository/helper or a richer scanner proof when this file is next modified."
-    },
-    {
       "path": "backend/src/services/ir/policyRuleEngineService.ts",
       "model": "licensee",
       "methods": [

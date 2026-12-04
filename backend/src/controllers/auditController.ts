@@ -34,6 +34,7 @@ import {
 import {
   isCanonicalAuthDenial,
   withDatabaseAuthenticatedSelection,
+  withDatabaseAuthenticatedSession,
 } from "../rls-waves/session-b/b01/canonicalAuthContext";
 
 const fraudResponseSchema = z.object({
@@ -157,6 +158,7 @@ export const exportLogsCsv = async (req: AuthRequest, res: Response) => {
 
     const result = await readAuditCsvExport({
       user: req.user,
+      capability: String(req.databaseSessionCapability || ""),
       requestId: String((req as AuthRequest & { requestId?: string }).requestId || req.get("x-request-id") || "").trim(),
       filters: {
         ...parsed.data,
@@ -168,6 +170,13 @@ export const exportLogsCsv = async (req: AuthRequest, res: Response) => {
     res.setHeader("Content-Disposition", "attachment; filename=\"audit-logs.csv\"");
     return res.status(200).send(buildAuditLogsCsv(result.logs, result.userMap, result.isSuper));
   } catch (err) {
+    if (isCanonicalAuthDenial(err)) {
+      return res.status(401).json({ success: false, error: "Authenticated session is no longer valid" });
+    }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2010" && err.meta?.code === "42501" &&
+        String(err.meta?.message).trim() === "ERROR: AUDIT_CSV_SCOPE_DENIED") {
+      return res.status(403).json({ success: false, error: "Access denied to the selected audit scope" });
+    }
     if (err instanceof AuditCsvExportAccessError) {
       return res.status(err.statusCode).json({ success: false, error: err.message });
     }
@@ -293,20 +302,22 @@ export const respondToFraudReport = async (req: AuthRequest, res: Response) => {
 
     const requestId = String((req as AuthRequest & { requestId?: string }).requestId || "").trim();
     const context = buildFraudResponseBoundary(req.user, requestId);
-    const result = await withCanonicalDbContext(
-      prisma,
-      context,
-      (tx) => respondToFraudReportInTransaction(tx, {
+    const result = await withDatabaseAuthenticatedSession(
+      req.user,
+      { capability: String(req.databaseSessionCapability || ""), requestId, purpose: context.purpose },
+      tx => respondToFraudReportInTransaction(tx, {
         reportId,
         status: parsed.data.status,
         message: parsed.data.message?.trim() || null,
         notifyCustomer: parsed.data.notifyCustomer !== false,
       }),
+      undefined,
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     );
 
     return res.json({ success: true, data: result });
   } catch (err) {
+    if (isCanonicalAuthDenial(err)) return res.status(401).json({ success: false, error: "Not authenticated" });
     if (err instanceof AuditTraceAccessError) {
       return res.status(err.statusCode).json({ success: false, error: err.message });
     }

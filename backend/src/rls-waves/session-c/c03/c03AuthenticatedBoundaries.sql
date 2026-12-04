@@ -321,6 +321,31 @@ BEGIN
 END
 $fn$;
 
+CREATE OR REPLACE FUNCTION app_rls.c03_list_compliance_pack_jobs(
+  p_capability text,p_request_id text,p_licensee_id text,p_limit integer,p_offset integer
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
+DECLARE actor record; scope record;
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 200 OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 20000
+  THEN RAISE EXCEPTION 'C03_COMPLIANCE_LIST_INVALID' USING ERRCODE='22023'; END IF;
+  SELECT * INTO actor FROM app_rls.c03_require_authenticated_actor(p_capability,'compliance-pack-list',p_request_id);
+  IF actor.assurance<>'ADMIN_MFA' OR actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')
+  THEN RAISE EXCEPTION 'C03_COMPLIANCE_MFA_REQUIRED' USING ERRCODE='42501'; END IF;
+  PERFORM app_rls.c03_bind_operation('compliance-pack-list',p_licensee_id);
+  SELECT * INTO scope FROM app_rls.c03_assert_live_licensee_scope(p_licensee_id,actor.role,actor.organization_id,actor.licensee_id);
+  RETURN jsonb_build_object(
+    'jobs',coalesce((SELECT jsonb_agg(to_jsonb(jobs) ORDER BY jobs."startedAt" DESC,jobs.id DESC) FROM (
+      SELECT j.id,j."licenseeId",j.status,j."triggerType",j."periodFrom",j."periodTo",j."fileName",
+        j."signatureAlgorithm",j."startedByUserId",j."startedAt",j."finishedAt",j."createdAt",j."updatedAt"
+      FROM public."CompliancePackJob" j WHERE j."licenseeId"=scope.licensee_id
+      ORDER BY j."startedAt" DESC,j.id DESC LIMIT p_limit OFFSET p_offset
+    ) jobs),'[]'::jsonb),
+    'total',(SELECT count(*) FROM public."CompliancePackJob" j WHERE j."licenseeId"=scope.licensee_id)
+  );
+END
+$fn$;
+
 CREATE OR REPLACE FUNCTION app_rls.c03_get_compliance_pack_job(
   p_capability text,p_purpose text,p_request_id text,p_job_id text
 ) RETURNS jsonb

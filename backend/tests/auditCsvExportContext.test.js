@@ -9,6 +9,7 @@ const { validateCanonicalDbContext } = require("../dist/lib/canonicalDbContext")
 
 const tenantActor = (overrides = {}) => ({
   userId: "user-a",
+  sessionId: "session-a",
   email: "admin-a@example.test",
   role: UserRole.LICENSEE_ADMIN,
   licenseeId: "licensee-a",
@@ -30,52 +31,49 @@ const platformActor = (overrides = {}) =>
     ...overrides,
   });
 
-const fakeRunner = () => {
+const fakeRunner = (actor = tenantActor()) => {
+  const authAssurance = actor.authAssurance === "ADMIN_MFA" ? "mfa-verified" : "password-verified";
   const events = [];
-  const calls = { auditFind: [], auditCreate: [], userFind: [], contextValues: [] };
+  const calls = { auditFind: [], auditCreate: [], contextValues: [] };
   const tx = {
     $executeRaw: async (strings, ...values) => {
       const sql = strings.join("?");
       if (/set_config\('app\.purpose'/.test(sql)) {
         events.push("context");
         calls.contextValues.push(values);
-      } else if (/INSERT INTO public\."AuditLog"/.test(sql)) {
-        events.push("audit-attribution");
-        calls.auditCreate.push({ values });
       } else {
-        events.push("audit-outbox");
+        throw new Error("Unexpected write during CSV export");
       }
       return 1;
     },
-    $queryRaw: async () => {
-      events.push("audit-clock");
-      return [{ createdAt: new Date("2026-07-16T10:00:01.000Z") }];
-    },
-    user: {
-      findMany: async (args) => {
-        events.push("user-read");
-        calls.userFind.push(args);
-        return args.select.name
-          ? [{ id: "user-a", name: "Tenant Admin" }]
-          : [{ id: "user-a" }];
-      },
-    },
-    auditLog: {
-      findMany: async (args) => {
+    $queryRaw: async (query, ...params) => {
+      const sql = query.sql || query.join("?");
+      const values = Array.isArray(query) ? params : query.values;
+      if (sql.includes("app_auth.require_authenticated_session")) {
+        events.push("verify-capability");
+        return [{ userId: actor.userId, sessionId: actor.sessionId }];
+      }
+      if (sql.includes("app_rls.revalidate_authenticated_actor")) {
+        events.push("revalidate-actor");
+        return [{ userId: actor.userId, role: actor.role, organizationId: actor.orgId,
+          licenseeId: actor.licenseeId, manufacturerId: null, authAssurance }];
+      }
+      if (sql.includes("app_rls.c02_read_audit_csv")) {
         events.push("audit-read");
-        calls.auditFind.push(args);
-        return [
-          {
-            id: "audit-a",
-            createdAt: new Date("2026-07-16T10:00:00.000Z"),
-            action: "BATCH_VIEW",
-            entityType: "Batch",
-            entityId: "batch-a",
-            userId: "user-a",
-            licenseeId: "licensee-a",
-          },
-        ];
-      },
+        calls.auditFind.push({ sql, values });
+        return [{ createdAt: new Date("2026-07-16T10:00:00.000Z"), action: "BATCH_VIEW",
+          entityType: "Batch", entityId: "batch-a", userId: "user-a", licenseeId: "licensee-a", userName: "Tenant Admin" }];
+      }
+      if (sql.includes("app_rls.enqueue_audit_log_outbox")) {
+        events.push("audit-outbox");
+        calls.auditCreate.push({ values });
+        return [{ id: "audit-outbox-a" }];
+      }
+      if (sql.includes("transaction_timestamp")) {
+        events.push("audit-clock");
+        return [{ createdAt: new Date("2026-07-16T10:00:01.000Z") }];
+      }
+      throw new Error("Unexpected protected query");
     },
   };
   return {
@@ -92,11 +90,15 @@ const fakeRunner = () => {
   };
 };
 
+const capability = "a".repeat(43);
+const tenantRequestId = "00000000-0000-4000-8000-000000000001";
+const platformRequestId = "00000000-0000-4000-8000-000000000002";
+
 const expectDenied = async (user, filters, message) => {
   const fake = fakeRunner();
   await assert.rejects(
     readAuditCsvExport(
-      { user, filters: { limit: 50, ...filters }, requestId: "request-denied" },
+      { user, capability, filters: { limit: 50, ...filters }, requestId: "request-denied" },
       { transactionRunner: fake.runner }
     ),
     (error) => error instanceof AuditCsvExportAccessError && error.message.includes(message)
@@ -107,53 +109,33 @@ const expectDenied = async (user, filters, message) => {
 (async () => {
   const tenant = fakeRunner();
   const tenantResult = await readAuditCsvExport(
-    { user: tenantActor(), filters: { limit: 50 }, requestId: "request-tenant" },
+    { user: tenantActor(), capability, filters: { limit: 50 }, requestId: tenantRequestId },
     { transactionRunner: tenant.runner }
   );
   assert.deepStrictEqual(tenant.events, [
-    "transaction-begin",
-    "context",
-    "user-read",
-    "audit-read",
-    "user-read",
-    "audit-clock",
-    "audit-attribution",
-    "audit-outbox",
-    "transaction-end",
+    "transaction-begin", "verify-capability", "revalidate-actor", "context", "audit-read",
+    "audit-clock", "audit-outbox", "transaction-end",
   ]);
-  assert.strictEqual(tenant.calls.auditFind[0].where.OR[1].licenseeId, "licensee-a");
-  assert.strictEqual(tenant.calls.contextValues[0][3], "licensee-a");
-  assert.strictEqual(tenant.calls.auditCreate[0].values[1], "user-a");
-  assert.strictEqual(JSON.parse(tenant.calls.auditCreate[0].values[7]).requestId, "request-tenant");
+  assert.deepStrictEqual(tenant.calls.auditFind[0].values, [null, null, null, 50]);
+  assert(tenant.calls.contextValues[0].includes("licensee-a"));
+  assert(tenant.calls.contextValues[0].includes("tenant-audit-csv-export"));
+  assert(tenant.calls.auditCreate[0].values.includes("user-a"));
   assert.strictEqual(tenantResult.userMap.get("user-a").email, "", "User email is not selected for audit CSV export");
 
-  const platform = fakeRunner();
-  await readAuditCsvExport(
-    {
-      user: platformActor(),
-      filters: {
-        limit: 25,
-        licenseeId: "licensee-b",
-        purpose: "incident IR-204 export",
-        entityType: "Batch",
-        action: "BATCH_VIEW",
-      },
-      requestId: "request-platform",
-    },
-    { transactionRunner: platform.runner }
-  );
-  const platformQuery = platform.calls.auditFind[0];
-  assert.strictEqual(platformQuery.where.licenseeId, "licensee-b");
-  assert.strictEqual(platformQuery.where.entityType, "Batch");
-  assert.strictEqual(platformQuery.where.action, "BATCH_VIEW");
-  assert.strictEqual(platformQuery.take, 25);
-  assert.deepStrictEqual(platformQuery.orderBy, [{ createdAt: "desc" }, { id: "desc" }]);
-  assert(!("details" in platformQuery.select), "Audit details must not be selected for CSV export");
-  assert(!("ipAddress" in platformQuery.select), "Audit IP addresses must not be selected for CSV export");
-  assert.strictEqual(platform.calls.contextValues[0][5], "mfa-verified");
-  assert.strictEqual(platform.calls.contextValues[0][7], "platform-audit-csv-export");
-  assert.strictEqual(JSON.parse(platform.calls.auditCreate[0].values[7]).purpose, "incident IR-204 export");
-  assert.strictEqual(JSON.parse(platform.calls.auditCreate[0].values[7]).purposeCode, "platform-audit-csv-export");
+  const admin = platformActor();
+  const platform = fakeRunner(admin);
+  await readAuditCsvExport({
+    user: admin, capability, requestId: platformRequestId,
+    filters: { limit: 25, licenseeId: "licensee-b", purpose: "incident IR-204 export",
+      entityType: "Batch", action: "BATCH_VIEW" },
+  }, { transactionRunner: platform.runner });
+  assert.deepStrictEqual(platform.calls.auditFind[0].values, ["Batch", null, "BATCH_VIEW", 25]);
+  assert(platform.calls.contextValues[0].includes("licensee-b"));
+  assert(platform.calls.contextValues[0].includes("mfa-verified"));
+  assert(platform.calls.contextValues[0].includes("platform-audit-csv-export"));
+  const audit = JSON.parse(platform.calls.auditCreate[0].values[0]);
+  assert.strictEqual(audit.details.purpose, "incident IR-204 export");
+  assert.strictEqual(audit.details.purposeCode, "platform-audit-csv-export");
 
   await expectDenied(tenantActor(), { licenseeId: "licensee-b" }, "Access denied");
   await expectDenied(tenantActor({ licenseeId: null }), {}, "tenant scope");

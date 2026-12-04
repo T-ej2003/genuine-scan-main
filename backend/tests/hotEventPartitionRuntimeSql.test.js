@@ -90,6 +90,12 @@ const { ensureQrScanLogArchiveInfrastructure } = require("../dist/services/hotEv
     "DROP TRIGGER and CREATE TRIGGER should not be sent in the same prepared statement"
   );
 
+  const governedReaderGrant = executedSql.find(sql => sql.includes("app_rls.b03_list_scan_logs"));
+  assert(governedReaderGrant?.includes("pg_get_userbyid(proowner)"), "the archive grant derives the existing function owner");
+  assert(governedReaderGrant?.includes('GRANT SELECT ON public."QrScanLogReportingView" TO %I'),
+    "the archive permission must be limited to the existing reporting view");
+  assert(!governedReaderGrant?.includes("TO PUBLIC"), "archive reporting must remain private");
+
   console.log("hot event partition runtime SQL tests passed");
 })().catch((error) => {
   console.error(error);

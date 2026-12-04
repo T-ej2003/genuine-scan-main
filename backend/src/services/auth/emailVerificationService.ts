@@ -1,5 +1,4 @@
 import { Prisma } from "@prisma/client";
-import { createAuditLog } from "../auditService";
 import { sendAuthEmail } from "./authEmailService";
 import { renderActionEmail } from "../emailTemplateService";
 import { buildTokenHashCandidates, hashIp, hashToken, normalizeUserAgent, randomOpaqueToken } from "../../utils/security";
@@ -104,23 +103,7 @@ export const requestEmailChangeVerification = async (input: {
       userAgent: normalizeUserAgent(input.actorUserAgent),
     });
 
-    await createAuditLog({
-      userId: input.actorUserId,
-      licenseeId: prepared.licenseeId || undefined,
-      orgId: prepared.orgId || undefined,
-      action: "AUTH_EMAIL_CHANGE_REQUESTED",
-      entityType: "User",
-      entityId: prepared.userId,
-      details: {
-        currentEmail: prepared.currentEmail,
-        pendingEmail: nextEmail,
-        expiresAt: prepared.expiresAt,
-        emailDelivered: delivery.delivered,
-        emailError: delivery.error || null,
-      },
-      ipAddress: input.actorIpAddress || undefined,
-      userAgent: normalizeUserAgent(input.actorUserAgent) || undefined,
-    });
+    return delivery.delivered ? "SENT" as const : "UNCONFIRMED" as const;
   };
 
   return {

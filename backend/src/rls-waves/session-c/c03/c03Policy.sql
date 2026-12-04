@@ -1,3 +1,31 @@
+CREATE OR REPLACE FUNCTION app_rls.c03_session_valid()
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  IF session_user <> {{APP_ROLE}}
+     OR current_setting('app.auth_session_verified', true) <> '1'
+     OR current_setting('app.c03_session_id', true) IS DISTINCT FROM current_setting('app.auth_session_id', true)
+     OR current_setting('app.c03_user_id', true) IS DISTINCT FROM current_setting('app.user_id', true)
+  THEN RETURN false; END IF;
+
+  RETURN EXISTS (
+    SELECT 1 FROM public."RefreshToken" session_row
+     WHERE session_row.id = current_setting('app.c03_session_id', true)
+       AND session_row."userId" = current_setting('app.c03_user_id', true)
+       AND session_row."sessionCapabilityHash" = current_setting('app.auth_session_hash', true)
+       AND session_row."sessionCapabilityHashVersion" = 'sha256-v1'
+       AND session_row."sessionCapabilityRevokedAt" IS NULL
+       AND session_row."sessionCapabilityExpiresAt" > clock_timestamp()
+       AND session_row."revokedAt" IS NULL
+       AND session_row."expiresAt" > clock_timestamp()
+  );
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION app_rls.c03_require_policy_actor(
   target_licensee_id text,
   purpose_code text
@@ -21,7 +49,10 @@ BEGIN
      AND actor."isActive" AND actor.status = 'ACTIVE'::public."UserStatus"
      AND actor."deletedAt" IS NULL AND actor."disabledAt" IS NULL
      AND licensee."isActive" AND licensee."suspendedAt" IS NULL AND organization."isActive"
-     AND current_setting('app.organization_id', true) = organization.id
+     AND (current_setting('app.organization_id', true) = organization.id OR
+          (nullif(current_setting('app.organization_id', true),'') IS NULL
+           AND current_setting('app.c03_licensee_id',true)=licensee.id
+           AND app_rls.c03_session_valid()))
      AND current_setting('app.licensee_id', true) = licensee.id
      AND current_setting('app.auth_assurance', true) IN ('mfa-verified','step-up-verified')
      AND current_setting('app.purpose', true) = purpose_code
@@ -84,7 +115,10 @@ AS $$
           AND actor."isActive" AND actor.status = 'ACTIVE'::public."UserStatus"
           AND actor."deletedAt" IS NULL AND actor."disabledAt" IS NULL
           AND licensee."isActive" AND licensee."suspendedAt" IS NULL AND organization."isActive"
-          AND current_setting('app.organization_id', true) = organization.id
+          AND (current_setting('app.organization_id', true) = organization.id OR
+          (nullif(current_setting('app.organization_id', true),'') IS NULL
+           AND current_setting('app.c03_licensee_id',true)=licensee.id
+           AND app_rls.c03_session_valid()))
           AND current_setting('app.auth_assurance', true) IN ('mfa-verified','step-up-verified')
        )
        OR EXISTS (
@@ -102,34 +136,6 @@ AS $$
        )
      )
      AND current_setting('app.request_id', true) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-$$;
-
-CREATE OR REPLACE FUNCTION app_rls.c03_session_valid()
-RETURNS boolean
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $$
-BEGIN
-  IF session_user <> {{APP_ROLE}}
-     OR current_setting('app.auth_session_verified', true) <> '1'
-     OR current_setting('app.c03_session_id', true) IS DISTINCT FROM current_setting('app.auth_session_id', true)
-     OR current_setting('app.c03_user_id', true) IS DISTINCT FROM current_setting('app.user_id', true)
-  THEN RETURN false; END IF;
-
-  RETURN EXISTS (
-    SELECT 1 FROM public."RefreshToken" session_row
-     WHERE session_row.id = current_setting('app.c03_session_id', true)
-       AND session_row."userId" = current_setting('app.c03_user_id', true)
-       AND session_row."sessionCapabilityHash" = current_setting('app.auth_session_hash', true)
-       AND session_row."sessionCapabilityHashVersion" = 'sha256-v1'
-       AND session_row."sessionCapabilityRevokedAt" IS NULL
-       AND session_row."sessionCapabilityExpiresAt" > clock_timestamp()
-       AND session_row."revokedAt" IS NULL
-       AND session_row."expiresAt" > clock_timestamp()
-  );
-END;
 $$;
 
 CREATE OR REPLACE FUNCTION app_rls.c03_policy_replay(
@@ -374,6 +380,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
+  target_licensee_id text := nullif(current_setting('app.licensee_id',true),'');
   replay record;
   updated record;
   result jsonb;
@@ -388,10 +395,17 @@ BEGIN
     RAISE EXCEPTION 'C03_POLICY_UPDATE_INVALID' USING ERRCODE = '22023';
   END IF;
 
-  PERFORM 1 FROM app_rls.c03_require_policy_actor(
-    current_setting('app.licensee_id', true),
-    'incident-response-policy-update'
-  );
+  IF target_licensee_id IS NULL THEN
+    IF NOT app_rls.c03_session_valid() THEN
+      RAISE EXCEPTION 'C03_POLICY_DENIED' USING ERRCODE = '42501';
+    END IF;
+    PERFORM app_rls.c03_require_platform_policy_actor('incident-response-policy-update');
+    SELECT p."licenseeId" INTO target_licensee_id FROM public."PolicyRule" p WHERE p.id=policy_rule_id;
+    IF target_licensee_id IS NULL THEN RAISE EXCEPTION 'C03_POLICY_DENIED' USING ERRCODE = '42501'; END IF;
+    PERFORM set_config('app.licensee_id',target_licensee_id,true),
+      set_config('app.c03_licensee_id',target_licensee_id,true);
+  END IF;
+  PERFORM 1 FROM app_rls.c03_require_policy_actor(target_licensee_id,'incident-response-policy-update');
   PERFORM 1
     FROM public."PolicyRule"
    WHERE id = policy_rule_id

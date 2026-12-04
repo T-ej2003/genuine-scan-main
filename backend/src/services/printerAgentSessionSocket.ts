@@ -131,6 +131,12 @@ const dispatchNextChunk = async (ws: WebSocket, state: SessionSocketState) => {
       });
     }
   } catch (error: any) {
+    // Scheduled claims can race an offline heartbeat or an acknowledged diagnostic awaiting its receipt.
+    if (error?.code === "P2010") {
+      const marker = String(error.meta?.message).split(/\r?\n/, 1)[0];
+      if ((error.meta?.code === "42501" && marker === "ERROR: PRINTER_ATTESTATION_STALE") ||
+          (error.meta?.code === "55000" && marker === "ERROR: DIAGNOSTIC_RECONCILIATION_REQUIRED")) return;
+    }
     sendJson(ws, errorPayload(error));
     if (Number(error?.statusCode || 0) === 401) closeWithReason(ws, 4003, "printer_session_not_trusted");
   } finally {

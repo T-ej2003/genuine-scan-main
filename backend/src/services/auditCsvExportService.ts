@@ -1,10 +1,11 @@
 import { Prisma, PrismaClient, UserRole } from "@prisma/client";
 
 import prisma from "../config/database";
-import { CanonicalDbContext, withCanonicalDbContext } from "../lib/canonicalDbContext";
+import { CanonicalDbContext } from "../lib/canonicalDbContext";
 import { AuthenticatedSessionClaims } from "../types";
 import { getAdminStepUpWindowMinutes } from "./auth/authService";
-import { hiddenActionsForNonSuper, isAuditManufacturerUser, isAuditSuperUser } from "./auditExportRedactionService";
+import { withDatabaseAuthenticatedSelection } from "../rls-waves/session-b/b01/canonicalAuthContext";
+import { isAuditManufacturerUser, isAuditSuperUser } from "./auditExportRedactionService";
 import { createAuditLogInTransaction } from "./auditService";
 
 type AuditExportFilters = {
@@ -30,7 +31,7 @@ const buildBoundary = (
   user: AuthenticatedSessionClaims,
   filters: AuditExportFilters,
   requestId: string
-): { context: CanonicalDbContext; licenseeId?: string; userIds?: string[]; isSuper: boolean; requestedPurpose: string } => {
+): { context: CanonicalDbContext; isSuper: boolean; requestedPurpose: string } => {
   const userId = String(user.userId || "").trim();
   const normalizedRequestId = String(requestId || "").trim();
   if (!userId || !normalizedRequestId || user.sessionStage !== "ACTIVE") {
@@ -42,7 +43,6 @@ const buildBoundary = (
   const requestedLicenseeId = String(filters.licenseeId || "").trim() || undefined;
   const actorLicenseeId = String(user.licenseeId || "").trim() || undefined;
   let licenseeId: string | undefined;
-  let userIds: string[] | undefined;
   let requestedPurpose = "tenant audit export";
   let purpose = "tenant-audit-csv-export";
 
@@ -72,7 +72,7 @@ const buildBoundary = (
       throw new AuditCsvExportAccessError("Access denied to this licensee");
     }
     licenseeId = requestedLicenseeId || actorLicenseeId;
-    userIds = [userId];
+    if (!licenseeId) throw new AuditCsvExportAccessError("A tenant scope is required");
     purpose = "manufacturer-audit-csv-export";
   } else {
     throw new AuditCsvExportAccessError("Insufficient permissions");
@@ -89,8 +89,6 @@ const buildBoundary = (
       requestId: normalizedRequestId,
       purpose,
     },
-    licenseeId: isManufacturer ? undefined : licenseeId,
-    userIds,
     isSuper,
     requestedPurpose,
   };
@@ -101,6 +99,7 @@ export const readAuditCsvExport = async (
     user: AuthenticatedSessionClaims;
     filters: AuditExportFilters;
     requestId: string;
+    capability: string;
   },
   options: { transactionRunner?: TransactionRunner } = {}
 ) => {
@@ -108,67 +107,26 @@ export const readAuditCsvExport = async (
     throw new Error("Audit CSV transaction runner injection is test-only");
   }
   const boundary = buildBoundary(input.user, input.filters, input.requestId);
-  return withCanonicalDbContext(options.transactionRunner || prisma, boundary.context, async (tx) => {
-    let userIds = boundary.userIds;
-    if (!boundary.isSuper && !userIds && boundary.licenseeId) {
-      const scopedUsers = await tx.user.findMany({
-        where: {
-          OR: [
-            { licenseeId: boundary.licenseeId },
-            { manufacturerLicenseeLinks: { some: { licenseeId: boundary.licenseeId } } },
-          ],
-        },
-        select: { id: true },
-      });
-      userIds = scopedUsers.map((user) => user.id);
+  return withDatabaseAuthenticatedSelection(input.user, {
+    capability: input.capability,
+    requestId: boundary.context.requestId,
+    purpose: boundary.context.purpose,
+    context: boundary.context,
+  }, async (tx, context) => {
+    const logs = await tx.$queryRaw<Array<{
+      createdAt: Date; action: string; entityType: string; entityId: string | null;
+      userId: string | null; licenseeId: string; userName: string | null;
+    }>>`
+      SELECT * FROM app_rls.c02_read_audit_csv(
+        ${input.filters.entityType ?? null}::text, ${input.filters.entityId ?? null}::text,
+        ${input.filters.action ?? null}::text, ${input.filters.limit}::integer
+      )
+    `;
+    const userMap = new Map<string, { id: string; name: string; email: string }>();
+    for (const { userId, userName } of logs) {
+      if (userId && userName) userMap.set(userId, { id: userId, name: userName, email: "" });
     }
-
-    const where: Prisma.AuditLogWhereInput = {
-      ...(input.filters.entityType ? { entityType: input.filters.entityType } : {}),
-      ...(input.filters.entityId ? { entityId: input.filters.entityId } : {}),
-      ...(input.filters.action
-        ? { action: input.filters.action }
-        : boundary.isSuper
-          ? {}
-          : { action: { notIn: hiddenActionsForNonSuper } }),
-    };
-    if (!boundary.isSuper && input.filters.action && hiddenActionsForNonSuper.includes(input.filters.action)) {
-      where.id = { in: [] };
-    }
-    if (boundary.isSuper) {
-      where.licenseeId = boundary.licenseeId;
-    } else if (boundary.licenseeId || userIds?.length) {
-      where.OR = [
-        ...(userIds?.length ? [{ userId: { in: userIds } }] : []),
-        ...(boundary.licenseeId ? [{ licenseeId: boundary.licenseeId }] : []),
-      ];
-    } else {
-      where.id = { in: [] };
-    }
-
-    const logs = await tx.auditLog.findMany({
-      where,
-      select: {
-        id: true,
-        createdAt: true,
-        action: true,
-        entityType: true,
-        entityId: true,
-        userId: true,
-        licenseeId: true,
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: input.filters.limit,
-    });
-
-    const actorIds = Array.from(new Set(logs.map((log) => log.userId).filter(Boolean))) as string[];
-    const users = actorIds.length
-      ? await tx.user.findMany({
-          where: { id: { in: actorIds } },
-          select: { id: true, name: true },
-        })
-      : [];
-    await createAuditLogInTransaction(tx, boundary.context, {
+    await createAuditLogInTransaction(tx, context, {
       action: "AUDIT_CSV_EXPORT",
       entityType: "AuditLog",
       entityId: boundary.context.licenseeId || undefined,
@@ -186,8 +144,8 @@ export const readAuditCsvExport = async (
     });
     return {
       logs,
-      userMap: new Map(users.map((user) => [user.id, { ...user, email: "" }])),
+      userMap,
       isSuper: boundary.isSuper,
     };
-  });
+  }, options.transactionRunner || prisma, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 };

@@ -12,9 +12,11 @@ const originalWarn = logger.warn;
 const originalError = logger.error;
 const completions = [];
 const sseDenials = [];
+const parserDenials = [];
 const errors = [];
 logger.warn = (message, meta) => {
   if (message === "HTTP request completed") completions.push(meta);
+  if (message === "Request body rejected") parserDenials.push(meta);
   if (typeof message === "string" && message.includes('"sse_auth_rejected"')) sseDenials.push(JSON.parse(message));
 };
 logger.error = (message, meta) => { if (message === "Unhandled error") errors.push(meta); };
@@ -61,8 +63,15 @@ logger.error = (message, meta) => { if (message === "Unhandled error") errors.pu
     const malformedBody = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json" }, body: "{",
     });
-    assert.equal(malformedBody.status, 500);
-    assert.match(errors.at(-1).diagnosticRequestId, uuid, "pre-parser failures retain a server diagnostic ID");
+    assert.equal(malformedBody.status, 400);
+    const malformedRequestId = malformedBody.headers.get("x-request-id");
+    assert.match(malformedRequestId, uuid);
+    assert.deepEqual(await malformedBody.json(), {
+      success: false, requestId: malformedRequestId, error: "Invalid request body",
+    });
+    assert.equal(parserDenials.at(-1).requestId, malformedRequestId);
+    assert.match(parserDenials.at(-1).diagnosticRequestId, uuid, "parser failures retain a server diagnostic ID");
+    assert.equal(errors.length, 0, "known parser failures do not enter the unexpected-error handler");
 
     const originalVerify = tokenService.verifyAccessToken;
     const originalSession = canonicalAuth.withDatabaseAuthenticatedSession;
@@ -94,6 +103,7 @@ logger.error = (message, meta) => { if (message === "Unhandled error") errors.pu
     logger.warn = originalWarn;
     logger.error = originalError;
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await require("../dist/services/redisService").closeRedisConnections();
   }
   console.log("request ID boundary tests passed");
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -347,6 +347,9 @@ export const approveManufacturerPrintReissueRequest = async (req: AuthRequest, r
     });
     return res.json({ success: true, data: result });
   } catch (error: any) {
+    if (error?.code === "P2010" && error.meta?.code === "42501" && /^ERROR:\s+MAKER_CANNOT_APPROVE(?:\r?\n|$)/.test(error.meta.message || "")) {
+      return res.status(403).json({ success: false, code: "MAKER_CANNOT_APPROVE", error: "An independent reviewer must approve the reissue request." });
+    }
     console.error("approveManufacturerPrintReissueRequest error:", error);
     return handleUserSafeError(res, error, "Print reissue request could not be approved.");
   }

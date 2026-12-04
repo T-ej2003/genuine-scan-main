@@ -127,7 +127,7 @@ export const getFeatureFlags = async (req: AuthRequest, res: Response) => {
       },
       async (tx, context) => {
         const rows = await listTenantFeatureFlags(licenseeId, tx);
-        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context), {
+        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context, true), {
           action: "TENANT_FEATURE_FLAGS_LISTED",
           entityType: "TenantFeatureFlag",
           entityId: licenseeId,
@@ -226,7 +226,7 @@ export const getRetentionPolicyController = async (req: AuthRequest, res: Respon
       },
       async (tx, context) => {
         const row = await getOrCreateRetentionPolicy(licenseeId, tx);
-        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context), {
+        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context, true), {
           action: "EVIDENCE_RETENTION_POLICY_READ",
           entityType: "EvidenceRetentionPolicy",
           entityId: row.id,
@@ -366,7 +366,7 @@ export const runRetentionJobController = async (req: AuthRequest, res: Response)
           startedByUserId: req.user!.userId,
           mode: parsed.data.mode,
         }, tx);
-        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context), {
+        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context, true), {
           action: "EVIDENCE_RETENTION_JOB_RUN",
           entityType: "EvidenceRetentionJob",
           entityId: row.job.id,
@@ -467,7 +467,7 @@ export const generateComplianceReportController = async (req: AuthRequest, res: 
           from,
           to,
         }, tx);
-        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context), {
+        await createAuditLogInTransaction(tx, c03CanonicalDbContext(context, true), {
           action: "COMPLIANCE_REPORT_GENERATED",
           entityType: "ComplianceReport",
           entityId: licenseeId,

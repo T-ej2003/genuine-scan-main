@@ -1,3 +1,10 @@
+DROP FUNCTION IF EXISTS app_rls.b03_patch_security_policy(text,jsonb,text,text,integer);
+DROP FUNCTION IF EXISTS app_rls.b03_list_scan_logs(text,text,text,text,boolean,timestamp without time zone,timestamp without time zone,integer,integer,text);
+DROP FUNCTION IF EXISTS app_rls.b03_read_batch_sla(text,integer,text);
+REVOKE ALL ON FUNCTION app_rls.b03_acknowledge_policy_alert(text,text,text,integer) FROM {{APP_ROLE}};
+DROP FUNCTION IF EXISTS app_rls.b03_acknowledge_policy_alert(text,text,text,integer);
+REVOKE ALL ON FUNCTION app_rls.b03_list_policy_alerts(text,text,text,boolean,integer,integer,text) FROM {{APP_ROLE}};
+DROP FUNCTION IF EXISTS app_rls.b03_list_policy_alerts(text,text,text,boolean,integer,integer,text);
 REVOKE ALL ON FUNCTION app_rls.b03_support_issue_screenshot_access(text,text,text,text) FROM {{APP_ROLE}};
 REVOKE ALL ON FUNCTION app_rls.b03_list_support_issue_reports(integer,integer,text,text,text,text) FROM {{APP_ROLE}};
 REVOKE ALL ON FUNCTION app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) FROM {{APP_ROLE}};

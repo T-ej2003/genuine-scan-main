@@ -103,7 +103,11 @@ export function useBatchPrintWorkflow({
     { reachable: false, connected: false, error: null, checkedAt: null };
   const printerStatus: PrinterConnectionStatus = runtime?.snapshot.remoteStatus ?? defaultPrinterStatus;
   const detectedPrinters = runtime?.snapshot.detectedPrinters ?? [];
-  const registeredPrinters = (runtime?.snapshot.registeredPrinters ?? []) as RegisteredPrinterRow[];
+  const savedPrinterRows = runtime?.snapshot.registeredPrinters;
+  const registeredPrinters = useMemo(
+    () => (savedPrinterRows ?? []).filter((printer) => !printer.virtualQueue) as RegisteredPrinterRow[],
+    [savedPrinterRows]
+  );
   const printerFailureReportRef = useRef<{ signature: string; at: number }>({ signature: "", at: 0 });
   const printerFailureInFlightRef = useRef(false);
   const actionInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -815,6 +819,7 @@ export function useBatchPrintWorkflow({
     readyToPrintCount: remainingPrintableCount,
     maxRunQuantity,
     registeredPrinters,
+    currentPrinterRegistrationId: printerStatus.registrationId,
     onRefreshPrinters: () => {
       void loadPrinterStatus({ force: true });
     },

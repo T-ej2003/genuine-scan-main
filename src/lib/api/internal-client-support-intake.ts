@@ -51,6 +51,13 @@ export const createSupportIntakeApi = (core: ApiClientCore) => ({
     });
   },
 
+  async trackSupportReport(reference: string, email: string) {
+    return core.request<{ referenceCode: string; status: string }>(
+      `/support/tickets/track/${encodeURIComponent(reference)}?${new URLSearchParams({ email })}`,
+      { skipAuthRefresh: true },
+    );
+  },
+
   async getRequestAccessRecords(options?: { status?: string; limit?: number; offset?: number }) {
     const params = new URLSearchParams();
     if (options?.status) params.append("status", options.status);

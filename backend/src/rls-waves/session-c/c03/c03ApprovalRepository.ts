@@ -35,8 +35,8 @@ export const listSensitiveApprovalsInTransaction = async <T>(
     SELECT result
       FROM app_rls.c03_list_sensitive_action_approvals(
         ${input.status || null},
-        ${input.limit},
-        ${input.offset}
+        ${input.limit}::integer,
+        ${input.offset}::integer
       ) AS listed(result)
   `;
   return rows.map((row) => {

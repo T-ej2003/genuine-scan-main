@@ -72,10 +72,14 @@ export const loginAsSeededRole = async (page: Page, role: SeededRole) => {
   const backupCode = credentials.mfaBackupCodes?.[base.info().retry];
   if (backupCode) {
     const backupTab = page.getByRole("button", { name: /^backup code$/i });
-    const canUseBackupCode = adminRoles.has(role)
-      ? await backupTab.waitFor({ state: "visible", timeout: 10_000 }).then(() => true)
-      : await backupTab.isVisible();
-    if (canUseBackupCode) {
+    if (role === "superAdmin") {
+      await backupTab.waitFor({ state: "visible", timeout: 10_000 });
+    } else if (role === "licenseeAdmin") {
+      await page.waitForFunction(() => window.location.pathname !== "/login" ||
+        Array.from(document.querySelectorAll("button")).some((button) => /^backup code$/i.test(button.textContent?.trim() || "")),
+      undefined, { timeout: 10_000 });
+    }
+    if (await backupTab.isVisible()) {
       await backupTab.click();
       await page.locator("#mfa-backup-code").fill(backupCode);
       await page.getByRole("button", { name: /^open secure session$/i }).click();

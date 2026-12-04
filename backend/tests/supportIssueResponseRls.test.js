@@ -422,6 +422,48 @@ const authHeader = (token) => ({
       payload: { path: ["action"], equals: "SUPPORT_ISSUE_RESPONDED" },
     } }), 13);
 
+    const delivery = require("../dist/services/supportIntakeMailService");
+    const workerContext = require("../dist/rls-waves/session-b/b03/systemContext");
+    const { flushSupportResponseEmailOutbox } = require("../dist/services/supportResponseEmailOutboxService");
+    const deliveryWorker = new PrismaClient({ datasources: { db: { url: workerUrl.toString() } } });
+    const withWorker = workerContext.withB03SupportEmailWorkerContext;
+    const send = delivery.sendSupportIssueReply;
+    const attempts = [];
+    const sameReport = () => prisma.supportIssueReport.findUniqueOrThrow({ where: { id: report.id } });
+    const latestEmail = () => prisma.notification.findFirstOrThrow({
+      where: { type: "support_issue_response", channel: "EMAIL", AND: [
+        { data: { path: ["supportReportId"], equals: report.id } },
+        { data: { path: ["respondedAt"], equals: restoredResponse.payload.data.respondedAt } },
+      ] },
+    });
+    const queuedEmail = await latestEmail();
+    try {
+      workerContext.withB03SupportEmailWorkerContext = (input, callback) => withWorker(input, callback, deliveryWorker);
+      delivery.sendSupportIssueReply = async (input) => {
+        attempts.push({ recipient: input.toAddress, message: input.message });
+        return attempts.length === 1
+          ? { delivered: false, attempted: false, errorCode: "SMTP_CONNECTION_FAILED" }
+          : { delivered: true, attempted: true, providerMessageId: "isolated-transport" };
+      };
+      await flushSupportResponseEmailOutbox();
+      assert.equal((await sameReport()).emailDeliveryStatus, "FAILED");
+      await flushSupportResponseEmailOutbox();
+      assert.equal(attempts.length, 1, "the retry delay must be respected");
+      await prisma.notification.update({ where: { id: queuedEmail.id }, data: {
+        updatedAt: new Date(Date.now() - 6 * 60_000),
+      } });
+      await flushSupportResponseEmailOutbox();
+      assert.equal((await sameReport()).emailDeliveryStatus, "SENT");
+      assert.equal((await latestEmail()).id, queuedEmail.id);
+      assert((await latestEmail()).emailedAt);
+      await flushSupportResponseEmailOutbox();
+      assert.deepEqual(attempts, Array(2).fill({ recipient: "p2-manufacturer-a@mscqr.test", message: "A support reply" }));
+    } finally {
+      delivery.sendSupportIssueReply = send;
+      workerContext.withB03SupportEmailWorkerContext = withWorker;
+      await deliveryWorker.$disconnect();
+    }
+
     await prisma.refreshToken.updateMany({ where: { userId: ids.superAdmin, revokedAt: null }, data: {
       mfaVerifiedAt: new Date(Date.now() - 31 * 60_000),
     } });

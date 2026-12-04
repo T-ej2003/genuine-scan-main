@@ -63,7 +63,7 @@ export type ReadVerificationSessionRow = {
 export type TrackSupportStatusRow = {
   referenceCode: string;
   customerFacingStatus: string;
-  priority: string;
+  priority: string | null;
   updatedAt: Date;
   handoffStage: string | null;
   slaDueAt: Date | null;
@@ -729,6 +729,11 @@ export const deleteCustomerPasskey = async (
   `, "app_public.delete_customer_passkey", [["deleted","boolean"]]);
 };
 
+export const persistPublicCspReport = async (db: B02PublicFunctionClient, reports: Record<string, unknown>[], id: string) =>
+  exactOne(await db.$queryRaw<Array<{ accepted: boolean }>>`
+    SELECT * FROM app_public.capture_csp_report(${JSON.stringify(reports)}::jsonb,${requestId(id)})
+  `, "app_public.capture_csp_report", [["accepted", "boolean"]]);
+
 export const trackSupportStatus = async (
   db: B02PublicFunctionClient,
   input: {
@@ -747,10 +752,10 @@ export const trackSupportStatus = async (
   const validatedRequestId = requestId(input.requestId);
   return exactOne(await db.$queryRaw<TrackSupportStatusRow[]>`
     SELECT * FROM app_public.track_support_status(
-      ${referenceCode}, ${proofDigest}, ${proofVersion}, ${checkedAt}::timestamp without time zone, ${validatedRequestId}
+      ${referenceCode}, ${proofDigest}, ${proofVersion}::integer, ${checkedAt}::timestamp without time zone, ${validatedRequestId}
     )
   `, "app_public.track_support_status", [
-    ["referenceCode", "string"], ["customerFacingStatus", "string"], ["priority", "string"],
+    ["referenceCode", "string"], ["customerFacingStatus", "string"], ["priority", "string", true],
     ["updatedAt", "date"], ["handoffStage", "string", true], ["slaDueAt", "date", true],
   ]);
 };
@@ -790,7 +795,7 @@ export const submitProductFeedback = async (
   const idempotencyDigest = digest(input.idempotencyDigest, "feedback idempotency digest");
   return exactOne(await db.$queryRaw<AcceptedRow[]>`
     SELECT * FROM app_public.submit_product_feedback(
-      ${requestedCode}, ${rating}, ${satisfaction}, ${notes}, ${observedStatus}, ${observedOutcome},
+      ${requestedCode}, ${rating}::integer, ${satisfaction}, ${notes}, ${observedStatus}, ${observedOutcome},
       ${pageUrl}, ${submittedAt}::timestamp without time zone, ${validatedRequestId}, ${actorIpHash}, ${idempotencyDigest}
     )
   `, "app_public.submit_product_feedback", acceptedProjection);

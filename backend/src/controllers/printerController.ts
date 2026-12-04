@@ -1,8 +1,8 @@
 import { randomBytes } from "crypto";
-import { PrinterCommandLanguage, PrinterConnectionType, PrinterDeliveryMode, UserRole } from "@prisma/client";
+import { PrinterCommandLanguage, PrinterConnectionType, PrinterDeliveryMode, UserRole, type Printer } from "@prisma/client";
 import { Response } from "express";
-import { z } from "zod";
 
+import prisma from "../config/database";
 import { AuthRequest } from "../middleware/auth";
 import { getEffectiveLicenseeId } from "../middleware/tenantIsolation";
 import {
@@ -17,6 +17,7 @@ import {
   extractIdempotencyKey,
 } from "../services/idempotencyService";
 import { mapPrinterIdempotencyError } from "./printerIdempotencyResponse";
+import { networkPrinterSchema, networkPrinterUpdateSchema, printerIdParamSchema } from "./printerRequestSchemas";
 import {
   administerPrintingPrinter,
   abortPrintingIdempotency,
@@ -25,65 +26,9 @@ import {
   readPrintingProjection,
 } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import { testNetworkPrinterConnectivity } from "../services/networkPrinterSocketService";
+import { isVirtualPrinterIdentity } from "../printing/zplCompatibilityContract";
 import { inspectIppPrinter } from "../printing/ippClient";
 import { supportsNetworkDirectPayload } from "../services/printPayloadService";
-
-const NETWORK_DIRECT_LANGUAGE_OPTIONS = [
-  PrinterCommandLanguage.ZPL,
-  PrinterCommandLanguage.TSPL,
-  PrinterCommandLanguage.SBPL,
-  PrinterCommandLanguage.EPL,
-  PrinterCommandLanguage.DPL,
-  PrinterCommandLanguage.HONEYWELL_DP,
-  PrinterCommandLanguage.HONEYWELL_FINGERPRINT,
-  PrinterCommandLanguage.IPL,
-  PrinterCommandLanguage.ZSIM,
-  PrinterCommandLanguage.CPCL,
-] as const;
-
-const networkDirectPrinterSchema = z.object({
-  name: z.string().trim().min(2).max(180),
-  vendor: z.string().trim().max(180).optional(),
-  model: z.string().trim().max(180).optional(),
-  connectionType: z.literal(PrinterConnectionType.NETWORK_DIRECT).default(PrinterConnectionType.NETWORK_DIRECT),
-  commandLanguage: z.enum(NETWORK_DIRECT_LANGUAGE_OPTIONS).default(PrinterCommandLanguage.ZPL),
-  ipAddress: z.string().trim().min(3).max(120),
-  port: z.number().int().min(1).max(65535).default(9100),
-  deliveryMode: z.enum([PrinterDeliveryMode.DIRECT, PrinterDeliveryMode.SITE_GATEWAY]).default(PrinterDeliveryMode.DIRECT),
-  rotateGatewaySecret: z.boolean().optional(),
-  capabilitySummary: z.record(z.string(), z.any()).optional(),
-  calibrationProfile: z.record(z.string(), z.any()).optional(),
-  isActive: z.boolean().optional(),
-  isDefault: z.boolean().optional(),
-}).strict();
-
-const networkIppPrinterSchema = z.object({
-  name: z.string().trim().min(2).max(180),
-  vendor: z.string().trim().max(180).optional(),
-  model: z.string().trim().max(180).optional(),
-  connectionType: z.literal(PrinterConnectionType.NETWORK_IPP).default(PrinterConnectionType.NETWORK_IPP),
-  host: z.string().trim().min(2).max(180).optional(),
-  port: z.number().int().min(1).max(65535).default(631),
-  resourcePath: z.string().trim().min(1).max(240).default("/ipp/print"),
-  tlsEnabled: z.boolean().default(true),
-  printerUri: z.string().trim().min(8).max(512).optional(),
-  deliveryMode: z.enum([PrinterDeliveryMode.DIRECT, PrinterDeliveryMode.SITE_GATEWAY]).default(PrinterDeliveryMode.DIRECT),
-  rotateGatewaySecret: z.boolean().optional(),
-  capabilitySummary: z.record(z.string(), z.any()).optional(),
-  calibrationProfile: z.record(z.string(), z.any()).optional(),
-  isActive: z.boolean().optional(),
-  isDefault: z.boolean().optional(),
-}).strict();
-
-const networkPrinterSchema = z.discriminatedUnion("connectionType", [networkDirectPrinterSchema, networkIppPrinterSchema]);
-const networkPrinterUpdateSchema = z.union([
-  networkDirectPrinterSchema.partial().extend({ connectionType: z.literal(PrinterConnectionType.NETWORK_DIRECT).optional() }),
-  networkIppPrinterSchema.partial().extend({ connectionType: z.literal(PrinterConnectionType.NETWORK_IPP).optional() }),
-]);
-
-const printerIdParamSchema = z.object({
-  id: z.string().uuid("Invalid printer id"),
-}).strict();
 
 const isOpsRole = (role?: UserRole | null) =>
   Boolean(
@@ -137,6 +82,7 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
   let ok = false;
   let detail = "Printer is not ready.";
   let latencyMs: number | null = null;
+  let diagnosticRecoveryRequired = false;
   if (printer.connectionType === PrinterConnectionType.LOCAL_AGENT) {
     const status = await readPrintingProjection({
       capability: printingCapability(req),
@@ -145,8 +91,11 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
       subjectId: req.user!.userId,
     });
     const ready = status?.trusted && status?.connected && status?.eligibleForPrinting;
-    ok = Boolean(ready && status?.registrationId && status.registrationId === printer.printerRegistrationId && status?.printerId && [printer.id, printer.nativePrinterId].includes(status.printerId));
-    detail = ready ? (ok ? "Trusted connector and selected printer are ready." : "The connector is connected to a different registered printer.") : String(status?.error || "Trusted connector is not ready.");
+    const selected = status?.registrationId && status.registrationId === printer.printerRegistrationId &&
+      status?.printerId && [printer.id, printer.nativePrinterId].includes(status.printerId);
+    diagnosticRecoveryRequired = Boolean(selected && status.diagnosticRecoveryRequired);
+    ok = Boolean(ready && selected);
+    detail = diagnosticRecoveryRequired ? "A previous diagnostic still needs reconciliation." : ready ? (ok ? "Trusted connector and selected printer are ready." : "The connector is connected to a different registered printer.") : String(status?.error || "Trusted connector is not ready.");
   } else if (printer.deliveryMode === PrinterDeliveryMode.SITE_GATEWAY) {
     const lastSeen = printer.gatewayLastSeenAt ? new Date(printer.gatewayLastSeenAt).getTime() : NaN;
     ok = printer.gatewayStatus === "ONLINE" && Number.isFinite(lastSeen) && Date.now() - lastSeen < 120_000;
@@ -185,6 +134,7 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
   }
   return {
     ok,
+    diagnosticRecoveryRequired,
     ...(latencyMs === null ? {} : { latencyMs }),
     registryStatus: { state: ok ? "READY" : "BLOCKED", summary: detail, detail },
   };
@@ -204,7 +154,11 @@ export const listPrinters = async (req: AuthRequest, res: Response) => {
       options: { includeInactive },
     });
 
-    return res.json({ success: true, data: rows });
+    return res.json({ success: true, data: rows.map((printer: Printer) => ({
+      ...printer,
+      virtualQueue: printer.connectionType === PrinterConnectionType.LOCAL_AGENT &&
+        isVirtualPrinterIdentity(printer.nativePrinterId, printer.name, printer.model),
+    })) });
   } catch (error: any) {
     console.error("listPrinters error:", error);
     return res.status(500).json({ success: false, error: "Printer information is temporarily unavailable." });
@@ -441,7 +395,19 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     }
 
     const confirmationMode = resolvePrinterConfirmationMode(printer as any);
+    const diagnosticContext = idempotency.context;
+    const reconciliationRequired = async () => {
+      await abortPrintingIdempotency(diagnosticContext).catch(() => {
+        console.error("testPrinterLabel idempotency abort failed", { requestId: printingRequestId(req) });
+      });
+      return res.status(409).json({
+        success: false,
+        code: "DIAGNOSTIC_RECONCILIATION_REQUIRED",
+        error: "A previous diagnostic still needs reconciliation. Verify its outcome before sending another label.",
+      });
+    };
     const validation = await validatePrinterTransport(req, printer);
+    if (validation.diagnosticRecoveryRequired) return reconciliationRequired();
 
     if (!validation.ok) {
       const data = {
@@ -523,6 +489,9 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
       return res.json(responsePayload);
     } catch (error: any) {
       if (outcomeRecorded) throw error;
+      const diagnosticRequiresReconciliation = error?.meta?.code === "55000"
+        && /\bDIAGNOSTIC_RECONCILIATION_REQUIRED\b/.test(String(error.meta.message || ""));
+      if (diagnosticRequiresReconciliation) return reconciliationRequired();
       const data = {
         outcome: "needs_attention" as const,
         message: dispatchState.current === "confirmed"
@@ -537,14 +506,27 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
         confirmedAt: null,
       };
 
-      await recordPrinterEvidence(req, printer.id, "AUDIT_TEST_LABEL_ATTENTION", {
+      try {
+        await recordPrinterEvidence(req, printer.id, "AUDIT_TEST_LABEL_ATTENTION", {
           connectionType: printer.connectionType,
           deliveryMode: printer.deliveryMode,
           confirmationMode,
           validation,
           error: error?.message || null,
           result: data,
-      });
+        });
+      } catch (auditError: any) {
+        console.error("Printer diagnostic attention audit failed", {
+          requestId: printingRequestId(req),
+          databaseCode: auditError?.meta?.code,
+          diagnosticDatabaseCode: error?.meta?.code,
+          diagnosticDenial: /^(?:ERROR:\s*)?(PRINTING_[A-Z_]+|DIAGNOSTIC_[A-Z_]+)$/.exec(String(error?.meta?.message || "").trim())?.[1],
+        });
+        if (dispatchState.current === "not_dispatched") {
+          await abortPrintingIdempotency(idempotency.context).catch(() => undefined);
+        }
+        return res.status(500).json({ success: false, code: "DIAGNOSTIC_ATTENTION_RECORDING_FAILED", error: data.message });
+      }
 
       const responsePayload = { success: true, data };
       if (dispatchState.current === "not_dispatched") {
@@ -655,11 +637,16 @@ export const deleteNetworkPrinter = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ success: false, error: "Local-agent printers are managed automatically from the workstation agent." });
     }
 
-    const deletedPrinter = await administerPrintingPrinter({
-      capability: printingCapability(req),
-      requestId: printingRequestId(req),
-      operation: "DELETE",
-      printerId: printer.id,
+    const deletedPrinter = await prisma.$transaction(async (client) => {
+      const deleted = await administerPrintingPrinter({
+        capability: printingCapability(req),
+        requestId: printingRequestId(req),
+        operation: "DELETE",
+        printerId: printer.id,
+        client,
+      });
+      if (deleted?.id !== printer.id) throw new Error("PRINTER_DELETE_PRESERVED_HISTORY");
+      return deleted;
     });
 
     return res.json({
@@ -670,6 +657,11 @@ export const deleteNetworkPrinter = async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
+    if (error?.message === "PRINTER_DELETE_PRESERVED_HISTORY" ||
+        (error?.code === "P2010" && error.meta?.code === "P0001" &&
+          /^ERROR:\s+INVALID_STATE_TRANSITION(?:\r?\n|$)/.test(error.meta.message || ""))) {
+      return res.status(409).json({ success: false, code: "INVALID_STATE_TRANSITION", error: "This printer is linked to print history and cannot be removed." });
+    }
     console.error("deleteNetworkPrinter error:", error);
     return res.status(400).json({
       success: false,

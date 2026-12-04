@@ -184,6 +184,7 @@ const run = async () => {
     SMTP_PORT: process.env.SMTP_PORT,
     SMTP_SECURE: process.env.SMTP_SECURE,
     EMAIL_USE_JSON_TRANSPORT: process.env.EMAIL_USE_JSON_TRANSPORT,
+    EMAIL_DRY_RUN: process.env.EMAIL_DRY_RUN,
   };
 
   delete process.env.SMTP_HOST;
@@ -212,6 +213,7 @@ const run = async () => {
     };
   });
 
+  process.env.EMAIL_DRY_RUN = "false";
   const emailRes = await incidentEmailService.sendIncidentEmail({
     incidentId: "incident-1",
     licenseeId: "licensee-1",
@@ -266,6 +268,8 @@ const run = async () => {
   process.env.SMTP_PORT = oldEnv.SMTP_PORT;
   process.env.SMTP_SECURE = oldEnv.SMTP_SECURE;
   process.env.EMAIL_USE_JSON_TRANSPORT = oldEnv.EMAIL_USE_JSON_TRANSPORT;
+  if (oldEnv.EMAIL_DRY_RUN === undefined) delete process.env.EMAIL_DRY_RUN;
+  else process.env.EMAIL_DRY_RUN = oldEnv.EMAIL_DRY_RUN;
 
   incidentEmailService.__resetIncidentEmailTransporterForTests();
 

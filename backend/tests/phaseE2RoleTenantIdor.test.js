@@ -93,7 +93,7 @@ const parseCsv = (text) => {
           userId: ids.licenseeAdminA,
           orgId: ids.orgA,
           licenseeId: ids.licenseeA,
-          action: "PHASE_E2_AUDIT_A",
+          action: "audit-tenant-a-marker",
           entityType: "Batch",
           entityId: ids.batchA,
           details: { marker: "audit-tenant-a-marker", batchName: "P2 Batch A" },
@@ -102,7 +102,7 @@ const parseCsv = (text) => {
           userId: ids.licenseeAdminB,
           orgId: ids.orgB,
           licenseeId: ids.licenseeB,
-          action: "PHASE_E2_AUDIT_B",
+          action: "audit-tenant-b-marker",
           entityType: "Batch",
           entityId: ids.batchB,
           details: { marker: "audit-tenant-b-marker", batchName: "P2 Batch B" },
@@ -220,13 +220,30 @@ const parseCsv = (text) => {
     assertNoLeak(licenseeAuditExport, "p2-licensee-b@mscqr.test", "licensee A audit export");
     assertSafeResponse(licenseeAuditExport, "licensee A audit export");
 
-    const platformAuditExportA = await request("GET", `/api/audit/logs/export?licenseeId=${ids.licenseeA}&limit=50`, null, {
+    const platformExportUrl = `/api/audit/logs/export?licenseeId=${ids.licenseeA}&limit=50`;
+    const platformExportWithoutPurpose = await request("GET", platformExportUrl, null, { headers: authHeader(tokens.superAdmin) });
+    assert.strictEqual(platformExportWithoutPurpose.status, 403);
+    assertNoLeak(platformExportWithoutPurpose, "audit-tenant-a-marker", "platform export without purpose");
+    const platformAuditExportA = await request("GET", platformExportUrl + "&purpose=phase-e2-isolated-scope-check", null, {
       headers: authHeader(tokens.superAdmin),
     });
     assert.strictEqual(platformAuditExportA.status, 200, platformAuditExportA.text);
     assert.match(platformAuditExportA.text, /audit-tenant-a-marker/);
     assertNoLeak(platformAuditExportA, "audit-tenant-b-marker", "platform scoped audit export");
     assertNoLeak(platformAuditExportA, "P2 Batch B", "platform scoped audit export");
+
+    const deniedDirectoryCsv = await request("GET", "/api/licensees/export", null, {
+      headers: authHeader(tokens.licenseeAdminA),
+    });
+    assertDenied(deniedDirectoryCsv, "tenant attempts platform directory export");
+    const directoryCsv = await request("GET", "/api/licensees/export", null, {
+      headers: authHeader(tokens.superAdmin),
+    });
+    assert.strictEqual(directoryCsv.status, 200, directoryCsv.text);
+    assert.match(directoryCsv.headers.get("content-type") || "", /text\/csv/i);
+    assert.match(directoryCsv.text, /usersCount,batchesCount,qrCodesCount,latestRangeStart,latestRangeEnd,latestRangeTotal/);
+    assert(directoryCsv.text.includes(ids.licenseeA) && directoryCsv.text.includes(ids.licenseeB));
+    assertSafeResponse(directoryCsv, "platform Licensee CSV");
 
     const printJobsA = await request("GET", "/api/manufacturer/print-jobs", null, {
       headers: authHeader(tokens.manufacturerA),

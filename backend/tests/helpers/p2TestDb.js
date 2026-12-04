@@ -241,6 +241,7 @@ const withP2TestApp = async (callback) => {
   let runtimePrisma = null;
   let seedPrisma = null;
   let preauthPrisma = null;
+  let closeRedisConnections = null;
 
   process.env.NODE_ENV = "test";
   process.env.JWT_SECRET = process.env.JWT_SECRET || randomSecret();
@@ -266,6 +267,7 @@ const withP2TestApp = async (callback) => {
     seedPrisma = new PrismaClient({ datasources: { db: { url: urls.seedUrl } } });
     preauthPrisma = new PrismaClient({ datasources: { db: { url: urls.preauthUrl } } });
     const { createBackendApp } = require("../../dist/app");
+    ({ closeRedisConnections } = require("../../dist/services/redisService"));
     const app = createBackendApp();
 
     await new Promise((resolve) => {
@@ -282,6 +284,7 @@ const withP2TestApp = async (callback) => {
     });
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
+    if (closeRedisConnections) await closeRedisConnections();
     if (runtimePrisma?.$disconnect) await runtimePrisma.$disconnect().catch(() => {});
     if (seedPrisma?.$disconnect) await seedPrisma.$disconnect().catch(() => {});
     if (preauthPrisma?.$disconnect) await preauthPrisma.$disconnect().catch(() => {});

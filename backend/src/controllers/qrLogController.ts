@@ -6,7 +6,9 @@ import { Prisma, UserRole } from "@prisma/client";
 import { compactDeviceLabel, reverseGeocode } from "../services/locationService";
 import { getQrTrackingAnalytics } from "../services/qrTrackingAnalyticsService";
 import { resolveScopedLicenseeAccess } from "../services/manufacturerScopeService";
-import { listScanLogsForReporting } from "../services/scanLogReportingService";
+import { readScanLogs } from "../rls-waves/session-b/b03/repositoryFunctions";
+import { b03BoundaryForRequest } from "../rls-waves/session-b/b03/requestBoundary";
+import { CanonicalAuthDenial } from "../rls-waves/session-b/b01/canonicalAuthContext";
 import { readInventoryProjection, isQrBoundaryDenied } from "../rls-waves/session-c/c01/qrSystemRepository";
 
 export const getScanLogs = async (req: AuthRequest, res: Response) => {
@@ -21,53 +23,24 @@ export const getScanLogs = async (req: AuthRequest, res: Response) => {
       return res.status(403).json({ success: false, error: "Access denied" });
     }
 
-    const prismaAny = prisma as any;
-    if (!prismaAny.qrScanLog) {
-      return res.json({ success: true, data: { logs: [], total: 0, limit: 0, offset: 0 } });
-    }
-
-    const limit = Math.min(parseInt(String(req.query.limit ?? "100"), 10) || 100, 1000);
-    const offset = parseInt(String(req.query.offset ?? "0"), 10) || 0;
-
-    const scope = await resolveScopedLicenseeAccess(req.user, (req.query.licenseeId as string | undefined) || null);
-    const licenseeId = scope.scopeLicenseeId || undefined;
-    const batchId = (req.query.batchId as string | undefined) || undefined;
-    const code = (req.query.code as string | undefined)?.trim() || undefined;
+    const limit = Math.max(1, Math.min(parseInt(String(req.query.limit ?? "100"), 10) || 100, 1000));
+    const offset = Math.max(0, Math.min(parseInt(String(req.query.offset ?? "0"), 10) || 0, 2_147_483_647));
+    const licenseeId = String(req.query.licenseeId || "").trim() || undefined;
+    const batchId = String(req.query.batchId || "").trim() || undefined;
+    const code = String(req.query.code || "").trim() || undefined;
     const statusRaw = String(req.query.status || "").trim().toUpperCase();
     const validStatuses = new Set(["DORMANT", "ACTIVE", "ALLOCATED", "ACTIVATED", "PRINTED", "REDEEMED", "BLOCKED", "SCANNED"]);
     const status = statusRaw && validStatuses.has(statusRaw) ? statusRaw : undefined;
     const onlyFirstScanRaw = String(req.query.onlyFirstScan || "").trim().toLowerCase();
     const onlyFirstScan = onlyFirstScanRaw === "true" ? true : onlyFirstScanRaw === "false" ? false : undefined;
-    const from = (req.query.from as string | undefined) || undefined;
-    const to = (req.query.to as string | undefined) || undefined;
-
-    const where: any = {};
-    if (licenseeId) where.licenseeId = licenseeId;
-    if (batchId) where.batchId = batchId;
-    if (code) where.code = { contains: code, mode: "insensitive" };
-    if (status) where.status = status;
-    if (onlyFirstScan != null) where.isFirstScan = onlyFirstScan;
-    if (from || to) {
-      where.scannedAt = {};
-      if (from) where.scannedAt.gte = new Date(from);
-      if (to) where.scannedAt.lte = new Date(to);
-    }
-    if (req.user.role === UserRole.MANUFACTURER_ADMIN) {
-      where.batch = { manufacturerId: req.user.userId };
+    const from = req.query.from ? new Date(String(req.query.from)) : undefined;
+    const to = req.query.to ? new Date(String(req.query.to)) : undefined;
+    if ((from && !Number.isFinite(from.getTime())) || (to && !Number.isFinite(to.getTime()))) {
+      return res.status(400).json({ success: false, error: "Invalid scan date filter" });
     }
 
-    const reporting = await listScanLogsForReporting({
-      licenseeId,
-      manufacturerId:
-        req.user.role === UserRole.MANUFACTURER_ADMIN ? req.user.userId : undefined,
-      batchId,
-      code,
-      status: status as any,
-      firstScan: onlyFirstScan,
-      from: from ? new Date(from) : undefined,
-      to: to ? new Date(to) : undefined,
-      limit,
-      offset,
+    const reporting = await readScanLogs(b03BoundaryForRequest(req, "scan-log-read"), {
+      licenseeId, batchId, code, status, firstScan: onlyFirstScan, from, to, limit, offset,
     });
 
     const { logs, total } = reporting;
@@ -99,10 +72,12 @@ export const getScanLogs = async (req: AuthRequest, res: Response) => {
 
     return res.json({ success: true, data: { logs: enrichedLogs, total, limit, offset } });
   } catch (e) {
-    console.error("getScanLogs error:", e);
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2021") {
-      return res.json({ success: true, data: { logs: [], total: 0, limit: 0, offset: 0 } });
+    if (e instanceof CanonicalAuthDenial ||
+        (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" &&
+         e.meta?.code === "42501" && String(e.meta.message).includes("B03_TENANT_SCOPE_DENIED"))) {
+      return res.status(403).json({ success: false, error: "Access denied" });
     }
+    console.error("getScanLogs error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
 };

@@ -166,8 +166,10 @@ export default function AccountSettings() {
       const emailChange = (res.data as any)?.emailChange;
       if (emailChange?.verificationRequired && emailChange?.pendingEmail) {
         toast({
-          title: "Check your email",
-          description: `Confirm ${emailChange.pendingEmail} from the verification message before the change goes live.`,
+          title: emailChange.deliveryStatus === "UNCONFIRMED" ? "Email change pending" : "Check your email",
+          description: emailChange.deliveryStatus === "UNCONFIRMED"
+            ? "Verification email delivery could not be confirmed. Your current email is still active."
+            : `Confirm ${emailChange.pendingEmail} from the verification message before the change goes live.`,
         });
       } else {
         toast({ title: "Saved", description: "Your profile has been updated." });
