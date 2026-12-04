@@ -65,9 +65,11 @@ function Get-VerifiedRuntime {
   return $processes[0]
 }
 function Confirm-Install([string]$Label) {
+  $wrapper=Join-Path $live 'bin\start-local-print-agent.cmd'
   if((Get-ItemPropertyValue -LiteralPath $registry -Name DisplayVersion) -cne $version -or
      (Get-ItemPropertyValue -LiteralPath $registry -Name UninstallString).Trim('"') -ine $uninstall -or
-     -not (Test-Path -LiteralPath $startup -PathType Leaf)) {throw 'Installed version or registration mismatch.'}
+     -not (Test-Path -LiteralPath $startup -PathType Leaf) -or -not (Test-Path -LiteralPath $wrapper -PathType Leaf) -or
+     -not (Get-Content -LiteralPath $startup -Raw).Contains($wrapper)) {throw 'Installed version or registration mismatch.'}
   $signature=Get-AuthenticodeSignature -LiteralPath $runtime
   $hash=(Get-FileHash -LiteralPath $runtime).Hash.ToLowerInvariant()
   if($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
@@ -124,6 +126,17 @@ function Save-UninstallFailure([string]$Label) {
   $command='try { . $env:MSCQR_DIAGNOSTIC_HELPER; Invoke-MscqrUninstallPreflight } catch { Write-Output $_.Exception.Message; Write-Output $_.ScriptStackTrace; exit 1 }'
   & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command $command *> $log
 }
+function Save-InstallFailure([string]$Label) {
+  $folders=@((Split-Path $lifecycle),(Join-Path (Split-Path $live) 'connector-upgrade'),$live)
+  foreach($folder in $folders) {
+    foreach($name in @('setup.log','install-result.json','installer-result.json','installer.log','lifecycle-result.json','lifecycle.log')) {
+      $file=Join-Path $folder $name
+      if(Test-Path -LiteralPath $file -PathType Leaf) {
+        Copy-Item -LiteralPath $file -Destination (Join-Path $ResultsDirectory "$Label-$(Split-Path $folder -Leaf)-$name")
+      }
+    }
+  }
+}
 function Stop-TestRuntime {
   $found=Get-VerifiedRuntime
   $probe=Get-Process -Id $found.ProcessId -ErrorAction Stop
@@ -179,7 +192,7 @@ const base = 'http://127.0.0.1:17866';
 Write-Evidence
 $spoolBefore=@(Get-SpoolInventory | Sort-Object)
 $installExit=Invoke-Setup $Installer 'fresh-install'
-if($installExit -ne 0) {throw "Fresh installation exit $installExit."}
+if($installExit -ne 0) {Save-InstallFailure 'fresh'; throw "Fresh installation exit $installExit."}
 $originalKey=Confirm-Install 'fresh install'
 $report.freshInstallation='pass'
 Write-Evidence
@@ -226,7 +239,7 @@ foreach($cycle in 1..5) {
   $installExit=Invoke-Setup $Installer "cycle-$cycle-reinstall"
   $entry.reinstallExitCode=$installExit
   Write-Evidence
-  if($installExit -ne 0) {throw "Cycle $cycle reinstall exit $installExit."}
+  if($installExit -ne 0) {Save-InstallFailure "cycle-$cycle-reinstall"; throw "Cycle $cycle reinstall exit $installExit."}
   if((Confirm-Install "cycle $cycle reinstall") -cne $originalKey) {throw 'Reinstallation changed the original device key.'}
   $entry.reinstall='pass'
   if($retained) {
@@ -253,6 +266,9 @@ Write-Evidence
 
 Stop-TestRuntime
 Remove-Item -LiteralPath $runtime -Force
-if((Invoke-Setup $Installer 'missing-runtime-repair') -ne 0 -or (Confirm-Install 'missing runtime repair') -cne $originalKey) {throw 'Missing runtime repair failed.'}
+if((Invoke-Setup $Installer 'missing-runtime-repair') -ne 0 -or (Confirm-Install 'missing runtime repair') -cne $originalKey) {
+  Save-InstallFailure 'missing-runtime-repair'
+  throw 'Missing runtime repair failed.'
+}
 $report.missingRuntimeRepair='pass'
 Write-Evidence
