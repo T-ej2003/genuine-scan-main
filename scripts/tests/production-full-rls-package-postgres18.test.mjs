@@ -1537,6 +1537,38 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         const match = new RegExp(`^GRANT ${privilege} \\(([^)]+)\\) ON TABLE public\\."${table}" TO "mscqr_prd_rls_phase2_auth_owner";$`).exec(productionRole(line));
         return match ? [...match[1].matchAll(/"([^"]+)"/g)].map((value) => value[1]) : [];
       }));
+      const reviewedB03 = "48f7fb2238c0b880e3cc17970847e036748e7e96";
+      const policyFile = path.join(sqlRoot, "30-policies.sql");
+      const currentPolicySource = fs.readFileSync(policyFile, "utf8");
+      const reviewedB03Policies = run("git", ["show", `${reviewedB03}:scripts/rls/sql/generated/30-policies.sql`]);
+      const replaceB03Policies = async (tx, source) => {
+        await tx.$executeRawUnsafe("SET LOCAL ROLE mscqr_prd_rls_phase2_owner");
+        for (const identity of B03_DELTA_OBJECTS.policies) {
+          const [table, name] = identity.split(".");
+          const target = `"${name}" ON public."${table}"`;
+          const createAt = source.indexOf(`CREATE POLICY ${target} `);
+          const commentAt = source.indexOf(`\nCOMMENT ON POLICY ${target} IS `, createAt);
+          const commentEnd = source.indexOf("\n", commentAt + 1);
+          assert.ok(createAt >= 0 && commentAt > createAt && commentEnd > commentAt);
+          const create = source.slice(createAt, commentAt);
+          assert.ok(create.endsWith(";") && !create.includes("\nCREATE POLICY "));
+          await tx.$executeRawUnsafe(`DROP POLICY ${target}`);
+          await tx.$executeRawUnsafe(productionRole(create));
+          await tx.$executeRawUnsafe(productionRole(source.slice(commentAt + 1, commentEnd)));
+        }
+        await tx.$executeRawUnsafe("RESET ROLE");
+      };
+      // PostgreSQL supplies the expected historical B03 definitions independently of its installer.
+      let reviewedB03PolicyRows;
+      const rollbackB03Reference = new Error("rollback historical B03 reference catalogue");
+      await assert.rejects(administratorClient.$transaction(async (tx) => {
+        await replaceB03Policies(tx, reviewedB03Policies);
+        const catalogue = hashProductionRlsCatalogue(await sevenRoutineCollector(tx));
+        reviewedB03PolicyRows = catalogue.policies.filter(({ identity }) => B03_DELTA_OBJECTS.policies.includes(identity));
+        throw rollbackB03Reference;
+      }), (error) => error === rollbackB03Reference);
+      assert.equal(reviewedB03PolicyRows.length, B03_DELTA_OBJECTS.policies.length);
+      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       const reverseGrants = [["Notification", "UPDATE"], ["SupportIssueReport", "INSERT"], ["SupportIssueReport", "SELECT"], ["SupportIssueReport", "UPDATE"]]
         .flatMap(([table, privilege]) => {
           const old = columnRights(oldGrants, table, privilege), current = columnRights(currentGrants, table, privilege);
@@ -1592,9 +1624,11 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         const extra = [...current].filter(column => !old.has(column));
         if (extra.length) printingReverseGrants.push(`REVOKE SELECT (${extra.map(column => `"${column}"`).join(",")}) ON public."${table}" FROM mscqr_prd_rls_phase2_auth_owner`);
       }
+      // C03's incident columns belong to the surrounding full-package fixture.
+      const incidentQrColumns = new Set(["underInvestigationAt", "underInvestigationReason"]);
       for (const privilege of ["SELECT", "UPDATE"]) {
         const old = columnRights(oldGrants, "QRCode", privilege), current = columnRights(currentGrants, "QRCode", privilege);
-        const extra = [...current].filter(column => !old.has(column));
+        const extra = [...current].filter(column => !old.has(column) && !incidentQrColumns.has(column));
         if (extra.length) printingReverseGrants.push(`REVOKE ${privilege} (${extra.map(column => `"${column}"`).join(",")}) ON public."QRCode" FROM mscqr_prd_rls_phase2_auth_owner`);
       }
       psql(greenUrl, ["-q", "-c", `BEGIN;
@@ -1621,7 +1655,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const oldRequirements = { ...oldRequirementBody, requirementsSha256: canonicalSha256(oldRequirementBody) };
       historicalPredecessorRequirements = oldRequirements;
       const c02SuccessorBody = { ...requirements, candidateSourceSha: requirements.sourceSha,
-        objects: historicalPrintingObjects };
+        objects: { ...historicalPrintingObjects, policies: [
+          ...historicalPrintingObjects.policies.filter(({ identity }) => !B03_DELTA_OBJECTS.policies.includes(identity)),
+          ...reviewedB03PolicyRows,
+        ].sort((left, right) => left.identity.localeCompare(right.identity)) } };
       delete c02SuccessorBody.requirementsSha256;
       const c02Successor = { ...c02SuccessorBody, requirementsSha256: canonicalSha256(c02SuccessorBody) };
       const combinedPackage = buildC02CombinedPackage({ sourceSha: requirements.sourceSha,
@@ -1650,7 +1687,18 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         pkg: combinedPackage, cli: path.join(root, "backend/node_modules/prisma/build/index.js") });
       assert.equal(await administratorClient.$transaction(tx => combinedC02Runtime.migrationState(tx, combinedPackage)), true);
       assert.deepEqual(await combinedC02Runtime.verifyCommittedCatalogue({ client: administratorClient, pkg: combinedPackage }), combinedPackage.successorCatalogue);
-      const packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor });
+      // The fixed historical installer runs against its reviewed grant and policy source.
+      const grantFile = path.join(sqlRoot, "21-runtime-grants.sql");
+      const reviewedB03Grants = run("git", ["show", `${reviewedB03}:scripts/rls/sql/generated/21-runtime-grants.sql`]);
+      let packageB03;
+      try {
+        fs.writeFileSync(grantFile, reviewedB03Grants);
+        fs.writeFileSync(policyFile, reviewedB03Policies);
+        packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor });
+      } finally {
+        fs.writeFileSync(grantFile, currentGrants);
+        fs.writeFileSync(policyFile, currentPolicySource);
+      }
       assert.equal(packageB03.mutations.length, 44);
       for (const stage of ["after-temporary-grant", "after-1", "after-22", "after-44"]) {
         await assert.rejects(administratorClient.$transaction((tx) => b03DeltaRuntime.executeB03DeltaTransaction({ tx, package: packageB03,
@@ -1670,6 +1718,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(await combinedC02Runtime.verifyCommittedCatalogue({ client: administratorClient, pkg: combinedPackage }), combinedPackage.finalCatalogue);
       assert.deepEqual(preservedTables.map(table => scalar(privilegedGreenUrl,
         `SELECT c.oid||':'||c.relrowsecurity||':'||c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${table}'`, "table identity after")), tableIdentities);
+      await administratorClient.$transaction(tx => replaceB03Policies(tx, currentPolicySource));
       replacePrintingOverrides(upgradePrintingFunctions, "apply separate printing upgrade routines in disposable database");
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
