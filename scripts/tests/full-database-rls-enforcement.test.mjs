@@ -15,6 +15,7 @@ import {
 } from "../rls/certify-full-database.mjs";
 import { calculateCleanRoomSourceContract } from "../rls/lib/clean-room-source-contract.mjs";
 import { validateGeneratedPackage } from "../rls/verify-full-rls-package.mjs";
+import "./production-rls-successor.test.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const readJson = (name) => JSON.parse(fs.readFileSync(path.join(root, "documents/security/rls-program", name), "utf8"));
