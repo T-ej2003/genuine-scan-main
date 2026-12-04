@@ -169,6 +169,7 @@ function Invoke-MscqrUninstallPreflight {
   Assert-MscqrPlainPath $snapshotFile
   $environmentFile=Join-Path $live 'agent.env'
   $stateFile=Get-MscqrRemovalStateFile $environmentFile
+  if($stateFile) {Assert-MscqrNoTemporaryMaintenanceHold $stateFile}
   Assert-MscqrPlainPath $runtime
   if(Test-Path -LiteralPath $runtime -PathType Leaf) {
     Assert-MscqrSignedFile $runtime (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash
@@ -205,7 +206,7 @@ function Invoke-MscqrUninstallPreflight {
   if($stateFile) {Enter-MscqrStoppedFence $stateFile}
   if($stateFile) {
     $fencePath=Get-MscqrRemovalFencePath $stateFile
-    try {Assert-MscqrNoTemporaryMaintenanceHold $stateFile} catch {$allowFenceRelease=$false}
+    Assert-MscqrNoTemporaryMaintenanceHold $stateFile
   }
   if(@(Get-MscqrOwnedRuntime).Count) {throw 'Connector restarted before application removal.'}
   if($stateFile -and -not(Test-Path -LiteralPath $fencePath -PathType Leaf)) {

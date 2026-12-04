@@ -68,6 +68,21 @@ try {
   function Enter-MscqrStoppedFence {param($StateFile)
     [IO.File]::WriteAllText((Join-Path (Split-Path $StateFile) 'maintenance-fence.json'),'{"version":1,"state":"FENCED"}')
   }
+  $holdTicket=Join-Path (Split-Path $state) 'maintenance-hold.json'
+  $holdPending=Join-Path (Split-Path $state) 'maintenance-fence.json.hold-release-pending'
+  $normalFence=Join-Path (Split-Path $state) 'maintenance-fence.json'
+  foreach($activeHold in @($holdTicket,$holdPending)) {
+    [IO.File]::WriteAllText($activeHold,'{"phase":"held"}')
+    $holdHash=(Get-FileHash -LiteralPath $activeHold).Hash
+    try {Invoke-MscqrUninstallPreflight;throw 'Temporary maintenance hold allowed removal.'}
+    catch {if($_.Exception.Message -ne 'Finish the authenticated temporary maintenance release before changing the installed runtime.'){throw}}
+    if(-not (Test-Path -LiteralPath $runtime) -or -not (Test-Path -LiteralPath $startup) -or
+       -not (Test-Path -LiteralPath $wrapper) -or (Test-Path -LiteralPath $normalFence) -or
+       (Test-Path -LiteralPath $snapshotFile) -or (Get-FileHash -LiteralPath $activeHold).Hash -ne $holdHash) {
+      throw 'Refused uninstall changed the installed runtime, startup or maintenance hold.'
+    }
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $activeHold
+  }
   $staleLock=Join-Path $live 'mscqr-local-print-agent.lock'
   [IO.File]::WriteAllText($staleLock,'{"pid":0,"version":"2026.12.4.1","startedAt":"2026-12-04T00:00:00Z"}')
   Invoke-MscqrUninstallPreflight
