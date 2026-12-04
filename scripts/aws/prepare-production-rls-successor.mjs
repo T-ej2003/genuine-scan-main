@@ -8,6 +8,7 @@ import { authenticateSuccessorApproval, readSuccessorPackage } from "./productio
 import { PRINTING_ROUTINE_DELTA } from "./apply-production-printing-routine-delta.mjs";
 import { APP_ONLY } from "./production-app-only-contract.mjs";
 import { appOnlyVerifierNetwork } from "./production-app-only-policy.mjs";
+import { createProductionAwsCommandRunner, PRODUCTION_AWS_CREDENTIAL_SOURCE } from "./production-credential-source-contract.mjs";
 import { STAGE_B } from "./production-green-stage-b-contract.mjs";
 
 export function prepareSuccessorTask({ envelope, ca, source, database, verification }) {
@@ -54,8 +55,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     "--jq", "select(.protected==true)|.commit.sha"], { encoding: "utf8" }).trim();
   assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), main);
   assert.equal(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }), "");
-  const aws = (...args) => JSON.parse(execFileSync("aws", ["--profile", "mscqr-ops-admin", "--region", APP_ONLY.region,
-    ...args, "--output", "json"], { encoding: "utf8", timeout: 15000 }));
+  const run = createProductionAwsCommandRunner({
+    credentialSource: PRODUCTION_AWS_CREDENTIAL_SOURCE.NAMED_PROFILE, profile: "mscqr-ops-admin",
+  });
+  const aws = (...args) => JSON.parse(run([...args, "--output", "json", "--no-cli-pager"]));
+  assert.equal(aws("sts", "get-caller-identity").Arn, "arn:aws:iam::368992683803:user/mscqr-ops-admin");
   const { DBInstances: [database] } = aws("rds", "describe-db-instances",
     "--db-instance-identifier", "mscqr-production-rls-green-phase2");
   const { definition, launch } = prepareSuccessorTask({ envelope, ca: fs.readFileSync(caFile), source: main, database });
