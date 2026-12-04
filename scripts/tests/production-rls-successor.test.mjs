@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import test from "node:test";
+import { authenticateSuccessorApproval, executeSuccessorTransaction, readSuccessorPackage } from "../aws/production-rls-successor-executor.mjs";
+import { prepareSuccessorTask } from "../aws/prepare-production-rls-successor.mjs";
+
+const pkg = readSuccessorPackage("forward");
+const source = "a".repeat(40);
+const ca = Buffer.from("synthetic CA");
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const now = Date.parse("2026-12-04T18:00:00Z");
+const oneUseId = "59e0dd77-1747-48f8-871e-f90b5eb90521";
+const statement = {
+  kind: "MSCQR_RLS_SUCCESSOR_ONE_USE_V1", source, direction: "forward",
+  forwardManifestSha256: pkg.forwardManifestSha256, rollbackManifestSha256: pkg.rollbackManifestSha256,
+  runnerSha256: sha(fs.readFileSync(new URL("../aws/production-rls-successor-executor.mjs", import.meta.url))),
+  database: pkg.manifest.database, databaseResourceId: pkg.manifest.databaseResourceId,
+  databaseHostname: "mscqr-production-rls-green-phase2.example.eu-west-2.rds.amazonaws.com",
+  caSha256: sha(ca), oneUseId, taskFamily: "mscqr-production-rls-successor-" + oneUseId, taskRevision: 1,
+  executorImage: "368992683803.dkr.ecr.eu-west-2.amazonaws.com/mscqr-backend@sha256:" + "e".repeat(64),
+  authorizedFrom: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 60000).toISOString(),
+};
+const envelope = { statement, signatureBase64: "a".repeat(512) };
+const verification = { now, verifySignature: () => true };
+
+test("successor authorization fixes source, direction, both manifests, exact revision and validity", () => {
+  assert.equal(authenticateSuccessorApproval(envelope, pkg, source, verification), statement);
+  for (const [key, value] of Object.entries({ source: "b".repeat(40), direction: "rollback",
+    forwardManifestSha256: "0".repeat(64), rollbackManifestSha256: "0".repeat(64),
+    runnerSha256: "0".repeat(64), taskRevision: 2, databaseResourceId: "db-other", expiresAt: new Date(now).toISOString() })) {
+    assert.throws(() => authenticateSuccessorApproval({ ...envelope, statement: { ...statement, [key]: value } }, pkg, source, verification), key);
+  }
+  assert.throws(() => authenticateSuccessorApproval(envelope, pkg, source, {
+    ...verification, verifySignature: () => false,
+  }), /Invalid successor release authorization/);
+});
+
+test("fixed successor task uses the reviewed private identity and one-use token", () => {
+  const database = { DBInstanceIdentifier: "mscqr-production-rls-green-phase2", DbiResourceId: statement.databaseResourceId,
+    Endpoint: { Address: statement.databaseHostname, Port: 5432 }, EngineVersion: "18.4", DBInstanceStatus: "available" };
+  const { definition, launch } = prepareSuccessorTask({ envelope, ca, source, database, verification });
+  assert.equal(launch.clientToken, oneUseId);
+  assert.equal(launch.count, 1);
+  assert.ok(launch.taskDefinition.endsWith(`/${definition.family}:1`));
+  assert.equal(launch.overrides, undefined);
+  assert.equal(launch.enableExecuteCommand, false);
+  assert.equal(launch.networkConfiguration.awsvpcConfiguration.assignPublicIp, "DISABLED");
+  assert.equal(definition.taskRoleArn, undefined);
+  const [container] = definition.containerDefinitions;
+  assert.equal(container.image, statement.executorImage);
+  const [mount] = container.mountPoints;
+  assert.equal(mount.readOnly, false);
+  assert.deepEqual(container.environment.find(item => item.name === "TMPDIR"), { name: "TMPDIR", value: mount.containerPath });
+  const dockerfile = fs.readFileSync(new URL("../../backend/Dockerfile", import.meta.url), "utf8");
+  const executor = dockerfile.split("AS production-rls-executor")[1].split("\nFROM ")[0];
+  assert.ok(executor.includes(`install -d -m 0700 -o node -g node ${mount.containerPath}`));
+  assert.ok(executor.includes(`VOLUME ["${mount.containerPath}"]`));
+  assert.ok(executor.includes("USER node"));
+  assert.throws(() => prepareSuccessorTask({ envelope, ca, source, database: { ...database, DbiResourceId: "db-other" }, verification }));
+});
+
+test("successor transaction checks exact ledger, writer drain and predecessor before DDL", async () => {
+  const writes = [];
+  const tx = {
+    $executeRawUnsafe: async (sql) => writes.push(sql),
+    $queryRawUnsafe: async (sql) => {
+      if (sql.includes("server_version_num")) return [{ version: "180004", tls: true }];
+      if (sql.includes("pg_stat_activity")) return [{ count: 0 }];
+      if (sql.includes("_prisma_migrations")) {
+        assert.equal(writes.at(-1), "SET LOCAL ROLE mscqr_prd_rls_phase2_migration");
+        return pkg.prismaMigrations.map(row => ({ ...row, complete: true }));
+      }
+      return [];
+    },
+  };
+  await assert.rejects(executeSuccessorTransaction(tx, pkg, { collect: async () =>
+    ({ routines: [], tables: [], policies: [], schemas: [], roles: [] }) }), /Unexpected production predecessor/);
+  assert.equal(writes.pop(), "RESET ROLE");
+  assert.ok(writes.every(sql => sql.startsWith("SET")));
+});

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458",
+  "sourceContractSha256": "2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -70,7 +70,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "9dd4d6abf3993e98ae848239149231e292645d5560940ad71593ad2aef80fee2"
+      "sha256": "4056ec228e2561a902a8a615c1781547d23f4b70b87ca540642e6b0cbb3017d9"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -102,7 +102,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "84887ba651985b98b1c1fdce051c170f38200a6ed395a03514d6a84eb5acfe12"
+      "sha256": "9c3adba964bd0e6559ec8d01d719a5c02f9272a3be9811f6cac7fc4fb142f53a"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -110,7 +110,7 @@
     },
     {
       "path": "backend/Dockerfile",
-      "sha256": "d31fb988cda8b0e28ae3d14fb7a9bebfef489a273e08703ff1a5e3eb2e019951"
+      "sha256": "b67361861e6766a4aa4fe65f7fc132c65f527e96d6e935dfe02a7fb77346bb70"
     },
     {
       "path": "backend/scripts/full-rls-green-executor-core.mjs",
@@ -8530,6 +8530,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND ((\"printerRegistrationId\"=current_setting('app.printing_registration_id',true)) OR (current_setting('app.printing_operation',true) IN ('printing-connector-identity','printing-connector-gateway-claim','printing-connector-gateway-ack','printing-connector-gateway-confirm','printing-connector-gateway-fail','printing-connector-gateway-check_dispatch') AND \"gatewayId\"=current_setting('app.printing_gateway_id',true) AND \"gatewaySecretHash\"=current_setting('app.printing_gateway_secret_hash',true)))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%' AND current_setting('app.printing_operation',true)='printing-worker-network' AND (id=current_setting('app.printing_printer_id',true) OR (\"deliveryMode\"='DIRECT' AND \"isActive\" AND \"connectionType\" IN ('NETWORK_DIRECT','NETWORK_IPP'))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:connector-upgrade-device-binding:Printer:SELECT",
         "contract:manufacturer-print-run-projection:Printer:SELECT",
         "contract:release-fix-5-connector-event:Printer:SELECT",
         "contract:release-fix-5-connector-identity:Printer:SELECT",
@@ -8627,6 +8628,7 @@
       "scopePredicate": "(current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND \"registrationId\"=current_setting('app.printing_registration_id',true) AND (current_setting('app.printing_operation',true)='printing-connector-session' OR id=current_setting('app.printing_agent_session_id',true))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true) IN ('printing-readiness','printing-create-job','printing-reissue') AND \"registrationId\"=current_setting('app.printing_registration_id',true))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:connector-upgrade-device-binding:PrinterAgentSession:SELECT",
         "contract:release-fix-5-connector-event:PrinterAgentSession:SELECT",
         "contract:release-fix-5-connector-session:PrinterAgentSession:SELECT",
         "contract:release-fix-5-create-job:PrinterAgentSession:SELECT",
@@ -8774,6 +8776,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND (id=current_setting('app.printing_registration_id',true) OR (current_setting('app.printing_operation',true)='printing-connector-identity' AND \"agentId\"=current_setting('app.printing_agent_id',true) AND \"deviceFingerprint\"=current_setting('app.printing_device_fingerprint',true))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:connector-upgrade-device-binding:PrinterRegistration:SELECT",
         "contract:release-fix-5-connector-event:PrinterRegistration:SELECT",
         "contract:release-fix-5-connector-identity:PrinterRegistration:SELECT",
         "contract:release-fix-5-connector-registration:PrinterRegistration:SELECT",
@@ -14203,55 +14206,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458"
+      "marker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98"
     }
   ]
 }

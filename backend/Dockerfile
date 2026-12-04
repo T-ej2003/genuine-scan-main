@@ -137,7 +137,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends postgresql-client \
   && rm -rf /var/lib/apt/lists/* \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
-  && rm -rf /root/.npm
+  && rm -rf /root/.npm \
+  && install -d -m 0700 -o node -g node /var/run/mscqr-successor
 COPY --chown=node:node backend/package*.json ./
 COPY --chown=node:node backend/prisma ./prisma
 COPY --chown=node:node backend/prisma.config.ts ./prisma.config.ts
@@ -145,8 +146,11 @@ COPY --chown=node:node backend/scripts ./scripts
 COPY --chown=node:node scripts/security/production-rotation-state-inventory.mjs ./scripts/production-rotation-state-inventory.mjs
 COPY --chown=node:node scripts/aws/production-green-stage-b-contract.mjs ./scripts/production-green-stage-b-contract.mjs
 COPY --from=builder --chown=node:node /workspace/backend/node_modules ./node_modules
+COPY --chown=node:node scripts/aws/production-rls-successor-executor.mjs scripts/aws/production-printing-routine-delta-executor.cjs scripts/aws/production-root-attestation-key.mjs ./scripts/aws/
+COPY --chown=node:node scripts/rls/production-successor ./scripts/rls/production-successor
 COPY --chown=node:node scripts/rls/sql/generated ./scripts/rls/sql/generated
 COPY --chown=node:node documents/security/rls-program/generated ./documents/security/rls-program/generated
+VOLUME ["/var/run/mscqr-successor"]
 USER node
 ENTRYPOINT ["node", "scripts/production-full-rls-green-executor.mjs"]
 CMD []

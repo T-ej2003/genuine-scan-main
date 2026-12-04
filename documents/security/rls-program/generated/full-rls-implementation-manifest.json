@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458",
+  "sourceContractSha256": "2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "9dd4d6abf3993e98ae848239149231e292645d5560940ad71593ad2aef80fee2"
+      "sha256": "4056ec228e2561a902a8a615c1781547d23f4b70b87ca540642e6b0cbb3017d9"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -116,7 +116,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "84887ba651985b98b1c1fdce051c170f38200a6ed395a03514d6a84eb5acfe12"
+      "sha256": "9c3adba964bd0e6559ec8d01d719a5c02f9272a3be9811f6cac7fc4fb142f53a"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -124,7 +124,7 @@
     },
     {
       "path": "backend/Dockerfile",
-      "sha256": "d31fb988cda8b0e28ae3d14fb7a9bebfef489a273e08703ff1a5e3eb2e019951"
+      "sha256": "b67361861e6766a4aa4fe65f7fc132c65f527e96d6e935dfe02a7fb77346bb70"
     },
     {
       "path": "backend/scripts/full-rls-green-executor-core.mjs",
@@ -444,7 +444,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:03834a3125f2a37d2154af4a6e5140b3c5c5b2ee80f67142d45ecc08f4fd2458",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

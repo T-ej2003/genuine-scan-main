@@ -110,18 +110,13 @@ async function main() {
   assert.equal(bindingSource, readFileSync(path.join(__dirname,
     "../../../src/rls-waves/session-c/c02/connectorOfflineUpgradeDeviceBindingIncremental.sql"), "utf8"),
     "the incremental production function must match the PostgreSQL-certified definition");
-  const upgradeBindingSql = bindingSource
-    .replaceAll("{{APP_ROLE}}", "mscqr_rls_cert_app");
-  psql(admin, `BEGIN;
-    SET ROLE "mscqr_rls_cert_owner";
-    GRANT CREATE ON SCHEMA app_rls TO "mscqr_rls_cert_auth_owner";
-    RESET ROLE;
-    SET ROLE "mscqr_rls_cert_auth_owner";
-    ${upgradeBindingSql}
-    RESET ROLE;
-    SET ROLE "mscqr_rls_cert_owner";
-    REVOKE CREATE ON SCHEMA app_rls FROM "mscqr_rls_cert_auth_owner";
-    COMMIT;`);
+  assert.equal(psql(admin, `SELECT count(*) FROM pg_proc
+    WHERE oid = 'app_rls.printing_upgrade_device_binding(text,text,text)'::regprocedure
+      AND prosecdef AND proconfig = ARRAY['search_path=pg_catalog, public']
+      AND proowner = 'mscqr_rls_cert_auth_owner'::regrole
+      AND has_function_privilege('mscqr_rls_cert_app', oid, 'EXECUTE')
+      AND NOT has_function_privilege('mscqr_rls_cert_preauth', oid, 'EXECUTE')`), "1",
+  "the canonical package must install the callable binding with its reviewed security contract");
   const retirementArtifact = readFileSync(path.join(__dirname,
     "../../../src/rls-waves/session-c/c02/connectorRetirementIncremental.sql"), "utf8");
   assert.equal(hash(retirementArtifact), "6023f485326635065f6a6cc7a0f5e1eafb28460ea353af5646565a6426470e97",

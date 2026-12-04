@@ -347,6 +347,8 @@ const qrSystemOwnerPrivileges = [...new Map(qrSystemContracts.flatMap((contract)
 const qrSystemOwnerPolicies = [...new Map(qrSystemContracts.flatMap((contract) => contract.security.ownerPolicies || []).map((entry) => [JSON.stringify(entry), entry])).values()];
 const printingLifecycleBaseContracts = printingLifecycleContracts.filter((contract) => /\/(?:printingLifecycle|printingRetirement)\.sql$/.test(contract.definitionLocation));
 const printingLifecycleUpgradeContracts = printingLifecycleContracts.filter((contract) => contract.definitionLocation.endsWith("/printingUpgradeNoReplayDefinitions.sql"));
+const printingDeviceBindingContracts = printingLifecycleContracts.filter((contract) =>
+  contract.name === "printing_upgrade_device_binding");
 const printingRunContracts = printingLifecycleContracts.filter((contract) => contract.definitionLocation.endsWith("/printingRunProjection.sql"));
 const scopedPrintingPolicies = printingRunContracts.flatMap((contract) => contract.security.ownerPolicies.map(
   ([table, command, predicate]) => ({ contract, table, command, predicate })
@@ -2998,6 +3000,7 @@ ${printingUpgradeOwnerGrantSql}
 ${resetRole}
 ${setRole(roleNames.authOwner)}
 ${printingLifecycleUpgradeSource}
+${readContractSources(printingDeviceBindingContracts, [["{{APP_ROLE}}", roleNames.app]])}
 ${printingLifecycleUpgradeAppSignatures.map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${q(roleNames.app)};`).join("\n")}
 ${resetRole}
 ${setRole(roleNames.owner)}
