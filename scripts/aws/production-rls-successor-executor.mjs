@@ -102,9 +102,11 @@ export async function executeSuccessorTransaction(tx, pkg, { collect = collectAp
   assert.equal(writers.count, 0, "Database writers have not drained");
 
   const checkLedger = async () => {
+    await tx.$executeRawUnsafe("SET LOCAL ROLE mscqr_prd_rls_phase2_migration");
     const rows = await tx.$queryRawUnsafe(`SELECT migration_name AS name, checksum AS sha256,
       finished_at IS NOT NULL AND rolled_back_at IS NULL AS complete
       FROM public."_prisma_migrations" ORDER BY migration_name`);
+    await tx.$executeRawUnsafe("RESET ROLE");
     assert.deepEqual(rows, prismaMigrations.map((row) => ({ ...row, complete: true })), "Prisma ledger differs");
   };
   await checkLedger();

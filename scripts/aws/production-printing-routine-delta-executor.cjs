@@ -43,8 +43,10 @@ async function readRdsSubscriptionState(tx) {
       WHERE a.attrelid='pg_catalog.pg_subscription'::pg_catalog.regclass AND a.attname='subconninfo') AS conninfo_acl_empty,
     pg_catalog.has_column_privilege('mscqr_prod_rls_canary_read','pg_catalog.pg_subscription','subconninfo','SELECT') AS canary_direct_conninfo,
     (SELECT count(*)=2 AND COALESCE(bool_and(acl.grantor=p.proowner),false)
-      FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) acl
-      WHERE p.oid='app_rls.production_security_subscription_inventory()'::pg_catalog.regprocedure) AS projection_grantors_valid`);
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+      CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) acl
+      WHERE n.nspname='app_rls' AND p.proname='production_security_subscription_inventory'
+        AND p.pronargs=0) AS projection_grantors_valid`);
   return state;
 }
 const expectedPredecessors = Object.freeze({

@@ -58,11 +58,15 @@ test("successor transaction checks exact ledger, writer drain and predecessor be
     $queryRawUnsafe: async (sql) => {
       if (sql.includes("server_version_num")) return [{ version: "180004", tls: true }];
       if (sql.includes("pg_stat_activity")) return [{ count: 0 }];
-      if (sql.includes("_prisma_migrations")) return pkg.prismaMigrations.map(row => ({ ...row, complete: true }));
+      if (sql.includes("_prisma_migrations")) {
+        assert.equal(writes.at(-1), "SET LOCAL ROLE mscqr_prd_rls_phase2_migration");
+        return pkg.prismaMigrations.map(row => ({ ...row, complete: true }));
+      }
       return [];
     },
   };
   await assert.rejects(executeSuccessorTransaction(tx, pkg, { collect: async () =>
     ({ routines: [], tables: [], policies: [], schemas: [], roles: [] }) }), /Unexpected production predecessor/);
+  assert.equal(writes.pop(), "RESET ROLE");
   assert.ok(writes.every(sql => sql.startsWith("SET")));
 });
