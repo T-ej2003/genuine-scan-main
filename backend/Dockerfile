@@ -145,6 +145,8 @@ COPY --chown=node:node backend/scripts ./scripts
 COPY --chown=node:node scripts/security/production-rotation-state-inventory.mjs ./scripts/production-rotation-state-inventory.mjs
 COPY --chown=node:node scripts/aws/production-green-stage-b-contract.mjs ./scripts/production-green-stage-b-contract.mjs
 COPY --from=builder --chown=node:node /workspace/backend/node_modules ./node_modules
+COPY --chown=node:node scripts/aws/production-rls-successor-executor.mjs scripts/aws/production-printing-routine-delta-executor.cjs scripts/aws/production-root-attestation-key.mjs ./scripts/aws/
+COPY --chown=node:node scripts/rls/production-successor ./scripts/rls/production-successor
 COPY --chown=node:node scripts/rls/sql/generated ./scripts/rls/sql/generated
 COPY --chown=node:node documents/security/rls-program/generated ./documents/security/rls-program/generated
 USER node

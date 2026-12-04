@@ -358,6 +358,12 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assertAppOnlyCandidateAncestor(context);
       const packageChecksums = JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8"));
       const requirements = createAppOnlyRequirements({ ...context, catalogue, packageChecksums });
+      const successorManifest = JSON.parse(fs.readFileSync(path.join(root, "scripts/rls/production-successor/forward.manifest.json"), "utf8"));
+      const deviceBinding = requirements.objects.routines.find(({ identity }) =>
+        identity === "app_rls.printing_upgrade_device_binding(p_capability text, p_request_id text, p_printer_id text)");
+      assert.equal(deviceBinding?.sha256, "95b2a0253e2612b2fc99ca19ae7b2f7b1b709e203e3f6f21add7502d9e5a5f1d");
+      assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
+        [key, canonicalSha256(rows)])), successorManifest.after, "Canonical database must match the certified successor");
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
         catalogue, repositoryRoot: root, packageChecksums });
       assert.equal(securityRebaselineCanonical.protectedMainSha, sourceSha);
