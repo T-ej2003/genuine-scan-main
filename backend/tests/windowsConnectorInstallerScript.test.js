@@ -414,7 +414,8 @@ const run = async () => {
       installerTemplate.includes('connector-upgrade-staging.ps1') &&
       installerTemplate.includes('connector-upgrade-backup.ps1') &&
       installerTemplate.includes('connector-upgrade-state.ps1') &&
-      installerTemplate.includes('-ExecutionPolicy RemoteSigned -File') &&
+      installerTemplate.includes("$env:PSModulePath = [IO.Path]::Combine($PSHOME, ''Modules'')") &&
+      installerTemplate.includes("Command := NativePowerShellModulePath + '& '") &&
       installerTemplate.includes('-ExecutionPolicy RemoteSigned -Command') &&
       !installerTemplate.includes('-ExecutionPolicy AllSigned -File'),
     "Upgrade execution must verify the signed transaction and sourced helper scripts before noninteractive launch"
@@ -430,7 +431,8 @@ const run = async () => {
   "Stopped legacy upgrades must preserve the fence and journal without starting the legacy connector");
   assert(installerTemplate.includes('AppId={{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}') &&
     installerTemplate.includes('UsePreviousAppDir=yes') &&
-    installerTemplate.includes("ExpandConstant('{app}') + '\" -AuthorizationFile") &&
+    installerTemplate.includes("PowerShellLiteral(ExpandConstant('{app}')) +") &&
+    installerTemplate.includes("' -AuthorizationFile ' + PowerShellLiteral") &&
     upgradeTransaction.includes('Previous connector installation directory requires separate compatibility verification.') &&
     upgradeTransaction.includes('Uninstall\\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1') &&
     upgradeTransaction.includes("Get-MscqrRuntimeVersion $runtime") &&
@@ -439,8 +441,8 @@ const run = async () => {
     upgradeTransaction.includes("$uri.AbsolutePath -cne '/api/connector-upgrade/handoff'") &&
     upgradeTransaction.includes("Handoff cannot carry browser credentials.") &&
     !upgradeTransaction.includes('X-Database-Session-Capability') &&
-    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -Method Options") > 0 &&
-    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -Method Options") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") &&
+    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -UseBasicParsing -Method Options") > 0 &&
+    liveShutdown.indexOf("Invoke-WebRequest -Uri 'http://127.0.0.1:17866/maintenance/shutdown' -UseBasicParsing -Method Options") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") > 0 &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/fence'") < liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/checkpoint'") &&
     liveShutdown.indexOf("Invoke-RestMethod -Uri 'http://127.0.0.1:17866/maintenance/checkpoint'") > 0 &&

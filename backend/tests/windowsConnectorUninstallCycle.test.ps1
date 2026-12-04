@@ -68,7 +68,10 @@ try {
   function Enter-MscqrStoppedFence {param($StateFile)
     [IO.File]::WriteAllText((Join-Path (Split-Path $StateFile) 'maintenance-fence.json'),'{"version":1,"state":"FENCED"}')
   }
+  $staleLock=Join-Path $live 'mscqr-local-print-agent.lock'
+  [IO.File]::WriteAllText($staleLock,'{"pid":0,"version":"2026.12.4.1","startedAt":"2026-12-04T00:00:00Z"}')
   Invoke-MscqrUninstallPreflight
+  if(Test-Path -LiteralPath $staleLock) {throw 'An owned stale runtime lock survived preflight.'}
   if((Test-Path -LiteralPath $startup) -or -not (Test-Path -LiteralPath $wrapper)) {throw 'Uninstall preflight did not detach startup before binary removal.'}
   Write-MscqrUninstallResult 'removal' 'UNINSTALL_INCOMPLETE' 'Synthetic interrupted Inno removal.' $false $true 'failure'
   Invoke-MscqrUninstallPreflight

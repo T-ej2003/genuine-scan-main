@@ -225,6 +225,9 @@ function Invoke-MscqrUninstallPreflight {
     Remove-Item -LiteralPath $startup -Force
   }
   if(@(Get-MscqrOwnedRuntime).Count) {throw 'Connector restarted before application removal.'}
+  $lock=Join-Path $live 'mscqr-local-print-agent.lock'
+  Assert-MscqrPlainPath $lock
+  if(Test-Path -LiteralPath $lock -PathType Leaf) {Remove-Item -LiteralPath $lock -Force}
   if($removeEmptyGeneratedEnv) {Remove-Item -LiteralPath $environmentFile -Force -ErrorAction Stop}
   Write-MscqrUninstallResult 'preflight' 'NONE' "Connector shutdown: $shutdown. Persistent state is retained. Accepted physical output may still complete." $false $false 'ready'
   return $shutdown

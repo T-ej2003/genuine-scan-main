@@ -103,6 +103,12 @@ begin
   Result := PowerShellLiteral(Path) + ' = ' + PowerShellLiteral(Digest) + '; ';
 end;
 
+function NativePowerShellModulePath: String;
+begin
+  { Hosts such as pwsh can supply a module path containing incompatible versions. }
+  Result := '$env:PSModulePath = [IO.Path]::Combine($PSHOME, ''Modules''); ';
+end;
+
 function RunUninstallHelper(const Operation: String; var Code: Integer): Boolean;
 var Command, Files, AppDir, SupportDir, ScriptPath, CompletionCopy: String;
 begin
@@ -119,7 +125,7 @@ begin
       UninstallFilePin(SupportDir + '\connector-upgrade-state.ps1', '{#RemovalStateHash}');
   end;
   Files := Files + UninstallFilePin(ScriptPath, '{#RemovalHelperHash}');
-  Command := '$ErrorActionPreference = ''Stop''; ' +
+  Command := NativePowerShellModulePath + '$ErrorActionPreference = ''Stop''; ' +
     'if ([IO.Path]::GetFullPath(' + PowerShellLiteral(AppDir) + ').TrimEnd([char]92) -ine ' +
       PowerShellLiteral(ExpandConstant('{localappdata}\MSCQR\local-print-agent')) + ') { exit 2 }; ' +
     '$pins = @{' + Files + '}; $streams = @(); try { foreach ($file in $pins.Keys) { ' +
@@ -184,7 +190,7 @@ function VerifyUpgradePayloadSignatures: Boolean;
 var Code: Integer; Params, Command, Payload: String;
 begin
   Payload := ExpandConstant('{tmp}\mscqr-payload');
-  Command := '$runtime = Get-AuthenticodeSignature -LiteralPath ' +
+  Command := NativePowerShellModulePath + '$runtime = Get-AuthenticodeSignature -LiteralPath ' +
     PowerShellLiteral(Payload + '\bin\mscqr-local-print-agent.exe') +
     '; if ($runtime.Status -ne ''Valid'' -or -not $runtime.TimeStamperCertificate -or ' +
     '$runtime.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne ''L&D Health Ltd'') { exit 1 }; ' +
@@ -197,13 +203,13 @@ begin
     '$signature.SignerCertificate.Thumbprint -cne $runtime.SignerCertificate.Thumbprint) { exit 1 } }';
   Params := '-NoProfile -NonInteractive -Command "' + Command + '"';
   Code := -1;
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params,
+  Result := Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'), Params,
     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code);
   Result := Result and (Code = 0);
 end;
 
 function RunUpgrade(const Operation: String): Boolean;
-var Code: Integer; Params: String;
+var Code: Integer; Params, Command: String;
 begin
   Result := VerifyUpgradePayloadSignatures;
   if not Result then begin
@@ -211,13 +217,14 @@ begin
       'Signed connector payload verification failed. No files were replaced.', True, True);
     exit;
   end;
-  Params := '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' + ExpandConstant('{tmp}\mscqr-payload\connector-upgrade-transaction.ps1') +
-    '" -Operation ' + Operation + ' -PayloadDirectory "' + ExpandConstant('{tmp}\mscqr-payload') +
-    '" -InstallerFile "' + ExpandConstant('{srcexe}') + '" -LiveDirectory "' +
-    ExpandConstant('{app}') + '" -AuthorizationFile "' +
-    ExpandConstant('{localappdata}\MSCQR\connector-upgrade\authorization.json') + '" -TargetVersion "__MSCQR_CONNECTOR_VERSION__"';
+  Command := NativePowerShellModulePath + '& ' + PowerShellLiteral(ExpandConstant('{tmp}\mscqr-payload\connector-upgrade-transaction.ps1')) +
+    ' -Operation ' + PowerShellLiteral(Operation) + ' -PayloadDirectory ' + PowerShellLiteral(ExpandConstant('{tmp}\mscqr-payload')) +
+    ' -InstallerFile ' + PowerShellLiteral(ExpandConstant('{srcexe}')) + ' -LiveDirectory ' + PowerShellLiteral(ExpandConstant('{app}')) +
+    ' -AuthorizationFile ' + PowerShellLiteral(ExpandConstant('{localappdata}\MSCQR\connector-upgrade\authorization.json')) +
+    ' -TargetVersion ''__MSCQR_CONNECTOR_VERSION__''; exit $LASTEXITCODE';
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command "' + Command + '"';
   Code := -1;
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params,
+  Result := Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'), Params,
     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code);
   LastUpgradeCode := Code;
   if (Operation = 'Commit') and (Code = 10) then PrintingPaused := True;
