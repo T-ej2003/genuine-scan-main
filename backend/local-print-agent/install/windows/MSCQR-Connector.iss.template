@@ -137,9 +137,10 @@ begin
     ' -LiveDirectory ' + PowerShellLiteral(AppDir) + '; exit $LASTEXITCODE } ' +
     'finally { foreach ($stream in $streams) { $stream.Dispose() } }';
   Code := -1;
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+  { Process.Path is unavailable when 32-bit PowerShell inspects the 64-bit runtime. }
+  Result := ExecAndLogOutput(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command "' + Command + '"',
-    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code);
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code, nil);
   Log('Uninstall helper ' + Operation + ' exit code: ' + IntToStr(Code));
   Result := Result and ((Code = 0) or ((Operation = 'Preflight') and (Code = 10)));
 end;
@@ -323,7 +324,7 @@ begin
     if WizardSilent then Parameters := Parameters + ' /MSCQRSILENT';
     if ReinstallMode then Parameters := Parameters + ' /MSCQRREINSTALL';
     Parameters := Parameters + '"';
-    if not Exec(ExpandConstant('{cmd}'), Parameters, ExpandConstant('{app}'), SW_HIDE,
+    if not Exec(ExpandConstant('{sysnative}\cmd.exe'), Parameters, ExpandConstant('{app}'), SW_HIDE,
       ewWaitUntilTerminated, ResultCode) then begin
       InitializationFailed := True;
       WriteLifecycleFailure('install', 'initialization', 'CONNECTOR_INITIALIZATION_START_FAILED',

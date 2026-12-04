@@ -228,7 +228,7 @@ const run = async () => {
     "Windows installer must expand the supported per-user profile environment constant before signing"
   );
   const supportedInnoConstants = new Set([
-    "app", "cmd", "tmp", "srcexe", "sys", "localappdata", "userstartup", "%USERPROFILE",
+    "app", "cmd", "tmp", "srcexe", "sys", "sysnative", "localappdata", "userstartup", "%USERPROFILE",
     "param:MSCQRRECOVER|",
   ]);
   assert(installerTemplate.includes("RunUpgrade('Acquire')") &&
@@ -261,6 +261,11 @@ const run = async () => {
     uninstallStart.includes('RaiseException('),
   "Uninstall preflight must start only after the user confirms removal and fail before Inno deletes files");
   assert(installationTrustPins(), "Uninstall must pin the helper and every sourced dependency from the compiled payload.");
+  assert(installerTemplate.split('function RunUninstallHelper')[1]?.split('procedure CurUninstallStepChanged')[0]
+    .includes("ExpandConstant('{sysnative}\\WindowsPowerShell\\v1.0\\powershell.exe')"),
+    "Uninstall must inspect the connector process through native Windows PowerShell");
+  assert(installerTemplate.includes("Exec(ExpandConstant('{sysnative}\\cmd.exe'), Parameters"),
+    "Retained-state reinstall must use native Windows PowerShell for its verified restart");
   function installationTrustPins() {
     const expected = ["Helper", "Transaction", "Staging", "Backup", "State"];
     return expected.every((part) => installerTemplate.includes(`#define Removal${part}Hash GetSHA256OfFile(`) &&
