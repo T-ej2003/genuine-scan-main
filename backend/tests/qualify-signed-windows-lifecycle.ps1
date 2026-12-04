@@ -136,6 +136,29 @@ function Save-InstallFailure([string]$Label) {
       }
     }
   }
+  if(-not $script:classifierProbe) {return}
+  $env:MSCQR_PROBE_ROOT=$script:classifierProbe
+  $env:MSCQR_PROBE_LIVE=$live
+  $powershell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $command=@'
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+$ErrorActionPreference = 'Stop'
+$root = $env:MSCQR_PROBE_ROOT
+$state = Join-Path $env:USERPROFILE '.mscqr\local-print-agent-state.json'
+if (Test-Path -LiteralPath $state -PathType Leaf) {
+  $actual = (Get-Acl -LiteralPath $state).GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  Write-Output "Owner is current user: $($actual -eq $user), SYSTEM: $($actual -eq 'S-1-5-18'), built-in Administrators: $($actual -eq 'S-1-5-32-544')."
+}
+try {
+  . (Join-Path $root 'connector-upgrade-transaction.ps1')
+  Get-MscqrInstallationClassification $env:USERPROFILE $env:MSCQR_PROBE_LIVE (Join-Path $root 'mscqr-local-print-agent.exe') '2026.12.4.1'
+} catch {
+  Write-Output $_.Exception.Message
+  Write-Output $_.ScriptStackTrace
+}
+'@
+  & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command $command *> (Join-Path $ResultsDirectory "$Label-classifier-probe.log")
 }
 function Stop-TestRuntime {
   $found=Get-VerifiedRuntime
@@ -194,6 +217,14 @@ $spoolBefore=@(Get-SpoolInventory | Sort-Object)
 $installExit=Invoke-Setup $Installer 'fresh-install'
 if($installExit -ne 0) {Save-InstallFailure 'fresh'; throw "Fresh installation exit $installExit."}
 $originalKey=Confirm-Install 'fresh install'
+$script:classifierProbe=Join-Path $env:RUNNER_TEMP ('retained-classification-' + [guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $script:classifierProbe)
+foreach($file in @($runtime)+@('connector-upgrade-transaction.ps1','connector-upgrade-state.ps1','connector-upgrade-backup.ps1','connector-upgrade-staging.ps1' | ForEach-Object {Join-Path $live $_})) {
+  $signature=Get-AuthenticodeSignature -LiteralPath $file
+  if($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
+     $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne $publisher) {throw 'Classifier diagnostic package was not trusted.'}
+  Copy-Item -LiteralPath $file -Destination $script:classifierProbe
+}
 $report.freshInstallation='pass'
 Write-Evidence
 $discovery=Invoke-RestMethod "$localUri/printers" -TimeoutSec 20
