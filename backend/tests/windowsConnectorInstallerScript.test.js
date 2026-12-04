@@ -266,6 +266,13 @@ const run = async () => {
     "Uninstall must inspect the connector process through native Windows PowerShell");
   assert(installerTemplate.includes("Exec(ExpandConstant('{sysnative}\\cmd.exe'), Parameters"),
     "Retained-state reinstall must use native Windows PowerShell for its verified restart");
+  const retainedInitializer = installScript.split("function Initialize-AgentIdentity {")[1]?.split("function Register-StartupLauncher")[0];
+  const retainedEntrypoint = installScript.split("$script:InstallStage = 'identity'")[1]?.split("$script:InstallStage = 'startup'")[0];
+  assert(retainedInitializer && !retainedInitializer.includes("connector-upgrade-transaction.ps1") &&
+    retainedEntrypoint?.includes("$signature.SignerCertificate.Thumbprint -cne $runtimeSignature.SignerCertificate.Thumbprint") &&
+    retainedEntrypoint.indexOf(". (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')") < retainedEntrypoint.indexOf("Initialize-AgentIdentity") &&
+    retainedEntrypoint.indexOf(". (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')") >= 0,
+    "Install must load verified retained-state helpers in the scope shared by identity and fence checks");
   function installationTrustPins() {
     const expected = ["Helper", "Transaction", "Staging", "Backup", "State"];
     return expected.every((part) => installerTemplate.includes(`#define Removal${part}Hash GetSHA256OfFile(`) &&

@@ -493,8 +493,6 @@ function Initialize-AgentIdentity {
   $retainedDiscovery = $null
   $previousStateOverride = $env:PRINT_AGENT_STATE_FILE
   if ($RetainedReinstall) {
-    if (-not $PackagedInstall) { throw 'Retained-state reinstall requires the signed packaged connector.' }
-    . (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')
     $retainedDiscovery = Resolve-MscqrUpgradeState $env:USERPROFILE $AgentHome $CanonicalAgentExe
     Assert-MscqrNoTemporaryMaintenanceHold $retainedDiscovery.selectedPath
     Get-MscqrDispatchJournalFiles (Join-Path $env:USERPROFILE '.mscqr\dispatch-journal') | Out-Null
@@ -780,6 +778,20 @@ Remove-LegacyStartupEntries
   }
 
   $script:InstallStage = 'identity'
+  if ($RetainedReinstall) {
+    if (-not $PackagedInstall) { throw 'Retained-state reinstall requires the signed packaged connector.' }
+    $runtimeSignature = Get-AuthenticodeSignature -LiteralPath $CanonicalAgentExe
+    foreach ($helper in @('connector-upgrade-transaction.ps1','connector-upgrade-staging.ps1',
+        'connector-upgrade-backup.ps1','connector-upgrade-state.ps1')) {
+      $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $ScriptRoot $helper)
+      if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
+          $signature.SignerCertificate.Thumbprint -cne $runtimeSignature.SignerCertificate.Thumbprint) {
+        throw 'Retained-state connector helper signature verification failed.'
+      }
+    }
+    # Preflight and fence release also use these functions after identity validation returns.
+    . (Join-Path $ScriptRoot 'connector-upgrade-transaction.ps1')
+  }
   Initialize-AgentIdentity
   if ($RetainedReinstall) {
     $script:InstallStage = 'retained-state-preflight'
@@ -869,7 +881,7 @@ Remove-LegacyStartupEntries
   Complete-Install -ExitCode 10 -State $setupVerification.state -Message $message -Icon "Warning" -PrinterName $printerName -PrinterId $printerId -PrinterSetupUrl $printerSetupUrl
 } catch {
   $message = "MSCQR Connector setup did not complete during $script:InstallStage. Preserve local identity and journal evidence.`n`nReview the local log at:`n$SetupLog"
-  Write-UpgradeLog "ERROR CONNECTOR_INSTALL_FAILED stage=$script:InstallStage; setup stopped. Preserve state for review."
+  Write-UpgradeLog "ERROR CONNECTOR_INSTALL_FAILED stage=$script:InstallStage type=$($_.Exception.GetType().Name) line=$($_.InvocationInfo.ScriptLineNumber); setup stopped. Preserve state for review."
   Write-Error "CONNECTOR_INSTALL_FAILED stage=$script:InstallStage. Review $SetupLog"
   Complete-Install -ExitCode 1 -State "FAILED" -Message $message -Icon "Error" -PrinterName $null -PrinterId $null -PrinterSetupUrl (Get-PrinterSetupUrl)
 }
