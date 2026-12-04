@@ -22,6 +22,7 @@ export function prepareSuccessorTask({ envelope, ca, source, database, verificat
   assert.equal(database.DBInstanceStatus, "available");
   assert.equal(createHash("sha256").update(ca).digest("hex"), approval.caSha256);
   const taskDefinition = `arn:aws:ecs:${APP_ONLY.region}:${APP_ONLY.account}:task-definition/${approval.taskFamily}:${approval.taskRevision}`;
+  const temporaryDirectory = "/var/run/mscqr-successor";
   const definition = {
     family: approval.taskFamily, networkMode: "awsvpc", requiresCompatibilities: ["FARGATE"],
     cpu: "1024", memory: "2048", executionRoleArn: PRINTING_ROUTINE_DELTA.executionRoleArn,
@@ -30,8 +31,9 @@ export function prepareSuccessorTask({ envelope, ca, source, database, verificat
       name: "rls-successor", image: approval.executorImage, essential: true, entryPoint: ["node"],
       command: ["/app/scripts/aws/production-rls-successor-executor.mjs"],
       readonlyRootFilesystem: true, privileged: false, interactive: false, pseudoTerminal: false,
-      mountPoints: [{ sourceVolume: "executor-tmp", containerPath: "/tmp", readOnly: false }],
+      mountPoints: [{ sourceVolume: "executor-tmp", containerPath: temporaryDirectory, readOnly: false }],
       environment: [
+        { name: "TMPDIR", value: temporaryDirectory },
         { name: "MSCQR_SUCCESSOR_APPROVAL", value: JSON.stringify(envelope) },
         { name: "MSCQR_SUCCESSOR_CA_BASE64", value: ca.toString("base64") },
       ],

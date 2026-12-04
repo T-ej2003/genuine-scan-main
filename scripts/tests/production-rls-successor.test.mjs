@@ -47,7 +47,16 @@ test("fixed successor task uses the reviewed private identity and one-use token"
   assert.equal(launch.enableExecuteCommand, false);
   assert.equal(launch.networkConfiguration.awsvpcConfiguration.assignPublicIp, "DISABLED");
   assert.equal(definition.taskRoleArn, undefined);
-  assert.equal(definition.containerDefinitions[0].image, statement.executorImage);
+  const [container] = definition.containerDefinitions;
+  assert.equal(container.image, statement.executorImage);
+  const [mount] = container.mountPoints;
+  assert.equal(mount.readOnly, false);
+  assert.deepEqual(container.environment.find(item => item.name === "TMPDIR"), { name: "TMPDIR", value: mount.containerPath });
+  const dockerfile = fs.readFileSync(new URL("../../backend/Dockerfile", import.meta.url), "utf8");
+  const executor = dockerfile.split("AS production-rls-executor")[1].split("\nFROM ")[0];
+  assert.ok(executor.includes(`install -d -m 0700 -o node -g node ${mount.containerPath}`));
+  assert.ok(executor.includes(`VOLUME ["${mount.containerPath}"]`));
+  assert.ok(executor.includes("USER node"));
   assert.throws(() => prepareSuccessorTask({ envelope, ca, source, database: { ...database, DbiResourceId: "db-other" }, verification }));
 });
 
