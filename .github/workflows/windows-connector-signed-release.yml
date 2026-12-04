@@ -1149,11 +1149,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot download the exact signed candidate.' }
           $installer = Join-Path $candidate 'MSCQR-Connector-Windows-2026.12.4.1.exe'
           if ((Get-FileHash -LiteralPath $installer).Hash -ine $env:SIGNED_INSTALLER_HASH) { throw 'Installer hash differs from the verified download.' }
-          & ./backend/tests/qualify-signed-windows-lifecycle.ps1 -Installer $installer -SourceSha $env:SIGNED_SOURCE -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'native-lifecycle-results') -IsolatedHost
+          & ./backend/tests/qualify-signed-windows-lifecycle.ps1 -Installer $installer -SourceSha $env:SIGNED_SOURCE -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'native-lifecycle-results') -IsolatedHost -DisconnectedPrinterOnly
       - name: Retain native lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mscqr-native-lifecycle-2026.12.4.1
+          name: mscqr-native-disconnected-printer-2026.12.4.1
           path: ${{ runner.temp }}/native-lifecycle-results
           if-no-files-found: ignore

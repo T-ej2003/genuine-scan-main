@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory)][string]$Installer,
   [Parameter(Mandatory)][string]$SourceSha,
   [Parameter(Mandatory)][string]$ResultsDirectory,
-  [Parameter(Mandatory)][switch]$IsolatedHost
+  [Parameter(Mandatory)][switch]$IsolatedHost,
+  [switch]$DisconnectedPrinterOnly
 )
 
 $ErrorActionPreference='Stop'
@@ -214,6 +215,61 @@ const base = 'http://127.0.0.1:17866';
   & node $file
   if($LASTEXITCODE) {throw 'Installed connector device-key proof failed.'}
   Remove-Item Env:\MSCQR_QUALIFICATION_STATE
+}
+
+if($DisconnectedPrinterOnly) {
+  $queue='MSCQR disposable disconnected queue'
+  $port='MSCQR disposable loopback port'
+  $driver=Get-PrinterDriver | Where-Object Name -Like 'Microsoft Print To PDF*' | Select-Object -First 1
+  if(-not $driver) {$driver=Get-PrinterDriver | Select-Object -First 1}
+  if(-not $driver) {throw 'No Windows printer driver is available for the disposable queue.'}
+  $loopback=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+  $report.disconnectedPrinter=[ordered]@{queue=$queue; physicalPrinter=false; stage='setting_up'}
+  Write-Evidence
+  try {
+    $loopback.Start()
+    $portNumber=$loopback.LocalEndpoint.Port
+    Add-PrinterPort -Name $port -PrinterHostAddress 127.0.0.1 -PortNumber $portNumber
+    Add-Printer -Name $queue -PortName $port -DriverName $driver.Name
+    $spoolBefore=@(Get-SpoolInventory | Sort-Object)
+    if(@(Get-PrintJob -PrinterName $queue).Count) {throw 'Test queue is not empty.'}
+    $entry=$report.disconnectedPrinter
+    $entry.installExitCode=Invoke-Setup $Installer 'disconnected-printer-install'
+    if($entry.installExitCode -ne 0) {Save-InstallFailure 'disconnected-printer'; throw 'Signed installation failed.'}
+    $null=Confirm-Install 'disconnected-printer setup'
+    if($report.runtimeSha256 -cne 'f15cedccf458824b048863d75afa1c87d886dd46115d6176d8b45862cac4352f') {throw 'Signed runtime digest changed.'}
+    $discovery=Invoke-RestMethod "$localUri/printers" -TimeoutSec 20
+    $discovered=@($discovery.printers | Where-Object printerName -CEQ $queue)
+    if($discovered.Count -ne 1) {throw 'Signed runtime did not discover the configured disposable Windows queue.'}
+    $entry.discovered=true
+    $probe=[Net.Sockets.TcpClient]::new()
+    try {$probe.Connect('127.0.0.1',$portNumber)} finally {$probe.Dispose()}
+    $loopback.Stop()
+    if(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $portNumber -State Listen -ErrorAction SilentlyContinue) {
+      throw 'The isolated printer endpoint is still listening.'
+    }
+    $beforeRemoval=Get-Printer -Name $queue
+    if($beforeRemoval.PortName -cne $port) {throw 'Windows queue port changed before uninstall.'}
+    $entry.port=$portNumber
+    $entry.queuePresentBeforeRemoval=true
+    $entry.endpointListeningAfterDisconnect=false
+    $entry.stage='uninstalling'
+    Write-Evidence
+    $entry.uninstallExitCode=Invoke-Setup $uninstall 'disconnected-printer-uninstall'
+    if($entry.uninstallExitCode -ne 0) {Save-UninstallFailure 'disconnected-printer'; throw 'Signed uninstall failed.'}
+    Confirm-Removal
+    $entry.removal='pass'
+    if((Get-Printer -Name $queue).PortName -cne $port -or
+       ($spoolBefore -join "`n") -cne (@(Get-SpoolInventory | Sort-Object) -join "`n") -or
+       (Get-Service -Name Spooler).Status -ne 'Running') {throw 'The test queue, spooler or spool job inventory changed.'}
+    $entry.queuePresentAfterRemoval=true
+    $entry.spoolInventory='unchanged'
+    $entry.stage='pass'
+  } finally {
+    $loopback.Stop()
+    Write-Evidence
+  }
+  return
 }
 
 Write-Evidence
