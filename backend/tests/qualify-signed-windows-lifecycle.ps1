@@ -77,6 +77,7 @@ function Confirm-Install([string]$Label) {
      ($report.runtimeSha256 -and $report.runtimeSha256 -cne $hash)) {throw 'Installed runtime signature or digest mismatch.'}
   $report.runtimeSha256=$hash
   $report.runtimeTimestampSigner=$signature.TimeStamperCertificate.Subject
+  Write-Evidence
   $null=Get-VerifiedRuntime
   $status=Invoke-RestMethod "$localUri/status" -TimeoutSec 10
   if($status.buildVersion -cne $version -or $status.protocolVersion -cne 'local-agent-direct-v2' -or
