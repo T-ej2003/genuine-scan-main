@@ -137,6 +137,40 @@ function Get-SpoolInventory {
     Get-PrintJob -PrinterName $queue.Name -ErrorAction Stop | ForEach-Object { "$($queue.Name):$($_.Id)" }
   }
 }
+function Confirm-LocalDeviceProof {
+  $env:MSCQR_QUALIFICATION_STATE=$state
+  $check=@'
+const assert = require('node:assert/strict');
+const { randomUUID, randomBytes, verify } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const base = 'http://127.0.0.1:17866';
+(async () => {
+  const status = await (await fetch(`${base}/status`, { signal: AbortSignal.timeout(15000) })).json();
+  const { publicKeyPem } = JSON.parse(readFileSync(process.env.MSCQR_QUALIFICATION_STATE, 'utf8').replace(/^\uFEFF/, ''));
+  const challenge = {
+    purpose: 'mscqr-connector-upgrade-device-proof-v1', attemptId: randomUUID(), challengeId: randomUUID(),
+    nonce: randomBytes(32).toString('base64url'), agentId: status.agentId, deviceFingerprint: status.deviceFingerprint,
+    manufacturerId: 'local-qualification-only', tenantId: null, printerId: randomUUID(), registrationId: randomUUID(),
+    sourceVersion: status.buildVersion, currentVersion: status.buildVersion, targetVersion: status.buildVersion,
+    expiresAt: new Date(Date.now() + 60000).toISOString()
+  };
+  const response = await fetch(`${base}/maintenance/device-proof`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(challenge),
+    signal: AbortSignal.timeout(15000)
+  });
+  assert.equal(response.status, 200);
+  const proof = await response.json();
+  assert.equal(proof.attemptId, challenge.attemptId);
+  assert.equal(verify(null, Buffer.from(JSON.stringify(Object.values(challenge))), publicKeyPem,
+    Buffer.from(proof.signature, 'base64url')), true);
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
+'@
+  $file=Join-Path $ResultsDirectory 'local-device-proof.cjs'
+  Set-Content -LiteralPath $file -Value $check -Encoding UTF8
+  & node $file
+  if($LASTEXITCODE) {throw 'Installed connector device-key proof failed.'}
+  Remove-Item Env:\MSCQR_QUALIFICATION_STATE
+}
 
 Write-Evidence
 $spoolBefore=@(Get-SpoolInventory | Sort-Object)
@@ -144,6 +178,12 @@ $installExit=Invoke-Setup $Installer 'fresh-install'
 if($installExit -ne 0) {throw "Fresh installation exit $installExit."}
 $originalKey=Confirm-Install 'fresh install'
 $report.freshInstallation='pass'
+Write-Evidence
+$discovery=Invoke-RestMethod "$localUri/printers" -TimeoutSec 20
+if($discovery.success -ne $true -or -not $discovery.PSObject.Properties['printers']) {throw 'Installed connector printer discovery failed.'}
+$report.printerDiscovery='pass'
+Confirm-LocalDeviceProof
+$report.localDeviceProof='pass'
 Write-Evidence
 foreach($cycle in 1..5) {
   if($cycle -eq 2) {Stop-TestRuntime}
