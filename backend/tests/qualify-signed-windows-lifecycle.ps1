@@ -90,11 +90,15 @@ function Confirm-Removal {
     $processes=@(Get-CimInstance Win32_Process -Filter "Name='mscqr-local-print-agent.exe'").Count
     $listeners=@(Get-NetTCPConnection -State Listen -LocalPort 17866 -ErrorAction SilentlyContinue).Count
     $remaining=@($runtime,$uninstall,$startup,$registry,$shortcuts,(Join-Path $live 'uninstall-support')) | Where-Object {Test-Path -LiteralPath $_}
-    if(-not $processes -and -not $listeners -and -not $remaining) {break}
+    $record=$null
+    if(Test-Path -LiteralPath $lifecycle -PathType Leaf) {
+      try {$record=Get-Content -LiteralPath $lifecycle -Raw | ConvertFrom-Json} catch {}
+    }
+    if(-not $processes -and -not $listeners -and -not $remaining -and
+       $record.outcome -ceq 'success' -and $record.stage -ceq 'complete') {break}
     Start-Sleep -Milliseconds 250
   } while($deadline.Elapsed.TotalSeconds -lt 20)
   if($processes -or $listeners -or $remaining) {throw 'Uninstall left a process, listener, binary, registration, or shortcut.'}
-  $record=Get-Content -LiteralPath $lifecycle -Raw | ConvertFrom-Json
   if($record.outcome -cne 'success' -or $record.stage -cne 'complete') {throw 'Uninstaller did not record verified removal.'}
 }
 function Save-UninstallFailure([string]$Label) {
@@ -210,12 +214,18 @@ foreach($cycle in 1..5) {
   }
   Confirm-Removal
   $entry.removal='pass'
+  Write-Evidence
+  if(Test-Path -LiteralPath $live -PathType Container) {
+    Get-ChildItem -LiteralPath $live -Force | Select-Object -ExpandProperty Name |
+      Set-Content -LiteralPath (Join-Path $ResultsDirectory "cycle-$cycle-retained-app-entries.txt")
+  }
   if($retained) {
     foreach($item in $retained) {if((Get-FileHash -LiteralPath $item.Path).Hash -cne $item.Hash) {throw 'Retained evidence changed.'}}
     $entry.recoveryEvidence='hashes preserved'
   }
   $installExit=Invoke-Setup $Installer "cycle-$cycle-reinstall"
   $entry.reinstallExitCode=$installExit
+  Write-Evidence
   if($installExit -ne 0) {throw "Cycle $cycle reinstall exit $installExit."}
   if((Confirm-Install "cycle $cycle reinstall") -cne $originalKey) {throw 'Reinstallation changed the original device key.'}
   $entry.reinstall='pass'
