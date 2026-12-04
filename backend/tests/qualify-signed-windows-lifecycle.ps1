@@ -83,6 +83,9 @@ function Confirm-Install([string]$Label) {
      $status.backendConfigured -ne $false -or -not $status.agentId -or -not $status.deviceFingerprint) {throw 'Unexpected status, identity, or backend configuration.'}
   $identity=(& $runtime --validate-state | Out-String) | ConvertFrom-Json
   if($LASTEXITCODE -or -not $identity.ok -or -not $identity.publicKeySha256) {throw 'Installed runtime did not validate its persisted identity.'}
+  if((Get-Acl -LiteralPath $state).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne
+      [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {throw 'Installed identity is not owned by the installation user.'}
+  $report.identityOwner='installation user'
   Write-Host "PASS $Label, version $version and exactly one signed process and loopback listener, backend unconfigured."
   return $identity.publicKeySha256
 }
