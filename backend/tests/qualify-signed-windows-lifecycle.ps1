@@ -1,0 +1,181 @@
+param(
+  [Parameter(Mandatory)][string]$Installer,
+  [Parameter(Mandatory)][string]$SourceSha,
+  [Parameter(Mandatory)][string]$ResultsDirectory,
+  [Parameter(Mandatory)][switch]$IsolatedHost
+)
+
+$ErrorActionPreference='Stop'
+if(-not $IsolatedHost) {throw 'Use a disposable Windows host independent of production.'}
+$version='2026.12.4.1'
+$Installer=(Get-Item -LiteralPath $Installer).FullName
+$live=Join-Path $env:LOCALAPPDATA 'MSCQR\local-print-agent'
+$runtime=Join-Path $live 'bin\mscqr-local-print-agent.exe'
+$uninstall=Join-Path $live 'unins000.exe'
+$startup=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\MSCQR Connector.vbs'
+$shortcuts=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\MSCQR Connector'
+$registry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
+$state=Join-Path $env:USERPROFILE '.mscqr\local-print-agent-state.json'
+$journal=Join-Path $env:USERPROFILE '.mscqr\dispatch-journal'
+$outbox="$journal.completion-receipts-v1"
+$lifecycle=Join-Path $env:LOCALAPPDATA 'MSCQR\lifecycle\uninstall-result.json'
+$localUri='http://127.0.0.1:17866'
+$installerCheck=Get-AuthenticodeSignature -LiteralPath $Installer
+$publisher='L&D Health Ltd'
+if($installerCheck.Status -ne 'Valid' -or -not $installerCheck.TimeStamperCertificate -or
+   $installerCheck.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne $publisher) {
+  throw 'Candidate installer signature, timestamp, or publisher is invalid.'
+}
+& gh attestation verify $Installer --repo T-ej2003/genuine-scan-main `
+  --signer-workflow T-ej2003/genuine-scan-main/.github/workflows/windows-connector-signed-release.yml `
+  --source-digest $SourceSha --deny-self-hosted-runners
+if($LASTEXITCODE) {throw 'Candidate provenance verification failed.'}
+foreach($path in @($live,$state,$startup,$registry,$journal,$outbox,(Join-Path $env:USERPROFILE '.authenticqr\local-print-agent-state.json'))) {
+  if(Test-Path -LiteralPath $path) {throw 'The Windows user is not a clean first-install host.'}
+}
+if((Get-CimInstance Win32_Process -Filter "Name='mscqr-local-print-agent.exe'") -or
+   (Get-NetTCPConnection -LocalPort 17866 -State Listen -ErrorAction SilentlyContinue)) {throw 'A connector or listener already exists on this host.'}
+if(Get-ChildItem Env: | Where-Object Name -Match '^PRINT_(AGENT|GATEWAY)_') {throw 'Ambient print configuration is present.'}
+[void](New-Item -ItemType Directory -Path $ResultsDirectory -Force)
+$ResultsDirectory=(Get-Item -LiteralPath $ResultsDirectory).FullName
+$report=[ordered]@{
+  sourceSha=$SourceSha; installerSha256=(Get-FileHash -LiteralPath $Installer).Hash.ToLowerInvariant();
+  runtimeSha256=''; publisher=$publisher; installerSignerThumbprint=$installerCheck.SignerCertificate.Thumbprint;
+  installerTimestampSigner=$installerCheck.TimeStamperCertificate.Subject; version=$version; cycles=@();
+  reboot='pending'; predecessorUpgrade='deferred'; manualIntervention='none'
+}
+function Write-Evidence {
+  $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'qualification.json') -Encoding UTF8
+}
+function Invoke-Setup([string]$Path,[string]$Label) {
+  $log=Join-Path $ResultsDirectory "$Label.log"
+  $proc=Start-Process -FilePath $Path -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="'+$log+'"')) -PassThru
+  try {
+    if(-not $proc.WaitForExit(120000)) {throw "$Label timed out."}
+    return $proc.ExitCode
+  } finally {$proc.Dispose()}
+}
+function Get-VerifiedRuntime {
+  $processes=@(Get-CimInstance Win32_Process -Filter "Name='mscqr-local-print-agent.exe'")
+  $listeners=@(Get-NetTCPConnection -LocalPort 17866 -State Listen -ErrorAction SilentlyContinue)
+  if($processes.Count -ne 1 -or $processes[0].ExecutablePath -ine $runtime -or
+     $listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].OwningProcess -ne $processes[0].ProcessId) {
+    throw 'Runtime process or listener ownership mismatch.'
+  }
+  return $processes[0]
+}
+function Confirm-Install([string]$Label) {
+  if((Get-ItemPropertyValue -LiteralPath $registry -Name DisplayVersion) -cne $version -or
+     (Get-ItemPropertyValue -LiteralPath $registry -Name UninstallString).Trim('"') -ine $uninstall -or
+     -not (Test-Path -LiteralPath $startup -PathType Leaf)) {throw 'Installed version or registration mismatch.'}
+  $signature=Get-AuthenticodeSignature -LiteralPath $runtime
+  $hash=(Get-FileHash -LiteralPath $runtime).Hash.ToLowerInvariant()
+  if($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
+     $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne $publisher -or
+     ($report.runtimeSha256 -and $report.runtimeSha256 -cne $hash)) {throw 'Installed runtime signature or digest mismatch.'}
+  $report.runtimeSha256=$hash
+  $report.runtimeTimestampSigner=$signature.TimeStamperCertificate.Subject
+  $null=Get-VerifiedRuntime
+  $status=Invoke-RestMethod "$localUri/status" -TimeoutSec 10
+  if($status.buildVersion -cne $version -or $status.protocolVersion -cne 'local-agent-direct-v2' -or
+     $status.backendConfigured -ne $false -or -not $status.agentId -or -not $status.deviceFingerprint) {throw 'Unexpected status, identity, or backend configuration.'}
+  $identity=(& $runtime --validate-state | Out-String) | ConvertFrom-Json
+  if($LASTEXITCODE -or -not $identity.ok -or -not $identity.publicKeySha256) {throw 'Installed runtime did not validate its persisted identity.'}
+  Write-Host "PASS $Label, version $version and exactly one signed process and loopback listener, backend unconfigured."
+  return $identity.publicKeySha256
+}
+function Confirm-Removal {
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    $processes=@(Get-CimInstance Win32_Process -Filter "Name='mscqr-local-print-agent.exe'").Count
+    $listeners=@(Get-NetTCPConnection -State Listen -LocalPort 17866 -ErrorAction SilentlyContinue).Count
+    $remaining=@($runtime,$uninstall,$startup,$registry,$shortcuts,(Join-Path $live 'uninstall-support')) | Where-Object {Test-Path -LiteralPath $_}
+    if(-not $processes -and -not $listeners -and -not $remaining) {break}
+    Start-Sleep -Milliseconds 250
+  } while($deadline.Elapsed.TotalSeconds -lt 20)
+  if($processes -or $listeners -or $remaining) {throw 'Uninstall left a process, listener, binary, registration, or shortcut.'}
+  $record=Get-Content -LiteralPath $lifecycle -Raw | ConvertFrom-Json
+  if($record.outcome -cne 'success' -or $record.stage -cne 'complete') {throw 'Uninstaller did not record verified removal.'}
+}
+function Stop-TestRuntime {
+  $found=Get-VerifiedRuntime
+  $probe=Get-Process -Id $found.ProcessId -ErrorAction Stop
+  try {
+    $null=$probe.Handle
+    if($probe.Path -ine $runtime) {throw 'Disposable runtime identity changed.'}
+    $probe.Kill()
+    if(-not $probe.WaitForExit(10000)) {throw 'Disposable test runtime did not stop.'}
+  } finally {$probe.Dispose()}
+}
+function Get-SpoolInventory {
+  if((Get-Service -Name Spooler).Status -ne 'Running') {return}
+  $queues=Get-Printer -ErrorAction Stop
+  foreach($queue in $queues) {
+    Get-PrintJob -PrinterName $queue.Name -ErrorAction Stop | ForEach-Object { "$($queue.Name):$($_.Id)" }
+  }
+}
+
+Write-Evidence
+$spoolBefore=@(Get-SpoolInventory | Sort-Object)
+$installExit=Invoke-Setup $Installer 'fresh-install'
+if($installExit -ne 0) {throw "Fresh installation exit $installExit."}
+$originalKey=Confirm-Install 'fresh install'
+$report.freshInstallation='pass'
+Write-Evidence
+foreach($cycle in 1..5) {
+  if($cycle -eq 2) {Stop-TestRuntime}
+  if($cycle -eq 3) {
+    $rule=New-NetFirewallRule -DisplayName 'MSCQR disposable test egress block' -Direction Outbound -Program $runtime -Action Block -Profile Any
+    if($rule.Enabled -ne 'True' -or $rule.Action -ne 'Block') {throw 'Could not isolate connector network access.'}
+  }
+  if($cycle -eq 4) {
+    [void](New-Item -ItemType Directory -Path $journal,$outbox -Force)
+    $reservation=Join-Path $journal (('a'*64)+'.json')
+    $receipt=Join-Path $outbox (('b'*64)+'.receipt')
+    [IO.File]::WriteAllText($reservation,'{"journalVersion":3,"state":"ATTEMPT_RESERVED"}')
+    [IO.File]::WriteAllText($receipt,'synthetic original receipt with no backend registration')
+    $retained=@(Get-FileHash -LiteralPath $reservation,$receipt)
+  }
+  $entry=[ordered]@{cycle=$cycle;installExitCode=$installExit;uninstallExitCode=$null}
+  $report.cycles+=@($entry)
+  Write-Evidence
+  $entry.uninstallExitCode=Invoke-Setup $uninstall "cycle-$cycle-uninstall"
+  if($entry.uninstallExitCode -ne 0) {throw "Cycle $cycle uninstall exit $($entry.uninstallExitCode)."}
+  Confirm-Removal
+  $entry.removal='pass'
+  if($retained) {
+    foreach($item in $retained) {if((Get-FileHash -LiteralPath $item.Path).Hash -cne $item.Hash) {throw 'Retained evidence changed.'}}
+    $entry.recoveryEvidence='hashes preserved'
+  }
+  $installExit=Invoke-Setup $Installer "cycle-$cycle-reinstall"
+  $entry.reinstallExitCode=$installExit
+  if($installExit -ne 0) {throw "Cycle $cycle reinstall exit $installExit."}
+  if((Confirm-Install "cycle $cycle reinstall") -cne $originalKey) {throw 'Reinstallation changed the original device key.'}
+  $entry.reinstall='pass'
+  if($retained) {
+    foreach($item in $retained) {if((Get-FileHash -LiteralPath $item.Path).Hash -cne $item.Hash) {throw 'Reinstall changed retained evidence.'}}
+  }
+  if(($spoolBefore -join "`n") -cne (@(Get-SpoolInventory | Sort-Object) -join "`n")) {throw 'Windows spool job inventory changed.'}
+  $entry.spoolInventory='unchanged'
+  Write-Evidence
+}
+
+$dependency=Join-Path $live 'uninstall-support\connector-upgrade-backup.ps1'
+$held=[IO.File]::Open($dependency,'Open','Read','None')
+try {
+  $exit=Invoke-Setup $uninstall 'interrupt-before-verified-removal'
+  $null=Get-VerifiedRuntime
+  if(-not (Test-Path -LiteralPath $startup) -or -not (Test-Path -LiteralPath $registry)) {throw 'Interrupted verification changed installation state.'}
+  $report.interruptionExit=$exit
+} finally {$held.Dispose()}
+if((Invoke-Setup $uninstall 'interrupt-retry') -ne 0) {throw 'Interrupted removal retry failed.'}
+Confirm-Removal
+if((Invoke-Setup $Installer 'interrupt-reinstall') -ne 0 -or (Confirm-Install 'interrupted removal reinstall') -cne $originalKey) {throw 'Reinstall after interrupted removal failed.'}
+$report.interruptedRemovalRetry='pass (interrupted before preflight)'
+Write-Evidence
+
+Stop-TestRuntime
+Remove-Item -LiteralPath $runtime -Force
+if((Invoke-Setup $Installer 'missing-runtime-repair') -ne 0 -or (Confirm-Install 'missing runtime repair') -cne $originalKey) {throw 'Missing runtime repair failed.'}
+$report.missingRuntimeRepair='pass'
+Write-Evidence

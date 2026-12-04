@@ -593,7 +593,7 @@ jobs:
 
   fresh-install:
     name: Certify pinned signed installer for fresh installation
-    if: github.event_name == 'workflow_dispatch' && (inputs.execution_mode == 'certify_fresh_install' || inputs.execution_mode == 'publish_fresh_install')
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/qualification/windows-2026-12-4-1' && (inputs.execution_mode == 'certify_fresh_install' || inputs.execution_mode == 'publish_fresh_install')
     runs-on: windows-2022
     environment: production-signing
     permissions:
@@ -1108,3 +1108,52 @@ jobs:
           path: |
             ${{ runner.temp }}/upgrade-qualification.json
           if-no-files-found: error
+
+  qualify-branch-native-lifecycle:
+    name: Qualify signed branch candidate on disposable Windows
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qualification/windows-2026-12-4-1' && inputs.execution_mode == 'certify_fresh_install'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify GitHub CLI for provenance checks
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'gh_2.105.0_windows_amd64.zip'
+          Invoke-WebRequest 'https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash -ine '8813a72c899900afaa10e3fec8fbc64b908c89dbfe837e95ed2fa500fc140627') {
+            throw 'Pinned GitHub CLI checksum mismatch.'
+          }
+          $cli = Join-Path $env:RUNNER_TEMP 'gh-cli'
+          Expand-Archive -LiteralPath $zip -DestinationPath $cli
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $cli 'bin')
+      - name: Verify and exercise the unpublished signed installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_RUN: ${{ inputs.signed_candidate_run_id }}
+          SIGNED_SOURCE: ${{ inputs.signed_candidate_source_sha }}
+          SIGNED_INSTALLER_HASH: ${{ inputs.signed_installer_sha256 }}
+        run: |
+          if ($env:SIGNED_RUN -notmatch '^[1-9][0-9]{0,17}$' -or $env:SIGNED_SOURCE -cne '2e2069fb8b0df52a666e94b632d67d3663705f85' -or
+              $env:SIGNED_INSTALLER_HASH -notmatch '^[a-f0-9]{64}$') { throw 'Invalid signed candidate inputs.' }
+          $proof = gh run view $env:SIGNED_RUN --json headSha,headBranch,event,conclusion --repo $env:GITHUB_REPOSITORY | ConvertFrom-Json
+          if ($LASTEXITCODE -or $proof.headSha -cne $env:SIGNED_SOURCE -or $proof.headBranch -cne 'fix/windows-connector-consolidated' -or
+              $proof.event -cne 'workflow_dispatch' -or $proof.conclusion -cne 'success') { throw 'Signing run does not match the pinned candidate.' }
+          $candidate = Join-Path $env:RUNNER_TEMP 'branch-signed-candidate'
+          gh run download $env:SIGNED_RUN --repo $env:GITHUB_REPOSITORY --name "mscqr-windows-candidate-2026.12.4.1-$env:SIGNED_SOURCE" --dir $candidate
+          if ($LASTEXITCODE) { throw 'Cannot download the exact signed candidate.' }
+          $installer = Join-Path $candidate 'MSCQR-Connector-Windows-2026.12.4.1.exe'
+          if ((Get-FileHash -LiteralPath $installer).Hash -ine $env:SIGNED_INSTALLER_HASH) { throw 'Installer hash differs from the verified download.' }
+          & ./backend/tests/qualify-signed-windows-lifecycle.ps1 -Installer $installer -SourceSha $env:SIGNED_SOURCE -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'native-lifecycle-results') -IsolatedHost
+      - name: Retain native lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mscqr-native-lifecycle-2026.12.4.1
+          path: ${{ runner.temp }}/native-lifecycle-results
+          if-no-files-found: ignore
