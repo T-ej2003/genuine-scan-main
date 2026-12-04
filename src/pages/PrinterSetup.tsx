@@ -15,6 +15,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useToast } from "@/hooks/use-toast";
+import { OtherSavedPrinters } from "@/components/printing/OtherSavedPrinters";
 import { PrinterZplSetupNotice } from "@/components/printing/PrinterZplSetupNotice";
 import apiClient from "@/lib/api-client";
 import {
@@ -369,6 +370,11 @@ export default function PrinterSetupPage() {
   const inventory = useMemo(() => normalizePrinterInventoryRows(localInventory || []), [localInventory]);
   const registeredPrinters = (runtime?.snapshot.registeredPrinters || []) as RegisteredPrinterDTO[];
   const remoteStatus = runtime?.snapshot.remoteStatus || null;
+  const currentPrinters = registeredPrinters.filter((printer) =>
+    printer.isActive && !printer.virtualQueue && (printer.connectionType !== "LOCAL_AGENT" ||
+      (Boolean(remoteStatus?.registrationId) && printer.printerRegistrationId === remoteStatus?.registrationId))
+  );
+  const otherPrinters = registeredPrinters.filter((printer) => !currentPrinters.includes(printer));
   const helperReadiness = useMemo(() => buildSecurePrintReadiness(remoteStatus), [remoteStatus]);
   const localReady = helperReadiness.ready;
   const helperVersion = String(remoteStatus?.agentVersion || "").trim();
@@ -642,7 +648,7 @@ export default function PrinterSetupPage() {
                 <div>
                   <div className="font-medium">Helper status</div>
                   <div className="text-xs text-muted-foreground">
-                    {remoteStatus?.error || (localReady ? "The helper is online and trusted for secure printing." : helperReadiness.summary)}
+                    {localReady ? "The helper is online and trusted for secure printing." : helperReadiness.summary}
                   </div>
                 </div>
                 <Badge variant={localReady ? "default" : "secondary"}>{localReady ? "Ready" : "Waiting"}</Badge>
@@ -816,7 +822,7 @@ export default function PrinterSetupPage() {
                   <Button variant="outline" onClick={() => navigate(APP_PATHS.connectorDownload)}>
                     Step 1: Update connector
                   </Button>
-                  <Button variant="outline" onClick={() => testExistingPrinter(registeredPrinters[0]?.id || "")} disabled={!registeredPrinters[0]?.id || Boolean(testingPrinterId)}>
+                  <Button variant="outline" onClick={() => testExistingPrinter(currentPrinters[0]?.id || "")} disabled={!currentPrinters[0]?.id || Boolean(testingPrinterId)}>
                     Step 3: Print setup test label
                   </Button>
                   <Button variant="outline" onClick={() => navigate(APP_PATHS.dashboard)}>
@@ -979,16 +985,16 @@ export default function PrinterSetupPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Saved printers</CardTitle>
-            <CardDescription>These printers are already ready to choose from the batch workflow.</CardDescription>
+            <CardTitle>Current saved printers</CardTitle>
+            <CardDescription>Active network profiles and printers saved for this connector.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {registeredPrinters.length === 0 ? (
+            {currentPrinters.length === 0 ? (
               <div className="rounded-lg border p-4 text-sm text-muted-foreground">
-                No saved printers yet. Use the recommendation above to save the first one.
+                No current saved printer. Select a printer on this connector or configure a network route.
               </div>
             ) : (
-              registeredPrinters.map((printer) => (
+              currentPrinters.map((printer) => (
                 <div key={printer.id} className="rounded-lg border p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -1023,6 +1029,7 @@ export default function PrinterSetupPage() {
                 </div>
               ))
             )}
+            <OtherSavedPrinters printers={otherPrinters} />
           </CardContent>
         </Card>
 

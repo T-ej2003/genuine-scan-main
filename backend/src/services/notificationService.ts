@@ -138,6 +138,12 @@ const emitNotificationEvent = (event: NotificationRealtimeEvent) => {
   }).catch(() => undefined);
 };
 
+export const announcePolicyAlertAcknowledgement = (licenseeId: string, incidentId: string | null) => {
+  const notification = { type: "created" as const, notificationType: "policy_alert_acknowledged", incidentId };
+  emitNotificationEvent({ ...notification, audience: NotificationAudience.SUPER_ADMIN });
+  emitNotificationEvent({ ...notification, audience: NotificationAudience.LICENSEE_ADMIN, licenseeId });
+};
+
 export const announceCommittedSupportIssueReport = (licenseeId: string | null) => {
   emitNotificationEvent({
     type: "created",

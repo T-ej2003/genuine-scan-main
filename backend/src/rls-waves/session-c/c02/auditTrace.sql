@@ -94,7 +94,7 @@ BEGIN
        AND (purpose_code <> 'audit-log-read' OR assurance IN ('password-verified', 'mfa-verified', 'step-up-verified'));
   END IF;
 
-  IF actor_role = 'MANUFACTURER_ADMIN' THEN
+  IF actor_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
     RETURN assurance IN ('password-verified', 'mfa-verified', 'step-up-verified')
        AND actor_manufacturer_id = actor_id
        AND EXISTS (
@@ -138,6 +138,40 @@ BEGIN
    WHERE a.id = ANY(COALESCE(audit_ids, ARRAY[]::text[]))
      AND a."licenseeId" = target_licensee_id;
 END;
+$$;
+
+CREATE OR REPLACE FUNCTION app_rls.c02_read_audit_csv(
+  p_entity_type text,p_entity_id text,p_action text,p_limit integer
+) RETURNS TABLE("createdAt" timestamp without time zone,action text,"entityType" text,
+  "entityId" text,"userId" text,"licenseeId" text,"userName" text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public
+AS $$
+DECLARE target text:=nullif(current_setting('app.licensee_id',true),'');
+DECLARE actor_role text:=current_setting('app.role',true);
+DECLARE purpose text:=current_setting('app.purpose',true);
+DECLARE platform boolean:=actor_role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN');
+DECLARE manufacturer boolean:=actor_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER');
+BEGIN
+  IF target IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 20000 OR
+     length(coalesce(p_entity_type,''))>120 OR length(coalesce(p_entity_id,''))>160 OR
+     length(coalesce(p_action,''))>160 OR
+     purpose IS DISTINCT FROM (CASE WHEN platform THEN 'platform-audit-csv-export'
+       WHEN manufacturer THEN 'manufacturer-audit-csv-export' ELSE 'tenant-audit-csv-export' END) OR
+     NOT app_rls.c02_audit_trace_session_valid() OR NOT app_rls.c02_audit_trace_actor_valid(target)
+  THEN RAISE EXCEPTION 'AUDIT_CSV_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+
+  RETURN QUERY
+  SELECT a."createdAt",a.action,a."entityType",a."entityId",a."userId",a."licenseeId",u.name
+  FROM public."AuditLog" a LEFT JOIN public."User" u ON u.id=a."userId"
+  WHERE a."licenseeId"=target
+    AND (platform OR a."orgId" IS NULL OR a."orgId"=nullif(current_setting('app.organization_id',true),''))
+    AND (NOT manufacturer OR a."userId"=current_setting('app.user_id',true))
+    AND (platform OR a.action NOT IN ('CUSTOMER_FRAUD_REPORT','CUSTOMER_FRAUD_REPORT_RESPONSE'))
+    AND (p_entity_type IS NULL OR a."entityType"=p_entity_type)
+    AND (p_entity_id IS NULL OR a."entityId"=p_entity_id)
+    AND (p_action IS NULL OR a.action=p_action)
+  ORDER BY a."createdAt" DESC,a.id DESC LIMIT p_limit;
+END
 $$;
 
 CREATE OR REPLACE FUNCTION app_rls.c02_fraud_report_network_details(report_ids text[])
@@ -196,7 +230,8 @@ DECLARE
   delivery jsonb;
   response_details jsonb;
 BEGIN
-  IF current_setting('app.purpose', true) <> 'platform-fraud-report-response'
+  IF NOT app_rls.c02_audit_trace_session_valid()
+     OR current_setting('app.purpose', true) <> 'platform-fraud-report-response'
      OR current_setting('app.auth_assurance', true) <> 'mfa-verified'
      OR current_setting('app.request_id', true) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR report_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -215,19 +250,19 @@ BEGIN
      AND u."isActive"
      AND u.status = 'ACTIVE'::public."UserStatus"
      AND u."deletedAt" IS NULL
-     AND u."disabledAt" IS NULL
-   FOR UPDATE;
+     AND u."disabledAt" IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'SESSION_C_DISABLED_OR_STALE_ACTOR'; END IF;
 
   PERFORM pg_advisory_xact_lock(hashtextextended(report_id, 0));
+  PERFORM set_config('app.c02_fraud_report_id',report_id,true);
   SELECT a.id, a."licenseeId", a."entityId", a.details
     INTO report
     FROM public."AuditLog" a
    WHERE a.id = report_id
      AND a.action = 'CUSTOMER_FRAUD_REPORT'
-     AND a."licenseeId" IS NOT NULL
-   FOR UPDATE;
+     AND a."licenseeId" IS NOT NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'SESSION_C_FRAUD_REPORT_NOT_FOUND'; END IF;
+  PERFORM set_config('app.licensee_id',report."licenseeId",true);
 
   SELECT l."orgId" INTO target_org_id
     FROM public."Licensee" l

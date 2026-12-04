@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { AlertTriangle, CheckCircle2, Monitor, RefreshCw, Wifi } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -256,9 +257,20 @@ export function PrinterStatusDialog({
   onSwitchLocalPrinter,
   workstationDeviceName,
 }: PrinterStatusDialogProps) {
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[860px]">
+      <DialogContent
+        className="max-h-[88vh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-[860px]"
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={event => {
+          if (!opener.current?.isConnected) return;
+          event.preventDefault();
+          opener.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Printing Status</DialogTitle>
           <DialogDescription>
@@ -267,11 +279,11 @@ export function PrinterStatusDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
-          <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+        <div className="min-w-0 space-y-5 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-9 [&_button]:max-w-full [&_button]:whitespace-normal">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
             <div
               className={cn(
-                "rounded-2xl border p-4 shadow-sm",
+                "min-w-0 break-words rounded-2xl border p-4 shadow-sm",
                 effectivePrinterDiagnostics.tone === "success"
                   ? "border-emerald-200 bg-[linear-gradient(135deg,#ecfdf5_0%,#f8fffc_100%)]"
                   : effectivePrinterDiagnostics.tone === "warning"
@@ -281,8 +293,8 @@ export function PrinterStatusDialog({
                       : "border-red-200 bg-[linear-gradient(135deg,#fef2f2_0%,#fff8f8_100%)]"
               )}
             >
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex items-start gap-4">
+              <div className="space-y-3">
+                <div className="flex min-w-0 items-start gap-3">
                   <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-lg font-semibold tracking-[0.24em] text-slate-700 shadow-sm">
                     {printerIdentity.monogram}
                   </div>
@@ -317,16 +329,14 @@ export function PrinterStatusDialog({
                       {printerIdentity.vendor}
                       {printerIdentity.model ? ` · ${printerIdentity.model}` : ""}
                     </p>
-                    <p
-                      className={cn(
-                        "mt-3 text-sm leading-6",
-                        printerUnavailable ? "text-slate-700" : effectivePrinterReady ? "text-emerald-800" : "text-slate-700"
-                      )}
-                    >
-                      {printerSummaryMessage}
-                    </p>
-                    <p className="mt-2 text-xs leading-5 text-slate-600">{effectivePrinterDiagnostics.detail}</p>
-                    <p className="mt-2 text-xs leading-5 text-slate-600">{printerNextStep}</p>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <p className={cn("text-sm leading-6", effectivePrinterReady && !printerUnavailable ? "text-emerald-800" : "text-slate-700")}>
+                    {printerSummaryMessage}
+                  </p>
+                  <p className="text-xs leading-5 text-slate-600">{effectivePrinterDiagnostics.detail}</p>
+                  <p className="text-xs leading-5 text-slate-600">{printerNextStep}</p>
                     {printerDegraded ? (
                       <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
                         {printerDegradedMessage}
@@ -337,10 +347,9 @@ export function PrinterStatusDialog({
                         {printerNoticeMessage}
                       </div>
                     ) : null}
-                  </div>
                 </div>
 
-                <div className="grid gap-2 text-xs text-slate-600 sm:min-w-[15rem]">
+                <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 text-xs text-slate-600">
                   <div className="rounded-xl border border-white/80 bg-white/85 px-3 py-2">
                     <div className="font-medium text-slate-500">Active printer</div>
                     <div className="mt-1 font-semibold text-slate-900">

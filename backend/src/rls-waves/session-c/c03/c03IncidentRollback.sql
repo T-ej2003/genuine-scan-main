@@ -1,3 +1,6 @@
+DROP FUNCTION IF EXISTS app_rls.c03_plan_ir_auto_containment(text,integer,integer,integer,boolean);
+DROP FUNCTION IF EXISTS app_rls.c03_apply_ir_incident_action(text,jsonb);
+DROP FUNCTION IF EXISTS app_rls.c03_review_ir_customer_trust(text,text,text,text);
 DROP FUNCTION IF EXISTS app_rls.c03_link_ir_alert_incident(text,text,text,text,text);
 DROP FUNCTION IF EXISTS app_rls.c03_list_ir_alerts(text,text,text,jsonb,integer,integer);
 DROP FUNCTION IF EXISTS app_rls.c03_build_incident_evidence_audit_snapshot(text);
@@ -5,6 +8,8 @@ DROP FUNCTION IF EXISTS app_rls.c03_add_incident_evidence(text,jsonb,text);
 DROP FUNCTION IF EXISTS app_rls.c03_record_incident_event(text,text,jsonb);
 DROP FUNCTION IF EXISTS app_rls.c03_patch_incident(text,jsonb);
 DROP FUNCTION IF EXISTS app_rls.c03_list_incidents(jsonb,integer,integer);
+DROP FUNCTION IF EXISTS app_rls.c03_create_ir_incident(jsonb);
+DROP FUNCTION IF EXISTS app_rls.c03_sync_ir_incident_workflow(text);
 DROP FUNCTION IF EXISTS app_rls.c03_get_incident_detail(text);
 DROP FUNCTION IF EXISTS app_rls.c03_require_incident_actor(text,text,text);
 DROP FUNCTION IF EXISTS app_rls.c03_create_public_incident_report(text,jsonb,jsonb,text);

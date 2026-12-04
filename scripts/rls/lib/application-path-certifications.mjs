@@ -29,8 +29,8 @@ export const applicationPathCertificationFamilies = [
     registeredRoots: ["POST /auth/login", "POST /auth/refresh", "GET /auth/me"],
     testFile: "backend/tests/rls-wave-b/b01/authenticationClosurePostgres18.test.js",
     runtimeRole: "identity-authenticated-app",
-    positiveActors: ["manufacturer"],
-    deniedCases: ["deprecated-role", "missing-membership", "stale-membership", "foreign-scope"],
+    positiveActors: ["manufacturer", "manufacturer-admin", "manufacturer-user"],
+    deniedCases: ["non-manufacturer-role", "non-admin-scope-switch", "missing-membership", "inactive-membership", "stale-membership", "foreign-scope", "foreign-manufacturer"],
     enable: ["MSCQR_B01_AUTH_CLOSURE_POSTGRES18_TEST", "true"],
     confirm: ["MSCQR_B01_AUTH_CLOSURE_POSTGRES18_CONFIRM", "MSCQR_RUN_LOCAL_B01_AUTH_CLOSURE_POSTGRES18_TEST"],
     connections: {

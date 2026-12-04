@@ -23,6 +23,7 @@ export const readRiskAnalyticsSnapshot = async <T>(input: {
   requestId: string;
   licenseeId: string;
   expectedUserId: string;
+  purpose?: "tenant-policy-config-read";
   lookbackHours: number;
   limit: number;
   checkedAt: Date;
@@ -31,7 +32,7 @@ export const readRiskAnalyticsSnapshot = async <T>(input: {
   try {
     const rows = await db.$queryRaw<Array<{ result: Prisma.JsonValue }>>`
       SELECT app_rls.risk_analytics_snapshot(
-        ${input.capability},${"tenant-risk-analytics"},${input.requestId},${input.licenseeId},
+        ${input.capability},${input.purpose || "tenant-risk-analytics"},${input.requestId},${input.licenseeId},
         ${input.expectedUserId},${input.lookbackHours}::integer,${input.limit}::integer,
         ${input.checkedAt}::timestamp without time zone
       ) AS result

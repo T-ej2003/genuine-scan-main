@@ -1,3 +1,4 @@
+import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
 import { sanitizePrinterUiError } from "@/lib/printer-user-facing";
 
 export type PrinterInventoryRow = {
@@ -43,6 +44,7 @@ export type PrinterConnectionStatusLike = {
   degraded?: boolean;
   compatibilityReason?: string | null;
   eligibleForPrinting: boolean;
+  diagnosticRecoveryRequired?: boolean;
   connectionClass?: "TRUSTED" | "COMPATIBILITY" | "BLOCKED";
   stale: boolean;
   trustStatus?: string;
@@ -433,6 +435,14 @@ export const getPrinterDiagnosticSummary = (params: {
   const recommendedUsbPrinter = findRecommendedUsbZplAlternative(printers, selectedPrinter);
   const selectedPortHost = selectedPrinter?.windowsPortHost || null;
   const selectedPortNumber = selectedPrinter?.windowsPortNumber || (selectedPortHost ? 9100 : null);
+
+  if (remote?.diagnosticRecoveryRequired) {
+    const recovery = buildSecurePrintReadiness(remote);
+    return {
+      state: "trust_blocked", badgeLabel: recovery.badgeLabel, title: recovery.summary, summary: recovery.summary,
+      detail: recovery.detail, tone: recovery.tone, nextSteps: [recovery.detail], selectedPrinter,
+    };
+  }
 
   if (remote?.refreshPaused || remote?.rateLimited) {
     return {

@@ -184,11 +184,19 @@ export const ackGatewayTestJob = async (req: Request, res: Response) => {
 export const confirmGatewayTestJob = async (req: Request, res: Response) => {
   try {
     const auth = await testGateway(req);
-    return res.json({ success: true, data: confirmGatewayPrinterTestJob({
+    const details = bodyDetails(req);
+    const deviceJobRef = typeof details.deviceJobRef === "string" ? details.deviceJobRef.trim() : "";
+    if (!deviceJobRef || deviceJobRef.length > 240) {
+      return res.status(400).json({ success: false, error: "A valid diagnostic device reference is required." });
+    }
+    const confirmed = confirmGatewayPrinterTestJob({
       printerId: auth.printer.id,
       testJobId: String(req.body?.testJobId || ""),
-      metadata: bodyDetails(req),
-    }) });
+      deviceJobRef,
+      metadata: details,
+    });
+    if (!confirmed) return res.status(409).json({ success: false, error: "Diagnostic acknowledgement does not match." });
+    return res.json({ success: true, data: confirmed });
   } catch (error: any) {
     return res.status(error.statusCode || 400).json({ success: false, error: error.message });
   }
@@ -196,10 +204,13 @@ export const confirmGatewayTestJob = async (req: Request, res: Response) => {
 export const failGatewayTestJob = async (req: Request, res: Response) => {
   try {
     const auth = await testGateway(req);
+    const evidence = req.body?.gatewayMetadata;
     return res.json({ success: true, data: failGatewayPrinterTestJob({
       printerId: auth.printer.id,
       testJobId: String(req.body?.testJobId || ""),
       reason: String(req.body?.reason || "gateway_test_failed"),
+      confirmedUnsubmitted: evidence?.failureClassification === "PRE_DISPATCH_FAILURE"
+        && evidence?.reservation === "ABSENT_CONFIRMED",
     }) });
   } catch (error: any) {
     return res.status(error.statusCode || 400).json({ success: false, error: error.message });

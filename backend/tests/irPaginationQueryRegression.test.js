@@ -57,6 +57,14 @@ mockModule("rls-waves/session-c/c03/c03ActorBoundary.js", {
   c03RequestId: () => canonicalContext.requestId,
   withC03ActorTransaction: runC03,
   withC03ResourceTransaction: runC03,
+  withC03PlatformTransaction: runC03,
+});
+const observedIncidentQueries = [];
+mockModule("rls-waves/session-c/c03/c03IncidentRepository.js", {
+  listIncidentsInTransaction: async (_tx, selection) => {
+    observedIncidentQueries.push(selection);
+    return { rows: [], total: 0 };
+  },
 });
 mockModule("rls-waves/session-c/c03/c03PolicyRepository.js", {
   listIncidentPolicyAlertsInTransaction: async () => [],
@@ -74,7 +82,6 @@ mockModule("services/incidentService.js", {
   sanitizeIncidentSeverity: (value) => (String(value || "").toUpperCase() || null),
 });
 mockModule("services/incidentEmailService.js", { sendIncidentEmail: async () => ({ delivered: true }) });
-mockModule("services/ir/incidentActionsService.js", { applyContainmentAction: async () => ({ ok: true }) });
 mockModule("services/supportWorkflowService.js", { ensureIncidentWorkflowArtifacts: async () => null });
 mockModule("services/notificationService.js", {
   createRoleNotifications: async () => null,
@@ -150,6 +157,11 @@ const run = async () => {
   await listIrIncidents(incidents.req, incidents.res);
   assert.strictEqual(incidents.res.statusCode, 200, "incident filters should not be rejected as invalid pagination");
   assert.strictEqual(incidents.res.body?.success, true);
+  assert.strictEqual(observedIncidentQueries[0].filters.status, "NEW");
+  assert.strictEqual(observedIncidentQueries[0].filters.severity, "HIGH");
+  assert.strictEqual(observedIncidentQueries[0].filters.priority, "P1");
+  assert.strictEqual(observedIncidentQueries[0].filters.search, "scan replay");
+  assert.strictEqual(observedIncidentQueries[0].limit, 20);
 
   const blankPagination = makeReqRes({
     limit: "",

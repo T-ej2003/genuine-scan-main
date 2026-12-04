@@ -8,6 +8,7 @@ const ids = {
   orgA: "10000000-0000-4000-8000-000000000101", orgB: "10000000-0000-4000-8000-000000000102",
   licenseeA: "10000000-0000-4000-8000-000000000201", licenseeB: "10000000-0000-4000-8000-000000000202",
   userA: "10000000-0000-4000-8000-000000000301", userB: "10000000-0000-4000-8000-000000000302",
+  otherManufacturer: "10000000-0000-4000-8000-000000000303",
 };
 const hash = (value) => createHash("sha256").update(`b01-auth-closure:${value}`).digest("hex");
 const capabilities = { primary: "A".repeat(43), rollback: "B".repeat(43), mfa: "C".repeat(43), replacement: "D".repeat(43) };
@@ -26,7 +27,7 @@ const psql = (raw, sql, expectFailure = false) => {
     encoding: "utf8", env: { ...process.env, PGPASSWORD: target.password || "" },
   });
   const output = `${result.stdout || ""}${result.stderr || ""}`.trim();
-  if (expectFailure) { assert.notEqual(result.status, 0, `denial probe succeeded: ${sql}`); return output; }
+  if (expectFailure) { assert.notEqual(result.status, 0, "authorization denial probe unexpectedly succeeded"); return output; }
   if (result.status !== 0) throw new Error(output || "psql failed");
   return String(result.stdout || "").trim().split("\n").filter(Boolean);
 };
@@ -176,8 +177,52 @@ async function main() {
 
   psql(bootstrap, `UPDATE public."Licensee" SET "suspendedAt"=now() WHERE id='${ids.licenseeA}'`);
   assert.equal(last(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','auth-me','stale-licensee'); SELECT count(*) FROM app_rls.revalidate_authenticated_actor('${ids.userA}','${primaryId}','${ids.licenseeA}','${ids.orgA}',transaction_timestamp()::timestamp,'stale-licensee'); ROLLBACK`), "0");
-  psql(bootstrap, `UPDATE public."Licensee" SET "suspendedAt"=NULL WHERE id='${ids.licenseeA}'; UPDATE public."User" SET role='MANUFACTURER',"orgId"=NULL,"licenseeId"=NULL WHERE id='${ids.userA}'; INSERT INTO public."ManufacturerLicenseeLink" ("manufacturerId","licenseeId","isPrimary","updatedAt") VALUES ('${ids.userA}','${ids.licenseeA}',true,now())`);
-  denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-legacy'); SELECT app_rls.load_authenticated_manufacturer_scope(NULL,NULL,NULL,'manufacturer-bootstrap',false); ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
+  psql(bootstrap, `UPDATE public."Licensee" SET "suspendedAt"=NULL WHERE id='${ids.licenseeA}'`);
+  denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-wrong-role'); SELECT app_rls.load_authenticated_manufacturer_scope(NULL,NULL,NULL,'manufacturer-bootstrap',false); ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
+  psql(bootstrap, `
+    UPDATE public."User" SET role='MANUFACTURER',"orgId"=NULL,"licenseeId"=NULL WHERE id='${ids.userA}';
+    INSERT INTO public."User" (id,email,name,role,status,"isActive","updatedAt")
+      VALUES ('${ids.otherManufacturer}','auth-other-manufacturer@example.invalid','Other Manufacturer','MANUFACTURER_ADMIN','ACTIVE',true,now());
+    INSERT INTO public."ManufacturerLicenseeLink" ("manufacturerId","licenseeId","isPrimary","updatedAt") VALUES
+      ('${ids.userA}','${ids.licenseeA}',true,now()),('${ids.otherManufacturer}','${ids.licenseeA}',true,now());
+  `);
+  for (const role of ["MANUFACTURER", "MANUFACTURER_USER"]) {
+    psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
+    const requestId = `manufacturer-bootstrap-${role.toLowerCase()}`;
+    const [principal, scope] = psql(app, `BEGIN;
+      SELECT json_build_object('id',"userId",'role',role,'assurance',assurance)
+        FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','${requestId}');
+      SELECT app_rls.load_authenticated_manufacturer_scope(NULL,NULL,NULL,'manufacturer-bootstrap',true)::text;
+      COMMIT`).map(JSON.parse);
+    assert.deepEqual(principal, { id: ids.userA, role, assurance: "PASSWORD" });
+    assert.equal(scope.manufacturerId, ids.userA);
+    assert.equal(scope.selectedLicensee.id, ids.licenseeA);
+    assert.equal(scope.selectedLicensee.orgId, ids.orgA);
+    assert.deepEqual(scope.linkedLicensees.map(({ id }) => id), [ids.licenseeA]);
+    assert.equal(last(bootstrap, `SELECT count(*) FROM public."AuditLogOutbox" q
+      WHERE "authorityProvenance"->>'originalRequestId'='${requestId}' AND app_rls.b03_audit_record_valid(q)
+        AND "initiatingUserId"='${ids.userA}' AND "initiatingActorRoleSnapshot"='${role}' AND "licenseeId"='${ids.licenseeA}'
+        AND payload->>'action'='MANUFACTURER_BOOTSTRAP_READ'`), "1");
+    denied(app, `BEGIN;
+      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-scope-switch','manufacturer-alias-switch');
+      SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeA}','${ids.orgA}','${scope.selectedLicensee.scopeVersion}','manufacturer-scope-switch',false);
+      ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
+    denied(app, `BEGIN;
+      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-alias-foreign-tenant');
+      SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeB}','${ids.orgB}','${scope.selectedLicensee.scopeVersion}','manufacturer-bootstrap',false);
+      ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
+    denied(app, `BEGIN;
+      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','auth-me','manufacturer-alias-foreign-manufacturer');
+      SELECT * FROM app_rls.revalidate_authenticated_actor('${ids.otherManufacturer}','${primaryId}','${ids.licenseeA}','${ids.orgA}',
+        transaction_timestamp()::timestamp,'manufacturer-alias-foreign-manufacturer');
+      ROLLBACK`, /AUTH_SESSION_CAPABILITY_DENIED/);
+    psql(bootstrap, `UPDATE public."Licensee" SET "suspendedAt"=now() WHERE id='${ids.licenseeA}'`);
+    denied(app, `BEGIN;
+      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-alias-inactive-membership');
+      SELECT app_rls.load_authenticated_manufacturer_scope(NULL,NULL,NULL,'manufacturer-bootstrap',false);
+      ROLLBACK`, /MANUFACTURER_MEMBERSHIP_REQUIRED/);
+    psql(bootstrap, `UPDATE public."Licensee" SET "suspendedAt"=NULL WHERE id='${ids.licenseeA}'`);
+  }
   psql(bootstrap, `UPDATE public."User" SET role='MANUFACTURER_ADMIN' WHERE id='${ids.userA}'`);
   assert.equal(last(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','auth-me','manufacturer-live'); SELECT count(*) FROM app_rls.revalidate_authenticated_actor('${ids.userA}','${primaryId}','${ids.licenseeA}','${ids.orgA}',transaction_timestamp()::timestamp,'manufacturer-live'); ROLLBACK`), "1");
   const linkVersion = last(bootstrap, `SELECT to_char("updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId"='${ids.userA}' AND "licenseeId"='${ids.licenseeA}'`);
@@ -231,7 +276,7 @@ async function main() {
   assert.equal(last(bootstrap, `SELECT ("revokedAt" IS NOT NULL AND "sessionCapabilityRevokedAt" IS NOT NULL)::text FROM public."RefreshToken" WHERE id='${primaryId}'`), "true");
   assert.equal(last(bootstrap, `SELECT count(*) FROM public."AuditLogOutbox" WHERE "requestId"='10000000-0000-4000-8000-000000000402' AND payload->>'action'='AUTH_LOGOUT'`), "1");
   denied(app, `SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','auth-me','revoked')`);
-  denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.rollback}','auth-logout','cross-revoke'); SELECT * FROM app_rls.revalidate_authenticated_actor('${ids.userA}','${rollbackId}','${ids.licenseeA}','${ids.orgA}',transaction_timestamp()::timestamp,'cross-revoke'); SELECT * FROM app_rls.revoke_refresh_token_by_id('${primaryId}','${ids.userA}','LOGOUT',transaction_timestamp()::timestamp); ROLLBACK`);
+  denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.rollback}','auth-logout','cross-revoke'); SELECT * FROM app_rls.revalidate_authenticated_actor('${ids.userA}','${rollbackId}','${ids.licenseeA}','${ids.orgA}',transaction_timestamp()::timestamp,'cross-revoke'); SELECT * FROM app_rls.revoke_refresh_token_by_id('${primaryId}','${ids.userA}','LOGOUT',transaction_timestamp()::timestamp); ROLLBACK`, /AUTH_SESSION_REVOCATION_DENIED/);
 
   const mfaId = loginSession(preauth, hash("c"), "auth-login-mfa", true);
   assert.equal(last(preauth, `SELECT id FROM app_auth.issue_authenticated_session_capability('${mfaId}','${hash("c")}','${capabilities.mfa}','ADMIN_MFA',(transaction_timestamp()+interval '1 hour')::timestamp)`), mfaId);
@@ -259,7 +304,7 @@ async function main() {
     DELETE FROM public."AuthSessionRiskSignal" WHERE "userId" IN ('${ids.userA}','${ids.userB}');
     DELETE FROM public."RefreshToken" WHERE "userId" IN ('${ids.userA}','${ids.userB}');
     DELETE FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId" IN ('${ids.userA}','${ids.userB}');
-    DELETE FROM public."User" WHERE id IN ('${ids.userA}','${ids.userB}');
+    DELETE FROM public."User" WHERE id IN ('${ids.userA}','${ids.userB}','${ids.otherManufacturer}');
     DELETE FROM public."Licensee" WHERE id IN ('${ids.licenseeA}','${ids.licenseeB}');
     DELETE FROM public."Organization" WHERE id IN ('${ids.orgA}','${ids.orgB}');
   `);

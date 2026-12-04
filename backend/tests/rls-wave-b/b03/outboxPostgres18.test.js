@@ -161,8 +161,7 @@ async function main() {
   })), /B03_AUDIT_DIGEST_MISMATCH|Unique constraint failed/);
   assert.match(psql(bootstrapUrl, `INSERT INTO public."AuditLogOutbox" (id,payload,"authorityProvenance","updatedAt") VALUES ('${requestId()}','{"action":"FORGED","entityType":"Certification"}','{"version":1}',transaction_timestamp())`, true), /B03_AUDIT_RECORD_DENIED/);
 
-  // All 19 writes share one table trigger. Replay the three exact persistence
-  // shapes used by the 17 canonical SQL producers; business checks are unchanged.
+  // Replay every canonical producer, including the separate email-change request audit.
   const producerFiles = ["session-b/b01/b01PreAuthSecurityFunctions.sql", "session-b/b01/b01RefreshRotationFunctions.sql", "session-b/b01/b01AuthenticationClosureFunctions.sql", "session-b/b03/b03OutboxFunctions.sql", "session-b/b03/scheduledJobIdentityFunctions.sql", "session-c/c03/c03AuthenticatedBoundaries.sql"];
   const producedIds = [];
   for (const file of producerFiles) {
@@ -184,7 +183,7 @@ async function main() {
       assert.equal(psql(bootstrapUrl, `SELECT app_rls.b03_audit_record_valid(q)::text FROM public."AuditLogOutbox" q WHERE q.id='${rowId}'`), "true", name);
     }
   }
-  assert.equal(producedIds.length, 19);
+  assert.equal(producedIds.length, 20);
   // A reused client request and identical audit payload must not collapse
   // two bare producer events or roll back the second business operation.
   const reusedRequest = requestId();
@@ -196,7 +195,8 @@ async function main() {
   }
   assert.equal(Number(psql(bootstrapUrl, `SELECT count(DISTINCT "idempotencyKey") FROM public."AuditLogOutbox" WHERE id IN ('${repeatedIds.join("','")}')`)), 2);
   const shapeClaims = await worker.$transaction((tx) => repository.claimAuditLogOutboxSlice(tx, { attemptedAt: new Date(), batchSize: 250 }));
-  assert.equal(shapeClaims.length, 21);
+  assert.equal(shapeClaims.length, 22);
+  assert.deepEqual(new Set(shapeClaims.map(claim => claim.id)), new Set([...producedIds, ...repeatedIds]));
   for (const claim of shapeClaims) {
     await worker.$transaction((tx) => repository.consumeAuditLogOutbox(tx, { jobId: claim.id, payloadDigest: claim.payloadDigest, attemptedAt: new Date() }));
   }

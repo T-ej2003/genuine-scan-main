@@ -606,6 +606,17 @@ describe("dialog recovery states", () => {
               operator: { name: "Priya Operator" },
               session: { confirmedItems: 10, remainingToPrint: 0 },
             } as any,
+            {
+              id: "job-sparse",
+              jobNumber: "PJ-SPARSE",
+              status: "CONFIRMED",
+              printMode: "LOCAL_AGENT",
+              quantity: 2,
+              createdAt: "2026-06-18T10:02:00.000Z",
+              runSummary: runSummary("job-sparse", "CONFIRMED", 2, {
+                confirmedCount: 2, serialRange: { kind: "sparse", startCode: null, endCode: null },
+              }),
+            },
           ]}
           printJobsLoading={false}
           canRequestReissue
@@ -643,6 +654,8 @@ describe("dialog recovery states", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Confirmed prints/i }));
     expect(screen.getByText("Range QR-000065 to QR-000074")).toBeInTheDocument();
+    expect(screen.getByText("Range Non-contiguous")).toBeInTheDocument();
+    expect(screen.getAllByText("Operator Not recorded").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /Back to operations/i }));
     fireEvent.click(screen.getByRole("button", { name: /Replacement labels/i }));
     expect(screen.queryByText(/source batch/i)).not.toBeInTheDocument();

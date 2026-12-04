@@ -24,7 +24,9 @@ export class C03AccessError extends Error {
 }
 
 const c03DatabaseAccessErrors = {
+  C03_IR_ACTOR_DENIED: ["Access denied to the selected incident tenant", 403],
   C03_INCIDENT_DENIED: ["Incident not found", 404],
+  C03_POLICY_DENIED: ["Access denied to the selected policy", 403],
 } as const;
 
 export const c03AccessErrorFromDatabase = (error: any): C03AccessError | null => {
@@ -57,11 +59,11 @@ export type C03VerifiedDbContext = CanonicalDbContext & {
   sessionId: string;
 };
 
-export const c03CanonicalDbContext = (context: CanonicalDbContext): CanonicalDbContext => ({
+export const c03CanonicalDbContext = (context: CanonicalDbContext, selectedScopeBound = false): CanonicalDbContext => ({
   userId: context.userId,
   role: context.role,
   organizationId: platformRoles.has(context.role as UserRole) ? null : context.organizationId ?? null,
-  licenseeId: platformRoles.has(context.role as UserRole) ? null : context.licenseeId ?? null,
+  licenseeId: selectedScopeBound || !platformRoles.has(context.role as UserRole) ? context.licenseeId ?? null : null,
   manufacturerId: context.manufacturerId ?? null,
   authAssurance: context.authAssurance,
   requestId: context.requestId,
@@ -186,9 +188,16 @@ export const withC03ActorTransaction = <T>(
   isolationLevel: Prisma.TransactionIsolationLevel = Prisma.TransactionIsolationLevel.Serializable
 ): Promise<T> => withCapabilityTransaction<T>(
   boundary,
-  callback,
+  async (tx, actor) => {
+    const selected = requireLicenseeSelector(String(boundary.licenseeId || "").trim(), actor);
+    if (/^(governance-|incident-response-policy-|sensitive-action-approval-(request|list)$)/.test(boundary.purpose)) {
+      // These legacy routines revalidate the selected resource against the live actor.
+      await tx.$queryRaw`SELECT set_config('app.licensee_id', ${selected.licenseeId}, true),
+        set_config('app.c03_licensee_id', ${selected.licenseeId}, true)`;
+    }
+    return callback(tx, selected);
+  },
   isolationLevel,
-  (context) => requireLicenseeSelector(String(boundary.licenseeId || "").trim(), context)
 );
 
 export const withC03ResourceTransaction = <T>(

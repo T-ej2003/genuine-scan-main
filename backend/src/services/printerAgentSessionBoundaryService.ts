@@ -27,6 +27,8 @@ import {
 } from "./localAgentProtocol";
 import { buildApprovedPrintPayload, type PrinterPayloadProfile, type PrintPayloadQr } from "./printPayloadService";
 import { publishPrintJobViewEvent } from "./printJobRealtimeService";
+import { bumpCacheNamespaceVersion } from "./versionedCacheService";
+import { logger } from "../utils/logger";
 import { publishPrinterConnectionChangeForUser } from "./printerConnectionService";
 import { qualifiedZebraRecoveryDevice } from "./printReceiptRecoveryService";
 import {
@@ -354,7 +356,10 @@ export const buildNextPrintChunkForSession = async (
       requestId: randomUUID(),
     },
   });
-  if (test) return { type: "test_label" as const, sessionId: session.id, ...test };
+  if (test) {
+    publishPrinterConnectionChangeForUser(session.manufacturerId);
+    return { type: "test_label" as const, sessionId: session.id, ...test };
+  }
 
   const claimed = await recordConnectorEvent({
     registrationId: session.registrationId,
@@ -497,6 +502,7 @@ export const handleTrustedSessionProgressMessage = async (
       reason: message.error || "Connector reported test-label failure.",
       connectorBoundary,
     });
+    publishPrinterConnectionChangeForUser(session.manufacturerId);
     return { ok: true as const };
   }
 
@@ -559,6 +565,11 @@ export const handleTrustedSessionProgressMessage = async (
   } else {
     await call("FAIL");
     chunk.terminal = "FAIL";
+  }
+  if (terminal) {
+    await bumpCacheNamespaceVersion("print-jobs").catch(() => {
+      logger.warn("Print-receipt cache invalidation failed", { printJobId: chunk.jobId, operation: terminal });
+    });
   }
   // Retain only a bounded receipt window; evicted identities fail closed.
   const completed = [...state.chunks].filter(([, receipt]) => receipt.terminal);

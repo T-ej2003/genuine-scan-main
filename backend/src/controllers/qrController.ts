@@ -16,7 +16,6 @@ import { getScopedBatchAllocationMapPayload } from "../services/stagingRlsBatchA
 import { resolveScopedLicenseeAccess } from "../services/manufacturerScopeService";
 import { summarizeQrStatusCounts } from "../services/qrStatusMetrics";
 import { createSensitiveActionApproval, SENSITIVE_ACTION_KEYS } from "../services/sensitiveActionApprovalService";
-import { listLatestDecisionByQrCodeIds } from "../services/verificationDecisionReadService";
 import { recordBreakGlassIssuanceMetric } from "../observability/verificationTrustMetrics";
 import { getBatchReleaseApprovalContext, releaseBatchForSupplyChain, requestOrApproveBatchRelease } from "../services/batchReleaseService";
 import {
@@ -35,6 +34,8 @@ import {
   visitQrCodePages,
   withQrBoundaryTransaction,
 } from "../rls-waves/session-c/c01/qrSystemRepository";
+import { readPrintingProjection } from "../rls-waves/session-c/c02/printingLifecycleRepository";
+import { C03AccessError } from "../rls-waves/session-c/c03/c03ActorBoundary";
 import { b03BoundaryForRequest } from "../rls-waves/session-b/b03/requestBoundary";
 
 /* ===================== SCHEMAS ===================== */
@@ -358,6 +359,10 @@ export const deleteBatch = async (req: AuthRequest, res: Response) => {
     });
     return res.json({ success: true, data: result });
   } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" && e.meta?.code === "P0001"
+      && /^ERROR:\s+INVALID_STATE_TRANSITION(?:\r?\n|$)/.test(String(e.meta.message || ""))) {
+      return res.status(409).json({ success: false, code: "INVALID_STATE_TRANSITION", error: "This batch cannot be deleted in its current state." });
+    }
     console.error("deleteBatch error:", e);
     return res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -644,6 +649,10 @@ export const blockQRCode = async (req: AuthRequest, res: Response) => {
 
     const approval = await createSensitiveActionApproval({
       actionKey: SENSITIVE_ACTION_KEYS.QR_BLOCK,
+      securityContext: {
+        databaseSessionCapability: String(req.databaseSessionCapability || ""),
+        requestId: qrRequestId(req),
+      },
       actor: {
         userId: req.user.userId,
         role: req.user.role,
@@ -674,9 +683,10 @@ export const blockQRCode = async (req: AuthRequest, res: Response) => {
         expiresAt: approval.expiresAt,
       },
     });
-  } catch (e: any) {
-    console.error("blockQRCode error:", e);
-    return res.status(400).json({ success: false, error: e?.message || "Bad request" });
+  } catch (e) {
+    if (e instanceof C03AccessError) return res.status(e.statusCode).json({ success: false, error: e.message });
+    console.error("blockQRCode failed", { requestId: qrRequestId(req), code: e instanceof Prisma.PrismaClientKnownRequestError ? e.code : null });
+    return res.status(500).json({ success: false, error: "Unable to request QR code block approval" });
   }
 };
 
@@ -697,14 +707,21 @@ export const blockBatch = async (req: AuthRequest, res: Response) => {
     }
     const id = paramsParsed.data.id;
 
-    const batch = await prisma.batch.findUnique({
-      where: { id },
-      select: { id: true, licenseeId: true },
+    const { batch } = await readPrintingProjection({
+      capability: String(req.databaseSessionCapability || ""),
+      requestId: qrRequestId(req),
+      operation: "BATCH",
+      subjectId: id,
+      options: { limit: 1 },
     });
     if (!batch) return res.status(404).json({ success: false, error: "Batch not found" });
 
     const approval = await createSensitiveActionApproval({
       actionKey: SENSITIVE_ACTION_KEYS.BATCH_BLOCK,
+      securityContext: {
+        databaseSessionCapability: String(req.databaseSessionCapability || ""),
+        requestId: qrRequestId(req),
+      },
       actor: {
         userId: req.user.userId,
         role: req.user.role,
@@ -734,9 +751,15 @@ export const blockBatch = async (req: AuthRequest, res: Response) => {
         expiresAt: approval.expiresAt,
       },
     });
-  } catch (e: any) {
-    console.error("blockBatch error:", e);
-    return res.status(400).json({ success: false, error: e?.message || "Bad request" });
+  } catch (e) {
+    if (e instanceof C03AccessError) return res.status(e.statusCode).json({ success: false, error: e.message });
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" &&
+        (e.meta?.code === "P0002" || (e.meta?.code === "42501" &&
+          String(e.meta?.message).trim() === "ERROR: PRINTING_BOUNDARY_DENIED"))) {
+      return res.status(404).json({ success: false, error: "Batch not found" });
+    }
+    console.error("blockBatch failed", { requestId: qrRequestId(req), code: e instanceof Prisma.PrismaClientKnownRequestError ? e.code : null });
+    return res.status(500).json({ success: false, error: "Unable to request batch block approval" });
   }
 };
 
@@ -829,18 +852,11 @@ export const getQRCodes = async (req: AuthRequest, res: Response) => {
 
     const { total, qrCodes } = await readQrCodesBoundary<any[]>({
       capability: String(req.databaseSessionCapability || ""), requestId: qrRequestId(req),
-      licenseeId: (req.query.licenseeId as string | undefined) || null, status, query: q, limit, offset,
+      licenseeId: (req.query.licenseeId as string | undefined) || null, status, query: q, limit, offset, enrichDecisions: true,
     });
-
-    const decisionMap = await listLatestDecisionByQrCodeIds(qrCodes.map((row) => row.id));
-    const enrichedQRCodes = qrCodes.map((row) => ({
-      ...row,
-      latestDecision: decisionMap.get(row.id) || null,
-    }));
-
-    return res.json({ success: true, data: { qrCodes: enrichedQRCodes, total, limit, offset } });
+    return res.json({ success: true, data: { qrCodes, total, limit, offset } });
   } catch (e: any) {
-    if (isScopeError(e)) {
+    if (isScopeError(e) || isQrBoundaryDenied(e)) {
       return res.status(404).json({ success: false, error: "QR codes not found" });
     }
     console.error("getQRCodes error:", e);
@@ -913,7 +929,9 @@ export const getPrintValidationEvidence = async (req: AuthRequest, res: Response
     return res.json({ success: true, data: report });
   } catch (e) {
     const statusCode = typeof (e as { statusCode?: unknown })?.statusCode === "number" ? Number((e as { statusCode: number }).statusCode) : 500;
-    if (statusCode === 404) return res.status(404).json({ success: false, error: "Validation evidence not found" });
+    if (statusCode === 404 || (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" && e.meta?.code === "P0002")) {
+      return res.status(404).json({ success: false, code: "VALIDATION_EVIDENCE_NOT_FOUND", error: "Validation evidence not found" });
+    }
     console.error("getPrintValidationEvidence error:", e);
     return res.status(500).json({ success: false, error: "Validation evidence is temporarily unavailable." });
   }

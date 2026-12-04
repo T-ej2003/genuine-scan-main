@@ -621,7 +621,7 @@ export const markNotificationRead = async (
   SELECT result."notification"
   FROM app_rls.b03_mark_notification_read(
     ${id(input.notificationId, "notificationId")}, ${id(input.userId, "userId")},
-    ${timestamp(input.readAt, "readAt")}, ${authenticatedRequestId(input.requestId)}
+    ${timestamp(input.readAt, "readAt")}::timestamptz AT TIME ZONE 'UTC', ${authenticatedRequestId(input.requestId)}
   ) AS result
   `), "app_rls.b03_mark_notification_read");
   json(row.notification);
@@ -635,7 +635,7 @@ export const markAllNotificationsRead = async (
   const row = exactlyOne(await db.$queryRaw<Array<{ count: number }>>(Prisma.sql`
   SELECT result."count"
   FROM app_rls.b03_mark_all_notifications_read(
-    ${id(input.userId, "userId")}, ${timestamp(input.readAt, "readAt")}, ${authenticatedRequestId(input.requestId)}
+    ${id(input.userId, "userId")}, ${timestamp(input.readAt, "readAt")}::timestamptz AT TIME ZONE 'UTC', ${authenticatedRequestId(input.requestId)}
   ) AS result
   `), "app_rls.b03_mark_all_notifications_read");
   integer(row.count, "count", 0, 1_000_000_000);
@@ -707,9 +707,95 @@ export const completeIncidentEmailDelivery = async (
       ${exactEnum(input.status, "status", ["QUEUED", "SENT", "FAILED"])},
       ${optional(input.smtpConfigSource, "smtpConfigSource", 128)},
       ${optional(input.usedFrom, "usedFrom", 320)},
-      ${timestamp(input.completedAt, "completedAt")}
+      ${timestamp(input.completedAt, "completedAt")}::timestamptz AT TIME ZONE 'UTC'
     ) AS result
   `), "app_rls.b03_complete_incident_email_delivery");
+
+export const acknowledgePolicyAlert = (
+  boundary: B03AuthenticatedFunctionBoundary,
+  input: { alertId: string; ipHash: string | null; mfaAgeMinutes: number }
+) => boundary.run(async db => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: {
+    alert: { licenseeId: string; incidentId: string | null }; changed: boolean;
+  } | null }>>`
+    SELECT app_rls.b03_acknowledge_policy_alert(${id(input.alertId, "alertId")},
+      ${input.ipHash}, ${authenticatedRequestId(boundary.requestId)}, ${input.mfaAgeMinutes}::integer) AS result
+  `, "app_rls.b03_acknowledge_policy_alert");
+  return row.result;
+});
+
+export const patchSecurityPolicy = (
+  boundary: B03AuthenticatedFunctionBoundary,
+  input: { licenseeId: string; patch: object; ipHash: string | null; mfaAgeMinutes: number }
+) => boundary.run(async db => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: Prisma.JsonValue }>>`
+    SELECT app_rls.b03_patch_security_policy(${input.licenseeId}::text, ${JSON.stringify(input.patch)}::jsonb,
+      ${input.ipHash}::text, ${authenticatedRequestId(boundary.requestId)}::text, ${input.mfaAgeMinutes}::integer) AS result
+  `, "app_rls.b03_patch_security_policy");
+  return row.result;
+});
+
+export const readBatchSla = (
+  boundary: B03AuthenticatedFunctionBoundary,
+  filters: { licenseeId?: string; limit: number }
+) => boundary.run(async db => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: {
+    stuckBatchHours: number;
+    batches: Array<{
+      id: string; name: string; licenseeId: string; manufacturerId: string | null;
+      manufacturerName: string | null; createdAt: string; printedAt: string | null;
+      firstScanAt: string | null; totalScans: number;
+    }>;
+  } }>>`
+    SELECT app_rls.b03_read_batch_sla(
+      ${filters.licenseeId ?? null}::text, ${filters.limit}::integer,
+      ${authenticatedRequestId(boundary.requestId)}::text
+    ) AS result
+  `, "app_rls.b03_read_batch_sla");
+  return row.result;
+});
+
+export const readScanLogs = (
+  boundary: B03AuthenticatedFunctionBoundary,
+  filters: {
+    licenseeId?: string; batchId?: string; code?: string; status?: string;
+    firstScan?: boolean; from?: Date; to?: Date; limit: number; offset: number;
+  }
+) => boundary.run(async db => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: {
+    total: number;
+    logs: Array<Record<string, unknown> & {
+      locationName: string | null; locationCity: string | null; locationRegion: string | null;
+      locationCountry: string | null; latitude: number | null; longitude: number | null;
+      userAgent: string | null; device: string | null;
+    }>;
+  } }>>`
+    SELECT app_rls.b03_list_scan_logs(
+      ${filters.licenseeId ?? null}::text, ${filters.batchId ?? null}::text,
+      ${filters.code ?? null}::text, ${filters.status ?? null}::text,
+      ${filters.firstScan ?? null}::boolean,
+      ${filters.from?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC',
+      ${filters.to?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC',
+      ${filters.limit}::integer, ${filters.offset}::integer,
+      ${authenticatedRequestId(boundary.requestId)}::text
+    ) AS result
+  `, "app_rls.b03_list_scan_logs");
+  return row.result;
+});
+
+export const listPolicyAlerts = async (
+  boundary: B03AuthenticatedFunctionBoundary,
+  filters: { licenseeId?: string; alertType?: string; severity?: string; acknowledged?: boolean; limit: number; offset: number }
+) => boundary.run(async db => {
+  const row = exactlyOne(await db.$queryRaw<Array<{ result: Prisma.JsonValue }>>`
+    SELECT app_rls.b03_list_policy_alerts(
+      ${filters.licenseeId ?? null}, ${filters.alertType ?? null}, ${filters.severity ?? null},
+      ${filters.acknowledged ?? null}::boolean, ${filters.limit}::integer, ${filters.offset}::integer,
+      ${authenticatedRequestId(boundary.requestId)}
+    ) AS result
+  `, "app_rls.b03_list_policy_alerts");
+  return row.result;
+});
 
 const supportProjection = (value: Prisma.JsonValue, operation: string) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {

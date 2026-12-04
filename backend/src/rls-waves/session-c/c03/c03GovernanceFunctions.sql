@@ -171,6 +171,7 @@ CREATE OR REPLACE FUNCTION app_rls.c03_upsert_tenant_feature_flag(key text, enab
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
 AS $$
+#variable_conflict use_column
 DECLARE actor record; replay record; row record; response jsonb; approval_id text;
 DECLARE payload jsonb;
 BEGIN
@@ -180,9 +181,10 @@ BEGIN
     RAISE EXCEPTION 'C03_FEATURE_FLAG_INVALID' USING ERRCODE='22023';
   END IF;
   payload := jsonb_build_object('licenseeId',actor.licensee_id,'key',key,'enabled',enabled,'config',config);
+  approval_id := app_rls.c03_require_governance_approval('FEATURE_FLAG_UPSERT',payload);
+  PERFORM set_config('app.c03_feature_flag_key',key,true);
   SELECT * INTO replay FROM app_rls.c03_governance_replay('feature-flag:'||key,payload);
   IF replay.replayed THEN RETURN replay.result || '{"__c03Replay":true}'::jsonb; END IF;
-  approval_id := app_rls.c03_require_governance_approval('FEATURE_FLAG_UPSERT',payload);
   INSERT INTO public."TenantFeatureFlag" (id,"licenseeId",key,enabled,config,"updatedByUserId","updatedAt")
   VALUES (gen_random_uuid()::text,actor.licensee_id,key,enabled,config,actor.user_id,transaction_timestamp())
   ON CONFLICT ("licenseeId",key) DO UPDATE SET enabled=EXCLUDED.enabled,config=EXCLUDED.config,
@@ -193,6 +195,7 @@ BEGIN
     jsonb_build_object('key',key,'enabled',enabled,'approvalId',approval_id));
   PERFORM app_rls.c03_mark_governance_approval_executed(approval_id);
   PERFORM app_rls.c03_complete_governance_command('feature-flag:'||key,response);
+  PERFORM set_config('app.c03_feature_flag_key','',true);
   RETURN response || '{"__c03Replay":false}'::jsonb;
 END;
 $$;
@@ -231,7 +234,7 @@ RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
 AS $$
 DECLARE actor record; replay record; policy record;
-DECLARE job record; cutoff_at timestamptz; evaluated integer; eligible integer; response jsonb;
+DECLARE job record; job_id text:=gen_random_uuid()::text; cutoff_at timestamptz; evaluated integer; eligible integer; response jsonb;
 BEGIN
   IF mode NOT IN ('PREVIEW','APPLY') THEN RAISE EXCEPTION 'C03_RETENTION_MODE_INVALID' USING ERRCODE='22023'; END IF;
   IF mode='APPLY' THEN
@@ -250,14 +253,16 @@ BEGIN
     INTO evaluated,eligible
     FROM public."IncidentEvidence" evidence JOIN public."Incident" incident ON incident.id=evidence."incidentId"
    WHERE incident."licenseeId"=actor.licensee_id AND evidence."createdAt"<cutoff_at;
-  INSERT INTO public."EvidenceRetentionJob"
+  PERFORM set_config('app.c03_retention_job_id',job_id,true);
+  INSERT INTO public."EvidenceRetentionJob" AS retained
     (id,"licenseeId",status,mode,"cutoffAt","recordsEvaluated","recordsPurged","recordsExported",summary,
      "startedByUserId","startedAt","finishedAt")
-  VALUES (gen_random_uuid()::text,actor.licensee_id,'PREVIEW','PREVIEW',cutoff_at,evaluated,0,0,
+  VALUES (job_id,actor.licensee_id,'PREVIEW','PREVIEW',cutoff_at,evaluated,0,0,
     jsonb_build_object('eligibleCount',eligible,'skippedDueToLegalHold',evaluated-eligible,
       'purgeEnabled',policy."purgeEnabled"),actor.user_id,transaction_timestamp(),transaction_timestamp())
-  RETURNING id,"licenseeId",status,mode,"cutoffAt","recordsEvaluated","recordsPurged",
-    "recordsExported",summary,"startedByUserId","startedAt","finishedAt","createdAt" INTO job;
+  RETURNING retained.id,retained."licenseeId",retained.status,retained.mode,retained."cutoffAt",
+    retained."recordsEvaluated",retained."recordsPurged",retained."recordsExported",retained.summary,
+    retained."startedByUserId",retained."startedAt",retained."finishedAt" INTO job;
   response := jsonb_build_object('job',to_jsonb(job),'policy',to_jsonb(policy),'cutoffAt',cutoff_at,
     'evaluated',evaluated,'eligible',eligible,'purged',0,'exported',0);
   PERFORM app_rls.c03_governance_audit('EVIDENCE_RETENTION_JOB_PREVIEWED','EvidenceRetentionJob',job.id,

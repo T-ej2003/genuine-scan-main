@@ -6,6 +6,7 @@ const repository = require(path.join(dist, "rls-waves/session-c/c02/printingLife
 const tokens = require(path.join(dist, "services/qrTokenService"));
 const originals = {
   readPrintingProjection: repository.readPrintingProjection,
+  readPrintingIssuanceTime: repository.readPrintingIssuanceTime,
   createPrintingJob: repository.createPrintingJob,
   signQrPayload: tokens.signQrPayload,
   hashToken: tokens.hashToken,
@@ -18,6 +19,7 @@ const printerId = "40000000-0000-4000-8000-000000000002";
 const jobId = "40000000-0000-4000-8000-000000000003";
 const sessionId = "40000000-0000-4000-8000-000000000004";
 const events = [];
+const issuedAt = new Date("2026-12-03T11:30:00.123Z");
 let committedPayloadType = null;
 let printerProfile = { id: printerId, connectionType: "LOCAL_AGENT", commandLanguage: "ZPL", capabilitySummary: { languages: ["ZPL"], dpi: 300 } };
 
@@ -25,10 +27,14 @@ const run = async () => {
   repository.readPrintingProjection = async ({ operation }) => operation === "PRINTABLE_ITEMS"
     ? { batch: { id: batchId, manufacturerId: "maker" }, printableItems: [{ id: "qr", batchId, licenseeId: "licensee" }] }
     : printerProfile;
-  tokens.signQrPayload = () => "signed-fixture";
+  repository.readPrintingIssuanceTime = async () => issuedAt;
+  tokens.signQrPayload = (payload) => {
+    assert.equal(payload.iat, Math.floor(issuedAt.getTime() / 1000));
+    return "signed-fixture";
+  };
   tokens.hashToken = () => "token-hash";
   tokens.randomNonce = () => "nonce";
-  tokens.getQrTokenExpiryDate = () => new Date(Date.now() + 60_000);
+  tokens.getQrTokenExpiryDate = (start) => new Date(start.getTime() + 60_000);
   const { createPrintJobRecords } = require(path.join(dist, "services/printJobCreationTransactionService"));
   const params = {
     capability: "C".repeat(43), requestId: "40000000-0000-4000-8000-000000000005",
@@ -46,6 +52,8 @@ const run = async () => {
   events.length = 0;
   repository.createPrintingJob = async (input) => {
     committedPayloadType = input.payloadType;
+    assert.equal(input.items[0].tokenIssuedAt, issuedAt.toISOString());
+    assert.equal(input.items[0].tokenExpiresAt, new Date(issuedAt.getTime() + 60_000).toISOString());
     events.push("database_commit");
     return { job: { id: jobId }, session: { id: sessionId }, preparedCount: 1 };
   };

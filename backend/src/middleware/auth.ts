@@ -334,7 +334,7 @@ export const authenticateSSE = async (req: AuthRequest, res: Response, next: Nex
   }
 };
 
-const stepUpRequired = (
+export const stepUpRequired = (
   res: Response,
   input: {
     message: string;

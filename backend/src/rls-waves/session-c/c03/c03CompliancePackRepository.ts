@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 
 import type { C03VerifiedDbContext } from "./c03ActorBoundary";
 
-type ComplianceDb = Pick<Prisma.TransactionClient, "$queryRaw" | "compliancePackJob">;
+type ComplianceDb = Pick<Prisma.TransactionClient, "$queryRaw">;
 type JsonRow = { result: Prisma.JsonValue };
 
 const json = (value: unknown) => JSON.stringify(value ?? {});
@@ -74,35 +74,17 @@ export const failCompliancePackJobInTransaction = async <T>(
 
 export const listCompliancePackJobsInTransaction = async (
   tx: ComplianceDb,
-  input: { licenseeId: string; limit: number; offset: number }
-) => {
-  const where = { licenseeId: input.licenseeId };
-  const [jobs, total] = await Promise.all([
-    tx.compliancePackJob.findMany({
-      where,
-      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
-      take: input.limit,
-      skip: input.offset,
-      select: {
-        id: true,
-        licenseeId: true,
-        status: true,
-        triggerType: true,
-        periodFrom: true,
-        periodTo: true,
-        fileName: true,
-        signatureAlgorithm: true,
-        startedByUserId: true,
-        startedAt: true,
-        finishedAt: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    }),
-    tx.compliancePackJob.count({ where }),
-  ]);
-  return { jobs, total };
-};
+  authority: C03VerifiedDbContext,
+  input: { limit: number; offset: number }
+) => requiredObject<{ jobs: Prisma.JsonObject[]; total: number }>(
+  await tx.$queryRaw<JsonRow[]>`
+    SELECT app_rls.c03_list_compliance_pack_jobs(
+      ${authority.databaseSessionCapability}, ${authority.requestId}, ${authority.licenseeId},
+      ${input.limit}::integer, ${input.offset}::integer
+    ) AS result
+  `,
+  "list compliance pack jobs"
+);
 
 export const loadCompliancePackJobInTransaction = async <T>(
   tx: ComplianceDb,

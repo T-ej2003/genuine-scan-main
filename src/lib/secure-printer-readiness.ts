@@ -3,6 +3,7 @@ import { sanitizePrinterUiError } from "@/lib/printer-user-facing";
 type PrinterStatusLike = {
   connected?: boolean | null;
   eligibleForPrinting?: boolean | null;
+  diagnosticRecoveryRequired?: boolean | null;
   trusted?: boolean | null;
   compatibilityMode?: boolean | null;
   stale?: boolean | null;
@@ -41,6 +42,7 @@ export type SecurePrintReadiness = {
     | "HELPER_OFFLINE"
     | "CONNECTOR_UPDATE_REQUIRED"
     | "SECURE_SESSION_MISSING"
+    | "DIAGNOSTIC_RECOVERY_REQUIRED"
     | "PRINTER_NOT_ELIGIBLE";
   badgeLabel: "Ready" | "Needs check" | "Blocked";
   tone: "success" | "warning" | "danger";
@@ -62,6 +64,7 @@ export const isSecurePrintReady = (status?: PrinterStatusLike | null) =>
       !status?.connectorUpdateRequired &&
       !status?.persistentSessionUpdateRequired &&
       status?.eligibleForPrinting &&
+      !status?.diagnosticRecoveryRequired &&
       status?.trusted &&
 	      status?.securePrinterSession !== false &&
 	      status?.freshHelperHeartbeat !== false &&
@@ -87,6 +90,19 @@ export const buildSecurePrintReadiness = (status?: PrinterStatusLike | null): Se
       tone: "success",
       summary: `${printerLabel(status)} is ready to print.`,
       detail: "The printer helper has a fresh trusted session.",
+      recoveryAction: "none",
+      canRetry: false,
+    };
+  }
+
+  if (status?.diagnosticRecoveryRequired) {
+    return {
+      ready: false,
+      reasonCode: "DIAGNOSTIC_RECOVERY_REQUIRED",
+      badgeLabel: "Blocked",
+      tone: "danger",
+      summary: "Printer diagnostic recovery required.",
+      detail: "Verify the outcome of the previous test label before printing or sending another test.",
       recoveryAction: "none",
       canRetry: false,
     };

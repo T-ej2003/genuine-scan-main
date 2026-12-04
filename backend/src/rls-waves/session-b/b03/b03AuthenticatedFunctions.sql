@@ -201,6 +201,7 @@ BEGIN
   IF actor.role='MANUFACTURER_ADMIN' AND p_audience NOT IN ('MANUFACTURER','ALL') THEN
     RAISE EXCEPTION 'B03_NOTIFICATION_AUDIENCE_DENIED' USING ERRCODE='42501';
   END IF;
+  PERFORM set_config('app.b03_incident_id',coalesce(p_incident_id,''),true);
   IF p_incident_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM public."Incident" i
     WHERE i.id=p_incident_id AND (p_licensee_id IS NULL OR i."licenseeId"=p_licensee_id)
@@ -230,6 +231,7 @@ BEGIN
       AND (p_organization_id IS NULL OR u."orgId"=p_organization_id)
     ORDER BY u.id
   LOOP
+    PERFORM set_config('app.b03_target_user_id',recipient.id,true);
     FOREACH channel_value IN ARRAY p_channels LOOP
       notification_id:=gen_random_uuid()::text;
       INSERT INTO public."Notification"(
@@ -450,7 +452,7 @@ BEGIN
      OR abs(extract(epoch FROM (p_read_at-clock_timestamp())))>300 THEN
     RAISE EXCEPTION 'B03_NOTIFICATION_READ_DENIED' USING ERRCODE='42501';
   END IF;
-  PERFORM set_config('app.b03_operation','notification-read-update',true);
+  PERFORM set_config('app.b03_operation','notification-read-all',true);
   UPDATE public."Notification" n
   SET "readAt"=p_read_at,"updatedAt"=clock_timestamp()
   WHERE n."userId"=actor.user_id AND n.channel='WEB' AND n."readAt" IS NULL;
@@ -698,28 +700,37 @@ BEGIN
   FROM app_rls.b03_require_authenticated_actor(current_setting('app.request_id', true));
   IF p_status NOT IN ('QUEUED','SENT','FAILED')
      OR p_idempotency_key !~ '^[0-9a-f]{64}$'
-     OR p_completed_at IS NULL OR abs(extract(epoch FROM (p_completed_at-clock_timestamp())))>300 THEN
+     OR p_completed_at IS NULL OR abs(extract(epoch FROM (p_completed_at-(clock_timestamp() AT TIME ZONE 'UTC'))))>300 THEN
     RAISE EXCEPTION 'B03_INCIDENT_EMAIL_INPUT_DENIED' USING ERRCODE='22023';
   END IF;
   PERFORM set_config('app.b03_operation','incident-email-complete',true);
   PERFORM set_config('app.b03_delivery_id',p_delivery_id,true);
-  SELECT k.id,k."responsePayload",k."completedAt"
+  SELECT k.id,k.scope,k."responsePayload",k."completedAt"
     INTO idem FROM public."ActionIdempotencyKey" k
   WHERE k."keyHash"=p_idempotency_key AND k.action='b03-incident-email' FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'B03_INCIDENT_EMAIL_CLAIM_REQUIRED' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND OR p_delivery_id IS DISTINCT FROM (idem."responsePayload"->>'deliveryId') THEN
+    RAISE EXCEPTION 'B03_INCIDENT_EMAIL_CLAIM_REQUIRED' USING ERRCODE='42501';
+  END IF;
+  PERFORM set_config('app.b03_incident_id',idem.scope,true);
+  SELECT i."licenseeId" INTO delivery_licensee_id
+  FROM public."Incident" i WHERE i.id=idem.scope;
+  IF NOT FOUND OR (actor.role='LICENSEE_ADMIN' AND actor.licensee_id IS DISTINCT FROM delivery_licensee_id)
+     OR (actor.role='MANUFACTURER_ADMIN' AND NOT EXISTS (
+       SELECT 1 FROM public."ManufacturerLicenseeLink" ml
+       WHERE ml."manufacturerId"=actor.user_id AND ml."licenseeId"=delivery_licensee_id
+     )) THEN
+    RAISE EXCEPTION 'B03_INCIDENT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
   IF idem."completedAt" IS NOT NULL THEN
     RETURN QUERY SELECT idem."responsePayload"->>'deliveryId',
       idem."responsePayload"->>'eventId',idem."responsePayload"->>'auditLogId';
     RETURN;
   END IF;
+  PERFORM set_config('app.b03_licensee_id',coalesce(delivery_licensee_id,''),true);
   SELECT c.id,c."incidentId",c."attemptedFrom",c."replyTo"
     INTO delivery FROM public."IncidentCommunication" c
-  WHERE c.id=p_delivery_id AND c.id=(idem."responsePayload"->>'deliveryId') FOR UPDATE;
+  WHERE c.id=p_delivery_id AND c."incidentId"=idem.scope FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'B03_INCIDENT_EMAIL_CLAIM_REQUIRED' USING ERRCODE='42501'; END IF;
-  PERFORM set_config('app.b03_incident_id',delivery."incidentId",true);
-  SELECT i."licenseeId" INTO STRICT delivery_licensee_id
-  FROM public."Incident" i WHERE i.id=delivery."incidentId";
-  PERFORM set_config('app.b03_licensee_id',coalesce(delivery_licensee_id,''),true);
   UPDATE public."IncidentCommunication" c SET
     "providerMessageId"=p_provider_message_id,"errorMessage"=p_email_error_code,
     "usedFrom"=p_used_from,status=p_status::public."IncidentCommStatus"
@@ -748,6 +759,121 @@ BEGIN
   RETURN QUERY SELECT p_delivery_id,event_id,audit_id;
 END
 $fn$;
+
+CREATE OR REPLACE FUNCTION app_rls.b03_list_policy_alerts(
+  p_licensee_id text,p_alert_type text,p_severity text,p_acknowledged boolean,
+  p_limit integer,p_offset integer,p_request_id text
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE actor record;
+DECLARE page jsonb;
+DECLARE total bigint;
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN') THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF p_limit NOT BETWEEN 1 AND 500 OR p_offset NOT BETWEEN 0 AND 100000 THEN
+    RAISE EXCEPTION 'B03_POLICY_ALERT_INPUT_DENIED' USING ERRCODE='22023';
+  END IF;
+  PERFORM app_rls.b03_assert_requested_scope(p_licensee_id,NULL);
+  PERFORM set_config('app.b03_operation','policy-alert-list',true);
+  WITH matched AS NOT MATERIALIZED (
+    SELECT a.id,a."licenseeId",a."alertType",a.severity,a.message,a.score,a."policyRuleId",
+      a."incidentId",a."batchId",a."qrCodeId",a."manufacturerId",a."acknowledgedAt",
+      a."acknowledgedByUserId",a.details,a."createdAt"
+    FROM public."PolicyAlert" a WHERE (p_licensee_id IS NULL OR a."licenseeId"=p_licensee_id)
+      AND (p_alert_type IS NULL OR a."alertType"=p_alert_type::public."PolicyAlertType")
+      AND (p_severity IS NULL OR a.severity=p_severity::public."AlertSeverity")
+      AND (p_acknowledged IS NULL OR (a."acknowledgedAt" IS NOT NULL)=p_acknowledged)
+  )
+  SELECT (SELECT count(*) FROM matched),
+    coalesce(jsonb_agg(to_jsonb(row) ORDER BY row."createdAt" DESC,row.id DESC),'[]'::jsonb)
+  INTO total,page
+  FROM (SELECT * FROM matched ORDER BY "createdAt" DESC,id DESC LIMIT p_limit OFFSET p_offset) row;
+
+  PERFORM set_config('app.b03_policy_alert_user_ids',coalesce((
+    SELECT string_agg(DISTINCT ref,',') FROM jsonb_array_elements(page) e
+    CROSS JOIN LATERAL unnest(ARRAY[e->>'manufacturerId',e->>'acknowledgedByUserId']) AS ids(ref)
+  ),''),true);
+  RETURN jsonb_build_object('total',total,'limit',p_limit,'offset',p_offset,'alerts',
+    coalesce((SELECT jsonb_agg(e||jsonb_build_object(
+      'createdAt',to_char((e->>'createdAt')::timestamp,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'acknowledgedAt',to_char((e->>'acknowledgedAt')::timestamp,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'batch',(SELECT jsonb_build_object('id',b.id,'name',b.name) FROM public."Batch" b
+        WHERE b.id=e->>'batchId' AND b."licenseeId"=e->>'licenseeId'),
+      'qrCode',(SELECT jsonb_build_object('id',q.id,'code',q.code) FROM public."QRCode" q
+        WHERE q.id=e->>'qrCodeId' AND q."licenseeId"=e->>'licenseeId'),
+      'manufacturer',(SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email) FROM public."User" u
+        WHERE u.id=e->>'manufacturerId'),
+      'acknowledgedByUser',(SELECT jsonb_build_object('id',u.id,'name',u.name,'email',u.email) FROM public."User" u
+        WHERE u.id=e->>'acknowledgedByUserId')
+    ) ORDER BY ordinality) FROM jsonb_array_elements(page) WITH ORDINALITY AS rows(e,ordinality)),'[]'::jsonb));
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_list_policy_alerts(text,text,text,boolean,integer,integer,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION app_rls.b03_acknowledge_policy_alert(p_alert_id text,p_ip_hash text,p_request_id text,p_mfa_age_minutes integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE actor record;
+DECLARE alert record;
+DECLARE did_update boolean;
+DECLARE tenant text;
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN') THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND NOT EXISTS (
+    SELECT 1 FROM app_rls.require_recent_mfa_session(
+      current_setting('app.auth_session_id',true),clock_timestamp() AT TIME ZONE 'UTC',p_mfa_age_minutes)
+  ) THEN RAISE EXCEPTION 'RECENT_MFA_DENIED' USING ERRCODE='42501'; END IF;
+  IF p_alert_id IS NULL OR p_alert_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     OR (p_ip_hash IS NOT NULL AND length(p_ip_hash)>160) THEN
+    RAISE EXCEPTION 'B03_POLICY_ALERT_INPUT_DENIED' USING ERRCODE='22023';
+  END IF;
+  IF actor.role='LICENSEE_ADMIN' AND actor.licensee_id IS NULL THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  PERFORM app_rls.b03_assert_requested_scope(actor.licensee_id,NULL);
+  PERFORM set_config('app.b03_operation','policy-alert-ack',true),
+          set_config('app.b03_policy_alert_id',p_alert_id,true);
+  SELECT a."licenseeId" INTO tenant FROM public."PolicyAlert" a WHERE a.id=p_alert_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  PERFORM app_rls.b03_assert_requested_scope(tenant,NULL);
+  UPDATE public."PolicyAlert" a SET "acknowledgedAt"=clock_timestamp(),"acknowledgedByUserId"=actor.user_id
+    WHERE a.id=p_alert_id AND a."licenseeId"=tenant AND a."acknowledgedAt" IS NULL;
+  did_update:=FOUND;
+  SELECT a.id,a."licenseeId",a."alertType",a.severity,a.message,a.score,a."policyRuleId",a."incidentId",
+    a."batchId",a."qrCodeId",a."manufacturerId",a."acknowledgedAt",a."acknowledgedByUserId",a.details,a."createdAt"
+    INTO STRICT alert FROM public."PolicyAlert" a WHERE a.id=p_alert_id AND a."licenseeId"=tenant;
+  IF did_update THEN
+    INSERT INTO public."AuditLog"(id,"userId","orgId","licenseeId",action,"entityType","entityId",details,"ipHash")
+    VALUES(gen_random_uuid()::text,actor.user_id,actor.organization_id,tenant,'ACKNOWLEDGE_POLICY_ALERT','PolicyAlert',p_alert_id,
+      jsonb_build_object('alertType',alert."alertType",'severity',alert.severity,'requestId',p_request_id),p_ip_hash);
+    INSERT INTO public."Notification"(id,"userId","orgId","licenseeId","incidentId",audience,channel,type,title,body,data,"updatedAt")
+    SELECT gen_random_uuid()::text,u.id,u."orgId",u."licenseeId",alert."incidentId",
+      CASE WHEN u.role='LICENSEE_ADMIN' THEN 'LICENSEE_ADMIN'::public."NotificationAudience" ELSE 'SUPER_ADMIN' END,
+      'WEB','policy_alert_acknowledged','Policy alert acknowledged',
+      'Alert '||left(p_alert_id,8)||' was acknowledged.',
+      jsonb_build_object('alertId',p_alert_id,'alertType',alert."alertType",'severity',alert.severity,'licenseeId',tenant,'targetRoute','/ir'),
+      clock_timestamp()
+    FROM public."User" u WHERE u."isActive" AND u.status='ACTIVE' AND u."deletedAt" IS NULL AND u."disabledAt" IS NULL
+      AND (u.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') OR (u.role='LICENSEE_ADMIN' AND u."licenseeId"=tenant));
+  END IF;
+  RETURN jsonb_build_object('alert',to_jsonb(alert)||jsonb_build_object(
+    'createdAt',to_char(alert."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'acknowledgedAt',to_char(alert."acknowledgedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  ),'changed',did_update);
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_acknowledge_policy_alert(text,text,text,integer) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION app_rls.b03_list_support_tickets(
   p_licensee_id text,p_status text,p_priority text,p_search text,
@@ -1411,3 +1537,181 @@ $fn$;
 
 REVOKE ALL ON FUNCTION app_rls.b03_claim_support_response_emails(timestamp without time zone,integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_rls.b03_complete_support_response_email(text,text,text,text,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION app_rls.b03_read_batch_sla(p_licensee_id text,p_limit integer,p_request_id text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public
+AS $fn$
+DECLARE actor record;
+DECLARE result jsonb;
+DECLARE scan_source regclass := coalesce(to_regclass('public."QrScanLogReportingView"'),'public."QrScanLog"'::regclass);
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN') THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 2000 THEN
+    RAISE EXCEPTION 'B03_REPORT_INPUT_DENIED' USING ERRCODE='22023';
+  END IF;
+  p_licensee_id:=coalesce(p_licensee_id,CASE WHEN actor.role='LICENSEE_ADMIN' THEN actor.licensee_id END);
+  IF actor.role='LICENSEE_ADMIN' AND p_licensee_id IS NULL THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  PERFORM app_rls.b03_assert_requested_scope(p_licensee_id,NULL);
+  PERFORM set_config('app.b03_operation','batch-sla-read',true);
+  EXECUTE format($query$
+    WITH batches AS MATERIALIZED (
+      SELECT b.id,b.name,b."licenseeId",b."manufacturerId",b."createdAt",b."printedAt"
+      FROM public."Batch" b WHERE $1 IS NULL OR b."licenseeId"=$1
+      ORDER BY b."createdAt" DESC,b.id DESC LIMIT $2
+    ), rollups AS (
+      SELECT r."batchId",min(r."firstScannedAt") AS first_scan,sum(r."totalScanEvents") AS total
+      FROM public."ScanMetricsHourlyRollup" r JOIN batches b ON r."batchId"=b.id AND r."licenseeId"=b."licenseeId"
+      GROUP BY r."batchId"
+    ), rows AS (
+      SELECT b.*,u.name AS "manufacturerName",
+        to_char(coalesce(r.first_scan,s.first_scan),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "firstScanAt",
+        coalesce(r.total,s.total,0) AS "totalScans"
+      FROM batches b LEFT JOIN rollups r ON r."batchId"=b.id
+      LEFT JOIN public."User" u ON u.id=b."manufacturerId"
+      LEFT JOIN LATERAL (
+        SELECT min(s."scannedAt") AS first_scan,count(*) AS total FROM %s s
+        WHERE r."batchId" IS NULL AND s."batchId"=b.id AND s."licenseeId"=b."licenseeId"
+      ) s ON r."batchId" IS NULL
+    )
+    SELECT jsonb_build_object('stuckBatchHours',coalesce((
+      SELECT p."stuckBatchHours" FROM public."SecurityPolicy" p WHERE p."licenseeId"=$1
+    ),24),'batches',coalesce(jsonb_agg(to_jsonb(rows)||jsonb_build_object(
+      'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'printedAt',to_char("printedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+      ORDER BY "createdAt" DESC,id DESC),'[]'::jsonb)) FROM rows
+  $query$,scan_source) INTO result USING p_licensee_id,p_limit;
+  RETURN result;
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_read_batch_sla(text,integer,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION app_rls.b03_list_scan_logs(
+  p_licensee_id text,p_batch_id text,p_code text,p_status text,p_first_scan boolean,
+  p_from timestamp without time zone,p_to timestamp without time zone,p_limit integer,p_offset integer,p_request_id text
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public
+AS $fn$
+DECLARE actor record;
+DECLARE result jsonb;
+DECLARE manufacturer_id text;
+DECLARE reporting_view regclass := to_regclass('public."QrScanLogReportingView"');
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','MANUFACTURER_ADMIN') THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 OR p_offset IS NULL OR p_offset<0 THEN
+    RAISE EXCEPTION 'B03_REPORT_INPUT_DENIED' USING ERRCODE='22023';
+  END IF;
+  IF actor.role='LICENSEE_ADMIN' THEN
+    p_licensee_id:=coalesce(p_licensee_id,actor.licensee_id);
+    IF p_licensee_id IS NULL THEN
+      RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+    END IF;
+  ELSIF actor.role='MANUFACTURER_ADMIN' THEN
+    manufacturer_id:=actor.user_id;
+  END IF;
+  IF actor.role<>'MANUFACTURER_ADMIN' OR p_licensee_id IS NOT NULL THEN
+    PERFORM app_rls.b03_assert_requested_scope(p_licensee_id,NULL);
+  ELSE
+    PERFORM set_config('app.b03_licensee_id','',true);
+  END IF;
+  PERFORM set_config('app.b03_operation','scan-log-read',true);
+  EXECUTE format($query$
+    WITH matched AS NOT MATERIALIZED (
+      SELECT s.id,s.code,s."qrCodeId",s."licenseeId",s."batchId",s.status,s."scannedAt",
+        s."isFirstScan",s."scanCount",s."customerUserId",s."ownershipId",s."ownershipMatchMethod",
+        s."isTrustedOwnerContext",s."ipAddress",s."userAgent",s.device,s.latitude,s.longitude,
+        s.accuracy,s."locationName",s."locationCountry",s."locationRegion",s."locationCity",
+        %s AS archived
+      FROM %s s
+      WHERE ($1 IS NULL OR s."licenseeId"=$1)
+        AND ($2 IS NULL OR s."batchId"=$2)
+        AND ($3 IS NULL OR s.code ILIKE '%%'||$3||'%%')
+        AND ($4 IS NULL OR s.status=$4::public."QRStatus")
+        AND ($5 IS NULL OR s."isFirstScan"=$5)
+        AND ($6 IS NULL OR s."scannedAt">=$6)
+        AND ($7 IS NULL OR s."scannedAt"<=$7)
+        AND ($10 IS NULL OR EXISTS (
+          SELECT 1 FROM public."Batch" b WHERE b.id=s."batchId" AND b."licenseeId"=s."licenseeId"
+            AND b."manufacturerId"=$10
+        ))
+    )
+    SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'logs',
+      coalesce(jsonb_agg(to_jsonb(row)||jsonb_build_object(
+        'scannedAt',to_char(row."scannedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'licensee',CASE WHEN l.id IS NOT NULL THEN jsonb_build_object('id',l.id,'name',l.name,'prefix',l.prefix) END,
+        'qrCode',CASE WHEN q.id IS NOT NULL THEN jsonb_build_object('id',q.id,'code',q.code,'status',q.status) END
+      ) ORDER BY row."scannedAt" DESC,row.id DESC),'[]'::jsonb))
+    FROM (SELECT * FROM matched ORDER BY "scannedAt" DESC,id DESC LIMIT $8 OFFSET $9) row
+    LEFT JOIN public."Licensee" l ON l.id=row."licenseeId"
+    LEFT JOIN public."QRCode" q ON q.id=row."qrCodeId" AND q."licenseeId"=row."licenseeId"
+  $query$,CASE WHEN reporting_view IS NULL THEN 'false' ELSE 'coalesce(s.archived,false)' END,
+          coalesce(reporting_view,'public."QrScanLog"'::regclass))
+  INTO result USING p_licensee_id,p_batch_id,p_code,p_status,p_first_scan,p_from,p_to,p_limit,p_offset,manufacturer_id;
+  RETURN result;
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_list_scan_logs(text,text,text,text,boolean,timestamp without time zone,timestamp without time zone,integer,integer,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION app_rls.b03_patch_security_policy(
+  p_licensee_id text,p_patch jsonb,p_ip_hash text,p_request_id text,p_mfa_age_minutes integer
+) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
+DECLARE actor record;
+DECLARE policy record;
+BEGIN
+  SELECT * INTO actor FROM app_rls.b03_require_authenticated_actor(p_request_id);
+  IF actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN') OR p_licensee_id IS NULL THEN
+    RAISE EXCEPTION 'B03_TENANT_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND NOT EXISTS (
+    SELECT 1 FROM app_rls.require_recent_mfa_session(
+      current_setting('app.auth_session_id',true),clock_timestamp() AT TIME ZONE 'UTC',p_mfa_age_minutes)
+  ) THEN RAISE EXCEPTION 'RECENT_MFA_DENIED' USING ERRCODE='42501'; END IF;
+  IF jsonb_typeof(p_patch) IS DISTINCT FROM 'object' OR p_patch='{}'::jsonb OR EXISTS (
+    SELECT 1 FROM jsonb_each(p_patch) AS field(k,v)
+    WHERE CASE k
+      WHEN 'autoBlockEnabled' THEN jsonb_typeof(v)<>'boolean'
+      WHEN 'autoBlockBatchOnVelocity' THEN jsonb_typeof(v)<>'boolean'
+      WHEN 'multiScanThreshold' THEN jsonb_typeof(v)<>'number' OR v::numeric NOT BETWEEN 2 AND 100 OR v::numeric<>trunc(v::numeric)
+      WHEN 'geoDriftThresholdKm' THEN jsonb_typeof(v)<>'number' OR v::numeric NOT BETWEEN 1 AND 20000
+      WHEN 'velocitySpikeThresholdPerMin' THEN jsonb_typeof(v)<>'number' OR v::numeric NOT BETWEEN 1 AND 10000 OR v::numeric<>trunc(v::numeric)
+      WHEN 'stuckBatchHours' THEN jsonb_typeof(v)<>'number' OR v::numeric NOT BETWEEN 1 AND 8760 OR v::numeric<>trunc(v::numeric)
+      ELSE true END
+  ) THEN RAISE EXCEPTION 'B03_POLICY_INPUT_DENIED' USING ERRCODE='22023'; END IF;
+  PERFORM app_rls.b03_assert_requested_scope(p_licensee_id,NULL);
+  PERFORM set_config('app.b03_operation','security-policy-update',true);
+  INSERT INTO public."SecurityPolicy" AS p(id,"licenseeId","autoBlockEnabled","autoBlockBatchOnVelocity",
+    "multiScanThreshold","geoDriftThresholdKm","velocitySpikeThresholdPerMin","stuckBatchHours","updatedAt")
+  VALUES (gen_random_uuid()::text,p_licensee_id,coalesce((p_patch->>'autoBlockEnabled')::boolean,true),
+    coalesce((p_patch->>'autoBlockBatchOnVelocity')::boolean,false),coalesce((p_patch->>'multiScanThreshold')::integer,2),
+    coalesce((p_patch->>'geoDriftThresholdKm')::double precision,300),coalesce((p_patch->>'velocitySpikeThresholdPerMin')::integer,80),
+    coalesce((p_patch->>'stuckBatchHours')::integer,24),transaction_timestamp())
+  ON CONFLICT ("licenseeId") DO UPDATE SET
+    "autoBlockEnabled"=CASE WHEN p_patch?'autoBlockEnabled' THEN excluded."autoBlockEnabled" ELSE p."autoBlockEnabled" END,
+    "autoBlockBatchOnVelocity"=CASE WHEN p_patch?'autoBlockBatchOnVelocity' THEN excluded."autoBlockBatchOnVelocity" ELSE p."autoBlockBatchOnVelocity" END,
+    "multiScanThreshold"=CASE WHEN p_patch?'multiScanThreshold' THEN excluded."multiScanThreshold" ELSE p."multiScanThreshold" END,
+    "geoDriftThresholdKm"=CASE WHEN p_patch?'geoDriftThresholdKm' THEN excluded."geoDriftThresholdKm" ELSE p."geoDriftThresholdKm" END,
+    "velocitySpikeThresholdPerMin"=CASE WHEN p_patch?'velocitySpikeThresholdPerMin' THEN excluded."velocitySpikeThresholdPerMin" ELSE p."velocitySpikeThresholdPerMin" END,
+    "stuckBatchHours"=CASE WHEN p_patch?'stuckBatchHours' THEN excluded."stuckBatchHours" ELSE p."stuckBatchHours" END,
+    "updatedAt"=transaction_timestamp()
+  RETURNING id,"licenseeId","autoBlockEnabled","autoBlockBatchOnVelocity","multiScanThreshold",
+    "geoDriftThresholdKm","velocitySpikeThresholdPerMin","stuckBatchHours","createdAt","updatedAt" INTO policy;
+  PERFORM set_config('app.b03_policy_id',policy.id,true);
+  INSERT INTO public."AuditLog"(id,"userId","orgId","licenseeId",action,"entityType","entityId",details,"ipHash")
+  VALUES (gen_random_uuid()::text,actor.user_id,actor.organization_id,p_licensee_id,'UPDATE_SECURITY_POLICY',
+    'SecurityPolicy',policy.id,jsonb_build_object('updated',p_patch,'requestId',p_request_id),p_ip_hash);
+  RETURN to_jsonb(policy);
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION app_rls.b03_patch_security_policy(text,jsonb,text,text,integer) FROM PUBLIC;

@@ -106,8 +106,9 @@ BEGIN
     current_setting('app.auth_session_id',true),
     current_setting('app.request_id',true)
   );
-  IF actor.role <> 'MANUFACTURER_ADMIN'
+  IF actor.role NOT IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
      OR p_purpose NOT IN ('manufacturer-bootstrap','manufacturer-scope-switch')
+     OR (p_purpose='manufacturer-scope-switch' AND actor.role<>'MANUFACTURER_ADMIN')
      OR (p_requested_licensee_id IS NOT NULL AND p_requested_licensee_id !~* '^[0-9a-f-]{36}$')
      OR (p_requested_org_id IS NOT NULL AND p_requested_org_id !~* '^[0-9a-f-]{36}$')
      OR (p_requested_licensee_id IS NOT NULL AND p_requested_scope_version IS NULL)
@@ -206,11 +207,12 @@ CREATE OR REPLACE FUNCTION app_rls.revoke_refresh_token_by_id(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
 DECLARE changed integer;
 BEGIN
-  IF p_reason NOT IN ('SESSION_REVOKED_BY_USER','LOGOUT','STEP_UP_REPLACED') OR p_revoked_at IS NULL
+  IF p_reason IS NULL OR p_reason NOT IN ('SESSION_REVOKED_BY_USER','LOGOUT','STEP_UP_REPLACED') OR p_revoked_at IS NULL
+     OR (p_reason<>'SESSION_REVOKED_BY_USER' AND p_session_id IS DISTINCT FROM current_setting('app.auth_session_id',true))
      OR abs(extract(epoch FROM (p_revoked_at-clock_timestamp())))>300 THEN
     RAISE EXCEPTION 'AUTH_SESSION_REVOCATION_DENIED' USING ERRCODE='42501';
   END IF;
-  PERFORM app_rls.b01_authenticated_actor(p_user_id,p_session_id,current_setting('app.request_id',true));
+  PERFORM app_rls.b01_authenticated_actor(p_user_id,current_setting('app.auth_session_id',true),current_setting('app.request_id',true));
   PERFORM set_config('app.auth_session_operation','revoke-one',true),set_config('app.auth_session_target_id',p_session_id,true);
   UPDATE public."RefreshToken" rt SET "revokedAt"=clock_timestamp(),"revokedReason"=p_reason,"lastUsedAt"=clock_timestamp(),
     "sessionCapabilityRevokedAt"=clock_timestamp(),"sessionCapabilityRevokedReason"=p_reason
@@ -531,7 +533,7 @@ BEGIN
   RETURN QUERY SELECT FOUND
     AND session_row."authenticatedAt">=p_checked_at-(p_max_password_age_minutes*interval '1 minute')
     AND (
-      actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','MANUFACTURER_ADMIN')
+      actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN')
       OR session_row."mfaVerifiedAt">=p_checked_at-(p_max_mfa_age_minutes*interval '1 minute')
     );
 END
@@ -629,6 +631,15 @@ BEGIN
     current_setting('app.request_id',true),nullif(actor."organizationId",''),nullif(actor."licenseeId",''),
     actor."userId",actor.role,p_changed_at+interval '1 day',p_changed_at
   );
+  IF p_email_change_requested THEN
+    INSERT INTO public."AuditLogOutbox"(id,payload,"requestId","organizationId","licenseeId","initiatingUserId","initiatingActorRoleSnapshot","expiresAt","updatedAt")
+    VALUES (
+      gen_random_uuid()::text,
+      jsonb_build_object('userId',actor."userId",'action','AUTH_EMAIL_CHANGE_REQUESTED','entityType','User','entityId',actor."userId"),
+      current_setting('app.request_id',true),nullif(actor."organizationId",''),nullif(actor."licenseeId",''),
+      actor."userId",actor.role,p_changed_at+interval '1 day',p_changed_at
+    );
+  END IF;
   RETURN QUERY SELECT a.* FROM app_rls.load_authenticated_actor() a;
 END
 $fn$;
@@ -653,10 +664,7 @@ BEGIN
    WHERE u.id=actor."userId" AND u."passwordHash"=p_expected_password_hash;
   GET DIAGNOSTICS changed=ROW_COUNT;
   IF changed<>1 THEN RETURN QUERY SELECT false; RETURN; END IF;
-  UPDATE public."RefreshToken" rt
-     SET "revokedAt"=p_changed_at,"revokedReason"='PASSWORD_CHANGED',
-         "sessionCapabilityRevokedAt"=p_changed_at,"sessionCapabilityRevokedReason"='PASSWORD_CHANGED'
-   WHERE rt."userId"=actor."userId" AND rt."revokedAt" IS NULL;
+  -- The existing outbox boundary requires the initiating session to still be live.
   INSERT INTO public."AuditLogOutbox"(id,payload,"requestId","organizationId","licenseeId","initiatingUserId","initiatingActorRoleSnapshot","expiresAt","updatedAt")
   VALUES (
     gen_random_uuid()::text,
@@ -664,6 +672,10 @@ BEGIN
     current_setting('app.request_id',true),nullif(actor."organizationId",''),nullif(actor."licenseeId",''),
     actor."userId",actor.role,p_changed_at+interval '1 day',p_changed_at
   );
+  UPDATE public."RefreshToken" rt
+     SET "revokedAt"=p_changed_at,"revokedReason"='PASSWORD_CHANGED',
+         "sessionCapabilityRevokedAt"=p_changed_at,"sessionCapabilityRevokedReason"='PASSWORD_CHANGED'
+   WHERE rt."userId"=actor."userId" AND rt."revokedAt" IS NULL;
   RETURN QUERY SELECT true;
 END
 $fn$;

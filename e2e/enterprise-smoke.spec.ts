@@ -1,20 +1,17 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import printerAgentSigningService from "../backend/dist/services/printerAgentSigningService.js";
-import directPrintWorker from "../backend/dist/local-print-agent/directPrintWorker.js";
 import localAgentProtocol from "../backend/dist/services/localAgentProtocol.js";
 import prismaPackage from "../backend/node_modules/@prisma/client/index.js";
 import { assertSafeTestDatabaseUrl } from "../backend/tests/helpers/testDbSafetyGuard.js";
 
-const {
-  buildPrinterAgentActionPayload,
-  buildPrinterAgentHeartbeatPayload,
-  buildPrinterAgentSessionPayload,
-  signPrinterAgentPayload,
-} = printerAgentSigningService;
+import { E2E_LOCAL_AGENT_BUILD_VERSION, E2E_LOCAL_AGENT_PROTOCOL_VERSION, E2E_TRANSPORT_DIAGNOSTICS_VERSION,
+  E2E_LOCAL_AGENT_CAPABILITIES, e2ePrinterIdentity, installLocalPrintAgentMock,
+  refreshE2EPrinterHeartbeat, startE2ESignedConnectorSession } from "./print-connector-fixture";
+
+const { buildPrinterAgentActionPayload, signPrinterAgentPayload } = printerAgentSigningService;
 
 const env = {
   superAdminEmail: String(process.env.E2E_SUPERADMIN_EMAIL || "").trim(),
@@ -78,30 +75,6 @@ const requireEnterpriseCondition = (condition: boolean, message: string) => {
 };
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const connectorManifest = JSON.parse(
-  fs.readFileSync(path.join(process.cwd(), "backend/local-print-agent/releases/manifest.json"), "utf8")
-) as {
-  latestVersion?: string;
-  minimumBuildVersion?: string;
-  capabilities?: Record<string, boolean>;
-  releases?: Array<{
-    version?: string;
-    requiredProtocolVersion?: string;
-    transportDiagnosticsVersion?: string;
-    capabilities?: Record<string, boolean>;
-  }>;
-};
-const latestConnectorRelease = connectorManifest.releases?.find(
-  (release) => release.version === connectorManifest.latestVersion
-);
-const E2E_LOCAL_AGENT_PROTOCOL_VERSION = String(latestConnectorRelease?.requiredProtocolVersion || "local-agent-direct-v2");
-const E2E_LOCAL_AGENT_BUILD_VERSION = localAgentProtocol.LOCAL_AGENT_PERSISTENT_SESSION_MIN_BUILD_VERSION;
-const E2E_TRANSPORT_DIAGNOSTICS_VERSION = String(
-  latestConnectorRelease?.transportDiagnosticsVersion || "transport-diagnostics-v1"
-);
-const E2E_LOCAL_AGENT_CAPABILITIES =
-  latestConnectorRelease?.capabilities || connectorManifest.capabilities || {};
-
 const goto = async (page: Page, path: string) => {
   await page.goto(path, { waitUntil: "domcontentloaded" });
   await page.waitForLoadState("networkidle", { timeout: 2_500 }).catch(() => undefined);
@@ -212,316 +185,6 @@ const closeTransientDialogs = async (page: Page) => {
   await expect(page.locator('[role="dialog"]')).toHaveCount(0, { timeout: 5_000 }).catch(() => undefined);
 };
 
-const e2ePrinterKeys = generateKeyPairSync("ed25519");
-const e2ePrinterIdentity = {
-  agentId: `e2e-agent-${randomUUID()}`,
-  deviceFingerprint: `e2e-device-${randomUUID()}`,
-  publicKeyPem: e2ePrinterKeys.publicKey.export({ type: "spki", format: "pem" }).toString(),
-  privateKeyPem: e2ePrinterKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-};
-
-const buildE2EPrinterPayload = () => {
-  const heartbeatNonce = `e2e-heartbeat-${randomUUID()}`;
-  const heartbeatIssuedAt = new Date().toISOString();
-  const heartbeatSignature = signPrinterAgentPayload(
-    e2ePrinterIdentity.privateKeyPem,
-    buildPrinterAgentHeartbeatPayload({
-      userId: "manufacturer-browser-heartbeat",
-      agentId: e2ePrinterIdentity.agentId,
-      deviceFingerprint: e2ePrinterIdentity.deviceFingerprint,
-      printerId: "e2e-local-printer",
-      connected: true,
-      heartbeatNonce,
-      heartbeatIssuedAt,
-    })
-  );
-  return {
-    connected: true,
-    printerName: env.printerProfileName || "E2E Local Agent Printer",
-    printerId: "e2e-local-printer",
-    selectedPrinterId: "e2e-local-printer",
-    selectedPrinterName: env.printerProfileName || "E2E Local Agent Printer",
-    deviceName: "E2E Print Workstation",
-    agentVersion: "e2e-ci",
-    protocolVersion: E2E_LOCAL_AGENT_PROTOCOL_VERSION,
-    buildVersion: E2E_LOCAL_AGENT_BUILD_VERSION,
-    transportDiagnosticsVersion: E2E_TRANSPORT_DIAGNOSTICS_VERSION,
-    capabilities: E2E_LOCAL_AGENT_CAPABILITIES,
-    agentId: e2ePrinterIdentity.agentId,
-    deviceFingerprint: e2ePrinterIdentity.deviceFingerprint,
-    publicKeyPem: e2ePrinterIdentity.publicKeyPem,
-    heartbeatNonce,
-    heartbeatIssuedAt,
-    heartbeatSignature,
-    printers: [
-      {
-        printerId: "e2e-local-printer",
-        printerName: env.printerProfileName || "E2E Local Agent Printer",
-        model: "E2E Driver Queue",
-        connection: "LOCAL_AGENT",
-        online: true,
-        isDefault: true,
-        commandLanguage: "ZPL",
-        protocols: ["DRIVER_QUEUE"],
-        languages: ["ZPL"],
-        mediaSizes: ["40x50mm"],
-        dpi: 300,
-      },
-    ],
-    capabilitySummary: {
-      transports: ["LOCAL_AGENT"],
-      protocols: ["DRIVER_QUEUE"],
-      languages: ["ZPL"],
-      supportsRaster: true,
-      supportsPdf: true,
-      dpiOptions: [300],
-      mediaSizes: ["40x50mm"],
-    },
-  };
-};
-
-const installLocalPrintAgentMock = async (page: Page) => {
-  const printerPayload = buildE2EPrinterPayload();
-
-  await page.route("http://127.0.0.1:17866/status**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(printerPayload),
-    })
-  );
-  await page.route("http://127.0.0.1:17866/backend/config**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ success: true }),
-    })
-  );
-  await page.route(/http:\/\/127\.0\.0\.1:17866\/printers?\/select/, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        success: true,
-        selectedPrinterId: "e2e-local-printer",
-        selectedPrinterName: env.printerProfileName || "E2E Local Agent Printer",
-        protocolVersion: E2E_LOCAL_AGENT_PROTOCOL_VERSION,
-        buildVersion: E2E_LOCAL_AGENT_BUILD_VERSION,
-        transportDiagnosticsVersion: E2E_TRANSPORT_DIAGNOSTICS_VERSION,
-        capabilities: E2E_LOCAL_AGENT_CAPABILITIES,
-      }),
-    })
-  );
-};
-
-const refreshE2EPrinterHeartbeat = async (page: Page) => {
-  const result = await page.evaluate(async (payload) => {
-    const readCookie = (name: string) => {
-      const match = document.cookie
-        .split(";")
-        .map((cookie) => cookie.trim())
-        .find((cookie) => cookie.startsWith(`${name}=`));
-      return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : "";
-    };
-
-    const heartbeatRequest = () =>
-      fetch("/api/manufacturer/printer-agent/heartbeat", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "content-type": "application/json",
-          "x-csrf-token": readCookie("aq_csrf"),
-          "x-idempotency-key": crypto.randomUUID(),
-        },
-        body: JSON.stringify(payload),
-      });
-    let heartbeat = await heartbeatRequest();
-    let heartbeatBody = await heartbeat.json().catch(() => null);
-    if (heartbeat.status === 401) {
-      const refreshed = await fetch("/api/auth/refresh", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "content-type": "application/json",
-          "x-csrf-token": readCookie("aq_csrf"),
-          "x-idempotency-key": crypto.randomUUID(),
-        },
-        body: "{}",
-      });
-      if (!refreshed.ok) {
-        return {
-          ok: false,
-          phase: "auth-refresh",
-          status: refreshed.status,
-          body: await refreshed.json().catch(() => null),
-        };
-      }
-      heartbeat = await heartbeatRequest();
-      heartbeatBody = await heartbeat.json().catch(() => null);
-    }
-    if (!heartbeat.ok || !heartbeatBody?.success) {
-      return {
-        ok: false,
-        phase: "heartbeat",
-        status: heartbeat.status,
-        body: heartbeatBody,
-      };
-    }
-
-    const status = await fetch("/api/manufacturer/printer-agent/status", {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    });
-    const statusBody = await status.json().catch(() => null);
-    const data = statusBody?.data || {};
-    const productionReady = Boolean(status.ok && statusBody?.success && data.connected && data.eligibleForPrinting);
-    const helperObserved = Boolean(
-      data.freshHelperHeartbeat ||
-        data.signedAttestation?.present ||
-        data.agentId ||
-        data.buildVersion ||
-        data.selectedPrinterId
-    );
-    const sessionGateEnforced = Boolean(
-      status.ok &&
-        statusBody?.success &&
-        helperObserved &&
-        data.persistentSessionRequired &&
-        (data.persistentSessionDisconnected ||
-          data.persistentSessionUpdateRequired ||
-          data.connectorUpdateRequired ||
-          data.missingFields?.includes("securePrinterSession"))
-    );
-    return {
-      ok: productionReady || sessionGateEnforced,
-      productionReady,
-      sessionGateEnforced,
-      phase: "status",
-      status: status.status,
-      body: statusBody,
-    };
-  }, buildE2EPrinterPayload());
-
-  expect(
-    result.ok,
-    `E2E printer helper readiness failed during ${result.phase}: ${JSON.stringify(result, null, 2)}`
-  ).toBe(true);
-  return result;
-};
-
-const startE2ESignedConnectorSession = async (registrationId: string, backendUrl?: string) => {
-  const url = new URL("/api/printer-agent/session", backendUrl || process.env.VITE_API_PROXY_TARGET ||
-    process.env.E2E_BACKEND_HEALTH_URL || "http://127.0.0.1:4000");
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(url);
-  const receive = (expectedType: string) => new Promise<Record<string, unknown>>((resolve, reject) => {
-    const timeout = setTimeout(() => { cleanup(); reject(new Error(`Signed connector ${expectedType} timed out`)); }, 15_000);
-    const onMessage = (event: MessageEvent) => {
-      let body: Record<string, unknown>;
-      try { body = JSON.parse(String(event.data)) as Record<string, unknown>; }
-      catch { cleanup(); reject(new Error("Invalid signed connector response")); return; }
-      if (body.type !== expectedType && body.type !== "error") return;
-      cleanup();
-      if (body.type === "error") reject(new Error(`Signed connector rejected: ${String(body.errorCode || "unknown")}`));
-      else resolve(body);
-    };
-    const onClose = () => { cleanup(); reject(new Error("Signed connector closed before acknowledgement")); };
-    const cleanup = () => {
-      clearTimeout(timeout); socket.removeEventListener("message", onMessage); socket.removeEventListener("close", onClose);
-    };
-    socket.addEventListener("message", onMessage);
-    socket.addEventListener("close", onClose);
-  });
-  await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("Signed connector socket failed")), { once: true });
-  });
-  const common = { registrationId, agentId: e2ePrinterIdentity.agentId,
-    deviceFingerprint: e2ePrinterIdentity.deviceFingerprint, selectedPrinterId: "e2e-local-printer",
-    connectorVersion: E2E_LOCAL_AGENT_BUILD_VERSION };
-  const hello = { type: "hello", ...common, nonce: randomUUID(), issuedAt: new Date().toISOString(),
-    printerHealth: { capabilities: { supportsPersistentPrintSession: true }, dispatchEvidenceVersion: 1 } };
-  const sessionReady = receive("session_ready");
-  socket.send(JSON.stringify({ ...hello, signature: signPrinterAgentPayload(e2ePrinterIdentity.privateKeyPem,
-    buildPrinterAgentSessionPayload({ ...hello, messageType: "hello", dispatchEvidenceVersion: 1 })) }));
-  const sessionId = String((await sessionReady.catch((error) => { socket.close(); throw error; })).sessionId);
-  let messageSeq = 0;
-  let outbound = Promise.resolve();
-  const sendSigned = (type: string, fields: Record<string, unknown> = {}) => {
-    const next = outbound.then(async () => {
-    const message = { type, sessionId, messageSeq: ++messageSeq,
-      ...(type === "heartbeat" ? { printerHealth: { healthVersion: 1,
-        selectedPrinterId: common.selectedPrinterId, observedAt: new Date().toISOString(),
-        discovered: true, queueAvailable: true, online: true } } : {}),
-      nonce: randomUUID(), issuedAt: new Date().toISOString(), ...fields };
-    const acknowledgement = receive("message_ack");
-    socket.send(JSON.stringify({ ...message, signature: signPrinterAgentPayload(e2ePrinterIdentity.privateKeyPem,
-      buildPrinterAgentSessionPayload({ ...common, ...message, messageType: type })) }));
-    await acknowledgement;
-    });
-    outbound = next.catch(() => undefined);
-    return next;
-  };
-  const heartbeat = () => sendSigned("heartbeat");
-  await heartbeat().catch((error) => { socket.close(); throw error; });
-  const recordEvidence = async (entry: { action: "dispatch_intent" | "abort_unsubmitted";
-    printerId: string; registrationId: string; printJobId: string; printItemId: string;
-    attemptId: string; journalState: "ATTEMPT_RESERVED" | "NOT_RESERVED"; payloadHash: string; reason?: string }) => {
-    const body = { agentId: common.agentId, deviceFingerprint: common.deviceFingerprint,
-      printerId: entry.printerId, registrationId: entry.registrationId, printJobId: entry.printJobId,
-      printItemId: entry.printItemId, attemptId: entry.attemptId, journalState: entry.journalState,
-      payloadHash: entry.payloadHash, ...(entry.reason ? { reason: entry.reason } : {}),
-      dispatchEvidenceVersion: 1, nonce: randomUUID(), issuedAt: new Date().toISOString() };
-    const signature = signPrinterAgentPayload(e2ePrinterIdentity.privateKeyPem,
-      buildPrinterAgentActionPayload({ ...body, action: entry.action }));
-    const endpoint = entry.action === "dispatch_intent" ? "dispatch-intent" : "abort-unsubmitted";
-    const response = await fetch(new URL(`/api/printer-agent/local/${endpoint}`, backendUrl ||
-      process.env.VITE_API_PROXY_TARGET || process.env.E2E_BACKEND_HEALTH_URL || "http://127.0.0.1:4000"), {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, signature }),
-    });
-    const result = await response.json() as { success?: boolean; data?: { authorized?: boolean } };
-    if (!response.ok || !result.success || (entry.action === "dispatch_intent" && result.data?.authorized !== true)) {
-      throw new Error(`Signed connector ${entry.action} rejected: HTTP ${response.status}`);
-    }
-  };
-  const spooledJobs: string[] = [];
-  let spoolFailure: Error | null = null;
-  socket.addEventListener("message", (event) => {
-    const chunk = JSON.parse(String(event.data)) as Record<string, unknown>;
-    if (chunk.type !== "print_chunk") return;
-    void (async () => {
-      const labels = Array.isArray(chunk.labels) ? chunk.labels as Record<string, unknown>[] : [];
-      expect(labels.length).toBeGreaterThan(0);
-      await directPrintWorker.runPersistentPrintChunk(socket, {
-        sessionId, registrationId, selectedPrinterId: common.selectedPrinterId,
-        connectorVersion: common.connectorVersion, messageSeq,
-      }, chunk, common.selectedPrinterId, {
-        send: async (_socket, _session, _printer, event) => { await sendSigned(event.type, event); },
-        evidence: recordEvidence,
-        print: async ({ request }) => {
-          const zpl = String(request.payloadContent || "");
-          expect(zpl).toMatch(/^\^XA/);
-          expect(zpl).toContain("^XZ");
-          expect(createHash("sha256").update(zpl).digest("hex")).toBe(request.payloadHash);
-          spooledJobs.push(String(chunk.printJobId));
-          return { printPath: "windows-raw-zpl", labelLanguage: "ZPL",
-            jobRef: `isolated-spool-${spooledJobs.length}`, bytesWritten: Buffer.byteLength(zpl) };
-        },
-        wait: async () => ({ confirmed: true }),
-      });
-    })().catch((error) => { spoolFailure = error instanceof Error ? error : new Error(String(error)); });
-  });
-  let inFlight = false;
-  const timer = setInterval(() => {
-    if (inFlight || socket.readyState !== WebSocket.OPEN) return;
-    inFlight = true;
-    void heartbeat().catch(() => socket.close()).finally(() => { inFlight = false; });
-  }, 15_000);
-  return { stop: () => { clearInterval(timer); socket.close(); }, heartbeat, spooledJobs,
-    getSpoolFailure: () => spoolFailure };
-};
-
 test.describe.serial("Enterprise smoke flows", () => {
   let capturedSupportTicketReference = "";
   let stopSignedConnectorSession: (() => void) | null = null;
@@ -564,7 +227,9 @@ test.describe.serial("Enterprise smoke flows", () => {
     await openButtons.first().click();
 
     await expect(page.getByTestId("batch-workspace-dialog")).toBeVisible();
-    await clickWithAutoDetectedIssueRetry(page, page.getByTestId("batch-workspace-tab-operations"));
+    const operations = page.getByTestId("batch-workspace-tab-operations");
+    await operations.press("Enter");
+    await expect(operations).toHaveAttribute("aria-selected", "true");
     await selectRadixOption(page, "batch-workspace-manufacturer-select", env.assignManufacturerName);
     const quantityInput = page.getByTestId("batch-workspace-assign-quantity");
     await quantityInput.fill(env.assignQuantity);
@@ -595,13 +260,6 @@ test.describe.serial("Enterprise smoke flows", () => {
     );
 
     await installLocalPrintAgentMock(page);
-    // Allow the normal UI dismissal to persist for this isolated browser actor.
-    await goto(page, "/login");
-    await page.getByRole("button", { name: "Manage preferences" }).click();
-    const cookiePreferences = page.getByRole("dialog", { name: "Cookie preferences" });
-    await cookiePreferences.getByRole("switch", { name: "Functional preferences consent" }).setChecked(true);
-    await cookiePreferences.getByRole("button", { name: "Save preferences" }).click();
-    await expect(cookiePreferences).toBeHidden();
     await login(page, env.manufacturerEmail, env.manufacturerPassword, {
       mfaBackupCode: backupCodeForRetry(env.manufacturerMfaBackupCodes, testInfo),
     });
@@ -616,28 +274,12 @@ test.describe.serial("Enterprise smoke flows", () => {
     await expect.poll(async () => (await page.request.get("/api/auth/me")).status(), {
       timeout: 20_000, intervals: [500, 1000, 2000],
     }).toBe(200);
-    const currentActor = await page.request.get("/api/auth/me");
-    expect(currentActor.ok()).toBe(true);
-    const actorPayload = await currentActor.json();
-    expect(actorPayload.success).toBe(true);
-    const actorId = actorPayload.data?.user?.id || actorPayload.data?.id;
-    expect(actorId).toBeTruthy();
-    const onboardingKey = await page.evaluate((userId) => {
-      const deviceCookie = document.cookie.split(";").map(cookie => cookie.trim())
-        .find(cookie => cookie.startsWith("aq_vid="));
-      if (!deviceCookie) throw new Error("Printer onboarding device identity is missing");
-      return `manufacturer-printer-onboarding:v1:${userId}:${decodeURIComponent(deviceCookie.slice("aq_vid=".length))}`;
-    }, actorId);
     const printerOnboarding = page.getByRole("dialog", { name: "Set up printing on this computer" });
-    // Only a persisted terminal marker proves the initialization hook settled.
-    await expect(async () => {
-      if (await page.evaluate(key => localStorage.getItem(key) === "shown", onboardingKey)
-        && await printerOnboarding.isVisible()) {
-        await printerOnboarding.getByRole("button", { name: "Close for now" }).click();
-      }
-      expect(await page.evaluate(key => localStorage.getItem(key), onboardingKey))
-        .toMatch(/^(dismissed|completed)$/);
-    }).toPass({ timeout: 20_000 });
+    const headerPrinting = page.getByRole("banner").getByRole("button", { name: "Printing Ready", exact: true });
+    await expect(headerPrinting).toBeVisible({ timeout: 20_000 });
+    const readiness = await page.request.get("/api/manufacturer/printer-agent/status");
+    expect(readiness.status()).toBe(200);
+    expect((await readiness.json()).data).toMatchObject({ registrationId, eligibleForPrinting: true });
     await expect(printerOnboarding).toBeHidden();
     await closeTransientDialogs(page);
     await expect(page.getByTestId("batches-search-input")).toBeVisible({ timeout: 30_000 });
@@ -646,6 +288,12 @@ test.describe.serial("Enterprise smoke flows", () => {
     await expect(targetBatchRow).toBeVisible({ timeout: 30_000 });
     const createPrintJobButton = targetBatchRow.getByTestId("manufacturer-create-print-job").first();
     await expect(createPrintJobButton).toBeVisible();
+    await headerPrinting.click();
+    const printingStatus = page.getByRole("dialog", { name: "Printing Status" });
+    await expect(printingStatus.getByText("Ready", { exact: true }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(printingStatus).toBeHidden();
+    await expect(headerPrinting).toBeFocused();
     await createPrintJobButton.click();
 
     await expect(page.getByTestId("create-print-job-dialog")).toBeVisible();
@@ -664,6 +312,7 @@ test.describe.serial("Enterprise smoke flows", () => {
     const printDialog = page.getByTestId("create-print-job-dialog");
     const startButton = page.getByTestId("print-job-start-button");
       await expect(printDialog).toContainText(/Printer ready/, { timeout: 30_000 });
+      await expect(printDialog.getByText("Fresh", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /relink saved printer/i })).toBeHidden();
       await expect(startButton).toBeEnabled({ timeout: 30_000 });
       const printCreated = page.waitForResponse((response) =>
@@ -955,4 +604,1010 @@ test.describe.serial("Enterprise smoke flows", () => {
     await expect(page.getByTestId("support-ticket-message-input")).toHaveValue("");
     await expect(page.getByText(note, { exact: true })).toBeVisible();
   });
+});
+
+test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accounting and fence", async ({ page, baseURL, browser }, info) => {
+  test.setTimeout(195_000);
+  expect(baseURL).toBe("http://127.0.0.1:8080");
+  const disposableUrl = String(process.env.E2E_SEED_DATABASE_URL || "");
+  assertSafeTestDatabaseUrl(disposableUrl);
+  const database = new prismaPackage.PrismaClient({ datasources: { db: { url: disposableUrl } } });
+  let connector: Awaited<ReturnType<typeof startE2ESignedConnectorSession>> | undefined;
+  const trace: Array<Record<string, unknown>> = [];
+  const abortBeforeIntent = process.env.QA_P0_RUN_CONTROL === "protocol-abort-unsubmitted";
+  const stopUi = ["stop-before-dispatch-ui", "stop-after-ack-ui"].includes(process.env.QA_P0_RUN_CONTROL || "");
+  const stopRunThroughUi = async (jobId: string, reason: string) => {
+    const active = page.getByRole("dialog", { name: "Printing in progress", exact: true });
+    const stop = active.getByRole("button", { name: "Stop print run", exact: true });
+    await expect(stop).toBeVisible({ timeout: 12000 });
+    await stop.click();
+    const dialog = page.getByRole("dialog", { name: "Stop print run", exact: true });
+    await dialog.getByPlaceholder("Example: media jam after confirmed labels").fill(reason);
+    const [stopped] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/manufacturer/print-jobs/" + jobId + "/stop", { timeout: 20000 }),
+      dialog.getByRole("button", { name: "Stop print run", exact: true }).click(),
+    ]);
+    await expect(dialog).toBeHidden();
+    trace.push({ control: "STOP_UI", requestId: stopped.headers()["x-request-id"], status: stopped.status() });
+    return { status: stopped.status() };
+  };
+  const api = async (path: string, method = "GET", data?: object, actorPage = page, requestKey?: string) => {
+    const record = await actorPage.evaluate(async ({ path, method, data, requestKey }) => {
+      const csrf = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith("aq_csrf="))?.slice(8);
+      const response = await fetch(path, { method, credentials: "include", cache: "no-store",
+        headers: { "content-type": "application/json", "x-idempotency-key": requestKey || crypto.randomUUID(),
+          ...(csrf ? { "x-csrf-token": decodeURIComponent(csrf) } : {}) },
+        ...(data ? { body: JSON.stringify(data) } : {}) });
+      const payload = await response.json().catch(() => null);
+      return { status: response.status, requestId: response.headers.get("x-request-id"), payload };
+    }, { path, method, data, requestKey });
+    trace.push({ method, path, status: record.status, requestId: record.requestId,
+      outcome: record.payload?.data?.outcome, error: record.payload?.error, code: record.payload?.code });
+    return record;
+  };
+  const signInForScope = async (actorPage: Page, email: string, password: string, backupCode?: string) => {
+    if (process.env.QA_P0_OBSERVER_LOGIN !== "true") {
+      await login(actorPage, email, password, { mfaBackupCode: backupCode });
+      return;
+    }
+    await actorPage.goto("/api/health/live");
+    const status = await actorPage.evaluate(async ({ email, password }) => {
+      const response = await fetch("/api/auth/login", { method: "POST", credentials: "include",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
+      return response.status;
+    }, { email, password });
+    expect(status).toBe(200);
+    expect((await api("/api/auth/me", "GET", undefined, actorPage)).status).toBe(200);
+  };
+  try {
+    await signInForScope(page, env.manufacturerEmail, env.manufacturerPassword);
+    await expect.poll(async () => (await api("/api/auth/me")).status).toBe(200);
+    page.on("response", response => {
+      if (new URL(response.url()).pathname !== "/api/manufacturer/printer-agent/heartbeat") return;
+      trace.push({ method: "POST", path: "/api/manufacturer/printer-agent/heartbeat",
+        status: response.status(), requestId: response.headers()["x-request-id"] });
+    });
+    const status = await refreshE2EPrinterHeartbeat(page);
+    const registrationId = String(status.body?.data?.registrationId || "");
+    expect(registrationId).not.toBe("");
+    const printer = await database.printer.findFirstOrThrow({ where: {
+      printerRegistrationId: registrationId, nativePrinterId: "e2e-local-printer", isActive: true,
+    }, select: { id: true, licenseeId: true } });
+    const qrBefore = await database.qRCode.count({ where: { licenseeId: printer.licenseeId! } });
+    const rejectsRetirement = process.env.QA_P0_RUN_CONTROL === "post-ack-retirement-reject-ui";
+    const retirementUi = rejectsRetirement || process.env.QA_P0_RUN_CONTROL === "post-ack-retirement-ui";
+    const disconnectAfterAck = process.env.QA_P0_RUN_CONTROL === "disconnect-post-ack";
+    const afterAcknowledgement = retirementUi || disconnectAfterAck ||
+      ["post-ack", "stop-after-ack-ui"].includes(process.env.QA_P0_RUN_CONTROL || "");
+    const transport: NonNullable<Parameters<typeof startE2ESignedConnectorSession>[2]> = {
+      confirmed: true, productionConfirmed: !process.env.QA_P0_RETIRE_DECISION && !afterAcknowledgement,
+      disconnectAfterAck, abortBeforeIntent, onEvidence: evidence => trace.push(evidence),
+    };
+    connector = await startE2ESignedConnectorSession(registrationId, undefined, transport);
+    const path = "/api/manufacturer/printers/" + printer.id + "/test-label";
+    const readDiagnostic = async () => {
+      const current = await database.printer.findUniqueOrThrow({ where: { id: printer.id }, select: { metadata: true } });
+      const item = (current.metadata as Record<string, any> | null)?.pendingLocalAgentTestLabel;
+      return item ? { id: item.testJobId, status: item.status, claimed: Boolean(item.claimedAt),
+        acked: Boolean(item.ackedAt), confirmed: Boolean(item.confirmedAt) } : null;
+    };
+
+    if (process.env.QA_P0_RUN_CONTROL === "readiness-ineligible-surfaces") {
+      const assertReadiness = async (state: string, explanation: RegExp, connected: boolean, reason: RegExp, timeout = 10_000) => {
+        trace.push({ state, stage: "backend" });
+        const getStatus = () => api("/api/manufacturer/printer-agent/status");
+        await expect.poll(async () => {
+          const status = await getStatus();
+          expect(status.status).toBe(200);
+          return [status.payload?.data?.connected, status.payload?.data?.eligibleForPrinting, status.payload?.data?.trustReason];
+        }, { timeout, intervals: [300, 1_000, 2_000] }).toEqual([connected, false, expect.stringMatching(reason)]);
+
+        trace.push({ state, stage: "header" });
+        await page.goto("/batches", { waitUntil: "domcontentloaded", timeout: 12000 });
+        const header = page.locator('button[aria-label^="Printing Needs "]');
+        const onboarding = page.getByRole("dialog", { name: "Set up printing on this computer" });
+        await expect(header.or(onboarding).first()).toBeVisible();
+        if (await onboarding.isVisible()) await onboarding.getByRole("button", { name: "Close for now" }).click();
+        await header.click({ timeout: 8000 });
+        const modal = page.getByRole("dialog", { name: "Printing status" });
+        await expect(modal.getByText(explanation).first()).toBeVisible();
+        await page.keyboard.press("Escape");
+
+        trace.push({ state, stage: "print dialog" });
+        const batch = page.getByRole("row").filter({ hasText: env.manufacturerBatchQuery }).first();
+        const open = batch.getByTestId("manufacturer-create-print-job");
+        await expect(open).toBeVisible({ timeout: 12000 });
+        await expect(open).toBeEnabled();
+        await open.click({ timeout: 8000 });
+        const start = page.getByTestId("create-print-job-dialog");
+        await expect(start.getByText(explanation).first()).toBeVisible();
+        await expect(start.getByTestId("print-job-start-button")).toBeDisabled();
+
+        trace.push({ state, stage: "printer setup" });
+        await page.goto("/printer-setup", { waitUntil: "domcontentloaded", timeout: 12000 });
+        await expect(page.getByText(explanation).first()).toBeVisible();
+        trace.push({ state, connected, eligibleForPrinting: false,
+          surfaces: ["global header", "Batches", "Start Print Run", "printer setup"] });
+      };
+      connector.stopAutomaticHeartbeat();
+      await installLocalPrintAgentMock(page);
+      await connector.heartbeat({ online: false });
+      await assertReadiness("OFFLINE", /Printer is not eligible for secure printing/, true, /Selected printer health is unavailable/);
+      await connector.heartbeat();
+      await assertReadiness("STALE", /Printer verification expired/, false, /heartbeat is stale/i, 48_000);
+      connector.stop();
+      await assertReadiness("DISCONNECTED", /Persistent session is not connected/, false, /Persistent printer session is disconnected/);
+      expect(connector.spooledJobs).toHaveLength(0);
+      return;
+    }
+
+    expect((await api(path, "POST")).status).toBe(200);
+    await connector.heartbeat();
+    const assertConfirmed = (status: string | undefined) => expect(status).toBe("CONFIRMED");
+    await expect.poll(async () => (await readDiagnostic())?.status, { timeout: 15_000 }).toBe("CONFIRMED");
+    const settled = await readDiagnostic();
+    assertConfirmed(settled?.status);
+    expect(() => assertConfirmed("ACKED")).toThrow();
+    trace.push({ settled, negativeControl: "ACKED fixture rejected by the confirmation assertion" });
+    const projectedStatus = async () => {
+      const response = await page.request.get("/api/manufacturer/printer-agent/status");
+      expect(response.status()).toBe(200);
+      return (await response.json()).data;
+    };
+    await expect.poll(projectedStatus).toMatchObject({ eligibleForPrinting: true, diagnosticRecoveryRequired: false });
+    expect(await database.qRCode.count({ where: { licenseeId: printer.licenseeId! } })).toBe(qrBefore);
+
+    if (process.env.QA_P0_PRINT_TUPLE_SERIES === "true") {
+      connector.stopAutomaticHeartbeat();
+      const brandPage = await browser.newPage({ baseURL });
+      try {
+        await signInForScope(brandPage, env.licenseeAdminEmail, env.licenseeAdminPassword, env.licenseeMfaBackupCodes[0]);
+        const root = await database.batch.findFirstOrThrow({ where: { name: env.licenseeBatchQuery, licenseeId: printer.licenseeId! } });
+        const maker = await database.user.findUniqueOrThrow({ where: { email: env.manufacturerEmail }, select: { id: true } });
+        const cases = process.env.QA_TEMPORAL_CASES?.split(",") || [];
+        const execute = async (scenario?: string) => {
+          const name = "QA bounded tuple " + randomUUID();
+          const assignment = await api("/api/qr/batches/" + root.id + "/assign-manufacturer", "POST",
+            { manufacturerId: maker.id, name, quantity: 1 }, brandPage);
+          expect(assignment.status).toBe(200);
+          const batch = await database.batch.findFirstOrThrow({ where: { name, manufacturerId: maker.id }, select: { id: true } });
+          const started = await api("/api/manufacturer/print-jobs", "POST", { printerId: printer.id, batchId: batch.id, quantity: 1 });
+          const jobs = await database.printJob.count({ where: { batchId: batch.id } });
+          const items = await database.printItem.count({ where: { printSession: { batchId: batch.id } } });
+          const allocated = await database.qRCode.count({ where: { batchId: batch.id, status: "ALLOCATED", printJobId: null } });
+          const result = { scenario, status: started.status, requestId: started.requestId, jobs, items, allocated };
+          trace.push(result);
+          if (started.status === 201) {
+            expect(jobs).toBe(1);
+            expect(items).toBe(1);
+            expect(allocated).toBe(0);
+          } else {
+            expect(jobs).toBe(0);
+            expect(items).toBe(0);
+            expect(allocated).toBe(1);
+          }
+          return result;
+        };
+        const outcomes = [];
+        if (cases.length === 0) {
+          for (let attempt = 0; attempt < 6; attempt += 1) {
+            const result = await execute();
+            outcomes.push(result);
+            if (result.status === 429 || result.status === 401) break;
+          }
+        } else {
+          for (const scenario of cases.filter((name) => !name.startsWith("concurrent"))) {
+            outcomes.push(await execute(scenario));
+          }
+          const concurrent = cases.filter((name) => name.startsWith("concurrent"));
+          outcomes.push(...await Promise.all(concurrent.map(execute)));
+        }
+        trace.push({ tupleSeries: outcomes, spooled: connector.spooledJobs.length });
+        expect(connector.spooledJobs).toEqual([]);
+      } finally {
+        await brandPage.close();
+      }
+      return;
+    }
+
+    if (process.env.QA_P0_PRINT_POSITIVE === "true") {
+      if (Boolean(process.env.QA_P0_RUN_CONTROL)) connector.stopAutomaticHeartbeat();
+      const brandPage = await browser.newPage({ baseURL });
+      let allocatedBatchId = "";
+      const allocationName = "QA-serial-" + randomUUID();
+      const continuationRun = process.env.QA_P0_RUN_CONTROL === "continue";
+      const allocationCount = continuationRun || rejectsRetirement ? 2 : 1;
+      try {
+        await signInForScope(brandPage, env.licenseeAdminEmail, env.licenseeAdminPassword, env.licenseeMfaBackupCodes[0]);
+        const rootBatch = await database.batch.findFirstOrThrow({
+          where: { name: env.licenseeBatchQuery, licenseeId: printer.licenseeId! },
+          select: { id: true },
+        });
+        const maker = await database.user.findUniqueOrThrow({
+          where: { email: env.manufacturerEmail }, select: { id: true },
+        });
+        const assigned = await api("/api/qr/batches/" + rootBatch.id + "/assign-manufacturer", "POST",
+          { manufacturerId: maker.id, quantity: allocationCount, name: allocationName }, brandPage);
+        expect([200, 201]).toContain(assigned.status);
+        const child = await database.batch.findFirstOrThrow({
+          where: { name: allocationName, manufacturerId: maker.id, licenseeId: printer.licenseeId! },
+          select: { id: true, startCode: true, endCode: true, totalCodes: true },
+        });
+        allocatedBatchId = child.id;
+        const assertQuantity = (quantity: number) => expect(quantity).toBe(allocationCount);
+        assertQuantity(child.totalCodes);
+        expect(() => assertQuantity(allocationCount + 1)).toThrow();
+        if (allocationCount === 1) expect(child.startCode).toBe(child.endCode);
+        else expect(child.startCode).not.toBe(child.endCode);
+        trace.push({ allocated: child, negativeControl: "one extra identity rejected by the assertion" });
+      } finally {
+        await brandPage.close();
+      }
+
+      if (process.env.QA_P0_RUN_CONTROL === "duplicate-create") {
+        const createPath = "/api/manufacturer/print-jobs";
+        const request = { printerId: printer.id, batchId: allocatedBatchId, quantity: 1 };
+        const requestKey = randomUUID();
+        const first = await api(createPath, "POST", request, page, requestKey);
+        expect(first.status).toBe(201);
+        const originalId = first.payload?.data?.printJobId || first.payload?.data?.job?.id;
+        expect(typeof originalId).toBe("string");
+        const replay = await api(createPath, "POST", request, page, requestKey);
+        expect(replay.status).toBe(201);
+        expect(replay.payload?.data?.printJobId || replay.payload?.data?.job?.id).toBe(originalId);
+        const jobs = await database.printJob.findMany({
+          where: { batchId: allocatedBatchId }, select: { id: true, itemCount: true },
+        });
+        const identityCount = await database.printItem.count({ where: { printSession: { printJobId: originalId } } });
+        const issuedCount = await database.printItem.count({ where: { printSession: { printJobId: originalId }, dispatchedAt: { not: null } } });
+        const auditCount = await database.auditLog.count({ where: { entityId: originalId, action: "PRINT_JOB_CREATED" } });
+        expect(jobs).toEqual([{ id: originalId, itemCount: 1 }]);
+        expect(identityCount).toBe(1);
+        expect(issuedCount).toBe(0);
+        expect(auditCount).toBe(1);
+        expect(connector.spooledJobs.length).toBe(0);
+        trace.push({ duplicateCreate: true, jobs: jobs.length, identityCount, auditCount, issuedCount, spoolSubmissions: connector.spooledJobs.length });
+        return;
+      }
+
+      if (process.env.QA_P0_RUN_CONTROL === "disconnect-queued") {
+        const created = await api("/api/manufacturer/print-jobs", "POST", {
+          printerId: printer.id, batchId: allocatedBatchId, quantity: 1,
+        });
+        expect(created.status).toBe(201);
+        const job = String(created.payload?.data?.printJobId || created.payload?.data?.job?.id || "");
+        expect(job).not.toBe("");
+        connector.stop();
+        const read = () => api("/api/manufacturer/printer-agent/status", "GET");
+        let disconnected = false;
+        await expect.poll(async () => {
+          const response = await read();
+          disconnected = response.status === 200 && response.payload?.data?.eligibleForPrinting === false;
+          return disconnected;
+        }, { timeout: 10_000 }).toBe(true);
+        const persisted = await database.printJob.findUniqueOrThrow({ where: { id: job }, select: { status: true } });
+        const dispatches = await database.printItem.count({ where: { printSession: { printJobId: job }, dispatchedAt: { not: null } } });
+        expect(persisted.status).toBe("PENDING");
+        expect(dispatches).toBe(0);
+        expect(connector.spooledJobs.length).toBe(0);
+        trace.push({ queuedDisconnect: true, persistedStatus: persisted.status, executionIneligible: disconnected,
+          dispatches, spoolSubmissions: connector.spooledJobs.length });
+        return;
+      }
+      const retirementDecision = process.env.QA_P0_RETIRE_DECISION;
+      const seedUncertainAttempt = process.env.QA_P0_SEEDED_UNCERTAIN === "true";
+      let jobId = "";
+      if (seedUncertainAttempt) {
+        expect(["APPROVE", "REJECT"]).toContain(retirementDecision);
+        jobId = randomUUID();
+        await database.$transaction(async (tx) => {
+          const qr = await tx.qRCode.findFirstOrThrow({ where: { batchId: allocatedBatchId, status: "ALLOCATED" },
+            select: { id: true, code: true } });
+          const actor = await tx.user.findUniqueOrThrow({ where: { email: env.manufacturerEmail }, select: { id: true } });
+          // Establish the same uncertain-attempt prerequisite as the existing PostgreSQL retirement fixture.
+          await tx.printJob.create({ data: { id: jobId, batchId: allocatedBatchId, manufacturerId: actor.id,
+            printerId: printer.id, status: "STOPPED", pipelineState: "NEEDS_OPERATOR_ACTION", printMode: "LOCAL_AGENT",
+            quantity: 1, itemCount: 1 } });
+          const session = await tx.printSession.create({ data: { printJobId: jobId, batchId: allocatedBatchId,
+            manufacturerId: actor.id, printerId: printer.id, printerRegistrationId: registrationId, status: "STOPPED",
+            totalItems: 1, issuedItems: 1 } });
+          await tx.qRCode.update({ where: { id: qr.id }, data: { printJobId: jobId, status: "ACTIVATED" } });
+          const now = new Date();
+          await tx.printItem.create({ data: { printSessionId: session.id, qrCodeId: qr.id, code: qr.code,
+            state: "ISSUED", pipelineState: "NEEDS_OPERATOR_ACTION", issuedAt: now, dispatchedAt: now,
+            dispatchMetadata: { attemptId: randomUUID(), payloadHash: createHash("sha256").update(qr.id).digest("hex"),
+              dispatchEvidenceVersion: 1 } } });
+        });
+        trace.push({ jobId, prerequisite: "seeded uncertain attempt only; retirement via HTTP" });
+      } else if (stopUi) {
+        await installLocalPrintAgentMock(page);
+        const preferences = page.getByRole("button", { name: "Manage preferences" });
+        if (await preferences.isVisible()) {
+          await preferences.click();
+          const dialog = page.getByRole("dialog", { name: "Cookie preferences" });
+          await dialog.getByRole("switch", { name: "Functional preferences consent" }).setChecked(true);
+          await dialog.getByRole("button", { name: "Save preferences" }).click();
+        }
+        await page.goto("/batches");
+        await closeTransientDialogs(page);
+        await page.locator("tbody tr", { hasText: allocationName }).getByTestId("manufacturer-create-print-job").click();
+        const dialog = page.getByTestId("create-print-job-dialog");
+        await dialog.getByTestId("print-job-quantity-input").fill("1");
+        const [created] = await Promise.all([
+          page.waitForResponse(response => response.request().method() === "POST" &&
+            new URL(response.url()).pathname === "/api/manufacturer/print-jobs", { timeout: 20000 }),
+          dialog.getByTestId("print-job-start-button").click(),
+        ]);
+        expect(created.status()).toBe(201);
+        const payload = await created.json();
+        jobId = String(payload?.data?.printJobId || payload?.data?.job?.id || "");
+        trace.push({ control: "START_UI", requestId: created.headers()["x-request-id"], status: created.status() });
+      } else {
+        const created = await api("/api/manufacturer/print-jobs", "POST", {
+          printerId: printer.id, batchId: allocatedBatchId, quantity: 1,
+        });
+        expect(created.status).toBe(201);
+        jobId = String(created.payload?.data?.printJobId || created.payload?.data?.job?.id || "");
+      }
+      expect(jobId).not.toBe("");
+      if (abortBeforeIntent) {
+        const work = () => database.printItem.findFirstOrThrow({ where: { printSession: { printJobId: jobId } },
+          select: { id: true, state: true, dispatchedAt: true, agentAckedAt: true, printConfirmedAt: true,
+            events: { select: { eventType: true, nextState: true } } } });
+        const queued = await work();
+        const body = { agentId: e2ePrinterIdentity.agentId, deviceFingerprint: e2ePrinterIdentity.deviceFingerprint,
+          printerId: "e2e-local-printer", nonce: randomUUID(), issuedAt: new Date().toISOString() };
+        const signature = signPrinterAgentPayload(e2ePrinterIdentity.privateKeyPem,
+          buildPrinterAgentActionPayload({ ...body, action: "claim" }));
+        const claimPath = "/api/printer-agent/local/claim";
+        const origin = process.env.VITE_API_PROXY_TARGET;
+        expect(origin).toBe("http://127.0.0.1:4000");
+        const claim = await fetch(origin + claimPath, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, signature, selectedPrinterId: body.printerId, agentVersion: E2E_LOCAL_AGENT_BUILD_VERSION,
+            buildVersion: E2E_LOCAL_AGENT_BUILD_VERSION, protocolVersion: E2E_LOCAL_AGENT_PROTOCOL_VERSION,
+            transportDiagnosticsVersion: E2E_TRANSPORT_DIAGNOSTICS_VERSION, capabilities: E2E_LOCAL_AGENT_CAPABILITIES }),
+          signal: AbortSignal.timeout(5000) });
+        const rejectedClaim = await claim.json();
+        trace.push({ method: "POST", path: claimPath, status: claim.status, requestId: claim.headers.get("x-request-id"),
+          code: rejectedClaim.code, queuedItem: queued.id });
+        expect.soft(claim.status).toBe(409);
+        expect.soft(rejectedClaim.code).toBe(localAgentProtocol.PRINTER_SESSION_REQUIRED_CODE);
+        expect.soft(await work()).toEqual(queued);
+        await connector.heartbeat();
+        const abortPath = "/api/printer-agent/local/abort-unsubmitted";
+        await expect.poll(() => trace.find(entry => entry.path === abortPath)?.status, { timeout: 15_000 }).toBe(200);
+        const aborted = await work();
+        expect(aborted.id).toBe(queued.id);
+        expect(aborted.agentAckedAt).toBeNull();
+        expect(aborted.printConfirmedAt).toBeNull();
+        expect(connector.spooledJobs).toHaveLength(0);
+        trace.push({ abortedBeforeIntent: true, originalItem: aborted, spoolSubmissions: connector.spooledJobs.length });
+        return;
+      }
+      if (afterAcknowledgement) {
+        const readItem = () => database.printItem.findFirstOrThrow({
+          where: { printSession: { printJobId: jobId } },
+          select: { id: true, qrCodeId: true, state: true, agentAckedAt: true, deviceJobRef: true,
+            printConfirmedAt: true, pipelineState: true, qrCode: { select: {
+              status: true, printedAt: true, customerVerifiableAt: true,
+            } } },
+        });
+        await connector.heartbeat();
+        await expect.poll(async () => Boolean((await readItem()).agentAckedAt), { timeout: 18_000 }).toBe(true);
+        await expect.poll(() => connector!.spooledJobs.length, { timeout: 10_000 }).toBe(1);
+        const acknowledged = await readItem();
+        trace.push({ acknowledged, simulatedSpool: connector.spooledJobs.length });
+        expect(acknowledged.printConfirmedAt).toBeNull();
+        if (disconnectAfterAck) {
+          expect(acknowledged.state).toBe("AGENT_ACKED");
+          const attempts = () => database.printItemEvent.findMany({ where: { printItemId: acknowledged.id },
+            select: { eventType: true, nextState: true }, orderBy: { createdAt: "asc" } });
+          const originalEvents = await attempts();
+          const spool = connector.spooledJobs;
+          connector.stop();
+          await expect.poll(async () => {
+            const readiness = await api("/api/manufacturer/printer-agent/status");
+            return [readiness.payload?.data?.connected, readiness.payload?.data?.eligibleForPrinting];
+          }, { timeout: 15_000 }).toEqual([false, false]);
+          const disconnectedItem = await readItem();
+          expect(disconnectedItem).toEqual(acknowledged);
+          expect(await attempts()).toEqual(originalEvents);
+          expect(originalEvents.filter(event => event.eventType === "AGENT_ACKED")).toHaveLength(1);
+          expect(acknowledged.qrCode.customerVerifiableAt).toBeNull();
+          connector = await startE2ESignedConnectorSession(registrationId, undefined, transport);
+          await connector.heartbeat();
+          expect(await readItem()).toEqual(acknowledged);
+          expect(await attempts()).toEqual(originalEvents);
+          expect(spool).toHaveLength(1);
+          expect(connector.spooledJobs).toHaveLength(0);
+          trace.push({ disconnectedAfterAcknowledgement: true, reconnected: true, persistedItem: disconnectedItem,
+            originalEvents, spoolBeforeDisconnect: spool.length, additionalSpool: connector.spooledJobs.length });
+          return;
+        }
+        const target = "/api/manufacturer/print-jobs/" + jobId;
+        const stopReason = "Operator stops acknowledged synthetic run with no confirmation";
+        if (stopUi) {
+          const prior = await api(target);
+          expect(prior.status).toBe(200);
+          expect(prior.payload?.data?.job?.status).not.toBe("STOPPED");
+        }
+        const stopped = stopUi ? await stopRunThroughUi(jobId, stopReason)
+          : await api(target + "/stop", "POST", { reason: stopReason });
+        const dbJob = await database.printJob.findUniqueOrThrow({ where: { id: jobId },
+          select: { status: true, pipelineState: true, printSession: { select: { status: true, confirmedItems: true } } } });
+        const stoppedItem = await readItem();
+        const audit = await database.auditLog.findMany({
+          where: { entityId: jobId, action: "PRINT_JOB_STOP" }, select: { action: true, userId: true },
+        });
+        trace.push({ stoppedJob: dbJob, stoppedItem, audit });
+        expect(stopped.status).toBe(200);
+        expect(dbJob).toMatchObject({ status: "STOPPED", pipelineState: "NEEDS_OPERATOR_ACTION",
+          printSession: { status: "STOPPED", confirmedItems: 0 } });
+        expect(stoppedItem.id).toBe(acknowledged.id);
+        expect(stoppedItem.agentAckedAt).toEqual(acknowledged.agentAckedAt);
+        expect(stoppedItem).toMatchObject({ printConfirmedAt: null, qrCode: {
+          status: "ACTIVATED", printedAt: null, customerVerifiableAt: null,
+        } });
+        expect(audit).toEqual([{ action: "PRINT_JOB_STOP", userId: expect.any(String) }]);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const actual = await api(target);
+        expect(actual.status).toBe(200);
+        expect(actual.payload?.data?.job).toMatchObject({ status: "STOPPED", pipelineState: "NEEDS_OPERATOR_ACTION" });
+        const historyPath = "/api/manufacturer/batches/" + allocatedBatchId + "/history?licenseeId=" + printer.licenseeId;
+        const history = await api(historyPath);
+        trace.push({ batchHistory: { status: history.status, requestId: history.requestId,
+          events: history.payload?.data?.events?.map((event: { action: string }) => event.action) } });
+        expect.soft(history.status).toBe(200);
+        expect.soft(history.payload?.data?.events).toEqual(expect.arrayContaining([
+          expect.objectContaining({ action: "PRINT_JOB_STOP" }),
+        ]));
+        if (stopUi) return;
+        const retirementPath = target + "/retirement";
+        const eligibility = await api(retirementPath);
+        trace.push({ retirementEligibility: eligibility.payload?.data?.map((entry: { status: string; canRequest: boolean }) =>
+          ({ status: entry.status, canRequest: entry.canRequest })) });
+        expect(eligibility.status).toBe(200);
+        expect(eligibility.payload?.data).toEqual([expect.objectContaining({ itemId: stoppedItem.id, canRequest: true })]);
+        const requestReason = "No completion after acknowledgement in isolated operator scenario";
+        const workspacePath = "/batches?tab=reissue&batchId=" + allocatedBatchId;
+        const respondUsingUi = async (actorPage: Page, action: "REQUEST" | "APPROVE" | "REJECT", reason: string) => {
+          await actorPage.goto(workspacePath, { waitUntil: "domcontentloaded" });
+          const workspace = actorPage.getByTestId("batch-workspace-dialog");
+          await expect(workspace).toBeVisible({ timeout: 15_000 });
+          const operations = workspace.getByTestId("batch-workspace-tab-operations");
+          if (await operations.isVisible()) await operations.click();
+          if (action === "REQUEST") {
+            await workspace.getByRole("button", { name: /Stopped prints/ }).click();
+            await workspace.getByRole("button", { name: "View details" }).click();
+          } else {
+            await workspace.getByRole("button", { name: "Review retirement requests" }).click();
+          }
+          const panel = actorPage.locator("details").filter({ hasText: "Retire affected labels" });
+          await panel.getByText("Retire affected labels", { exact: true }).click();
+          await panel.getByRole("textbox", { name: "Reason" }).fill(reason);
+          const pending = actorPage.waitForResponse(result => result.request().method() === "POST" &&
+            new URL(result.url()).pathname === retirementPath);
+          const button = { REQUEST: "Request retirement", APPROVE: "Approve retirement", REJECT: "Reject" }[action];
+          const outcome = { REQUEST: /Awaiting licensee decision/, APPROVE: /· Retired/, REJECT: /· Rejected/ }[action];
+          await panel.getByRole("button", { name: button, exact: true }).click();
+          const response = await pending;
+          await expect(panel.getByText(outcome)).toBeVisible();
+          const receipt = { status: response.status(), requestId: response.headers()["x-request-id"], payload: await response.json() };
+          trace.push({ retirementUi: action, status: receipt.status, requestId: receipt.requestId });
+          return receipt;
+        };
+        const request = retirementUi
+          ? await respondUsingUi(page, "REQUEST", requestReason)
+          : await api(retirementPath, "POST", { action: "REQUEST", itemId: stoppedItem.id, reason: requestReason });
+        expect(request.status).toBe(200);
+        expect(request.payload?.data?.status).toBe("PENDING");
+        if (rejectsRetirement) await page.goto("/api/health/live");
+        const checker = await browser.newPage({ baseURL });
+        try {
+          await signInForScope(checker, env.licenseeAdminEmail, env.licenseeAdminPassword, env.licenseeMfaBackupCodes[1]);
+          const checkerReason = "Independent Licensee reviews a live interrupted synthetic run";
+          const decisionStatus = rejectsRetirement ? "REJECTED" : "EXECUTED";
+          const approved = retirementUi
+            ? await respondUsingUi(checker, rejectsRetirement ? "REJECT" : "APPROVE", checkerReason)
+            : await api(retirementPath, "POST", { action: "APPROVE", itemId: stoppedItem.id, reason: checkerReason }, checker);
+          const resolution = await database.sensitiveActionApproval.findUniqueOrThrow({
+            where: { id: request.payload?.data?.id }, select: { status: true, requestedByUserId: true, reviewedByUserId: true },
+          });
+          const retired = await readItem();
+          trace.push({ retirement: resolution, retired });
+          expect(approved.status).toBe(200);
+          expect(resolution.status).toBe(decisionStatus);
+          expect(resolution.reviewedByUserId).toEqual(expect.any(String));
+          expect(resolution.reviewedByUserId).not.toBe(resolution.requestedByUserId);
+          expect(retired.qrCode).toMatchObject({
+            status: rejectsRetirement ? "ACTIVATED" : "BLOCKED", printedAt: null, customerVerifiableAt: null,
+          });
+          if (rejectsRetirement) {
+            expect(retired).toMatchObject({ id: stoppedItem.id, state: "FROZEN", printConfirmedAt: null });
+            expect(await database.auditLog.count({
+              where: { entityId: jobId, action: "PRINT_QR_RETIREMENT_REJECT", userId: resolution.reviewedByUserId,
+                licenseeId: printer.licenseeId },
+            })).toBe(1);
+            expect(await database.qRCode.count({
+              where: { batchId: allocatedBatchId, id: { not: retired.qrCodeId }, status: "ALLOCATED", printJobId: null },
+            })).toBe(1);
+          }
+          expect(connector.spooledJobs).toEqual([jobId]);
+          if (rejectsRetirement) {
+            await checker.goto("/api/health/live");
+            await page.goto(workspacePath, { waitUntil: "domcontentloaded" });
+          } else {
+            await page.reload({ waitUntil: "domcontentloaded" });
+          }
+          expect((await api(retirementPath)).payload?.data).toEqual([expect.objectContaining({
+            itemId: stoppedItem.id, status: decisionStatus,
+          })]);
+          if (rejectsRetirement) {
+            const batchList = await api("/api/qr/batches");
+            expect(batchList.status).toBe(200);
+            const row = batchList.payload?.data?.find((batch: { id: string }) => batch.id === allocatedBatchId);
+            expect(row?.printAccounting).toMatchObject({
+              totalAllocated: 2, confirmedPrinted: 0, available: 1, awaitingRecovery: 1,
+            });
+            expect(connector.spooledJobs).toEqual([jobId]);
+          }
+
+        } finally {
+          await checker.close();
+        }
+        return;
+      }
+      if (retirementDecision === "APPROVE" || retirementDecision === "REJECT") {
+        if (!seedUncertainAttempt) await connector.heartbeat();
+        await expect.poll(async () => (await database.printJob.findUnique({
+          where: { id: jobId }, select: { pipelineState: true },
+        }))?.pipelineState, { timeout: 20_000 }).toBe("NEEDS_OPERATOR_ACTION");
+        const item = await database.printItem.findFirstOrThrow({ where: { printSession: { printJobId: jobId } },
+          select: { id: true, qrCodeId: true, dispatchedAt: true, printConfirmedAt: true } });
+        expect(item.dispatchedAt).not.toBeNull();
+        expect(item.printConfirmedAt).toBeNull();
+        const path = "/api/manufacturer/print-jobs/" + jobId + "/retirement";
+        const requestBody = { action: "REQUEST", itemId: item.id, reason: "QA synthetic outcome cannot be confirmed" };
+        const eligibility = await api(path);
+        expect(eligibility.payload?.data).toEqual([expect.objectContaining({ itemId: item.id, canRequest: true })]);
+        const requested = await api(path, "POST", requestBody);
+        expect(requested.status).toBe(200);
+        expect(requested.payload?.data?.status).toBe("PENDING");
+        const retirementRegression = process.env.QA_P0_RETIREMENT_REGRESSION === "true";
+        if (retirementRegression) {
+          const duplicate = await api(path, "POST", requestBody);
+          expect(duplicate.status).toBe(200);
+          expect(duplicate.payload?.data).toMatchObject({
+            id: requested.payload.data.id, status: "PENDING", idempotent: true,
+          });
+        }
+        expect((await api(path, "POST", { ...requestBody, action: "APPROVE" })).status).toBe(403);
+        const checker = await browser.newPage({ baseURL });
+        try {
+          await signInForScope(checker, env.licenseeAdminEmail, env.licenseeAdminPassword, env.licenseeMfaBackupCodes[1]);
+          const review = await api(path, "GET", undefined, checker);
+          expect(review.payload?.data).toEqual([expect.objectContaining({
+            itemId: item.id, status: "PENDING", canApprove: true, canReject: true,
+          })]);
+          const decision = { ...requestBody, action: retirementDecision, reason: "QA independent checker disposition" };
+          const decisions = () => api(path, "POST", decision, checker);
+          const responses = retirementRegression ? await Promise.all([decisions(), decisions()]) : [await decisions()];
+          const resolution = responses.find(result => result.payload?.data?.idempotent === false) ?? responses[0];
+          if (process.env.QA_P0_RETIREMENT_STALE_REQUEST_ONLY === "true") {
+            const staleRequest = await api(path, "POST", requestBody);
+            const records = await database.sensitiveActionApproval.findMany({
+              where: { entityId: item.id, actionKey: "PRINT_QR_RETIREMENT" },
+              select: { id: true, status: true },
+            });
+            const audits = await database.auditLog.count({ where: { entityId: jobId, action: "PRINT_QR_RETIREMENT_REQUEST" } });
+            trace.push({ staleMakerRequest: { status: staleRequest.status, requestId: staleRequest.requestId,
+              response: staleRequest.payload?.data, approvalCount: records.length, requestAuditCount: audits } });
+            expect(staleRequest.status).toBe(200);
+            expect(staleRequest.payload?.data).toMatchObject({
+              id: requested.payload.data.id, status: "EXECUTED", idempotent: true,
+            });
+            expect(records).toEqual([{ id: requested.payload.data.id, status: "EXECUTED" }]);
+            expect(audits).toBe(1);
+          }
+          if (retirementRegression) {
+            const stale = await api(path, "POST", { ...requestBody, action: "REJECT",
+              reason: "QA reviewer uses stale pending decision" }, checker);
+            const events = await database.auditLog.findMany({
+              where: { entityId: jobId, action: { in: ["PRINT_QR_RETIREMENT_REQUEST", "PRINT_QR_RETIREMENT_APPROVE", "PRINT_QR_RETIREMENT_REJECT"] } },
+              select: { action: true },
+            });
+            trace.push({ retirementRegression: { requestId: requested.requestId, decisions: responses.map(result => ({
+              status: result.status, requestId: result.requestId, idempotent: result.payload?.data?.idempotent,
+            })), stale: { status: stale.status, requestId: stale.requestId }, actions: events.map(event => event.action).sort() } });
+            expect.soft(responses.map(result => result.status)).toEqual([200, 200]);
+            expect.soft(responses.map(result => result.payload?.data?.idempotent).sort()).toEqual([false, true]);
+            expect.soft(responses.map(result => result.payload?.data?.id)).toEqual([requested.payload.data.id, requested.payload.data.id]);
+            expect.soft(stale.status).toBe(409);
+            expect.soft(events.map(event => event.action).sort()).toEqual(["PRINT_QR_RETIREMENT_APPROVE", "PRINT_QR_RETIREMENT_REQUEST"]);
+          }
+          expect(resolution.status).toBe(200);
+          const terminal = retirementDecision === "APPROVE" ? "EXECUTED" : "REJECTED";
+          expect(resolution.payload?.data?.status).toBe(terminal);
+          const approval = await database.sensitiveActionApproval.findUniqueOrThrow({
+            where: { id: requested.payload?.data?.id }, select: {
+              status: true, requestedByUserId: true, reviewedByUserId: true, executedByUserId: true,
+            },
+          });
+          expect(approval.status).toBe(terminal);
+          expect(approval.reviewedByUserId).toBeTruthy();
+          expect(approval.reviewedByUserId).not.toBe(approval.requestedByUserId);
+          const qr = await database.qRCode.findUniqueOrThrow({
+            where: { id: item.qrCodeId }, select: { status: true, printedAt: true, customerVerifiableAt: true },
+          });
+          expect(qr.status).toBe(retirementDecision === "APPROVE" ? "BLOCKED" : "ACTIVATED");
+          expect(qr.printedAt).toBeNull();
+          expect(qr.customerVerifiableAt).toBeNull();
+          await page.reload();
+          const refreshed = await api(path);
+          expect(refreshed.payload?.data).toEqual([expect.objectContaining({ itemId: item.id, status: terminal })]);
+          trace.push({ retirementDecision, jobId, itemId: item.id, approval, qr });
+        } finally {
+          await checker.close();
+        }
+        return;
+      }
+      if (Boolean(process.env.QA_P0_RUN_CONTROL)) {
+        const target = "/api/manufacturer/print-jobs/" + jobId;
+        const readState = async () => database.printJob.findUniqueOrThrow({
+          where: { id: jobId }, select: { status: true, pipelineState: true, printSession: { select: {
+            status: true, issuedItems: true, confirmedItems: true,
+            items: { select: { qrCodeId: true, state: true, printConfirmedAt: true, qrCode: { select: { status: true } } } },
+          } } },
+        });
+        const wrongActor = await browser.newPage({ baseURL });
+        try {
+          await wrongActor.goto("/login");
+          const denial = await api(target + "/stop", "POST", { reason: "Unauthenticated run control fixture" }, wrongActor);
+          expect(denial.status).toBe(401);
+        } finally {
+          await wrongActor.close();
+        }
+        expect((await readState()).printSession?.issuedItems).toBe(0);
+        if (!stopUi) {
+          expect((await api(target + "/pause", "POST", { reason: "QA operator pauses queued work" })).status).toBe(200);
+          await expect.poll(async () => (await readState()).status).toBe("PAUSED");
+        }
+        if (["resume", "consumer", "signed-consumer"].includes(process.env.QA_P0_RUN_CONTROL || "")) {
+          const cachedPaused = await api(target);
+          expect(cachedPaused.payload?.data?.job?.status).toBe("PAUSED");
+          const resume = await api(target + "/resume", "POST", {});
+          expect(resume.status).toBe(200);
+          const resumeState = { status: "SENT", pipelineState: "RESUME_PENDING" };
+          expect(resume.payload?.data?.job).toMatchObject(resumeState);
+          expect(await readState()).toMatchObject({ ...resumeState, printSession: { status: "RESUME_PENDING" } });
+          expect((await api(target)).payload?.data?.job).toMatchObject(resumeState);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          expect((await api(target)).payload?.data?.job).toMatchObject(resumeState);
+          expect(connector.spooledJobs).toEqual([]);
+          await page.evaluate(async ({ url, jobId }) => {
+            await new Promise<void>((resolve, reject) => {
+              const stream = new EventSource(url);
+              const deadline = window.setTimeout(() => { stream.close(); reject(new Error("Print job snapshot timed out")); }, 5000);
+              stream.addEventListener("realtime", event => {
+                const envelope = JSON.parse(event.data);
+                if (envelope.payload?.printJobId !== jobId) return;
+                if (envelope.type === "snapshot") {
+                  window.clearTimeout(deadline);
+                  resolve();
+                }
+                if (envelope.type === "label_confirmed" || envelope.type === "chunk_confirmed") {
+                  document.documentElement.dataset.qaConfirmedPrintJob = jobId;
+                  stream.close();
+                }
+              });
+            });
+          }, { url: target + "/events", jobId });
+          await connector.heartbeat();
+          await expect(page.locator("html")).toHaveAttribute("data-qa-confirmed-print-job", jobId, { timeout: 20_000 });
+          expect((await readState()).status).toBe("CONFIRMED");
+          const resumed = await readState();
+          expect(resumed.printSession?.confirmedItems).toBe(1);
+          expect(connector.spooledJobs).toEqual([jobId]);
+          expect((await api(target)).payload?.data?.job?.status).toBe("CONFIRMED");
+          await page.reload({ waitUntil: "domcontentloaded" });
+          expect((await api(target)).payload?.data?.job?.status).toBe("CONFIRMED");
+          trace.push({ resumed, spooled: connector.spooledJobs.length });
+          if (process.env.QA_P0_RUN_CONTROL === "signed-consumer") {
+            const qrCodeId = resumed.printSession!.items[0].qrCodeId;
+            const qr = await database.qRCode.findUniqueOrThrow({ where: { id: qrCodeId },
+              select: { customerVerifiableAt: true, displayCode: true } });
+            expect(qr.customerVerifiableAt).not.toBeNull();
+            const history = await api(target);
+            expect(history.status).toBe(200);
+            const run = history.payload?.data?.job?.runSummary || history.payload?.data?.runSummary;
+            const creation = await database.auditLog.findFirstOrThrow({
+              where: { entityId: jobId, action: "PRINT_JOB_CREATED", licenseeId: printer.licenseeId! },
+              select: { userId: true },
+            });
+            expect(run.operator?.id).toBe(creation.userId);
+            expect(run.serialRange).toEqual({ kind: "singleton", startCode: qr.displayCode, endCode: qr.displayCode });
+            const [labelUrl] = connector.capturedScanLinks;
+            expect(Boolean(labelUrl), "the spool emitted a QR scan path").toBe(true);
+            const url = new URL(labelUrl);
+            expect(url.origin).toBe(baseURL);
+            expect(url.pathname).toBe("/scan");
+            expect(Boolean(url.searchParams.get("t")), "the label carries signed identity").toBe(true);
+            const consumer = await browser.newPage({ baseURL });
+            try {
+              const check = consumer.waitForResponse(response => new URL(response.url()).pathname === "/api/scan");
+              await consumer.goto(url.pathname + url.search).catch(() => { throw new Error("local signed scan navigation failed"); });
+              const response = await check;
+              const body = await response.json();
+              trace.push({ signedConsumer: { qrCodeId, status: response.status(),
+                requestId: response.headers()["x-request-id"], outcome: body?.data?.publicStatus ?? null,
+                authenticity: body?.data?.isAuthentic ?? null } });
+              expect(response.status()).toBe(200);
+              expect(body?.success).toBe(true);
+              expect(body?.data?.publicStatus).toBe("verified");
+              expect(body?.data?.isAuthentic).toBe(true);
+              await expect(consumer.getByText(/verification summary/i).first()).toBeVisible();
+            } finally {
+              await consumer.close();
+            }
+          }
+          if (process.env.QA_P0_RUN_CONTROL === "consumer") {
+            const { code: exactCode, ...qr } = await database.qRCode.findUniqueOrThrow({ where: { id: resumed.printSession!.items[0].qrCodeId },
+              select: { id: true, code: true, displayCode: true, status: true, customerVerifiableAt: true } });
+            expect(Boolean(exactCode)).toBe(true);
+            const consumer = await browser.newPage({ baseURL });
+            try {
+              const code = encodeURIComponent(exactCode);
+              const result = consumer.waitForResponse(response => new URL(response.url()).pathname === "/api/verify/" + code);
+              await consumer.goto("/verify/" + code);
+              const response = await result;
+              const readback = await response.json();
+              trace.push({ qr, consumer: { http: response.status(), requestId: response.headers()["x-request-id"],
+                publicStatus: readback?.data?.publicStatus, authentic: readback?.data?.isAuthentic } });
+              expect(response.status()).toBe(200);
+              expect(readback?.success).toBe(true);
+              const status = qr.customerVerifiableAt ? "verified" : "not_ready";
+              expect(readback?.data?.publicStatus).toBe(status);
+              expect(readback?.data?.isAuthentic).toBe(Boolean(qr.customerVerifiableAt));
+              if (qr.customerVerifiableAt) await expect(consumer.getByText(/verification summary/i).first()).toBeVisible();
+              else await expect(consumer.getByText(/not (yet )?ready|activation pending/i).first()).toBeVisible();
+            } finally {
+              await consumer.close();
+            }
+          }
+          return;
+        }
+        const stopReason = "QA operator stops before dispatch";
+        const response = stopUi ? await stopRunThroughUi(jobId, stopReason)
+          : await api(target + "/stop", "POST", { reason: stopReason });
+        expect(response.status).toBe(200);
+        const stopped = await readState();
+        expect(stopped.status).toBe("STOPPED");
+        expect(stopped.printSession?.status).toBe("STOPPED");
+        expect(stopped.printSession?.issuedItems).toBe(0);
+        expect(stopped.printSession?.confirmedItems).toBe(0);
+        expect(connector.spooledJobs).toEqual([]);
+        const repeated = await api(target + "/stop", "POST", { reason: "QA operator stops before dispatch" });
+        expect(repeated.status).toBe(200);
+        expect(repeated.payload?.meta?.idempotent).toBe(true);
+        await page.reload();
+        await expect.poll(async () => (await api(target)).status).toBe(200);
+        const events = await database.auditLog.findMany({
+          where: { entityId: jobId, action: { in: ["PRINT_JOB_PAUSE", "PRINT_JOB_STOP"] } },
+          select: { userId: true, action: true },
+        });
+        expect(events.map(event => event.action).sort()).toEqual(
+          stopUi ? ["PRINT_JOB_STOP"] : ["PRINT_JOB_PAUSE", "PRINT_JOB_STOP"]
+        );
+        expect(new Set(events.map(event => event.userId)).size).toBe(1);
+        trace.push({ jobId, stopped, events, spooled: connector.spooledJobs.length });
+        const followThrough = process.env.QA_P0_RUN_CONTROL === "reissue-followthrough";
+        if (process.env.QA_P0_RUN_CONTROL === "reissue" || followThrough) {
+          const request = await api(target + "/reissue-request", "POST", {
+            reason: "QA recovery of safely stopped original identity", quantity: 1,
+          });
+          expect(request.status).toBe(201);
+          const requestId = request.payload?.data?.id;
+          expect(requestId).toEqual(expect.any(String));
+          const reissue = "/api/manufacturer/print-reissue-requests/" + requestId;
+          const note = { decisionNote: "QA independent synthetic evidence review" };
+          if (followThrough) {
+            const pending = await api("/api/manufacturer/print-reissue-requests?status=PENDING");
+            trace.push({ populatedReissue: { requestId: pending.requestId, count: pending.payload?.data?.length } });
+            expect(pending.status).toBe(200);
+            expect(pending.payload?.data).toEqual([expect.objectContaining({
+              id: requestId, status: "PENDING", originalPrintJobId: jobId, replacementPrintJobId: null,
+            })]);
+          } else {
+            expect.soft((await api(reissue + "/approve", "POST", note)).status).toBe(403);
+          }
+          expect((await database.printReissueRequest.findUniqueOrThrow({
+            where: { id: requestId }, select: { status: true },
+          })).status).toBe("PENDING");
+          const licensee = await browser.newPage({ baseURL });
+          const admin = await browser.newPage({ baseURL });
+          try {
+            await signInForScope(licensee, env.licenseeAdminEmail, env.licenseeAdminPassword, env.licenseeMfaBackupCodes[1]);
+            expect((await api(reissue + "/approve", "POST", note, licensee)).status).toBe(200);
+            const readRequest = () => database.printReissueRequest.findUniqueOrThrow({ where: { id: requestId },
+              select: { status: true, targetApproverRole: true, originalPrintJobId: true,
+                replacementPrintJobId: true, requestedByUserId: true, approvedByUserId: true } });
+            const forwarded = await readRequest();
+            expect(forwarded.status).toBe("PENDING");
+            expect(forwarded.targetApproverRole).toBe("SUPER_ADMIN");
+            expect((await api("/api/manufacturer/print-reissue-requests?status=PENDING")).payload?.data).toContainEqual(
+              expect.objectContaining({ id: requestId, status: "PENDING", targetApproverRole: "SUPER_ADMIN" })
+            );
+            await login(admin, env.superAdminEmail, env.superAdminPassword, {
+              mfaBackupCode: env.superAdminMfaBackupCodes[0],
+            });
+            expect((await api(reissue + "/approve", "POST", note, admin)).status).toBe(200);
+            expect((await readRequest()).status).toBe("APPROVED");
+            expect((await api("/api/manufacturer/print-reissue-requests?status=APPROVED")).payload?.data).toContainEqual(
+              expect.objectContaining({ id: requestId, status: "APPROVED", replacementPrintJobId: null })
+            );
+            if (followThrough) {
+              expect((await api("/api/auth/step-up/password", "POST", { currentPassword: env.manufacturerPassword })).status).toBe(200);
+            }
+            const queued = await api(reissue + "/print", "POST", {});
+            expect(queued.status).toBe(201);
+            const result = await readRequest();
+            expect(result.status).toBe("EXECUTED");
+            expect(result.originalPrintJobId).toBe(jobId);
+            expect(result.replacementPrintJobId).toEqual(expect.any(String));
+            expect(result.approvedByUserId).not.toBe(result.requestedByUserId);
+            expect((await api("/api/manufacturer/print-reissue-requests?status=EXECUTED")).payload?.data).toContainEqual(
+              expect.objectContaining({
+                id: requestId, status: "EXECUTED", originalPrintJobId: jobId, replacementPrintJobId: result.replacementPrintJobId,
+              })
+            );
+            await connector.heartbeat();
+            await expect.poll(async () => (await database.printJob.findUnique({
+              where: { id: result.replacementPrintJobId! }, select: { status: true },
+            }))?.status, { timeout: 20_000 }).toBe("CONFIRMED");
+            const replacement = await database.printItem.findFirstOrThrow({
+              where: { printSession: { printJobId: result.replacementPrintJobId! } },
+              select: { qrCodeId: true, state: true },
+            });
+            expect(replacement.qrCodeId).toBe(stopped.printSession?.items[0]?.qrCodeId);
+            expect(replacement.state).toBe("PRINT_CONFIRMED");
+            expect(connector.spooledJobs).toEqual([result.replacementPrintJobId]);
+            expect(await database.qRCode.count({ where: { batchId: allocatedBatchId } })).toBe(1);
+            trace.push({ reissue: result, replacement, inventoryCount: 1 });
+            if (followThrough) {
+              await page.reload({ waitUntil: "domcontentloaded" });
+              const executed = await api("/api/manufacturer/print-reissue-requests?status=EXECUTED");
+              expect(executed.status).toBe(200);
+              expect(executed.payload?.data).toEqual([expect.objectContaining({
+                id: requestId, status: "EXECUTED", originalPrintJobId: jobId,
+                replacementPrintJobId: result.replacementPrintJobId,
+              })]);
+            }
+          } finally {
+            await licensee.close();
+            await admin.close();
+          }
+        }
+        if (continuationRun) {
+          const second = await api("/api/manufacturer/print-jobs", "POST", {
+            printerId: printer.id, batchId: allocatedBatchId, quantity: 1,
+          });
+          expect(second.status).toBe(201);
+          const secondId = second.payload?.data?.printJobId;
+          expect(secondId).not.toBe(jobId);
+          await connector.heartbeat();
+          await expect.poll(async () => (await database.printJob.findUnique({
+            where: { id: secondId }, select: { status: true },
+          }))?.status, { timeout: 20_000 }).toBe("CONFIRMED");
+          const item = await database.printItem.findFirstOrThrow({ where: { printSession: { printJobId: secondId } },
+            select: { qrCodeId: true, state: true, printConfirmedAt: true } });
+          expect(item.qrCodeId).not.toBe(stopped.printSession?.items[0]?.qrCodeId);
+          expect(item.state).toBe("PRINT_CONFIRMED");
+          expect(connector.spooledJobs).toEqual([secondId]);
+          trace.push({ secondId, secondItem: item, spooled: connector.spooledJobs.length });
+        }
+        return;
+      }
+      await connector.heartbeat();
+      await expect.poll(async () => (await database.printJob.findUnique({
+        where: { id: jobId }, select: { status: true },
+      }))?.status, { timeout: 30_000 }).toBe("CONFIRMED");
+      const item = await database.printItem.findFirstOrThrow({
+        where: { printSession: { printJobId: jobId } },
+        select: { qrCodeId: true, state: true, printConfirmedAt: true, qrCode: { select: { displayCode: true, status: true } } },
+      });
+      expect(item.printConfirmedAt).not.toBeNull();
+      expect(item.qrCode.status).toBe("PRINTED");
+      expect(connector.spooledJobs).toEqual([jobId]);
+      const audit = await database.auditLog.findFirst({
+        where: { entityId: jobId, action: "PRINT_JOB_CREATED", licenseeId: printer.licenseeId! },
+        select: { id: true, userId: true },
+      });
+      expect(audit?.userId).toBeTruthy();
+      const projection = await api("/api/manufacturer/print-jobs/" + jobId);
+      expect(projection.status).toBe(200);
+      const summary = projection.payload?.data?.job?.runSummary || projection.payload?.data?.runSummary;
+      trace.push({ jobId, item, creationAudit: audit, summary: { operator: summary?.operator ?? null,
+        serialRange: summary?.serialRange ?? null, confirmedCount: summary?.confirmedCount ?? null } });
+      await page.goto("/batches");
+      await expect(page.getByTestId("batches-search-input")).toBeVisible();
+      expect(item.qrCode.displayCode).toBeTruthy();
+      const { code: exactCode } = await database.qRCode.findUniqueOrThrow({
+        where: { id: item.qrCodeId }, select: { code: true },
+      });
+      const consumer = await browser.newPage({ baseURL });
+      try {
+        const code = encodeURIComponent(exactCode);
+        const verifyPath = "/api/verify/" + code;
+        const lookup = consumer.waitForResponse((response) => new URL(response.url()).pathname === verifyPath);
+        await consumer.goto("/verify/" + code);
+        const verification = await lookup;
+        const payload = await verification.json();
+        trace.push({ consumerRoute: "/verify/:displayCode", labelId: item.qrCodeId, status: verification.status(),
+          requestId: verification.headers()["x-request-id"], success: payload?.success ?? null,
+          outcome: payload?.data?.publicOutcome ?? null, authenticity: payload?.data?.isAuthentic ?? null });
+        expect.soft(verification.status()).toBe(200);
+        expect.soft(payload?.success).toBe(true);
+        await expect.soft(consumer.getByText(/Verification summary/i).first()).toBeVisible({ timeout: 8000 });
+        await expect.soft(consumer.locator("body")).not.toContainText(/could not match|not found|invalid qr/i);
+      } finally {
+        await consumer.close();
+      }
+      expect.soft(summary?.operator, "the authenticated original actor must be attributed").not.toBeNull();
+      expect.soft(summary?.serialRange?.startCode, "the only printed identity is also the range start").toBe(item.qrCode.displayCode);
+      expect.soft(summary?.serialRange?.endCode, "the only printed identity is also the range end").toBe(item.qrCode.displayCode);
+      return;
+    }
+    let settleOriginalDiagnostic!: (confirmed: boolean) => void;
+    const delayedCompletion = new Promise<boolean>(resolve => { settleOriginalDiagnostic = resolve; });
+    transport.waitForDiagnosticCompletion = () => delayedCompletion;
+    expect((await api(path, "POST")).status).toBe(200);
+    await connector.heartbeat();
+    await expect.poll(async () => (await readDiagnostic())?.status, { timeout: 15_000 }).toBe("ACKED");
+    const uncertain = await readDiagnostic();
+    expect(uncertain?.id).not.toBe(settled?.id);
+    expect(uncertain?.confirmed).toBe(false);
+    await connector.heartbeat();
+    expect(connector.getSpoolFailure()).toBeNull();
+    const another = await api(path, "POST");
+    expect(another.status).toBe(409);
+    expect(another.payload?.code).toBe("DIAGNOSTIC_RECONCILIATION_REQUIRED");
+    expect(await readDiagnostic()).toEqual(uncertain);
+    await expect.poll(projectedStatus).toMatchObject({ eligibleForPrinting: false, diagnosticRecoveryRequired: true });
+    expect(trace.filter(row => "diagnosticSubmission" in row)).toEqual([
+      { diagnosticSubmission: settled?.id }, { diagnosticSubmission: uncertain?.id },
+    ]);
+    expect(await database.qRCode.count({ where: { licenseeId: printer.licenseeId! } })).toBe(qrBefore);
+    trace.push({ uncertain, qrBefore, qrAfter: qrBefore });
+    await installLocalPrintAgentMock(page);
+    await page.goto("/batches");
+    const headerStatus = page.getByRole("button", { name: "Printing Needs help", exact: true });
+    const onboarding = page.getByRole("dialog", { name: "Set up printing on this computer" });
+    await expect(headerStatus.or(onboarding).first()).toBeVisible({ timeout: 15000 });
+    if (await onboarding.isVisible()) await onboarding.getByRole("button", { name: "Close for now" }).click();
+    await expect(headerStatus).toBeVisible({ timeout: 15000 });
+    await headerStatus.click();
+    const printerStatusDialog = page.getByRole("dialog", { name: "Printing status" });
+    await expect(printerStatusDialog.getByText("Printer diagnostic recovery required.").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const batch = page.getByRole("row").filter({ hasText: env.manufacturerBatchQuery }).first();
+    await batch.getByTestId("manufacturer-create-print-job").click();
+    const startDialog = page.getByTestId("create-print-job-dialog");
+    await expect(startDialog.getByText("Printer diagnostic recovery required.").first()).toBeVisible();
+    await expect(startDialog.getByTestId("print-job-start-button")).toBeDisabled();
+
+    await page.goto("/printer-setup");
+    await expect(page.getByText("Printer diagnostic recovery required.").first()).toBeVisible();
+    trace.push({ diagnosticFenceSurfaces: ["header", "batches", "start-print-run", "printer-setup"] });
+    settleOriginalDiagnostic(true);
+    await expect.poll(readDiagnostic).toEqual({ ...uncertain, status: "CONFIRMED", confirmed: true });
+    await expect.poll(projectedStatus).toMatchObject({ eligibleForPrinting: true, diagnosticRecoveryRequired: false });
+    expect(trace.filter(row => "diagnosticSubmission" in row)).toHaveLength(2);
+    trace.push({ settledOriginalDiagnostic: await readDiagnostic() });
+  } finally {
+    connector?.stop();
+    await info.attach("business-boundary.json", { contentType: "application/json", body: JSON.stringify(trace) });
+    await database.$disconnect();
+  }
 });

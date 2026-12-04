@@ -59,6 +59,7 @@ export function HeaderPrinterStatusButton({
       variant="outline"
       size="sm"
       onClick={openPrinterStatusOrPrintRecovery}
+      aria-label={canRecoverPrintProgress ? (printRecoveryLabel ?? "Print progress") : `Printing ${printerModeLabel}`}
       className={cn("mr-1 gap-2", printerToneClass)}
       title={title}
     >

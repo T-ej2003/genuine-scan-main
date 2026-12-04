@@ -85,11 +85,11 @@ export const allocateRange = async <T>(input: {
 
 export const readCodes = async <T>(input: {
   capability: string; requestId: string; licenseeId?: string | null; status?: string | null;
-  query?: string | null; limit: number; offset: number;
+  query?: string | null; limit: number; offset: number; enrichDecisions?: boolean;
 }, db: QrDb = client()) => {
   const rows = await db.$queryRaw<Array<{ payload: Prisma.JsonValue; total: bigint | number }>>`
     SELECT * FROM app_rls.qr_read_codes(
-      ${required(input.capability,"a capability")},${"qr-code-read"},${required(input.requestId,"a request ID")},
+      ${required(input.capability,"a capability")},${input.enrichDecisions ? "qr-code-read-enriched" : "qr-code-read"},${required(input.requestId,"a request ID")},
       ${input.licenseeId || null},${input.status || null},${input.query || null},${input.limit}::integer,${input.offset}::integer
     )`;
   if (rows.length !== 1 || !Array.isArray(rows[0].payload)) throw new Error("Invalid QR projection result");

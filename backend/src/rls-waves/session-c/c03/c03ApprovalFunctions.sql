@@ -28,6 +28,10 @@ DECLARE actor record; created record;
 DECLARE action_key text := input->>'actionKey';
 BEGIN
   SELECT * INTO actor FROM app_rls.c03_require_approval_actor('sensitive-action-approval-request');
+  IF action_key IN ('QR_BLOCK','BATCH_BLOCK')
+     AND current_setting('app.c03_role',true) NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') THEN
+    RAISE EXCEPTION 'C03_APPROVAL_DENIED' USING ERRCODE='42501';
+  END IF;
   IF jsonb_typeof(input)<>'object'
      OR action_key NOT IN ('FEATURE_FLAG_UPSERT','RETENTION_POLICY_PATCH','RETENTION_APPLY','QR_BLOCK','BATCH_BLOCK','BATCH_RELEASE','PRINTER_GATEWAY_SECRET_ROTATION')
      OR jsonb_typeof(input->'payload')<>'object'
@@ -90,6 +94,7 @@ RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
 AS $$
 DECLARE actor record; approval record;
+DECLARE blocked_count integer; qr_batch_id text;
 BEGIN
   IF p_decision NOT IN ('APPROVED','REJECTED') OR length(COALESCE(p_review_note,''))>500 THEN
     RAISE EXCEPTION 'C03_APPROVAL_REVIEW_INVALID' USING ERRCODE='22023';
@@ -100,9 +105,13 @@ BEGIN
   SELECT id,"actionKey",status,"requestedByUserId","expiresAt"
     INTO approval FROM public."SensitiveActionApproval"
    WHERE id=p_approval_id AND "licenseeId"=actor.licensee_id FOR UPDATE;
-  IF NOT FOUND OR approval.status<>'PENDING' OR approval."expiresAt"<=transaction_timestamp()
-     OR approval."requestedByUserId"=actor.user_id THEN
+  IF NOT FOUND OR approval."requestedByUserId"=actor.user_id
+     OR (approval."actionKey" IN ('FEATURE_FLAG_UPSERT','QR_BLOCK','BATCH_BLOCK')
+         AND current_setting('app.c03_role',true) NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) THEN
     RAISE EXCEPTION 'C03_APPROVAL_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF approval.status<>'PENDING' OR approval."expiresAt"<=clock_timestamp() THEN
+    RAISE EXCEPTION 'C03_APPROVAL_STALE' USING ERRCODE='55000';
   END IF;
   UPDATE public."SensitiveActionApproval"
      SET status=p_decision,"reviewedByUserId"=actor.user_id,"reviewNote"=NULLIF(p_review_note,''),
@@ -114,6 +123,46 @@ BEGIN
      INTO approval;
   PERFORM app_rls.c03_governance_audit('SENSITIVE_ACTION_APPROVAL_'||p_decision,'SensitiveActionApproval',approval.id,
     jsonb_build_object('actionKey',approval."actionKey",'requestedByUserId',approval."requestedByUserId",'reviewedByUserId',actor.user_id));
+  IF p_decision='APPROVED' AND approval."actionKey"='FEATURE_FLAG_UPSERT' THEN
+    PERFORM app_rls.c03_upsert_tenant_feature_flag(
+      approval.payload->>'key', (approval.payload->>'enabled')::boolean,
+      nullif(approval.payload->'config','null'::jsonb)
+    );
+    RETURN to_jsonb(approval) || jsonb_build_object(
+      'status','EXECUTED','executedByUserId',actor.user_id,'executedAt',transaction_timestamp()
+    );
+  ELSIF p_decision='APPROVED' AND approval."actionKey" IN ('QR_BLOCK','BATCH_BLOCK') THEN
+    IF approval."entityType" IS DISTINCT FROM (CASE approval."actionKey" WHEN 'QR_BLOCK' THEN 'QRCode' ELSE 'Batch' END)
+       OR approval."entityId" IS NULL
+       OR approval."entityId" IS DISTINCT FROM (approval.payload->>CASE approval."actionKey" WHEN 'QR_BLOCK' THEN 'qrId' ELSE 'batchId' END) THEN
+      RAISE EXCEPTION 'C03_APPROVAL_DENIED' USING ERRCODE='42501';
+    END IF;
+    PERFORM set_config('app.c03_block_qr_id',
+        CASE WHEN approval."actionKey"='QR_BLOCK' THEN approval."entityId" ELSE '' END,true),
+      set_config('app.c03_block_batch_id',
+        CASE WHEN approval."actionKey"='BATCH_BLOCK' THEN approval."entityId" ELSE '' END,true);
+    IF approval."actionKey"='QR_BLOCK' THEN
+      SELECT q."batchId" INTO qr_batch_id FROM public."QRCode" q
+        WHERE q.id=approval."entityId" AND q."licenseeId"=actor.licensee_id FOR UPDATE;
+    ELSE
+      PERFORM 1 FROM public."Batch" b WHERE b.id=approval."entityId" AND b."licenseeId"=actor.licensee_id;
+    END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'C03_APPROVAL_DENIED' USING ERRCODE='42501'; END IF;
+    UPDATE public."QRCode" q SET status='BLOCKED',"blockedAt"=transaction_timestamp(),"updatedAt"=transaction_timestamp()
+      WHERE q."licenseeId"=actor.licensee_id AND q.status<>'BLOCKED'
+        AND ((approval."actionKey"='QR_BLOCK' AND q.id=approval."entityId")
+          OR (approval."actionKey"='BATCH_BLOCK' AND q."batchId"=approval."entityId"));
+    GET DIAGNOSTICS blocked_count=ROW_COUNT;
+    PERFORM app_rls.c03_governance_audit('BLOCKED',approval."entityType",approval."entityId",
+      jsonb_build_object('reason',approval.payload->>'reason','batchId',coalesce(qr_batch_id,nullif(current_setting('app.c03_block_batch_id',true),'')),
+        'blockedCodes',blocked_count,'dualControlApprovalId',approval.id,'requestedByUserId',approval."requestedByUserId"));
+    UPDATE public."SensitiveActionApproval"
+      SET status='EXECUTED',"executedByUserId"=actor.user_id,"executedAt"=transaction_timestamp(),"updatedAt"=transaction_timestamp()
+      WHERE id=approval.id;
+    RETURN to_jsonb(approval) || jsonb_build_object(
+      'status','EXECUTED','executedByUserId',actor.user_id,'executedAt',transaction_timestamp()
+    );
+  END IF;
   RETURN to_jsonb(approval);
 END;
 $$;

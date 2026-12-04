@@ -23,6 +23,18 @@ mockModule("config/database.js", {
   },
 });
 
+let selection;
+mockModule("rls-waves/session-c/c03/c03ActorBoundary.js", {
+  c03DatabaseSessionCapability: () => "test-capability",
+  c03RequestId: () => "test-request",
+  withC03PlatformTransaction: async (_boundary, run) => run({}),
+});
+mockModule("rls-waves/session-c/c03/c03IncidentRepository.js", {
+  listIncidentsInTransaction: async (_tx, input) => {
+    selection = input;
+    return { rows: [], total: 0 };
+  },
+});
 mockModule("services/auditService.js", { createAuditLog: async () => ({}) });
 mockModule("services/incidentService.js", {
   computeSlaDueAt: () => new Date(),
@@ -32,7 +44,6 @@ mockModule("services/incidentService.js", {
   sanitizeIncidentSeverity: (value) => String(value || "").trim().toUpperCase() || null,
 });
 mockModule("services/incidentEmailService.js", { sendIncidentEmail: async () => ({ delivered: false }) });
-mockModule("services/ir/incidentActionsService.js", { applyContainmentAction: async () => ({}) });
 mockModule("services/supportWorkflowService.js", { ensureIncidentWorkflowArtifacts: async () => ({}) });
 mockModule("services/notificationService.js", { notifyIncidentLifecycle: async () => ({}) });
 mockModule("services/soarService.js", { runIncidentAutoContainment: async () => ({}) });
@@ -69,6 +80,8 @@ const res = {
   assert(res.body && res.body.success === true, "IR incidents should return a success payload");
   assert.deepStrictEqual(res.body.data.incidents, [], "IR incidents should return mocked rows");
   assert.strictEqual(res.body.data.limit, 100, "IR incidents should preserve the parsed limit");
+
+  assert.strictEqual(selection.limit, 100, "the scoped repository must receive the requested limit");
 
   console.log("IR incident list filter tests passed");
 })().catch((error) => {

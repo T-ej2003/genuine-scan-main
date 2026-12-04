@@ -1294,6 +1294,7 @@ DECLARE
   job_id text:=gen_random_uuid()::text;
   session_id text:=gen_random_uuid()::text;
   now_at timestamp without time zone:=transaction_timestamp();
+  validation_at timestamp without time zone;
   item record;
   affected integer;
 BEGIN
@@ -1431,6 +1432,8 @@ BEGIN
     'ACTIVE',p_quantity,now_at,now_at
   );
 
+  -- Sample after locking so a wait neither rejects valid issuance nor extends expiry.
+  validation_at:=clock_timestamp() AT TIME ZONE 'UTC';
   FOR item IN SELECT value,row_number() OVER () AS seq FROM jsonb_array_elements(p_items)
   LOOP
     IF item.value->>'qrCodeId' !~* '^[0-9a-f-]{36}$'
@@ -1438,9 +1441,11 @@ BEGIN
        OR item.value->>'tokenHash' !~ '^[0-9a-f]{64}$'
        OR item.value->>'tokenIssuedAt' IS NULL
        OR NOT isfinite((item.value->>'tokenIssuedAt')::timestamp without time zone)
-       OR (item.value->>'tokenIssuedAt')::timestamp without time zone>now_at
+       OR (item.value->>'tokenIssuedAt')::timestamp without time zone>validation_at
+       OR item.value->>'tokenExpiresAt' IS NULL
+       OR NOT isfinite((item.value->>'tokenExpiresAt')::timestamp without time zone)
        OR (item.value->>'tokenExpiresAt')::timestamp without time zone<=(item.value->>'tokenIssuedAt')::timestamp without time zone
-       OR (item.value->>'tokenExpiresAt')::timestamp without time zone<=now_at
+       OR (item.value->>'tokenExpiresAt')::timestamp without time zone<=validation_at
     THEN RAISE EXCEPTION 'PRINTING_INVALID_INPUT'; END IF;
     UPDATE public."QRCode" q SET
       status='ACTIVATED', "tokenNonce"=item.value->>'tokenNonce',

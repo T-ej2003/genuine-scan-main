@@ -290,6 +290,9 @@ describe("PrinterSetupPage", () => {
           {
             id: "printer-profile-zebra",
             name: "ZDesigner ZT410-300dpi ZPL",
+            connectionType: "LOCAL_AGENT",
+            printerRegistrationId: "current-registration",
+            isActive: true,
             deliveryMode: "DIRECT",
             commandLanguage: "ZPL",
             isDefault: true,
@@ -297,6 +300,7 @@ describe("PrinterSetupPage", () => {
           },
         ],
         remoteStatus: {
+          registrationId: "current-registration",
           connected: true,
           eligibleForPrinting: true,
           agentVersion: "2026.6.26",

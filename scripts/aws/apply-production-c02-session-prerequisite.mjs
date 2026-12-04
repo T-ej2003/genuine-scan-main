@@ -37,14 +37,21 @@ export function buildC02SessionTask({ sourceSha, hostname, combinedRequirements,
     const catalogueEnd="async function executePrintingRoutineDeltaTransaction(";
     const unusedStart="const expectedPredecessors = Object.freeze(";
     const sharedStart="const canonicalJson = (value) => {";
+    const classificationStart = "function catalogueDigestContract(";
+    const collectorStart = "async function collectAppOnlyDatabaseCatalogueRows(";
     assert.equal(catalogueSource.split(catalogueEnd).length,2,"C02 catalogue collector source changed");
     assert.equal(catalogueSource.split(unusedStart).length,2,"C02 catalogue collector source changed");
     assert.equal(catalogueSource.split(sharedStart).length,2,"C02 catalogue collector source changed");
+    assert.equal(catalogueSource.split(classificationStart).length, 2, "C02 catalogue classifier source changed");
+    assert.equal(catalogueSource.split(collectorStart).length, 2, "C02 catalogue collector source changed");
     assert.ok(catalogueSource.indexOf(unusedStart)<catalogueSource.indexOf(sharedStart)
-      && catalogueSource.indexOf(sharedStart)<catalogueSource.indexOf(catalogueEnd));
+      && catalogueSource.indexOf(sharedStart)<catalogueSource.indexOf(classificationStart)
+      && catalogueSource.indexOf(classificationStart)<catalogueSource.indexOf(collectorStart)
+      && catalogueSource.indexOf(collectorStart)<catalogueSource.indexOf(catalogueEnd));
     // Keep the existing catalogue collector and its dependencies; omit the unrelated delta executor.
     const catalogueRuntime=catalogueSource.slice(0,catalogueSource.indexOf(unusedStart))
-      +catalogueSource.slice(catalogueSource.indexOf(sharedStart),catalogueSource.indexOf(catalogueEnd))
+      +catalogueSource.slice(catalogueSource.indexOf(sharedStart),catalogueSource.indexOf(classificationStart))
+      +catalogueSource.slice(catalogueSource.indexOf(collectorStart),catalogueSource.indexOf(catalogueEnd))
       +"module.exports={canonicalJson,collectAppOnlyDatabaseCatalogueRows,hashProductionRlsCatalogue};";
     const sources=Object.fromEntries(["production-c02-session-executor.cjs","production-c02-combined-executor.cjs"].map(name=>["./"+name,fs.readFileSync(path.join(repositoryRoot,"scripts/aws",name),"utf8")]));
     sources["./production-printing-routine-delta-executor.cjs"]=catalogueRuntime;

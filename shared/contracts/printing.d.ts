@@ -40,6 +40,7 @@ export type PrinterConnectionStatusDTO = {
   degraded?: boolean;
   compatibilityReason?: string | null;
   eligibleForPrinting: boolean;
+  diagnosticRecoveryRequired?: boolean;
   connectionClass?: "TRUSTED" | "COMPATIBILITY" | "BLOCKED";
   trustMode?: "SIGNED_ATTESTATION" | "STRICT_MTLS";
   securePrinterSession?: boolean;

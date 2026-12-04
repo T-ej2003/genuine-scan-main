@@ -1205,6 +1205,35 @@ async function main() {
     )`, /PRINTING_INVALID_INPUT/);
     assert.equal(psql(admin, `SELECT count(*) FROM public."PrintJob" WHERE "batchId"='${ids.batch}'`), "0");
   }
+  for (const expiresAt of [null, signedAt, "infinity"]) {
+    const item = { qrCodeId: ids.qr, tokenNonce: "a".repeat(64), tokenHash: hash("invalid-expiry"), tokenIssuedAt: signedAt, tokenExpiresAt: expiresAt };
+    denied(app, `SELECT app_rls.printing_create_job(
+      '${caps.maker}','printing-create-job','${requestId()}','${ids.batch}','${ids.printer}',1,
+      'LBL-0001','LBL-0001','LOCAL_AGENT','ZPL',NULL,'${JSON.stringify([item])}'::jsonb
+    )`, /PRINTING_INVALID_INPUT/);
+  }
+  psql(app, `BEGIN;
+    SELECT pg_sleep(0.02);
+    DO $elapsed$ DECLARE
+      issued_at timestamp := clock_timestamp() AT TIME ZONE 'UTC';
+      prepared jsonb;
+    BEGIN
+      IF issued_at <= (transaction_timestamp() AT TIME ZONE 'UTC') THEN
+        RAISE EXCEPTION 'fixture did not issue after transaction start';
+      END IF;
+      prepared := app_rls.printing_create_job(
+        '${caps.maker}','printing-create-job','${requestId()}','${ids.batch}','${ids.printer}',1,
+        'LBL-0001','LBL-0001','LOCAL_AGENT','ZPL',NULL,
+        jsonb_build_array(jsonb_build_object('qrCodeId','${ids.qr}','tokenNonce','${"a".repeat(64)}',
+          'tokenHash','${hash("issued-after-transaction-start")}',
+          'tokenIssuedAt',issued_at,'tokenExpiresAt',issued_at + interval '1 hour')));
+      IF prepared->>'preparedCount' IS DISTINCT FROM '1' THEN
+        RAISE EXCEPTION 'valid issuance must reserve exactly one original item';
+      END IF;
+    END $elapsed$;
+    ROLLBACK;`);
+  assert.equal(psql(admin, `SELECT count(*) FROM public."PrintJob" WHERE "batchId"='${ids.batch}'`), "0");
+  assert.equal(psql(admin, `SELECT "printJobId" IS NULL FROM public."QRCode" WHERE id='${ids.qr}'`), "t");
   psql(admin, `UPDATE public."PrinterRegistration" SET "revokedAt"=now() WHERE id='${ids.registration}'`);
   denied(app, `SELECT app_rls.printing_create_job(
     '${caps.maker}','printing-create-job','${requestId()}','${ids.batch}','${ids.printer}',1,
@@ -2333,6 +2362,32 @@ async function main() {
   denied(app, `SELECT app_rls.printing_run_projection('${foreignMakerCapability}','printing-readiness','${requestId()}','JOB','${expiredJobId}','{}'::jsonb)`,
     /PRINTING_BOUNDARY_DENIED|query returned no rows/);
   denied(app, `SELECT app_rls.printing_run_projection('${caps.outsider}','printing-readiness','${requestId()}','JOB','${expiredJobId}','{}'::jsonb)`, /PRINTING_BOUNDARY_DENIED|query returned no rows/);
+  assert.equal(fencedSummary.operator, null);
+  assert.deepEqual(fencedSummary.serialRange, { startCode: null, endCode: null });
+
+  const historicalJobId = requestId();
+  const historicalSessionId = requestId();
+  const historicalQrIds = [requestId(), requestId()];
+  psql(admin, `
+    INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,quantity,"updatedAt")
+      VALUES('${historicalJobId}','${ids.raceBatch}','${ids.maker}','${ids.printer}','CANCELLED',2,now());
+    INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerId",status,"totalItems","updatedAt")
+      VALUES('${historicalSessionId}','${historicalJobId}','${ids.raceBatch}','${ids.maker}','${ids.printer}','CANCELLED',2,now());
+    INSERT INTO public."QRCode"(id,code,"displayCode","licenseeId","batchId","printJobId",status,"updatedAt")
+      VALUES('${historicalQrIds[0]}','history-serial-a','E2E-100001','${ids.licenseeA}','${ids.raceBatch}','${historicalJobId}','ACTIVATED',now()),
+            ('${historicalQrIds[1]}','history-serial-c','E2E-100003','${ids.licenseeA}','${ids.raceBatch}',NULL,'ACTIVATED',now());
+    INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+      VALUES('${requestId()}','${historicalSessionId}','${historicalQrIds[0]}','history-serial-a','CANCELLED','STOPPED',now()),
+            ('${requestId()}','${historicalSessionId}','${historicalQrIds[1]}','history-serial-c','CANCELLED','STOPPED',now());
+  `);
+  assert.deepEqual(readRun(historicalJobId).job.runSummary.serialRange,
+    { startCode: null, endCode: null, kind: "sparse" });
+  psql(admin, `UPDATE public."QRCode" SET "displayCode"='E2E-100002' WHERE id='${historicalQrIds[1]}'`);
+  assert.deepEqual(readRun(historicalJobId).job.runSummary.serialRange,
+    { startCode: "E2E-100001", endCode: "E2E-100002", kind: "contiguous" });
+  psql(admin, `DELETE FROM public."PrintJob" WHERE id='${historicalJobId}';
+    DELETE FROM public."QRCode" WHERE id IN ('${historicalQrIds[0]}','${historicalQrIds[1]}')`);
+
   psql(admin, `UPDATE public."PrintJob" SET quantity=2 WHERE id='${expiredJobId}'`);
   const incomplete = readRun(expiredJobId).job.runSummary;
   assert.equal(incomplete.complete, false);

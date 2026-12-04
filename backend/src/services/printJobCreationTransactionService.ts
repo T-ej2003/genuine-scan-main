@@ -2,6 +2,7 @@ import { PrintDispatchMode, PrintPayloadType, PrinterConnectionType } from "@pri
 
 import {
   createPrintingJob,
+  readPrintingIssuanceTime,
   readPrintingProjection,
 } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import { getQrTokenExpiryDate, hashToken, randomNonce, signQrPayload } from "./qrTokenService";
@@ -64,7 +65,7 @@ export const createPrintJobRecords = async (params: {
     if (!profile.compatible) throw new Error(`PRINTER_ZPL_PROFILE_UNVERIFIED:${profile.reason}`);
   }
 
-  const now = new Date();
+  const now = await readPrintingIssuanceTime();
   const expiresAt = getQrTokenExpiryDate(now);
   let cryptoMetadataLogged = false;
   const items = qrRows.map((qr: any) => {

@@ -185,7 +185,11 @@ export function useManufacturerPrinterConnection({
   });
   const printerModeLabel = printerReadinessDisplay.modeLabel;
   const printerToneClass = printerReadinessDisplay.toneClass;
-  const printerTitle = printerReadinessDisplay.summary;
+  const printerSummaryMessage = !shouldUseManagedPrinterSummary && !effectivePrinterReady &&
+    !printerRefreshPaused && !printerRateLimited && printerStatus.registrationId
+    ? securePrintReadiness.summary
+    : printerReadinessDisplay.summary;
+  const printerTitle = printerSummaryMessage;
   const printerDegraded = Boolean(printerStatus.degraded && !printerStatus.refreshPaused && !effectivePrinterReady);
   const printerDegradedMessage = printerDegraded
     ? sanitizePrinterUiError(
@@ -198,7 +202,6 @@ export function useManufacturerPrinterConnection({
     : effectivePrinterReady && (!printerStatus.trusted || printerStatus.compatibilityMode)
       ? printerReadinessDisplay.notice
       : "";
-  const printerSummaryMessage = printerReadinessDisplay.summary;
   const printerNextStep = effectivePrinterReady
     ? shouldUseManagedPrinterSummary
       ? "Open batches and choose this saved printer when you are ready to print."
@@ -221,7 +224,7 @@ export function useManufacturerPrinterConnection({
 
   usePrinterOnboardingAutoOpen({
     storageKey: printerOnboardingStorageKey,
-    enabled: currentPath === APP_PATHS.batches,
+    enabled: currentPath === APP_PATHS.batches && !printerDialogOpen && !printerStatus.registrationId,
     managedProfilesLoaded: Boolean(runtime?.snapshot.localAgent.checkedAt),
     printerReady,
     managedPrinterReady: false,

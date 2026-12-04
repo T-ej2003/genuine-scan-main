@@ -667,6 +667,20 @@ export const ensureQrScanLogArchiveInfrastructure = async (opts?: {
 
   await ensureInsertGuardTrigger(QR_SCAN_ARCHIVE_SPEC.tableName);
   await executeRawStatement(buildArchiveViewSql());
+  await executeRawStatement(`
+    DO $grant$
+    DECLARE reader regprocedure := to_regprocedure(
+      'app_rls.b03_list_scan_logs(text,text,text,text,boolean,timestamp without time zone,timestamp without time zone,integer,integer,text)'
+    );
+    DECLARE reader_owner name;
+    BEGIN
+      IF reader IS NOT NULL THEN
+        SELECT pg_get_userbyid(proowner) INTO STRICT reader_owner FROM pg_proc WHERE oid=reader;
+        EXECUTE format('GRANT SELECT ON public."QrScanLogReportingView" TO %I',reader_owner);
+      END IF;
+    END
+    $grant$;
+  `);
   await executeRawStatement(buildAnalyzeSql(QR_SCAN_ARCHIVE_SPEC.tableName));
 
   return {

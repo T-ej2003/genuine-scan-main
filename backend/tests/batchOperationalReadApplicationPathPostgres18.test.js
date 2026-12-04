@@ -137,8 +137,16 @@ const main = async () => {
   try {
     const [{ major }] = await prisma.$queryRawUnsafe("SELECT current_setting('server_version_num')::int / 10000 AS major");
     assert.equal(major, 18);
-    const [rowFunction] = await bootstrap.$queryRawUnsafe("SELECT proconfig FROM pg_catalog.pg_proc WHERE oid='app_rls.batch_operational_rows(text,text,text,text,text,integer,integer)'::regprocedure");
-    assert(rowFunction?.proconfig?.includes("jit=off"), "batch rows must avoid per-request RLS JIT compilation");
+    const batchFunctions = await bootstrap.$queryRawUnsafe(`
+      SELECT proname, proconfig FROM pg_catalog.pg_proc WHERE oid IN (
+        'app_rls.batch_operational_rows(text,text,text,text,text,integer,integer)'::regprocedure,
+        'app_rls.batch_reservable_qr_summaries(text,text,text,text,text,text[])'::regprocedure
+      )
+    `);
+    assert.equal(batchFunctions.length, 2);
+    for (const { proname, proconfig } of batchFunctions) {
+      assert(proconfig?.includes("jit=off"), `${proname} must avoid per-request RLS JIT compilation`);
+    }
 
     const createdAt = ["2026-07-01T10:00:00.000Z", "2026-07-01T11:00:00.000Z", "2026-07-01T12:00:00.000Z"]
       .map((value) => new Date(value));

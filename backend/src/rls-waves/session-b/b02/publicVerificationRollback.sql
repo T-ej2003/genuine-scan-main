@@ -83,3 +83,4 @@ DROP FUNCTION IF EXISTS app_public.verify_signed_qr(text,text,text,text,text,tex
 DROP FUNCTION IF EXISTS app_public.verify_raw_qr(text,timestamp without time zone,text,text,text,text);
 DROP FUNCTION IF EXISTS app_public.public_verify_execute(text,text,timestamp without time zone,text,text,text,text,text);
 DROP FUNCTION IF EXISTS app_public.public_verify_bind(text,text,text,text,text,text,text);
+DROP FUNCTION IF EXISTS app_public.capture_csp_report(jsonb,text);

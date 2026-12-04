@@ -3,6 +3,26 @@ import { describe, expect, it } from "vitest";
 import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
 
 describe("secure printer readiness", () => {
+  it("blocks a healthy local connector while the previous diagnostic outcome is unresolved", () => {
+    const healthy = { connected: true, trusted: true, eligibleForPrinting: true, connectionClass: "TRUSTED" };
+    expect(buildSecurePrintReadiness({ ...healthy, diagnosticRecoveryRequired: true })).toMatchObject({
+      ready: false, reasonCode: "DIAGNOSTIC_RECOVERY_REQUIRED", canRetry: false,
+    });
+    expect(buildSecurePrintReadiness({ ...healthy, diagnosticRecoveryRequired: false }).ready).toBe(true);
+  });
+
+  it.each([
+    [{ connected: false }, "HELPER_OFFLINE"],
+    [{ connected: false, persistentSessionRequired: true, persistentSessionCapable: true,
+      persistentSessionDisconnected: true }, "SECURE_SESSION_MISSING"],
+    [{ stale: true }, "VERIFICATION_EXPIRED"],
+    [{ eligibleForPrinting: false }, "PRINTER_NOT_ELIGIBLE"],
+  ] as const)("blocks an ineligible printer when transport state is %j", (state, reasonCode) => {
+    expect(buildSecurePrintReadiness({
+      connected: true, trusted: true, eligibleForPrinting: true, stale: false, ...state,
+    })).toMatchObject({ ready: false, reasonCode });
+  });
+
   it.each(["connectorUpdateRequired", "persistentSessionUpdateRequired"] as const)("does not show ready when backend reports %s", (flag) => {
     const readiness = buildSecurePrintReadiness({ connected: true, trusted: true, eligibleForPrinting: true,
       securePrinterSession: true, freshHelperHeartbeat: true, helperConnection: true, eligiblePrinter: true,

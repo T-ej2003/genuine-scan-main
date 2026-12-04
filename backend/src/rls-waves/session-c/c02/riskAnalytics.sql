@@ -57,7 +57,7 @@ DECLARE
   batch_count integer;
   alert_count integer;
 BEGIN
-  IF p_purpose <> 'tenant-risk-analytics'
+  IF p_purpose NOT IN ('tenant-risk-analytics','tenant-policy-config-read')
      OR p_request_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR p_licensee_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR p_expected_user_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -89,6 +89,19 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public."Organization" o WHERE o.id=tenant."orgId" AND o."isActive")
      OR (actor.role='LICENSEE_ADMIN' AND actor."organizationId" IS DISTINCT FROM tenant."orgId")
   THEN RAISE EXCEPTION 'RISK_ANALYTICS_DENIED' USING ERRCODE='42501'; END IF;
+
+  IF p_purpose='tenant-policy-config-read' THEN
+    SELECT to_jsonb(policy) INTO policy_payload FROM (
+      SELECT p.id,p."licenseeId",p."autoBlockEnabled",p."autoBlockBatchOnVelocity",p."multiScanThreshold",
+        p."geoDriftThresholdKm",p."velocitySpikeThresholdPerMin",p."stuckBatchHours",p."createdAt",p."updatedAt"
+      FROM public."SecurityPolicy" p WHERE p."licenseeId"=p_licensee_id
+    ) policy;
+    RETURN coalesce(policy_payload,jsonb_build_object(
+      'id',NULL,'licenseeId',p_licensee_id,'autoBlockEnabled',true,'autoBlockBatchOnVelocity',false,
+      'multiScanThreshold',2,'geoDriftThresholdKm',300,'velocitySpikeThresholdPerMin',80,'stuckBatchHours',24,
+      'createdAt',NULL,'updatedAt',NULL
+    ));
+  END IF;
 
   SELECT count(*) INTO batch_count FROM public."Batch" b WHERE b."licenseeId"=p_licensee_id;
   SELECT count(*) INTO scan_count FROM public."QrScanLog" s

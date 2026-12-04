@@ -1,6 +1,6 @@
 import { Response } from "express";
 import { z } from "zod";
-import { UserRole } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 import { AuthRequest } from "../middleware/auth";
 import { createInvite } from "../services/auth/inviteService";
 import { isValidEmailAddress, normalizeEmailAddress } from "../utils/email";
@@ -90,6 +90,10 @@ export const resendLicenseeAdminInvite = async (req: AuthRequest, res: Response)
     if (isCanonicalAuthDenial(e)) {
       clearAuthCookies(res);
       return res.status(401).json({ success: false, error: "Not authenticated" });
+    }
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010" && e.meta?.code === "42501" &&
+      String(e.meta?.message).trim() === "ERROR: SESSION_C_INVITE_TARGET_DENIED") {
+      return res.status(409).json({ success: false, error: "No eligible pending Licensee invitation for this account.", code: "INVITE_CONFLICT" });
     }
     const msg = String(e?.message || "Failed to resend invite");
     const isConflict = /already active|different|disabled|not required/i.test(msg);

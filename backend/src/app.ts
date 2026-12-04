@@ -123,8 +123,39 @@ export const createBackendApp = () => {
     (req, res, next) => req.get("content-encoding") && req.get("content-encoding")?.toLowerCase() !== "identity"
       ? res.status(415).json({ success: false, error: "Compressed maintenance evidence is unsupported." }) : next(),
     express.json({ limit: "10mb", inflate: false }));
+  app.use("/api/telemetry/csp-report", express.json({
+    limit: "64kb",
+    type: ["application/json", "application/csp-report", "application/reports+json"],
+  }));
   app.use(express.urlencoded({ extended: false, limit: "1mb" }));
   app.use(express.json({ limit: "1mb" }));
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const failure = err as { type?: string; status?: number } | null;
+    const type = failure?.type;
+    const status = failure?.status;
+    const message = status === 400 && (type === "entity.parse.failed" || type === "request.size.invalid")
+      ? "Invalid request body"
+      : status === 413 && type === "entity.too.large"
+        ? "Request body is too large"
+        : status === 415 && (type === "charset.unsupported" || type === "encoding.unsupported")
+          ? "Unsupported request body encoding"
+          : null;
+    if (!message || !status || res.headersSent) return next(err);
+
+    const clientId = req.get("x-request-id") || "";
+    const diagnosticId = (req as express.Request & { diagnosticRequestId?: string }).diagnosticRequestId;
+    const requestId = isValidRequestId(clientId) ? clientId : diagnosticId || randomUUID();
+    logger.warn("Request body rejected", {
+      requestId,
+      diagnosticRequestId: diagnosticId,
+      method: req.method,
+      path: sanitizeRequestTelemetryPath(req.originalUrl || req.path || "/"),
+      status,
+    });
+    res.setHeader("X-Request-Id", requestId);
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(status).json({ success: false, requestId, error: message });
+  });
   app.use(sanitizeRequestInput);
 
   app.use((req, res, next) => {

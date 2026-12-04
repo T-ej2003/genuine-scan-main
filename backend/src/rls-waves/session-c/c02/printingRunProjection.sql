@@ -65,7 +65,7 @@ BEGIN
         b."lifecycleState",b."releasedAt",b."suspendedAt",b."licenseeId",
         ps.id AS session_id,ps.status AS session_status,ps."completedAt" AS session_completed,
         ps."totalItems",ps."issuedItems",ps."confirmedItems",ps."frozenItems",
-        pr.name AS printer_name,
+        pr.name AS printer_name, creation.actor_id, actor_user.name AS actor_name,
         CASE WHEN j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION' THEN (
           SELECT CASE WHEN sc.value->>'state'='RELEASED' AND sc.value->>'activatedAt' IS NOT NULL
             AND (sc.value->'clearedJobs') ? j.id THEN 'VERIFIED'
@@ -77,6 +77,14 @@ BEGIN
       JOIN public."Batch" b ON b.id=j."batchId"
       LEFT JOIN public."PrintSession" ps ON ps."printJobId"=j.id AND ps."batchId"=b.id AND ps."manufacturerId"=j."manufacturerId"
       LEFT JOIN public."Printer" pr ON pr.id=j."printerId" AND pr."licenseeId"=b."licenseeId"
+      LEFT JOIN LATERAL (
+        SELECT min(a."userId") AS actor_id FROM public."AuditLog" a
+        WHERE a."entityType"='PrintJob' AND a."entityId"=j.id
+          AND a.action='PRINT_JOB_CREATED' AND a."licenseeId"=b."licenseeId"
+        HAVING count(DISTINCT a."userId")=1
+      ) creation ON true
+      LEFT JOIN public."User" actor_user ON actor_user.id=creation.actor_id
+        AND actor_user.id=current_setting('app.printing_user_id',true)
       WHERE j.id IN (SELECT jsonb_array_elements_text(run_ids))
     ), facts AS (
       SELECT j.*, counts.*,
@@ -89,6 +97,12 @@ BEGIN
           count(*) FILTER (WHERE bucket='failed') AS failed,
           count(*) FILTER (WHERE bucket='uncertain') AS uncertain,
           count(*) FILTER (WHERE bucket='cancelled') AS cancelled,
+          count(DISTINCT display_code) AS distinct_serials,
+          min(display_code) AS first_serial,max(display_code) AS last_serial,
+          count(serial_number) AS numeric_count,
+          count(DISTINCT serial_prefix) AS prefix_count,
+          min(length(display_code))=max(length(display_code)) AS same_serial_width,
+          max(serial_number)-min(serial_number)+1 AS numeric_span,
           coalesce(bool_or(resume_fence),false) AS resume_fence,
           coalesce(bool_or(abandon_fence),false) AS abandon_fence,
           count(*) FILTER (WHERE safe_stopped) AS safe_stopped_count
@@ -97,7 +111,7 @@ BEGIN
             WHEN pi.state IN ('PRINT_CONFIRMED','CLOSED') AND pi."printConfirmedAt" IS NOT NULL THEN 'confirmed'
             WHEN pi."printConfirmedAt" IS NOT NULL OR pi.state IN ('PRINT_CONFIRMED','CLOSED') THEN NULL
             WHEN pi."failureReason"='historical_physical_outcome_unknown_qr_retired' AND q.status='BLOCKED'
-              AND pi.state='CANCELLED' THEN 'cancelled'
+              AND q."printJobId"=j.id AND pi.state='CANCELLED' THEN 'cancelled'
             WHEN pi.state='FROZEN' OR pi."pipelineState"='NEEDS_OPERATOR_ACTION'
               OR (pi.state IN ('ISSUED','AGENT_ACKED') AND
                 (j."pipelineState"='NEEDS_OPERATOR_ACTION' OR j.session_status IN ('FAILED','STOPPED','CANCELLED')
@@ -107,6 +121,9 @@ BEGIN
             WHEN pi.state='FAILED' THEN 'failed'
             WHEN pi.state='CANCELLED' THEN 'cancelled'
           END AS bucket,
+          nullif(q."displayCode",'') AS display_code,
+          substring(q."displayCode" from '^(.*[^0-9])[0-9]{1,18}$') AS serial_prefix,
+          substring(q."displayCode" from '^.*[^0-9]([0-9]{1,18})$')::numeric AS serial_number,
           pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') AS resume_fence,
           (pi.state IN ('ISSUED','AGENT_ACKED','PRINT_CONFIRMED','CLOSED','FROZEN')
             OR pi."printConfirmedAt" IS NOT NULL OR evidence.present) AS abandon_fence,
@@ -114,13 +131,13 @@ BEGIN
             AND pi."currentRenderTokenHash" IS NULL AND NOT evidence.present
             AND pi."confirmationDeadlineAt" IS NULL AND pi."printConfirmedAt" IS NULL
             AND pi."closedAt" IS NULL AND pi."frozenAt" IS NULL AND pi."failedAt" IS NULL
-            AND q."licenseeId"=j."licenseeId" AND q.status='ACTIVATED' AND pi.code=q.code
+            AND q."printJobId"=j.id AND q."licenseeId"=j."licenseeId" AND q.status='ACTIVATED' AND pi.code=q.code
             AND q."printedAt" IS NULL AND q."scannedAt" IS NULL AND q."scanCount"=0
             AND q."tokenNonce" IS NOT NULL AND q."tokenIssuedAt" IS NOT NULL
             AND q."tokenHash" IS NOT NULL AND q."tokenExpiresAt">clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM public."PrintItemEvent" e WHERE e."printItemId"=pi.id)) AS safe_stopped
           FROM public."PrintItem" pi
-          LEFT JOIN public."QRCode" q ON q.id=pi."qrCodeId" AND q."batchId"=j."batchId" AND q."printJobId"=j.id
+          LEFT JOIN public."QRCode" q ON q.id=pi."qrCodeId" AND q."batchId"=j."batchId" AND q."licenseeId"=j."licenseeId"
           CROSS JOIN LATERAL (
             SELECT (pi."issuedAt" IS NOT NULL OR pi."dispatchedAt" IS NOT NULL
               OR pi."agentAckedAt" IS NOT NULL OR pi."deviceJobRef" IS NOT NULL
@@ -136,9 +153,14 @@ BEGIN
       'confirmedCount',CASE WHEN complete THEN confirmed END,'pendingCount',CASE WHEN complete THEN pending END,
       'failedCount',CASE WHEN complete THEN failed END,'uncertainCount',CASE WHEN complete THEN uncertain END,
       'cancelledOrRetiredCount',CASE WHEN complete THEN cancelled END,
-      'serialRange',jsonb_build_object('startCode',"rangeStart",'endCode',"rangeEnd"),
+      'serialRange',CASE
+        WHEN item_count<>quantity OR distinct_serials<>quantity THEN jsonb_build_object('startCode',NULL,'endCode',NULL)
+        WHEN quantity=1 THEN jsonb_build_object('startCode',first_serial,'endCode',last_serial,'kind','singleton')
+        WHEN numeric_count=quantity AND prefix_count=1 AND same_serial_width AND numeric_span=quantity
+          THEN jsonb_build_object('startCode',first_serial,'endCode',last_serial,'kind','contiguous')
+        ELSE jsonb_build_object('startCode',NULL,'endCode',NULL,'kind','sparse') END,
       'printer',CASE WHEN "printerId" IS NOT NULL THEN jsonb_build_object('id',"printerId",'name',printer_name) END,
-      'operator',NULL::jsonb,
+      'operator',CASE WHEN facts.actor_id IS NOT NULL THEN jsonb_build_object('id',facts.actor_id,'name',actor_name) END,
       'operationalStatus',CASE WHEN "pipelineState"='NEEDS_OPERATOR_ACTION' OR uncertain>0 THEN 'NEEDS_OPERATOR_ACTION' ELSE status::text END,
       'executionSafety',execution_safety,
       'recoveryReason',CASE

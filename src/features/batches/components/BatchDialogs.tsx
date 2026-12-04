@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DialogEmptyState } from "@/components/ui/dialog-empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getPrinterDispatchLabel, sanitizePrinterUiError } from "@/lib/printer-user-facing";
 import { getPlainPrintStatusLabel } from "@/lib/ui-copy";
 import { createUiActionState } from "@/lib/ui-actions";
@@ -159,6 +159,7 @@ type PrintJobDialogProps = {
   readyToPrintCount: number;
   maxRunQuantity: number;
   registeredPrinters: RegisteredPrinterRow[];
+  currentPrinterRegistrationId?: string | null;
   onRefreshPrinters: () => void;
   selectedPrinterProfileId: string;
   onSelectedPrinterProfileIdChange: (value: string) => void;
@@ -286,6 +287,7 @@ export function BatchPrintJobDialog({
   readyToPrintCount,
   maxRunQuantity,
   registeredPrinters,
+  currentPrinterRegistrationId,
   onRefreshPrinters,
   selectedPrinterProfileId,
   onSelectedPrinterProfileIdChange,
@@ -335,6 +337,10 @@ export function BatchPrintJobDialog({
   onReleaseBatch = () => undefined,
   onClose,
 }: PrintJobDialogProps) {
+  const currentProfiles = registeredPrinters.filter((row) => row.isActive &&
+    (row.connectionType !== "LOCAL_AGENT" ||
+      Boolean(currentPrinterRegistrationId) && row.printerRegistrationId === currentPrinterRegistrationId));
+  const otherProfiles = registeredPrinters.filter((row) => !currentProfiles.includes(row));
   const workflow = printBatch
     ? isManufacturerMode
       ? null
@@ -599,12 +605,20 @@ export function BatchPrintJobDialog({
                         <SelectValue placeholder="Choose saved printer" />
                       </SelectTrigger>
                       <SelectContent>
-                        {registeredPrinters.map((row) => (
-                          <SelectItem key={row.id} value={row.id}>
-                            {row.name}
-                            {` · ${getPrinterDispatchLabel(row)}`}
-                            {!row.isActive ? " · unavailable" : ""}
-                          </SelectItem>
+                        {([
+                          ["Current profiles", currentProfiles],
+                          ["Other saved profiles", otherProfiles],
+                        ] as const).map(([label, profiles]) => profiles.length > 0 && (
+                          <SelectGroup key={label}>
+                            <SelectLabel>{label}</SelectLabel>
+                            {profiles.map((row) => (
+                              <SelectItem key={row.id} value={row.id}>
+                                {row.name}
+                                {` · ${getPrinterDispatchLabel(row)}`}
+                                {!row.isActive ? " · unavailable" : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
                         ))}
                       </SelectContent>
                     </Select>

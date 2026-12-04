@@ -56,6 +56,10 @@ export const readCustomerVerifyCsrfCookie = (req: Request) => {
   return raw || null;
 };
 
+export const setCustomerVerifyCsrfCookie = (res: Response, maxAgeMs: number) => {
+  res.cookie(CUSTOMER_VERIFY_CSRF_COOKIE_NAME, randomOpaqueToken(24), customerVerifyCsrfCookieOptions(maxAgeMs));
+};
+
 export const setCustomerVerifySessionCookie = (res: Response, token: string) => {
   if (!isCustomerVerifyCookieAuthEnabled()) return;
   const normalizedToken = String(token || "").trim();
@@ -66,7 +70,7 @@ export const setCustomerVerifySessionCookie = (res: Response, token: string) => 
     sealCookieToken(normalizedToken, "customer-verify.session"),
     customerVerifyCookieOptions(maxAgeMs)
   );
-  res.cookie(CUSTOMER_VERIFY_CSRF_COOKIE_NAME, randomOpaqueToken(24), customerVerifyCsrfCookieOptions(maxAgeMs));
+  setCustomerVerifyCsrfCookie(res, maxAgeMs);
 };
 
 export const clearCustomerVerifySessionCookie = (res: Response) => {

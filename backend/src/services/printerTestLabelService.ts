@@ -536,6 +536,10 @@ export const confirmGatewayPrinterTestJob = (params: {
   const job = getGatewayPrinterTestJob(params.printerId);
   if (!job || job.id !== params.testJobId) return false;
 
+  if (job.connectionType !== PrinterConnectionType.LOCAL_AGENT && (
+    job.status !== "ACKED" || !params.deviceJobRef || job.ackMetadata?.deviceJobRef !== params.deviceJobRef
+  )) return false;
+
   job.status = "CONFIRMED";
   const now = new Date().toISOString();
   job.resolve({
@@ -594,11 +598,16 @@ export const failGatewayPrinterTestJob = (params: {
   printerId: string;
   testJobId: string;
   reason: string;
+  confirmedUnsubmitted?: boolean;
 }) => {
   const job = getGatewayPrinterTestJob(params.printerId);
   if (!job || job.id !== params.testJobId) return false;
+  const confirmedUnsubmitted = params.confirmedUnsubmitted === true && job.status === "CLAIMED"
+    && job.connectionType !== PrinterConnectionType.LOCAL_AGENT;
   job.status = "FAILED";
-  job.reject(new Error(params.reason || "The site connector reported a printer test failure."));
+  job.reject(Object.assign(new Error(params.reason || "The site connector reported a printer test failure."), {
+    confirmedUnsubmitted,
+  }));
   removeGatewayPrinterTestJob(job.id);
   return true;
 };
@@ -772,13 +781,15 @@ export const printTestLabelForRegisteredPrinter = async (params: {
       result = await dispatchDirectRawTestLabel(params, () => { transportStarted = true; params.onDispatchStateChange?.("dispatch_started"); });
     }
   } catch (error) {
-    if (!gatewayQueued && !transportStarted) {
+    const confirmedUnsubmitted = gatewayQueued && (error as { confirmedUnsubmitted?: boolean } | null)?.confirmedUnsubmitted === true;
+    if ((!gatewayQueued && !transportStarted) || confirmedUnsubmitted) {
       try {
         await administerPrintingPrinter({ ...params.boundary, operation: "DIAGNOSTIC_ABORT", printerId: params.printer.id,
           payload: { outcome: "pre_dispatch_rejected", reason: (String(error instanceof Error ? error.message : error || "Diagnostic preparation failed").trim() || "Diagnostic preparation failed").slice(0, 500) } });
       } catch (closureError) {
         throw new AggregateError([error, closureError], "Pre-dispatch diagnostic failed and lease closure is unverified; reconciliation remains required.");
       }
+      if (confirmedUnsubmitted) params.onDispatchStateChange?.("not_dispatched");
     }
     throw error;
   }

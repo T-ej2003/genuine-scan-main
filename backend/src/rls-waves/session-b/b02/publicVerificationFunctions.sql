@@ -838,6 +838,11 @@ BEGIN
       "customerUserId"=customer."customerUserId","customerEmail"=customer."customerEmail",
       "intakeCompletedAt"=coalesce("intakeCompletedAt",p_checked_at),"updatedAt"=p_checked_at
     WHERE id=s.id;
+    PERFORM app_public.public_verify_write_evidence(
+      'VERIFY_CUSTOMER_INTAKE_SUBMITTED','CustomerVerificationSession',s.id,NULL,
+      jsonb_build_object('customerUserId',customer."customerUserId",'purchaseChannel',p_payload->>'purchaseChannel',
+        'scanReason',p_payload->>'scanReason','ownershipIntent',p_payload->>'ownershipIntent'),p_checked_at,p_request_id
+    );
     RETURN jsonb_build_object('intakeSaved',true);
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public."CustomerTrustIntake" WHERE "sessionId"=s.id) THEN
@@ -846,6 +851,10 @@ BEGIN
   UPDATE public."CustomerVerificationSession" SET "authState"='VERIFIED',
     "customerUserId"=customer."customerUserId","customerEmail"=customer."customerEmail",
     "revealedAt"=coalesce("revealedAt",p_checked_at),"updatedAt"=p_checked_at WHERE id=s.id;
+  PERFORM app_public.public_verify_write_evidence(
+    'VERIFY_CUSTOMER_RESULT_REVEALED','CustomerVerificationSession',s.id,NULL,
+    jsonb_build_object('customerUserId',customer."customerUserId"),p_checked_at,p_request_id
+  );
   RETURN jsonb_build_object('revealed',true,'sessionId',s.id);
 END
 $$;
@@ -880,7 +889,9 @@ BEGIN
   ) VALUES (
     outbox_id,p_action,safe_details,NULL,p_request_id,
     encode(sha256(convert_to(safe_details::text,'UTF8')),'hex'),
-    encode(sha256(convert_to(p_action||':'||p_entity_id,'UTF8')),'hex'),
+    encode(sha256(convert_to(p_action||':'||p_entity_id||
+      CASE WHEN p_action IN ('VERIFY_CUSTOMER_INTAKE_SUBMITTED','VERIFY_CUSTOMER_RESULT_REVEALED')
+           THEN ':'||p_request_id ELSE '' END,'UTF8')),'hex'),
     NULL,p_licensee_id,NULL,NULL,p_recorded_at+interval '7 days',
     NULL,NULL,NULL,'QUEUED',0,p_recorded_at,NULL,NULL,p_recorded_at,p_recorded_at
   );
@@ -979,8 +990,9 @@ BEGIN
          AND batch_row."lifecycleState"::text NOT IN ('VOIDED','FAILED'))) THEN
     RAISE EXCEPTION 'PUBLIC_OWNERSHIP_NOT_READY' USING ERRCODE='55000';
   END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('customer-ownership:'||qr.id,0));
   SELECT o.id,o."userId",o."deviceTokenHash",o."claimedAt" INTO ownership
-    FROM public."Ownership" o WHERE o."qrCodeId"=qr.id FOR UPDATE;
+    FROM public."Ownership" o WHERE o."qrCodeId"=qr.id;
   IF ownership.id IS NULL THEN
     IF p_link_only THEN RAISE EXCEPTION 'PUBLIC_OWNERSHIP_NOT_FOUND' USING ERRCODE='42501'; END IF;
     PERFORM set_config('app.public_verification_target_id',ownership_id,true);
@@ -1053,8 +1065,9 @@ BEGIN
   IF qr.id IS NULL THEN RAISE EXCEPTION 'PUBLIC_OWNERSHIP_TARGET_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.public_verification_qr_id',qr.id,true);
   PERFORM set_config('app.public_verification_licensee_id',qr."licenseeId",true);
+  PERFORM pg_advisory_xact_lock(hashtextextended('customer-ownership:'||qr.id,0));
   SELECT o.id INTO ownership FROM public."Ownership" o
-  WHERE o."qrCodeId"=qr.id AND o."userId"=customer."customerUserId" FOR UPDATE;
+  WHERE o."qrCodeId"=qr.id AND o."userId"=customer."customerUserId";
   IF ownership.id IS NULL THEN RAISE EXCEPTION 'PUBLIC_OWNERSHIP_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.public_verification_target_id',ownership.id,true);
   UPDATE public."OwnershipTransfer" SET status='CANCELLED',"cancelledAt"=p_checked_at,"updatedAt"=p_checked_at
@@ -1145,7 +1158,7 @@ BEGIN
   PERFORM set_config('app.public_verification_transfer_token_hash',p_token_hash,true);
   SELECT t.id,t.status,t."expiresAt",t."initiatedByCustomerId",t."recipientEmail",
     t."qrCodeId",t."ownershipId",t."initiatedByEmail" INTO transfer FROM public."OwnershipTransfer" t
-  WHERE t."tokenHash"=p_token_hash FOR UPDATE;
+  WHERE t."tokenHash"=p_token_hash;
   IF transfer.id IS NULL OR transfer.status<>'PENDING' OR transfer."expiresAt"<=p_checked_at
      OR transfer."initiatedByCustomerId"=customer."customerUserId"
      OR (transfer."recipientEmail" IS NOT NULL
@@ -1157,11 +1170,16 @@ BEGIN
   SELECT q.id,q.code,q."licenseeId" INTO STRICT qr
   FROM public."QRCode" q WHERE q.id=transfer."qrCodeId";
   PERFORM set_config('app.public_verification_licensee_id',qr."licenseeId",true);
+  PERFORM pg_advisory_xact_lock(hashtextextended('customer-ownership:'||qr.id,0));
   PERFORM set_config('app.public_verification_target_id',transfer."ownershipId",true);
-  SELECT o.id INTO STRICT ownership FROM public."Ownership" o
-  WHERE o.id=transfer."ownershipId" AND o."qrCodeId"=qr.id FOR UPDATE;
+  SELECT o.id INTO ownership FROM public."Ownership" o
+  WHERE o.id=transfer."ownershipId" AND o."qrCodeId"=qr.id
+    AND o."userId"=transfer."initiatedByCustomerId" FOR UPDATE;
+  IF ownership.id IS NULL THEN RAISE EXCEPTION 'PUBLIC_OWNERSHIP_TRANSFER_DENIED' USING ERRCODE='42501'; END IF;
   UPDATE public."OwnershipTransfer" SET status='ACCEPTED',"acceptedAt"=p_checked_at,
-    "lastViewedAt"=p_checked_at,"updatedAt"=p_checked_at WHERE id=transfer.id;
+    "lastViewedAt"=p_checked_at,"updatedAt"=p_checked_at
+  WHERE id=transfer.id AND "tokenHash"=p_token_hash AND status='PENDING' AND "expiresAt">p_checked_at;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PUBLIC_OWNERSHIP_TRANSFER_DENIED' USING ERRCODE='42501'; END IF;
   UPDATE public."Ownership" SET "userId"=customer."customerUserId","linkedAt"=p_checked_at,
     "claimedAt"=p_checked_at,"ipHash"=p_ip_hash,"userAgentHash"=p_user_agent_hash,
     "claimSource"='USER_TRANSFERRED' WHERE id=ownership.id;
@@ -1228,6 +1246,13 @@ BEGIN
     ARRAY(SELECT value->>'credentialId' FROM jsonb_array_elements(credentials)),
     p_ip_hash,p_user_agent_hash,p_origin,p_rp_id,p_checked_at,p_expires_at,NULL
   );
+  PERFORM app_public.public_verify_write_evidence(
+    CASE WHEN p_purpose='ENROLLMENT' THEN 'VERIFY_CUSTOMER_PASSKEY_REGISTER_BEGIN'
+      ELSE 'VERIFY_CUSTOMER_PASSKEY_ASSERT_BEGIN' END,
+    'CustomerWebAuthnChallenge',challenge_id,NULL,
+    CASE WHEN p_purpose='LOGIN' THEN jsonb_build_object('purpose',p_purpose)
+      ELSE jsonb_build_object('purpose',p_purpose,'customerUserId',customer."customerUserId") END,p_checked_at,p_request_id
+  );
   RETURN jsonb_build_object('challengeId',challenge_id,'credentials',credentials);
 END
 $$;
@@ -1239,7 +1264,7 @@ CREATE OR REPLACE FUNCTION app_public.load_customer_passkey(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
 AS $$
 DECLARE challenge record;
-  credential record;
+  credential jsonb;
 BEGIN
   IF coalesce(array_length(p_ticket_hashes,1),0)<1 OR array_length(p_ticket_hashes,1)>4
      OR EXISTS (SELECT 1 FROM unnest(p_ticket_hashes) h
@@ -1260,10 +1285,11 @@ BEGIN
   PERFORM set_config('app.public_verification_target_id',challenge.id,true);
   IF p_credential_id IS NOT NULL THEN
     PERFORM set_config('app.public_verification_support_id',p_credential_id,true);
-    SELECT c.id,c."customerUserId",c."customerEmail",c."credentialId",c."publicKeySpki",c.counter
+    SELECT jsonb_build_object('id',c.id,'customerUserId',c."customerUserId",'customerEmail',c."customerEmail",
+      'credentialId',c."credentialId",'publicKeySpki',c."publicKeySpki",'counter',c.counter)
       INTO credential FROM public."CustomerWebAuthnCredential" c
     WHERE c."customerUserId"=challenge."customerUserId" AND c."credentialId"=p_credential_id;
-    IF credential.id IS NULL OR NOT p_credential_id=ANY(challenge."credentialIds") THEN
+    IF credential IS NULL OR NOT p_credential_id=ANY(challenge."credentialIds") THEN
       RAISE EXCEPTION 'WEBAUTHN_CREDENTIAL_NOT_FOUND' USING ERRCODE='02000';
     END IF;
   END IF;
@@ -1272,11 +1298,7 @@ BEGIN
     'customerEmail',challenge."customerEmail",'purpose',challenge.purpose,
     'challengeHash',challenge."challengeHash",'expiresAt',challenge."expiresAt",
     'credentialIds',to_jsonb(challenge."credentialIds"),'origin',challenge.origin,'rpId',challenge."rpId",
-    'credential',CASE WHEN credential.id IS NULL THEN NULL ELSE jsonb_build_object(
-      'id',credential.id,'customerUserId',credential."customerUserId",
-      'customerEmail',credential."customerEmail",'credentialId',credential."credentialId",
-      'publicKeySpki',credential."publicKeySpki",'counter',credential.counter
-    ) END
+    'credential',credential
   );
 END
 $$;
@@ -1298,6 +1320,7 @@ BEGIN
      OR credential_id IS NULL OR length(credential_id)>1024 THEN
     RAISE EXCEPTION 'PUBLIC_PASSKEY_INVALID' USING ERRCODE='22023';
   END IF;
+  SELECT NULL::text AS "customerUserId" INTO customer;
   IF p_customer_capability IS NOT NULL THEN
     SELECT * INTO customer FROM app_public.require_customer_auth_session(
       p_customer_capability,p_checked_at,p_request_id,'customer-passkey'
@@ -1380,6 +1403,12 @@ BEGIN
     SET counter=greatest(counter,next_counter),"lastUsedAt"=p_checked_at,"updatedAt"=p_checked_at
     WHERE id=credential.id;
   END IF;
+  PERFORM app_public.public_verify_write_evidence(
+    CASE WHEN p_purpose='ENROLLMENT' THEN 'VERIFY_CUSTOMER_PASSKEY_REGISTER_FINISH'
+      ELSE 'VERIFY_CUSTOMER_PASSKEY_ASSERT_FINISH' END,
+    'CustomerWebAuthnChallenge',challenge.id,NULL,
+    jsonb_build_object('customerUserId',challenge."customerUserId",'purpose',challenge.purpose),p_checked_at,p_request_id
+  );
   RETURN jsonb_build_object(
     'credentialId',credential."credentialId",'customerUserId',challenge."customerUserId",
     'customerEmail',challenge."customerEmail",'purpose',challenge.purpose,'assertedAt',p_checked_at
@@ -1424,6 +1453,12 @@ BEGIN
   DELETE FROM public."CustomerWebAuthnCredential"
   WHERE id=p_credential_row_id AND "customerUserId"=customer."customerUserId";
   GET DIAGNOSTICS changed=ROW_COUNT;
+  IF changed=1 THEN
+    PERFORM app_public.public_verify_write_evidence(
+      'VERIFY_CUSTOMER_PASSKEY_DELETE','CustomerVerifyPasskey',p_credential_row_id,NULL,
+      jsonb_build_object('customerUserId',customer."customerUserId"),p_checked_at,p_request_id
+    );
+  END IF;
   RETURN QUERY SELECT changed=1;
 END
 $$;
@@ -1794,6 +1829,44 @@ BEGIN
 END
 $$;
 
+CREATE OR REPLACE FUNCTION app_public.capture_csp_report(p_reports jsonb,p_request_id text)
+RETURNS TABLE("accepted" boolean)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
+AS $$
+DECLARE
+  outbox_id text:=gen_random_uuid()::text;
+  payload jsonb;
+  digest text;
+  now_at timestamp without time zone:=clock_timestamp() AT TIME ZONE 'UTC';
+BEGIN
+  IF p_reports IS NULL OR jsonb_typeof(p_reports)<>'array' OR octet_length(p_reports::text)>65536 THEN
+    RAISE EXCEPTION 'PUBLIC_CSP_REPORT_INVALID' USING ERRCODE='22023';
+  END IF;
+  IF jsonb_array_length(p_reports) NOT BETWEEN 1 AND 100 THEN
+    RAISE EXCEPTION 'PUBLIC_CSP_REPORT_INVALID' USING ERRCODE='22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_reports) AS report(frame)
+    WHERE CASE WHEN jsonb_typeof(frame)<>'object' THEN true ELSE
+      (frame - ARRAY['directive','disposition','documentOrigin','blockedOrigin','blockedKind']) <> '{}'::jsonb OR
+      coalesce(frame->>'directive','') !~ '^[a-z][a-z0-9-]{0,63}$' OR
+      coalesce(frame->>'disposition','') NOT IN ('enforce','report') OR
+      coalesce(frame->>'blockedKind','inline') NOT IN ('inline','eval') OR
+      coalesce(frame->>'documentOrigin','https://invalid') !~ '^https?://([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$' OR
+      coalesce(frame->>'blockedOrigin','https://invalid') !~ '^https?://([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$'
+    END)
+  THEN RAISE EXCEPTION 'PUBLIC_CSP_REPORT_INVALID' USING ERRCODE='22023'; END IF;
+  PERFORM app_public.public_verify_bind('public-verification-csp-report',p_request_id);
+  PERFORM set_config('app.public_verification_outbox_id',outbox_id,true);
+  payload:=jsonb_build_object('report',p_reports,'capturedAt',now_at,'ingress','public-csp-report');
+  digest:=encode(sha256(convert_to(payload::text,'UTF8')),'hex');
+  INSERT INTO public."SecurityEventOutbox"(id,"eventType",payload,"jobType","requestId","payloadDigest","idempotencyKey","expiresAt","updatedAt")
+  VALUES(outbox_id,'CSP_VIOLATION',payload,'CSP_VIOLATION',p_request_id,digest,
+    encode(sha256(convert_to('CSP_VIOLATION:'||p_request_id||':'||p_reports::text,'UTF8')),'hex'),now_at+interval '1 day',now_at)
+  ON CONFLICT DO NOTHING;
+  RETURN QUERY SELECT true;
+END
+$$;
+
 CREATE OR REPLACE FUNCTION app_public.track_support_status(
   p_reference_code text,p_proof_digest text,p_proof_version integer,
   p_checked_at timestamp without time zone,p_request_id text
@@ -1825,7 +1898,14 @@ BEGIN
    WHERE t."referenceCode"=p_reference_code
      AND t."customerEmail" IS NOT NULL
      AND encode(sha256(convert_to(lower(t."customerEmail"),'UTF8')),'hex')=expected_digest;
-  IF ticket.id IS NULL THEN RETURN; END IF;
+  IF ticket.id IS NULL THEN
+    RETURN QUERY SELECT r."referenceCode",r.status,NULL::text,r."updatedAt",NULL::text,NULL::timestamp
+      FROM public."SupportIssueReport" r
+     WHERE r."referenceCode"=p_reference_code AND r."reporterUserId" IS NULL
+       AND r."publicEmail" IS NOT NULL
+       AND encode(sha256(convert_to(lower(r."publicEmail"),'UTF8')),'hex')=expected_digest;
+    RETURN;
+  END IF;
   PERFORM set_config('app.public_verification_target_id',ticket."incidentId",true);
   SELECT h."currentStage"::text AS stage,h."slaDueAt"
     INTO handoff
@@ -1864,3 +1944,4 @@ REVOKE ALL ON FUNCTION app_public.submit_public_support(text,text,text,text,text
 REVOKE ALL ON FUNCTION app_public.complete_request_access_delivery(text,text,text,text,text,timestamp without time zone,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_public.complete_public_support_delivery(text,text,text,text,text,timestamp without time zone,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_public.track_support_status(text,text,integer,timestamp without time zone,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app_public.capture_csp_report(jsonb,text) FROM PUBLIC;

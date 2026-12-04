@@ -39,6 +39,7 @@ export default function SupportHelp() {
     >
       <div className="space-y-6">
         <PublicSupportForm />
+        <PublicSupportTracking />
 
         <Alert>
           <ShieldCheck className="h-4 w-4" />
@@ -153,6 +154,56 @@ export default function SupportHelp() {
         </section>
       </div>
     </HelpShell>
+  );
+}
+
+function PublicSupportTracking() {
+  const [reference, setReference] = useState("");
+  const [email, setEmail] = useState("");
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const track = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPending(true);
+    setStatus("");
+    setError("");
+    try {
+      const response = await apiClient.trackSupportReport(reference.trim(), email.trim());
+      if (!response.success || !response.data) {
+        setError(response.error || "Support status is temporarily unavailable.");
+      } else {
+        setStatus(response.data.status.toLowerCase().replace(/_/g, " "));
+      }
+    } catch {
+      setError("Support status is temporarily unavailable.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader><CardTitle>Track a support report</CardTitle></CardHeader>
+      <CardContent>
+        <form className="grid gap-3 sm:grid-cols-2" onSubmit={track}>
+          <div className="space-y-1">
+            <Label htmlFor="support-track-reference">Report reference</Label>
+            <Input id="support-track-reference" value={reference} onChange={(event) => setReference(event.target.value)} required maxLength={64} disabled={pending} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="support-track-email">Email used in the report</Label>
+            <Input id="support-track-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={160} disabled={pending} />
+          </div>
+          <div className="space-y-2 sm:col-span-2">
+            <Button type="submit" disabled={pending}>{pending ? "Checking…" : "Check status"}</Button>
+            {status && <p role="status">Report status is <span className="capitalize">{status}</span>.</p>}
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
 

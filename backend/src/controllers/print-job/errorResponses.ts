@@ -2,8 +2,7 @@ import { sanitizePrinterActionError } from "../../utils/printerUserFacingErrors"
 
 type PrintJobErrorCode =
   | "QR_CODES_REQUIRED"
-  | "PRINT_ACK_REQUIRED"
-  | "PHYSICAL_CONFIRMATION_REQUIRED"
+  | "PRINT_ACK_REQUIRED" | "PHYSICAL_CONFIRMATION_REQUIRED"
   | "SAMPLE_SCAN_REQUIRED"
   | "APPROVAL_REQUIRED"
   | "CHECKER_REQUIRED"
@@ -133,6 +132,7 @@ const batchStateErrorCodes = new Set<PrintJobErrorCode>([
 ]);
 const reviewedSqlLifecycleErrors = {
   QR_NOT_IN_PRINT_JOB: "This sample QR does not belong to this print job.",
+  PHYSICAL_CONFIRMATION_REQUIRED: "Verify a confirmed print run before recording a sample scan.",
   INVALID_STATE_TRANSITION: "This batch is not ready for a new print run. Review its lifecycle status before trying again.",
   PRINTER_ATTESTATION_STALE: "The printer connection is no longer ready. Refresh the connector and printer status before starting the print run.",
   ACTIVE_PRINT_JOB_EXISTS: "An active print run already exists for this batch. Review its status before starting another.",

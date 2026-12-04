@@ -5,6 +5,7 @@ import { canonicalSha256 } from "../aws/production-green-stage-b-contract.mjs";
 import { catalogueAfterPrinting, PRINTING_RELEASE_NAMES, PRINTING_RELEASE_OBJECTS, PUBLIC_VERIFICATION_RELEASE_NAMES, PUBLIC_VERIFICATION_RELEASE_POLICIES } from "../aws/production-printing-release-boundary.mjs";
 import { B03_DELTA_OBJECTS, classifyB03Catalogue } from "../aws/production-b03-catalogue-diagnostic.mjs";
 import { buildC02CombinedPackage } from "../aws/production-c02-combined-package.mjs";
+import { NAMED_SQL_FUNCTION_CONTRACTS } from "../rls/lib/named-sql-function-contracts.mjs";
 import { authenticateC02SessionResult, buildC02SessionTask } from "../aws/apply-production-c02-session-prerequisite.mjs";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -34,6 +35,11 @@ test("combined boundary advances only reviewed printing identities and preserves
 
 test("every printing and public routine changed by this PR has a governed installer entry", () => {
   const base = "892cea9cc590b4a01bfd64bc9ea82f73a4321612";
+  const fullPackagePublicRoutines = [
+    "write_verification_session", "public_verify_write_evidence", "create_customer_ownership_transfer",
+    "accept_customer_ownership_transfer", "begin_customer_passkey", "load_customer_passkey",
+    "finish_customer_passkey", "delete_customer_passkey", "capture_csp_report", "track_support_status",
+  ];
   for (const [file, schema, delimiter, allowed] of [
     ["backend/src/rls-waves/session-c/c02/printingLifecycle.sql", "app_rls", "$fn$;", PRINTING_RELEASE_NAMES],
     ["backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql", "app_public", "$$;", PUBLIC_VERIFICATION_RELEASE_NAMES],
@@ -89,7 +95,11 @@ test("every printing and public routine changed by this PR has a governed instal
       assert.match(retirementIncremental, /CONNECTOR_RETIREMENT_FUNCTION_OWNER_INVALID/);
       assert.match(retirementIncremental, /ALTER POLICY "printing_lifecycle_printer_update" ON public\."Printer"/);
       assert.match(retirementIncremental, /ALTER POLICY "printing_lifecycle_printerregistration_update" ON public\."PrinterRegistration"/);
-      const generatedPolicies = fs.readFileSync("scripts/rls/sql/generated/30-policies.sql", "utf8").replaceAll("\r\n", "\n");
+      // The deployed retirement artifact is byte-pinned by the PostgreSQL certification.
+      const retirementSource = "0345bbb94335e8b0dec3177de994a1ce66a3bbf3";
+      const historicalPolicies = spawnSync("git", ["show", `${retirementSource}:scripts/rls/sql/generated/30-policies.sql`], { encoding: "utf8" });
+      assert.equal(historicalPolicies.status, 0, historicalPolicies.stderr);
+      const generatedPolicies = historicalPolicies.stdout.replaceAll("\r\n", "\n");
       for (const [policy, table] of [["printing_lifecycle_printer_update", "Printer"],
         ["printing_lifecycle_printerregistration_update", "PrinterRegistration"]]) {
         const create = generatedPolicies.split("\n").find(line =>
@@ -120,7 +130,25 @@ test("every printing and public routine changed by this PR has a governed instal
           `${source} must preserve the guarded canonical retirement branch`);
       }
     }
+    if (schema === "app_public") {
+      // These routines require the full RLS package, outside the fixed C02 prerequisite.
+      const helpers = fs.readFileSync("scripts/rls/sql/generated/20-context-helpers.sql", "utf8");
+      const installed = definitions(helpers);
+      for (const name of fullPackagePublicRoutines) {
+        assert.ok(changed.includes(name) && !allowed.includes(name), name);
+        assert.equal(installed.get(name), after.get(name), `${name} is not installed from canonical SQL`);
+        const contract = NAMED_SQL_FUNCTION_CONTRACTS.find(item => item.schema === schema && item.name === name);
+        if (name === "public_verify_write_evidence") {
+          assert.doesNotMatch(helpers, /GRANT EXECUTE ON FUNCTION app_public\.public_verify_write_evidence\(/);
+          assert.ok(helpers.includes("REVOKE ALL ON FUNCTION app_public.public_verify_write_evidence(text,text,text,text,jsonb,timestamp without time zone,text) FROM PUBLIC;"));
+        } else {
+          assert.equal(contract?.security.ownerRole, "authOwner", `${name} lacks its exact SQL owner contract`);
+          assert.ok(helpers.includes(`REVOKE ALL ON FUNCTION app_public.${name}(${contract.signature}) FROM PUBLIC;`), name);
+        }
+      }
+    }
     assert.deepEqual(changed.filter(name => !allowed.includes(name) &&
+      !(schema === "app_public" && fullPackagePublicRoutines.includes(name)) &&
       !(incremental && ["printing_create_job", "printing_record_sample", "printing_release_batch", "printing_readiness"].includes(name))), [], `${file} changed functions missing from governed release`);
   }
 });

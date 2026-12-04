@@ -86,7 +86,8 @@ test("every canonical SQL audit producer reaches the enforced persistence bounda
     }
   }
   assert.equal(producers.size, 17);
-  assert.equal(inserts, 19);
+  assert.equal(inserts, 20);
+  assert(producers.has("app_rls.update_authenticated_profile"));
   const generated = read("scripts/rls/sql/generated/20-context-helpers.sql");
   assert.match(generated, /CREATE OR REPLACE TRIGGER b03_complete_audit_record BEFORE INSERT ON public\."AuditLogOutbox"/);
   for (const name of ["b03_stable_json", "b03_complete_audit_record", "b03_audit_record_valid"]) {

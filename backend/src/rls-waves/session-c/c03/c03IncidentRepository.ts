@@ -74,6 +74,52 @@ export const createPublicIncidentReportInTransaction = async <T>(
     "create public incident report"
   );
 
+export const planIrAutoContainmentInTransaction = async (
+  tx: IncidentDb, incidentId: string,
+  options: { lookbackHours: number; batchThreshold: number; orgThreshold: number; allowOrg: boolean }
+) => requiredObject<{
+  actions: Array<{ action: string; reason: string }>;
+  licenseeId: string;
+  severity?: string;
+}>(
+  await tx.$queryRaw<JsonRow[]>`SELECT app_rls.c03_plan_ir_auto_containment(
+    ${incidentId}::text,${options.lookbackHours}::integer,${options.batchThreshold}::integer,
+    ${options.orgThreshold}::integer,${options.allowOrg}::boolean
+  ) AS result`,
+  "plan IR automatic containment"
+);
+
+export const applyIrIncidentActionInTransaction = async (tx: IncidentDb, incidentId: string, input: object) =>
+  requiredObject<{
+    status: "APPLIED" | "TARGET_NOT_FOUND" | "MISSING_TARGET";
+    incidentId: string;
+    details: { action: string; reason: string; licenseeId: string; manufacturerUserIds?: string[] };
+    auditEntityType: string;
+    auditEntityId: string;
+  }>(
+    await tx.$queryRaw<JsonRow[]>`SELECT app_rls.c03_apply_ir_incident_action(${incidentId}::text, ${json(input)}::jsonb) AS result`,
+    "apply IR incident action"
+  );
+
+export const reviewIrCustomerTrustInTransaction = async (
+  tx: IncidentDb, incidentId: string, input: { credentialId: string; reviewState: string; reviewNote?: string }
+) => requiredObject<{
+  status: "QR_NOT_LINKED" | "NOT_FOUND" | "REVIEWED";
+  licenseeId?: string;
+  credential?: { id: string; qrCodeId: string; reviewState: string };
+}>(
+  await tx.$queryRaw<JsonRow[]>`SELECT app_rls.c03_review_ir_customer_trust(
+    ${incidentId}::text, ${input.credentialId}::text, ${input.reviewState}::text, ${input.reviewNote ?? null}::text
+  ) AS result`,
+  "review IR customer trust"
+);
+
+export const createIrIncidentInTransaction = async <T>(tx: IncidentDb, input: Record<string, unknown>) =>
+  requiredObject<{ incident?: T; error?: string }>(
+    await tx.$queryRaw<JsonRow[]>`SELECT app_rls.c03_create_ir_incident(${json(input)}::jsonb) AS result`,
+    "create IR incident"
+  );
+
 export const recordIncidentEventInTransaction = async <T>(
   tx: IncidentDb,
   incidentId: string,
