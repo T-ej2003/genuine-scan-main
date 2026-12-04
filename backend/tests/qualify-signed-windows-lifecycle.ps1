@@ -97,6 +97,29 @@ function Confirm-Removal {
   $record=Get-Content -LiteralPath $lifecycle -Raw | ConvertFrom-Json
   if($record.outcome -cne 'success' -or $record.stage -cne 'complete') {throw 'Uninstaller did not record verified removal.'}
 }
+function Save-UninstallFailure([string]$Label) {
+  $lifecycleDir=Split-Path $lifecycle
+  foreach($name in @('uninstall-result.json','installer-result.json','uninstall.log','installer.log')) {
+    $file=Join-Path $lifecycleDir $name
+    if(Test-Path -LiteralPath $file -PathType Leaf) {
+      Copy-Item -LiteralPath $file -Destination (Join-Path $ResultsDirectory "$Label-$name")
+    }
+  }
+  $source=Join-Path $live 'uninstall-support\uninstall-startup-task.ps1'
+  if(-not (Test-Path -LiteralPath $source -PathType Leaf)) {return}
+  $depSignatures=Get-ChildItem -LiteralPath (Split-Path $source) -Filter '*.ps1' -File |
+    ForEach-Object {Get-AuthenticodeSignature -LiteralPath $_.FullName}
+  if(@($depSignatures).Count -ne 5 -or @($depSignatures | Where-Object {
+      $_.Status -ne 'Valid' -or -not $_.TimeStamperCertificate -or
+        $_.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne $publisher
+    }).Count) {return}
+  # Diagnostic rerun on the failed disposable install only. It is excluded from cycle results.
+  $env:MSCQR_DIAGNOSTIC_HELPER=$source
+  $log=Join-Path $ResultsDirectory "$Label-helper-diagnostic.log"
+  $powershell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $command='try { . $env:MSCQR_DIAGNOSTIC_HELPER; Invoke-MscqrUninstallPreflight } catch { Write-Output $_.Exception.Message; Write-Output $_.ScriptStackTrace; exit 1 }'
+  & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command $command *> $log
+}
 function Stop-TestRuntime {
   $found=Get-VerifiedRuntime
   $probe=Get-Process -Id $found.ProcessId -ErrorAction Stop
@@ -140,7 +163,11 @@ foreach($cycle in 1..5) {
   $report.cycles+=@($entry)
   Write-Evidence
   $entry.uninstallExitCode=Invoke-Setup $uninstall "cycle-$cycle-uninstall"
-  if($entry.uninstallExitCode -ne 0) {throw "Cycle $cycle uninstall exit $($entry.uninstallExitCode)."}
+  Write-Evidence
+  if($entry.uninstallExitCode -ne 0) {
+    Save-UninstallFailure "cycle-$cycle"
+    throw "Cycle $cycle uninstall exit $($entry.uninstallExitCode)."
+  }
   Confirm-Removal
   $entry.removal='pass'
   if($retained) {
