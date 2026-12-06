@@ -413,7 +413,9 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
     printers.length === 0
       ? inventory.error || "No printers detected by the local operating system."
       : !selectedPrinter
-        ? "Select a printer before printing."
+        ? state.selectedPrinterId
+          ? "The selected local label printer is unavailable."
+          : "Select a printer before printing."
         : selectedPrinter.online
           ? null
           : `${selectedPrinter.printerName} is offline or paused.`;
@@ -450,7 +452,7 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
       printerId: selectedPrinter?.printerId || null,
       connected,
     }),
-    capabilitySummary: buildCapabilitySummary(printers, selection.printerId),
+    capabilitySummary: selection.printerId ? buildCapabilitySummary(printers, selection.printerId) : null,
     printers,
     printerDiscoveryDiagnostics: inventory.diagnostics || null,
     calibrationProfile: selectedPrinter ? state.calibrationProfiles[selectedPrinter.printerId] || null : null,

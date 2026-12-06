@@ -3165,7 +3165,7 @@ COMMIT;`);
   assert.equal(json(app, diagnosticMessage("COMPLETION_UNAVAILABLE", { testJobId: unknownId })).status, "ACKED");
   denied(app, recoverAsUnknown(caps.maker), /DIAGNOSTIC_STATE_CHANGED/);
   expireRecoveryDiagnostic();
-  boundaryDenied(app, recoverAsUnknown(caps.outsider));
+  assert.match(psql(app, recoverAsUnknown(caps.outsider), true, true), /ERROR:\s+42501:\s+PRINTING_TEST_LABEL_DENIED/);
   denied(app, recoverAsUnknown(caps.maker, ids.foreignPrinter), /query returned no rows|PRINTING_TEST_LABEL_DENIED/);
   denied(app, recoverAsUnknown(caps.maker, diagnosticPrinter, unclaimed), /DIAGNOSTIC_STATE_CHANGED/);
   const inventoryBefore = psql(admin, `SELECT jsonb_object_agg(status,count) FROM
