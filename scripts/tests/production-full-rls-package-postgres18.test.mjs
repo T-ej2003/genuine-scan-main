@@ -1593,7 +1593,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         throw rollbackB03Reference;
       }), (error) => error === rollbackB03Reference);
       assert.equal(reviewedB03PolicyRows.length, B03_DELTA_OBJECTS.policies.length);
-      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
+      assert.deepEqual(await repairCatalogue(), repairPredecessorObjects);
       const reverseGrants = [["Notification", "UPDATE"], ["SupportIssueReport", "INSERT"], ["SupportIssueReport", "SELECT"], ["SupportIssueReport", "UPDATE"]]
         .flatMap(([table, privilege]) => {
           const old = columnRights(oldGrants, table, privilege), current = columnRights(currentGrants, table, privilege);

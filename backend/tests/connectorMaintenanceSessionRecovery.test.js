@@ -16,8 +16,9 @@ const state = { agentId: 'test-agent', deviceFingerprint: 'test-device', selecte
 const mock = (name, exports) => { const filename = require.resolve(path.join(dist, name));
   require.cache[filename] = { id: filename, filename, loaded: true, exports }; };
 mock('local-print-agent/state.js', { loadAgentState: async () => state });
-mock('local-print-agent/cups.js', { listLocalPrinters: async () => ({ printers: [{ printerId: 'test-printer' }], error: null }),
-  resolveSelectedPrinter: () => ({ printerId: 'test-printer', printerName: 'Test printer' }) });
+mock('local-print-agent/cups.js', { ...require('../dist/local-print-agent/cups'),
+  listLocalPrinters: async () => ({ printers: [{ printerId: 'test-printer', printerName: 'Test printer', online: true, languages: ['ZPL'], queueStatus: 'Normal' }],
+    error: null, discoveryState: 'AVAILABLE' }) });
 const fence = require('../dist/local-print-agent/maintenanceFence');
 fence.enterMaintenanceFence();
 const worker = require('../dist/local-print-agent/directPrintWorker');
