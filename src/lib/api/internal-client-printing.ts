@@ -234,6 +234,14 @@ export const createPrintingApi = (core: ApiClientCore) => ({
     );
   },
 
+  async closeDiagnosticAsUnknown(printerId: string, diagnosticId: string) {
+    return core.request<{ status: "WAITING_FOR_CONNECTOR" | "UNKNOWN" }>(
+      `/manufacturer/printers/${encodeURIComponent(printerId)}/test-label`, {
+        method: "POST", body: JSON.stringify({ recoveryDiagnosticId: diagnosticId }),
+      }
+    );
+  },
+
   async relinkLocalAgentPrinter(printerId: string) {
     return core.request<any>(`/manufacturer/printers/${encodeURIComponent(printerId)}/relink-local-agent`, {
       method: "POST",

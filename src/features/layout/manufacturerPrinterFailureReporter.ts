@@ -1,7 +1,7 @@
 import type { MutableRefObject } from "react";
 import apiClient from "@/lib/api-client";
 import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
-import { buildSupportDiagnosticsPayload, captureSupportScreenshot } from "@/lib/support-diagnostics";
+import { encodeAutomaticPrinterReport, SUPPORT_AUTOMATIC_BODY_BYTES } from "@/lib/support-diagnostics";
 import { PRINTER_FAILURE_REPORT_COOLDOWN_MS } from "./manufacturerPrinterConnectionUtils";
 import type { User } from "@/types";
 import type { PrinterConnectionStatusDTO } from "../../../shared/contracts/runtime/printing.ts";
@@ -61,43 +61,14 @@ export function createManufacturerPrinterFailureReporter({ user, printerFailureR
     printerFailureInFlightRef.current = true;
     printerFailureReportRef.current = { signature, at: now };
     try {
-      const screenshot = await captureSupportScreenshot();
-      if (!isCurrent()) return;
-      const form = new FormData();
-      form.append(
-        "title",
-        `Auto printer connection failure: ${
-          params.remoteStatus?.selectedPrinterName || params.remoteStatus?.printerName || "Unknown printer"
-        }`
-      );
-      form.append(
-        "description",
-        [
-          "Automatic printer failure report from manufacturer console.",
-          `Local agent: ${params.localResult.success ? "reachable" : "unreachable"}`,
-          `Server class: ${params.remoteStatus?.connectionClass || "BLOCKED"}`,
-          localError ? `Local error: ${localError}` : "",
-          remoteError ? `Server error: ${remoteError}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
-      );
-      form.append("sourcePath", `${window.location.pathname}${window.location.search}`);
-      form.append("pageUrl", window.location.href);
-      form.append("autoDetected", "true");
-      form.append(
-        "diagnostics",
-        JSON.stringify({
-          ...buildSupportDiagnosticsPayload(),
-          printer: {
-            local: params.localResult.success ? params.localResult.data : null,
-            remote: params.remoteStatus,
-            discoveredPrinters: params.printers,
-          },
-        })
-      );
-      if (screenshot) form.append("screenshot", screenshot);
-      await apiClient.createSupportIssueReport(form);
+      const body = await encodeAutomaticPrinterReport("Automatic printer connection report", {
+        localReachable: params.localResult.success,
+        localReady,
+        printerCount: params.printers.length,
+        readiness: buildSecurePrintReadiness(params.remoteStatus).reasonCode,
+      });
+      if (!isCurrent() || body.size > SUPPORT_AUTOMATIC_BODY_BYTES) return;
+      await apiClient.createSupportIssueReport(body);
     } catch {
       // Keep the normal UX path clear.
     } finally {

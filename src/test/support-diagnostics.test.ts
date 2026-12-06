@@ -32,6 +32,7 @@ describe("incident failure isolation", () => {
       expect(listener.mock.calls[0][0].classification).toBe("business-critical");
       expect(listener.mock.calls[0][0].message).toBe("QR failure");
       expect(diagnostics.getSupportRuntimeIssues()).toHaveLength(6);
+      expect(diagnostics.classifySupportFailure("/api/support/reports", 500)).toBe("observability");
       expect(diagnostics.classifySupportFailure("/qr/requests", 403)).toBe("expected-controlled");
       expect(diagnostics.classifySupportFailure("/qr/requests", 500)).toBe("business-critical");
     } finally { off(); vi.useRealTimers(); }

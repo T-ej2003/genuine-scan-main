@@ -10,6 +10,9 @@ on:
       - 'backend/scripts/create-connector-runtime-assets.mjs'
       - 'backend/src/services/connectorReleaseService.ts'
       - 'backend/tests/windowsConnector*test.ps1'
+      - 'backend/src/local-print-agent/**'
+      - 'backend/tests/connectorDispatchJournal.test.js'
+      - 'backend/tests/localPrintAgentWindows.test.js'
       - '.github/workflows/windows-connector-repair-tests.yml'
       - '.github/workflows/windows-connector-signed-release.yml'
       - 'scripts/tests/windows-candidate-workflow.test.cjs'
@@ -52,6 +55,18 @@ jobs:
           & ./backend/tests/windowsConnectorSigningHook.test.ps1
           & ./backend/tests/windowsConnectorComponentVerification.test.ps1
           & ./backend/tests/windowsConnectorCertifiedSource.test.ps1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm --prefix backend ci
+      - run: npm --prefix backend run build
+      - name: Test Windows runtime discovery and diagnostic replay protection
+        run: |
+          node backend/tests/localPrintAgentWindows.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node backend/tests/connectorDispatchJournal.test.js
       - name: Test dispatch journal preservation
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1

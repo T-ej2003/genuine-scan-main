@@ -1,8 +1,11 @@
+import { FormData as FetchFormData, Response as FetchResponse } from "undici";
 import { StrictMode, type ReactNode } from "react";
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import apiClient from "@/lib/api-client";
+import { createManufacturerPrinterFailureReporter } from "@/features/layout/manufacturerPrinterFailureReporter";
+import { createBatchPrinterFailureReporter } from "@/features/batches/batchPrinterFailureReporter";
 import { clearActivePrintSession, updateActivePrintSession } from "@/lib/active-print-session";
 import { setRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import { useManufacturerPrinterConnection } from "@/features/layout/useManufacturerPrinterConnection";
@@ -69,6 +72,69 @@ describe("shared manufacturer printer readiness", () => {
     clearActivePrintSession();
     vi.useRealTimers();
     vi.resetAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends bounded multipart from both automatic reporters and preserves cooldowns", async () => {
+    vi.stubGlobal("FormData", FetchFormData);
+    vi.stubGlobal("Response", FetchResponse);
+    vi.mocked(apiClient.createSupportIssueReport).mockResolvedValue({ success: false, status: 403 });
+    const remote = { ...ready(), eligibleForPrinting: false, diagnosticRecoveryRequired: true,
+      error: "support-test-private-value ".repeat(800) };
+    const refs = () => ({
+      printerFailureReportRef: { current: { signature: "", at: 0 } },
+      printerFailureInFlightRef: { current: false },
+    });
+    const reportHeader = createManufacturerPrinterFailureReporter({ user, ...refs(), isCurrent: () => true });
+    const reportBatch = createBatchPrinterFailureReporter({
+      selectedPrinterId: printer.printerId, printerStatus: remote, detectedPrinters: [printer], ...refs(),
+    });
+    const localResult = await apiClient.getLocalPrintAgentStatus();
+    await reportHeader({ localResult, remoteStatus: remote, printers: [printer] });
+    await reportHeader({ localResult, remoteStatus: remote, printers: [printer] });
+    await reportBatch({ context: "start print", reason: remote.error });
+    await reportBatch({ context: "start print", reason: remote.error });
+    expect(apiClient.createSupportIssueReport).toHaveBeenCalledTimes(2);
+    for (const [body] of vi.mocked(apiClient.createSupportIssueReport).mock.calls) {
+      expect(body.type).toMatch(/^multipart\/form-data;.*boundary=/);
+      expect(body.size).toBeLessThanOrEqual(7168);
+      const form = await new Response(await body.arrayBuffer(), { headers: { "Content-Type": body.type } }).formData();
+      expect(form.get("autoDetected")).toBe("true");
+      expect(form.get("screenshot")).toBeNull();
+      expect(form.get("diagnostics")).toContain("DIAGNOSTIC_RECOVERY_REQUIRED");
+      expect(await body.text()).not.toContain("support-test-private-value");
+    }
+  });
+
+  it("keeps saved profiles visible while clearing failed workstation discovery", async () => {
+    const { result } = mount();
+    await flush();
+    expect(result.current.runtime.snapshot.detectedPrinters).toHaveLength(1);
+    const initialStatus = await apiClient.getLocalPrintAgentStatus();
+    vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValueOnce({ success: true, data: {
+      ...initialStatus.data!, connected: false, printers: [], error: "Windows printer discovery failed.",
+    } });
+    await act(async () => { await result.current.runtime.refresh({ force: true }); });
+    expect(result.current.runtime.snapshot.detectedPrinters).toEqual([]);
+    expect(result.current.runtime.snapshot.registeredPrinters).toHaveLength(1);
+    expect(result.current.runtime.snapshot.remoteStatus.eligibleForPrinting).toBe(false);
+  });
+
+  it("blocks production readiness during a connector disconnect and recovers when it reconnects", async () => {
+    const local = await apiClient.getLocalPrintAgentStatus();
+    vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValue({
+      success: true, data: { ...local.data!, inventoryObservedAt: new Date().toISOString(), websocket: { connected: false } },
+    });
+    const { result } = mount();
+    await flush();
+    expect(result.current.runtime.snapshot.detectedPrinters).toHaveLength(1);
+    expect(result.current.header.effectivePrinterReady).toBe(false);
+    expect(result.current.runtime.snapshot.remoteStatus.trustReason).toMatch(/connector is disconnected/i);
+    vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValue({
+      success: true, data: { ...local.data!, inventoryObservedAt: new Date().toISOString(), websocket: { connected: true } },
+    });
+    await act(async () => { await result.current.runtime.refresh({ force: true }); });
+    expect(result.current.header.effectivePrinterReady).toBe(true);
   });
 
   it("serves the header and all route consumers from one owner through StrictMode, navigation and cleanup", async () => {

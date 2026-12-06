@@ -32,7 +32,7 @@ identity and startup verification. Fresh-install partial success cannot commit
 an upgrade or release its maintenance fence.
 
 Printer Setup URL:
-__MSCQR_WEB_APP_BASE_URL__/printer-diagnostics
+__MSCQR_WEB_APP_BASE_URL__/printer-setup
 
 Optional advanced configuration:
 - %LOCALAPPDATA%\MSCQR\local-print-agent\agent.env

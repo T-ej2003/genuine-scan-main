@@ -16,6 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useToast } from "@/hooks/use-toast";
 import { OtherSavedPrinters } from "@/components/printing/OtherSavedPrinters";
+import { PrinterDiagnosticRecovery } from "@/components/printing/PrinterDiagnosticRecovery";
 import { PrinterZplSetupNotice } from "@/components/printing/PrinterZplSetupNotice";
 import apiClient from "@/lib/api-client";
 import {
@@ -371,8 +372,8 @@ export default function PrinterSetupPage() {
   const registeredPrinters = (runtime?.snapshot.registeredPrinters || []) as RegisteredPrinterDTO[];
   const remoteStatus = runtime?.snapshot.remoteStatus || null;
   const currentPrinters = registeredPrinters.filter((printer) =>
-    printer.isActive && !printer.virtualQueue && (printer.connectionType !== "LOCAL_AGENT" ||
-      (Boolean(remoteStatus?.registrationId) && printer.printerRegistrationId === remoteStatus?.registrationId))
+    printer.isActive && !printer.virtualQueue && (printer.connectionType !== "LOCAL_AGENT" || (Boolean(remoteStatus?.registrationId) &&
+      printer.printerRegistrationId === remoteStatus?.registrationId && inventory.some(row => row.printerId === printer.nativePrinterId)))
   );
   const otherPrinters = registeredPrinters.filter((printer) => !currentPrinters.includes(printer));
   const helperReadiness = useMemo(() => buildSecurePrintReadiness(remoteStatus), [remoteStatus]);
@@ -784,7 +785,8 @@ export default function PrinterSetupPage() {
               </div>
             </div>
 
-            {selectedPrinter ? <PrinterZplSetupNotice printer={selectedPrinter} onOpenDiagnostics={() => navigate("/printer-diagnostics")} /> : null}
+            <PrinterDiagnosticRecovery status={remoteStatus} currentPrinters={currentPrinters} refresh={refreshReadiness} />
+            {selectedPrinter ? <PrinterZplSetupNotice printer={selectedPrinter} onRefreshPrinter={refreshReadiness} /> : null}
 
             {recommendedUsbPrinter && selectedPrinter ? (
               <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-950">

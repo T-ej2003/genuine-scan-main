@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98",
+  "sourceContractSha256": "91e141d0f5816ed9768d43fb9a293e16da3d35dcc23e96c70b9aba58caac9f48",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -67,6 +67,10 @@
       "sha256": "46b56f3c761534a1db52da50eac0e154f4a3c89829ecaa24eafbcf38c462519d"
     },
     {
+      "path": "scripts/rls/production-successor/acceptance-repair/forward.sql",
+      "sha256": "182fb0f7ba46ec6ff0b2fdd8f57c2e37bab1623b987bbaa93af5cc7adae6d08a"
+    },
+    {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
       "sha256": "bccf5aa2232e5efa236c0b33caad355c09580b3addd14b5bd34c388228917e29"
     },
@@ -84,7 +88,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "4056ec228e2561a902a8a615c1781547d23f4b70b87ca540642e6b0cbb3017d9"
+      "sha256": "714eb339f8cca154d2f5de09ee883fd8ddc3dc82aa8b398be4943aa5b9e07a56"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -100,7 +104,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "ec0e71d9e7750fc53b1b3f30cd18a49947dd79e93edde5d90d4873f60ea551b2"
+      "sha256": "97ed54c2cf31c15aab704e635690b09638aa0fe7cd66785602d9743795175316"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -444,7 +448,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:2d72bdacdb1d3fd992f31deccbe01aa77db423dcfeb5f285030056e65bd21b98",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:91e141d0f5816ed9768d43fb9a293e16da3d35dcc23e96c70b9aba58caac9f48",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

@@ -48,7 +48,10 @@ function reconcile(snapshot: ManufacturerPrinterRuntime, expectedPrinter: string
   if (!localAgent.connected) {
     return { ...unverified, remoteStatus: { ...blocked(status, "Printer helper is disconnected."), connected: false, stale: false } };
   }
-  if (!matchesDevice || normalizeLocalPrinterRows(snapshot.localInventory).some((row) => row.printerId === selected && row.online === false)) {
+  if (matchesDevice && local?.persistentSessionConnected === false) {
+    return { ...unverified, remoteStatus: { ...blocked(status, "Connector is disconnected from MSCQR."), connected: false, stale: false } };
+  }
+  if (!matchesDevice || !normalizeLocalPrinterRows(snapshot.localInventory).some((row) => row.printerId === selected && row.online)) {
     return { ...unverified, remoteStatus: blocked(status, "Check the selected printer and its connection.") };
   }
   const deadline = evidenceDeadline(status);

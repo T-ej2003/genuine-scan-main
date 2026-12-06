@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from "crypto";
 import { PrintPayloadType } from "@prisma/client";
 import prisma from "../config/database";
+import { isLocalAgentBuildAtLeast } from "./localAgentProtocol";
 
 import {
   recordConnectorEvent,
+  mutatePrintingTestLabelJob,
   resolvePrintingConnectorIdentity,
 } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import { mutatePrintingConnectorSession } from "../rls-waves/session-c/c02/printingConnectorSessionRepository";
@@ -75,6 +77,8 @@ type ClaimedChunkProjection = {
   manufacturer?: { metadata?: unknown; name?: string | null } | null;
 };
 
+const DIAGNOSTIC_FENCE_MIN_VERSION = "2026.12.6.1";
+
 const sessions = new Map<string, SessionState>();
 export const closeRecoveredPrintChunk = (sessionId: string, jobId: string, itemId: string) => {
   const chunks = sessions.get(sessionId)?.chunks;
@@ -137,7 +141,8 @@ const verifyMessage = (
     connectorVersion: session.connectorVersion,
     dispatchEvidenceVersion: message.type === "hello" && message.printerHealth?.dispatchEvidenceVersion === 1 ? 1 : null,
     receiptRecoveryVersion: message.type === "hello" ? message.receiptRecoveryVersion : null,
-    executionGeneration: message.type === "heartbeat" ? message.executionGeneration : null,
+    executionGeneration: message.type === "heartbeat" || message.type === "test_unknown_fenced" ? message.executionGeneration : null,
+    payloadHash: "payloadHash" in message ? message.payloadHash : null,
     executionDeviceSerial: message.type === "heartbeat" ? message.executionDeviceSerial : null,
     spoolIdentity: "spoolIdentity" in message ? message.spoolIdentity : undefined,
     deviceJobRef: "deviceJobRef" in message ? message.deviceJobRef : undefined,
@@ -348,6 +353,8 @@ export const buildNextPrintChunkForSession = async (
     connectorBoundary: {
       sessionId: session.id,
       executionGeneration: session.executionGeneration,
+      diagnosticRecoveryVersion: isLocalAgentBuildAtLeast(session.connectorVersion, DIAGNOSTIC_FENCE_MIN_VERSION) ? "1" : undefined,
+      diagnosticRecoveryGeneration: session.executionGeneration || "0",
       registrationId: session.registrationId,
       agentId: session.agentId,
       deviceFingerprint: session.deviceFingerprint,
@@ -358,6 +365,9 @@ export const buildNextPrintChunkForSession = async (
   });
   if (test) {
     publishPrinterConnectionChangeForUser(session.manufacturerId);
+    if ("recovery" in test && test.recovery === true) {
+      return { type: "test_fence_unknown" as const, sessionId: session.id, ...test };
+    }
     return { type: "test_label" as const, sessionId: session.id, ...test };
   }
 
@@ -489,7 +499,21 @@ export const handleTrustedSessionProgressMessage = async (
       metadata: { messageSeq: message.messageSeq, deviceJobRef: message.deviceJobRef || null },
       connectorBoundary,
     };
-    if (message.type === "test_ack") await acknowledgeLocalAgentPrinterTestJob(input);
+    if (message.type === "test_unknown_fenced" || message.type === "test_completion_unavailable") {
+      const settle = message.type === "test_unknown_fenced";
+      if (settle && (!isLocalAgentBuildAtLeast(session.connectorVersion, DIAGNOSTIC_FENCE_MIN_VERSION) || !message.chunkId ||
+          !message.executionGeneration || !/^[a-f0-9]{64}$/.test(message.payloadHash || ""))) {
+        throw Object.assign(new Error("Diagnostic fence evidence is incomplete."), { statusCode: 409 });
+      }
+      await mutatePrintingTestLabelJob({
+        requestId: connectorBoundary.requestId,
+        operation: settle ? "SETTLE_UNKNOWN" : "COMPLETION_UNAVAILABLE",
+        printerId: session.printerId,
+        connector: { ...connectorBoundary, diagnosticRecoveryVersion: "1",
+          diagnosticRecoveryGeneration: message.executionGeneration },
+        job: { testJobId: input.testJobId, recoveryRequestId: message.chunkId, payloadHash: message.payloadHash },
+      });
+    } else if (message.type === "test_ack") await acknowledgeLocalAgentPrinterTestJob(input);
     else if (message.type === "test_confirmed") await confirmLocalAgentPrinterTestJob({
       ...input,
       payloadType: (message.payloadType || PrintPayloadType.ZPL) as PrintPayloadType,

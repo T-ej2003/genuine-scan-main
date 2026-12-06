@@ -180,7 +180,7 @@ export const HELP_KB: HelpKbEntry[] = [
       "",
       "Use **Printer Setup** for compatibility, readiness checks, and site connector setup before you start a live batch run.",
     ].join("\n"),
-    linksToRoutes: ["/batches", "/printer-diagnostics", "/help/manufacturer"],
+    linksToRoutes: ["/batches", "/printer-setup", "/help/manufacturer"],
   },
   {
     id: "printer-compatibility",
@@ -196,7 +196,7 @@ export const HELP_KB: HelpKbEntry[] = [
       "",
       "Current network-direct language support includes ZPL, TSPL, SBPL, EPL, DPL, Honeywell DP/Fingerprint, IPL, ZSim, and CPCL. Use LOCAL_AGENT when the line depends on workstation drivers or non-certified device routing.",
     ].join("\n"),
-    linksToRoutes: ["/printer-diagnostics", "/help/manufacturer"],
+    linksToRoutes: ["/printer-setup", "/help/manufacturer"],
   },
   {
     id: "tracking-page",

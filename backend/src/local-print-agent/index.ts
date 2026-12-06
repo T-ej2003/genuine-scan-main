@@ -14,7 +14,7 @@ import {
   buildSetupVerification,
   isVirtualNonLabelPrinter,
   listLocalPrinters,
-  resolveSelectedPrinter,
+  resolveDiscoveredPrinter,
   zplPrinterIdentity,
   type LocalAgentPrinter,
   type LocalAgentPrinterDiscoveryDiagnostics,
@@ -166,6 +166,7 @@ type AgentSnapshot = {
   printerDiscoveryDiagnostics: LocalAgentPrinterDiscoveryDiagnostics | null;
   calibrationProfile: CalibrationProfile | null;
   setupVerification: LocalAgentSetupVerification;
+  inventoryObservedAt?: string;
   websocket: ReturnType<typeof getPersistentPrintSessionStatus>;
 };
 
@@ -381,6 +382,7 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
       state,
       snapshot: {
         ...inventoryCache.snapshot,
+        websocket: getPersistentPrintSessionStatus(),
         calibrationProfile:
           inventoryCache.snapshot.selectedPrinterId
             ? state.calibrationProfiles[inventoryCache.snapshot.selectedPrinterId] || null
@@ -392,9 +394,9 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
   let state = await loadAgentState();
   const inventory = await listLocalPrinters();
   const printers = inventory.printers.map((printer) => applyConfirmedZplCapabilities(printer, state.calibrationProfiles[printer.printerId]));
-  const selection = resolveSelectedPrinter(printers, state.selectedPrinterId);
+  const selection = resolveDiscoveredPrinter(printers, state.selectedPrinterId);
   const resolvedSelectedId = selection.printerId;
-  if (resolvedSelectedId !== state.selectedPrinterId) {
+  if (resolvedSelectedId && resolvedSelectedId !== state.selectedPrinterId) {
     const ticket = readMaintenanceHoldTicket();
     if (ticket?.binding && ticket.phase !== "released") throw new Error("The maintenance printer must retain its local identity.");
     state = {
@@ -420,13 +422,15 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
     selection,
     connected,
     inventoryError: inventory.error,
+    discoveryState: inventory.discoveryState,
   });
 
   const snapshot: AgentSnapshot = {
     connected,
     printerName: selectedPrinter?.printerName || null,
     printerId: selectedPrinter?.printerId || null,
-    selectedPrinterId: selectedPrinter?.printerId || null,
+    selectedPrinterId: state.selectedPrinterId,
+    inventoryObservedAt: new Date().toISOString(),
     selectedPrinterName: selectedPrinter?.printerName || null,
     deviceName: resolveDeviceName(),
     agentVersion: AGENT_VERSION,

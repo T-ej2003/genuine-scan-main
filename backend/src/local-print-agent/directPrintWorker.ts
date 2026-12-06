@@ -3,8 +3,8 @@ import { createHash } from "crypto";
 import WebSocket from "ws";
 import type { IncomingMessage } from "http";
 
-import { listLocalPrinters, resolveSelectedPrinter, waitForLocalPrintJobCompletion } from "./cups";
-import { reserveAutomaticDispatch } from "./dispatchJournal";
+import { listLocalPrinters, resolveDiscoveredPrinter, waitForLocalPrintJobCompletion } from "./cups";
+import { fenceDiagnosticDispatch, reserveAutomaticDispatch } from "./dispatchJournal";
 import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
 import { printLabel, validateZplPayloadForRawPrint } from "./render";
 import type { ZebraCompletionObservation, ZebraExchange } from "./zebraHostVerification";
@@ -34,6 +34,9 @@ interface ConnectorWorkPayload {
   printItemId?: string | null;
   attemptId?: string | null;
   testJobId?: string | null;
+  expiresAt?: string | null;
+  recoveryRequestId?: string | null;
+  recoveryGeneration?: string | null;
   code?: string | null;
   scanUrl?: string | null;
   payloadContent?: string | null;
@@ -417,7 +420,9 @@ type SessionProgressType =
   | "label_failed"
   | "test_ack"
   | "test_confirmed"
-  | "test_failed";
+  | "test_failed"
+  | "test_unknown_fenced"
+  | "test_completion_unavailable";
 
 type SessionContext = {
   sessionId: string;
@@ -551,7 +556,8 @@ export const buildSignedSessionMessage = async (params: {
     receiptRecoveryVersion: params.type === "hello" ? params.receiptRecoveryVersion : undefined,
     spoolIdentity: params.spoolIdentity,
     deviceJobRef: params.deviceJobRef,
-    executionGeneration: params.type === "heartbeat" ? params.executionGeneration : undefined,
+    executionGeneration: params.type === "heartbeat" || params.type === "test_unknown_fenced" ? params.executionGeneration : undefined,
+    payloadHash: params.payloadHash,
     executionDeviceSerial: params.type === "heartbeat" ? params.executionDeviceSerial : undefined,
     sessionId: params.session?.sessionId || null,
     chunkId: params.chunkId || null,
@@ -626,7 +632,7 @@ const optionalString = (value: unknown) => {
 const claimNextLocalJob = async () => {
   const state = await loadAgentState();
   const inventory = await listLocalPrinters();
-  const selection = resolveSelectedPrinter(inventory.printers, state.selectedPrinterId);
+  const selection = resolveDiscoveredPrinter(inventory.printers, state.selectedPrinterId);
   const selectedPrinterId = String(selection.printerId || "").trim();
   if (!selectedPrinterId || !state.selectedPrinterId) {
     return { success: true, data: null, retryAfterMs: DIRECT_PRINT_IDLE_MIN_BACKOFF_MS };
@@ -976,10 +982,15 @@ const runLocalDiagnosticTestJob = async (payload: ConnectorWorkPayload, printerI
     payloadDiagnostics,
   });
   validateConnectorZplAttempt(payloadContent, payload.payloadType || "ZPL", payload.printer);
+  const expiresAt = Date.parse(payload.expiresAt || "");
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw Object.assign(new Error("Diagnostic authorization expired before dispatch."), { errorCode: "diagnostic_expired" });
+  }
   if (!await reserveAutomaticDispatch({ printJobId: `diagnostic:${testJobId}`, printItemId: `diagnostic:${testJobId}`, printerId: printerId, payloadHash })) {
     throw Object.assign(new Error("Diagnostic attempt requires reconciliation; replay refused."), { errorCode: "dispatch_reconciliation_required" });
   }
   try {
+    if (expiresAt <= Date.now()) throw new Error("Diagnostic authorization expired before submission.");
     const result = await printLabel({
       printerId,
       printerName: String(payload.printer?.name || payload.selectedPrinterName || printerId).trim(),
@@ -1060,10 +1071,17 @@ export const runPersistentDiagnosticTestJob = async (
     payloadContent,
   });
   validateConnectorZplAttempt(payloadContent, payload.payloadType || "ZPL", payload.printer);
+  const expiresAt = Date.parse(payload.expiresAt || "");
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw Object.assign(new Error("Diagnostic authorization expired before dispatch."), { errorCode: "diagnostic_expired" });
+  }
   if (!await reserveAutomaticDispatch({ printJobId: `diagnostic:${testJobId}`, printItemId: `diagnostic:${testJobId}`, printerId: selectedPrinterId, payloadHash })) {
     throw Object.assign(new Error("Diagnostic attempt requires reconciliation; replay refused."), { errorCode: "dispatch_reconciliation_required" });
   }
   try {
+    if (expiresAt <= Date.now()) {
+      throw Object.assign(new Error("Diagnostic authorization expired before submission."), { errorCode: "diagnostic_expired" });
+    }
     const result = await print({
       printerId: selectedPrinterId,
       printerName: String(payload.printer?.name || payload.selectedPrinterName || selectedPrinterId).trim(),
@@ -1093,9 +1111,10 @@ export const runPersistentDiagnosticTestJob = async (
       deviceJobRef: result.jobRef,
       bytesWritten: result.bytesWritten ?? payloadDiagnostics.payloadByteLength,
     });
-    const completion = await wait({ printerId: selectedPrinterId, jobRef: result.jobRef });
-    if (!completion.confirmed || ("confirmationUnavailable" in completion && completion.confirmationUnavailable)) {
-      throw Object.assign(new Error("Diagnostic physical outcome requires reconciliation."), { errorCode: "queue_confirmation_unavailable" });
+    const completion = await wait({ printerId: selectedPrinterId, jobRef: result.jobRef }).catch(() => null);
+    if (!completion?.confirmed || ("confirmationUnavailable" in completion && completion.confirmationUnavailable)) {
+      await send(ws, session, selectedPrinterId, { type: "test_completion_unavailable", testJobId });
+      return { outcome: "COMPLETION_UNAVAILABLE" } as const;
     }
     await send(ws, session, selectedPrinterId, {
       type: "test_confirmed",
@@ -1113,6 +1132,7 @@ export const runPersistentDiagnosticTestJob = async (
       selectedPrinterId,
       printPath: result.printPath,
     });
+    return { outcome: "CONFIRMED" } as const;
   } catch (error: unknown) { throw error; }
 };
 
@@ -1678,32 +1698,44 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
   const resolveSelection = async () => {
     const state = await loadAgentState();
     const inventory = await listLocalPrinters();
-    const selection = resolveSelectedPrinter(inventory.printers, state.selectedPrinterId);
-    const selectedPrinterId = String(selection.printerId || "").trim();
-    if (!selectedPrinterId || !state.selectedPrinterId) return null;
-    return {
-      state,
-      inventory,
-      selection,
-      selectedPrinterId,
-      selectedPrinterName: optionalString(selection.printerName) || selectedPrinterId,
-    };
+    const selection = resolveDiscoveredPrinter(inventory.printers, state.selectedPrinterId);
+    const selectedPrinterId = state.selectedPrinterId;
+    if (inventory.discoveryState === "TIMED_OUT") return { ok: false, reason: "printer_discovery_timeout", selectedPrinterId } as const;
+    if (inventory.discoveryState === "FAILED") return { ok: false, reason: "printer_discovery_failed", selectedPrinterId } as const;
+    if (inventory.printers.length === 0) return { ok: false, reason: "printer_inventory_empty", selectedPrinterId } as const;
+    if (!selectedPrinterId) return { ok: false, reason: "printer_selection_missing", selectedPrinterId } as const;
+    if (selection.printerId !== selectedPrinterId || !selection.printer?.online) {
+      return { ok: false, reason: "selected_printer_unavailable", selectedPrinterId } as const;
+    }
+    return { ok: true, state, inventory, selection, selectedPrinterId, selectedPrinterName: selection.printer.printerName } as const;
   };
 
   const loop = async () => {
     while (!stopped) {
       if (maintenanceCloseRequested) break;
       const backendUrl = await resolveBackendUrl();
-      const selection = backendUrl ? await resolveSelection().catch(() => null) : null;
+      const selection = backendUrl
+        ? await resolveSelection().catch(() => ({ ok: false, reason: "printer_state_unavailable", selectedPrinterId: null } as const))
+        : null;
       if (maintenanceCloseRequested) break;
-      if (!backendUrl || !selection) {
+      if (!backendUrl || !selection?.ok) {
+        const reason = (selection?.ok === false && selection.reason) || "backend_connection_unavailable";
+        const errors: Record<string, string> = {
+          backend_connection_unavailable: "Connector backend connection is unavailable.",
+          printer_discovery_timeout: "Windows printer discovery timed out.",
+          printer_discovery_failed: "Windows printer discovery failed.",
+          printer_inventory_empty: "No printers were found on this computer.",
+          printer_selection_missing: "Choose a local label printer to connect.",
+          selected_printer_unavailable: "The selected local label printer is unavailable.",
+          printer_state_unavailable: "The connector could not read its current printer selection.",
+        };
         updatePersistentSessionStatus({
           connected: false,
           sessionId: null,
           registrationId: null,
           selectedPrinterId: selection?.selectedPrinterId || null,
-          lastError: backendUrl ? "No selected local printer available for persistent session." : "Backend URL is not configured.",
-          lastRejectReasonCode: null,
+          lastError: errors[reason],
+          lastRejectReasonCode: reason,
         });
         await sleep(DIRECT_PRINT_IDLE_MIN_BACKOFF_MS);
         continue;
@@ -1898,6 +1930,31 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             if (maintenanceFenced()) return;
             if (!session || processing || ws.readyState !== WebSocket.OPEN) return;
             const workSession = session;
+            if (payload?.type === "test_fence_unknown") {
+              processing = true;
+              try {
+                const { testJobId, recoveryRequestId, payloadHash, recoveryGeneration } = payload;
+                if (!testJobId || !/^[a-f0-9-]{36}$/i.test(testJobId)
+                  || !recoveryRequestId || !/^[a-f0-9-]{36}$/i.test(recoveryRequestId)
+                  || !payloadHash || !/^[a-f0-9]{64}$/.test(payloadHash)
+                  || !recoveryGeneration || !/^(0|[1-9][0-9]{0,17})$/.test(recoveryGeneration)) {
+                  throw new Error("Diagnostic recovery binding is invalid.");
+                }
+                await runUnfencedWork(async () => {
+                  await fenceDiagnosticDispatch(testJobId, selection.selectedPrinterId, payloadHash);
+                  await sendSessionMessage(ws, workSession, selection.selectedPrinterId, {
+                    type: "test_unknown_fenced", testJobId, chunkId: recoveryRequestId, payloadHash,
+                    executionGeneration: recoveryGeneration,
+                  });
+                });
+              } catch {
+                updatePersistentSessionStatus({ lastError: "Could not safely close the original diagnostic." });
+              } finally {
+                processing = false;
+                if (selectionReconnect || maintenanceFenced()) ws.close();
+              }
+              return;
+            }
             if (payload?.type === "test_label") {
               processing = true;
               try {

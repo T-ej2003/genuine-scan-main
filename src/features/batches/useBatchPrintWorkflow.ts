@@ -105,8 +105,9 @@ export function useBatchPrintWorkflow({
   const detectedPrinters = runtime?.snapshot.detectedPrinters ?? [];
   const savedPrinterRows = runtime?.snapshot.registeredPrinters;
   const registeredPrinters = useMemo(
-    () => (savedPrinterRows ?? []).filter((printer) => !printer.virtualQueue) as RegisteredPrinterRow[],
-    [savedPrinterRows]
+    () => (savedPrinterRows ?? []).filter((printer) => printer.isActive && !printer.virtualQueue &&
+      (printer.connectionType !== "LOCAL_AGENT" || detectedPrinters.some(row => row.printerId === printer.nativePrinterId))) as RegisteredPrinterRow[],
+    [savedPrinterRows, detectedPrinters]
   );
   const printerFailureReportRef = useRef<{ signature: string; at: number }>({ signature: "", at: 0 });
   const printerFailureInFlightRef = useRef(false);
@@ -175,7 +176,7 @@ export function useBatchPrintWorkflow({
       selectedPrinterProfile.isActive &&
       (selectedPrinterProfile.connectionType !== "LOCAL_AGENT"
         ? selectedPrinterProfile.registryStatus?.state === "READY"
-        : printerReady && selectedLocalProfileMatchesAgent && !selectedLocalProfileRegistrationStale)
+        : printerReady && selectedLocalProfileMatchesAgent && selectedPrinterProfile.printerRegistrationId === printerStatus.registrationId)
   );
   const selectedPrinterNotice = useMemo<PrinterSelectionNotice>(() => {
     if (runtime?.suppressed) return {

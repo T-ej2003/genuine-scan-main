@@ -1,5 +1,9 @@
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
+import { Prisma, UserRole } from "@prisma/client";
+import { z } from "zod";
+import type { AuthRequest } from "../middleware/auth";
+import { mutatePrintingTestLabelJob } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 
 import {
   localAgentTestAckSchema,
@@ -15,6 +19,35 @@ import {
 } from "../services/printerTestLabelService";
 import { verifyLocalAgentRequest } from "../services/localAgentRequestAuthService";
 import { localAgentErrorResponse } from "./printerAgentJobController";
+
+const diagnosticUnknownSchema = z.object({ recoveryDiagnosticId: z.string().uuid() }).strict();
+
+export const requestDiagnosticUnknown = async (req: AuthRequest, res: Response, printerId: string) => {
+  if (req.user?.role !== UserRole.MANUFACTURER_ADMIN) {
+    return res.status(403).json({ success: false, error: "Access denied" });
+  }
+  const parsed = diagnosticUnknownSchema.safeParse(req.body);
+  const requestId = String((req as AuthRequest & { requestId?: string }).requestId || "").trim();
+  if (!parsed.success) return res.status(400).json({ success: false, error: "Choose the original printer test." });
+  try {
+    const result = await mutatePrintingTestLabelJob({
+      capability: String(req.databaseSessionCapability || "").trim(), requestId,
+      operation: "REQUEST_UNKNOWN", printerId, job: { testJobId: parsed.data.recoveryDiagnosticId },
+    });
+    return res.status(result.status === "UNKNOWN" ? 200 : 202).json({ success: true, data: result });
+  } catch (error: unknown) {
+    const known = error instanceof Prisma.PrismaClientKnownRequestError ? error : null;
+    const sqlState = known?.meta?.code;
+    if (sqlState === "42501" || sqlState === "P0002") {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    if (sqlState === "55000") {
+      return res.status(409).json({ success: false, error: "This printer test cannot be closed yet. Refresh its status and try again." });
+    }
+    console.error("Printer diagnostic recovery request failed", { requestId, code: known?.code });
+    return res.status(500).json({ success: false, error: "Could not request printer test recovery." });
+  }
+};
 
 const connectorBoundary = (req: Request, parsed: any, registration: any) => ({
   registrationId: String(registration.id),
