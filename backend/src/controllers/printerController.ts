@@ -16,6 +16,7 @@ import { createSensitiveActionApproval, SENSITIVE_ACTION_KEYS } from "../service
 import {
   extractIdempotencyKey,
 } from "../services/idempotencyService";
+import { requestDiagnosticUnknown } from "./printerAgentTestJobController";
 import { mapPrinterIdempotencyError } from "./printerIdempotencyResponse";
 import { networkPrinterSchema, networkPrinterUpdateSchema, printerIdParamSchema } from "./printerRequestSchemas";
 import {
@@ -358,6 +359,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     }
     const printerId = paramsParsed.data.id;
 
+    if (req.body?.recoveryDiagnosticId !== undefined) return requestDiagnosticUnknown(req, res, printerId);
     const scope = resolveScope(req);
     try {
       const key = String(extractIdempotencyKey(req.headers as any, req.body as any) || "").trim();

@@ -2,6 +2,7 @@ const {
   buildSetupVerification,
   extractWindowsJobId,
   listWindowsLocalPrinters,
+  resolveDiscoveredPrinter,
   parseWindowsPrinterDiscovery,
   parseWindowsPrinters,
   applyConfirmedZplCapabilities,
@@ -226,6 +227,15 @@ const run = async () => {
   assert(fallbackVerification.state !== "NO_PRINTERS", "Fallback USB discovery must not report NO_PRINTERS");
   assert(fallbackVerification.state === "READY", "Fallback USB discovery should verify READY");
 
+  for (const [exitCode, timedOut, expected] of [[0, false, "EMPTY"], [1, false, "FAILED"], [1, true, "TIMED_OUT"]]) {
+    const result = await listWindowsLocalPrinters({
+      execPowerShellJsonCommand: async () => ({ stdout: "[]", stderr: "", exitCode, timedOut }),
+    });
+    assert(result.discoveryState === expected, `Unexpected discovery classification ${result.discoveryState}`);
+    assert(result.printers.length === 0, "Unavailable discovery must not return stale rows");
+  }
+  assert(!resolveDiscoveredPrinter(fallbackLocalPrinters, "missing-original-queue").printerId, "Do not silently switch a missing selected printer");
+  assert(!resolveDiscoveredPrinter([{ ...fallbackLocalPrinters[0], printerId: "Microsoft Print to PDF" }], null).printerId, "PDF queues cannot be selected for labels");
   const toUtf16LeWithBom = (value) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(value, "utf16le")]);
   const packagedRuntimeDiscovery = await listWindowsLocalPrinters({
     execPowerShellJsonCommand: async (commandName, command) => {

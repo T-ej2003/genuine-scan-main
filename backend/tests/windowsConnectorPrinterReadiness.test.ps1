@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$source="$PSScriptRoot\..\local-print-agent\install\windows\install-startup-task.ps1"
+$source=Join-Path $PSScriptRoot "../local-print-agent/install/windows/install-startup-task.ps1"
 $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$null,[ref]$errors)
 if($errors.Count) {throw 'Install script did not parse.'}
@@ -28,3 +28,21 @@ $script:seen=0;$script:partialCount=5;$script:finalState='READY'
 $partial=Wait-ForVerifiedStatus -TargetUrl 'http://127.0.0.1:1/status' -ExpectedVersion '2026.11.22.1' -MaxAttempts 3 -DelayMs 1
 if($partial.setupVerification.state -ne 'NO_PRINTERS' -or $script:seen -ne 3) {throw 'Bounded printer absence did not return partial status.'}
 Write-Host 'PASS persistent NO_PRINTERS returns partial after bounded retry'
+$script:partialCount=0
+foreach ($fixtureState in @('ENUMERATION_FAILED','ENUMERATION_TIMED_OUT','INVENTORY_PENDING')) {
+  $script:seen=0
+  $script:finalState=$fixtureState
+  $partial=Wait-ForVerifiedStatus -TargetUrl 'http://127.0.0.1:1/status' -ExpectedVersion '2026.11.22.1' -MaxAttempts 3 -DelayMs 1
+  if($partial.setupVerification.state -ne $fixtureState -or $script:seen -ne 3) {throw "Incorrect bounded partial result for $fixtureState."}
+}
+$urlFunction=$ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$true) |
+  Where-Object Name -eq 'Get-PrinterSetupUrl'
+Invoke-Expression $urlFunction.Extent.Text
+$WebAppBaseUrl='https://example.invalid'
+if ((Get-PrinterSetupUrl) -ne 'https://example.invalid/printer-setup') {throw 'Installer recovery route is invalid.'}
+$routeMetadata=Get-Content (Join-Path $PSScriptRoot '../../src/app/route-metadata.ts') -Raw
+$app=Get-Content (Join-Path $PSScriptRoot '../../src/App.tsx') -Raw
+if ($routeMetadata -notmatch 'printerSetup:\s*"/printer-setup"' -or $app -notmatch 'path=\{APP_PATHS\.printerSetup\}') {
+  throw 'Installer recovery route is missing from actual frontend routes.'
+}
+Write-Host 'PASS discovery outcomes and installer recovery route'

@@ -206,7 +206,7 @@ const modulePath = require.resolve('../dist/local-print-agent/dispatchJournal');
 
     let testSpools = 0;
     const diagnosticEvents = [];
-    const diagnostic = { testJobId: 'diagnostic-item', executionGeneration: '7', payloadContent: zpl, payloadHash, payloadType: 'ZPL', printer: { languages: ['ZPL'], dpi: 300 } };
+    const diagnostic = { expiresAt: new Date(Date.now() + 60_000).toISOString(), testJobId: 'diagnostic-item', executionGeneration: '7', payloadContent: zpl, payloadHash, payloadType: 'ZPL', printer: { languages: ['ZPL'], dpi: 300 } };
     const diagnosticAdapters = {
       send: async (_ws, _session, _printer, event) => diagnosticEvents.push(event.type),
       print: async ({ windowsSubmissionGeneration }) => {
@@ -216,12 +216,23 @@ const modulePath = require.resolve('../dist/local-print-agent/dispatchJournal');
       },
       wait: async () => ({ confirmed: false, confirmationUnavailable: true }),
     };
-    await assert.rejects(runPersistentDiagnosticTestJob({}, session(), diagnostic, 'simulator', diagnosticAdapters),
-      { errorCode: 'queue_confirmation_unavailable' });
+    assert.deepEqual(await runPersistentDiagnosticTestJob({}, session(), diagnostic, 'simulator', diagnosticAdapters),
+      { outcome: 'COMPLETION_UNAVAILABLE' });
+    const { fenceDiagnosticDispatch } = require(modulePath);
+    await fenceDiagnosticDispatch(diagnostic.testJobId, 'simulator', payloadHash);
+    await assert.rejects(fenceDiagnosticDispatch(diagnostic.testJobId, 'wrong-queue', payloadHash),
+      { errorCode: 'dispatch_reconciliation_required' });
+    await fenceDiagnosticDispatch('claimed-but-not-submitted', 'simulator', payloadHash);
+    await assert.rejects(runPersistentDiagnosticTestJob({}, session(), {
+      ...diagnostic, testJobId: 'claimed-but-not-submitted',
+    }, 'simulator', diagnosticAdapters), { errorCode: 'dispatch_reconciliation_required' });
+    await assert.rejects(runPersistentDiagnosticTestJob({}, session(), {
+      ...diagnostic, testJobId: 'expired', expiresAt: new Date(0).toISOString(),
+    }, 'simulator', diagnosticAdapters), { errorCode: 'diagnostic_expired' });
     await assert.rejects(runPersistentDiagnosticTestJob({}, session(), diagnostic, 'simulator', diagnosticAdapters),
       { errorCode: 'dispatch_reconciliation_required' });
     assert.equal(testSpools, 1);
-    assert.deepEqual(diagnosticEvents, ['test_ack'], 'spool acceptance alone must not confirm or fail the diagnostic');
+    assert.deepEqual(diagnosticEvents, ['test_ack', 'test_completion_unavailable'], 'spool acceptance must not confirm the diagnostic');
     if (process.platform !== 'win32') {
       const newRoot=path.join(root,'created-parent','journal');
       const synced=[];

@@ -191,6 +191,20 @@ const publishOutboxFile = async (file: string, bytes: Buffer) => {
   } finally { await fs.unlink(stage).catch(() => undefined); }
 };
 
+export async function fenceDiagnosticDispatch(testJobId: string, printerId: string, payloadHash: string) {
+  const identity = `diagnostic:${testJobId}`;
+  const reservation = { printJobId: identity, printItemId: identity, printerId, payloadHash };
+  if (await reserveAutomaticDispatch(reservation)) return;
+  const key = dispatchReservationKey(identity, identity);
+  const original = await readOutboxFile(path.join(dispatchJournalRoot(), `${key}.json`));
+  if (!original) throw dispatchReconciliationError();
+  const record = JSON.parse(original.toString("utf8"));
+  if (record.journalVersion !== 2 || record.state !== "ATTEMPT_RESERVED" ||
+      Object.entries(reservation).some(([field, value]) => record[field] !== value)) {
+    throw dispatchReconciliationError();
+  }
+}
+
 export const persistOriginalCompletionReceipt = async (attempt: ReceiptAttempt, deliveryScope: string, signedEnvelope: Buffer) => {
   if (!attempt.attemptId || !deliveryScope || !/^[a-f0-9]{64}$/.test(deliveryScope) ||
       signedEnvelope.length === 0 || signedEnvelope.length > maxReceiptBytes) throw dispatchReconciliationError();

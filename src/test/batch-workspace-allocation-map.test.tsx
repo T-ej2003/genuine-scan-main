@@ -125,7 +125,7 @@ describe("batch workspace allocation map", () => {
     vi.mocked(apiClient.getAuditLogs).mockResolvedValue({ success: true, data: { logs: [] } } as Awaited<ReturnType<typeof apiClient.getAuditLogs>>);
     let refresh!: () => void;
     const realSetInterval = window.setInterval.bind(window);
-    vi.spyOn(window, "setInterval").mockImplementation((callback, delay) => {
+    vi.spyOn(window as Window, "setInterval").mockImplementation((callback, delay) => {
       if (delay === 600_000) refresh = callback as () => void;
       return realSetInterval(callback, delay);
     });

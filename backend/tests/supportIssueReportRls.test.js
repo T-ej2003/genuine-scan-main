@@ -87,9 +87,18 @@ const authHeader = (token) => ({
       /B03_SUPPORT_REPORT_DENIED|42501/i
     );
 
-    const valid = await request("POST", "/api/support/reports", body, {
-      headers: authHeader(tokens.manufacturerA),
+    const compactForm = new FormData();
+    compactForm.set("title", body.title);
+    compactForm.set("description", body.description);
+    compactForm.set("autoDetected", "true");
+    compactForm.set("diagnostics", JSON.stringify({ localReachable: true, readiness: "DIAGNOSTIC_RECOVERY_REQUIRED" }));
+    const encoded = await new Response(compactForm).blob();
+    assert(encoded.size <= 7168);
+    const compactResponse = await fetch(`${baseUrl}/api/support/reports`, {
+      method: "POST", headers: { ...authHeader(tokens.manufacturerA), "Content-Type": encoded.type }, body: encoded,
     });
+    const compactText = await compactResponse.text();
+    const valid = { status: compactResponse.status, text: compactText, payload: JSON.parse(compactText) };
     assert.equal(valid.status, 201, valid.text);
     const report = await prisma.supportIssueReport.findUnique({ where: { id: valid.payload.data.id } });
     assert.equal(valid.payload.data.createdAt, report.createdAt.toISOString());

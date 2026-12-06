@@ -87,7 +87,10 @@ export type LocalAgentPrinterSelection = {
   selectionSource: LocalAgentPrinterSelectionSource;
 };
 
-export type LocalAgentSetupVerificationState = "READY" | "NO_PRINTERS" | "PRINTER_UNAVAILABLE";
+export type PrinterDiscoveryState = "AVAILABLE" | "EMPTY" | "FAILED" | "TIMED_OUT" | "PENDING";
+
+export type LocalAgentSetupVerificationState = "READY" | "NO_PRINTERS" | "PRINTER_UNAVAILABLE"
+  | "ENUMERATION_FAILED" | "ENUMERATION_TIMED_OUT" | "INVENTORY_PENDING";
 
 export type LocalAgentSetupVerification = {
   state: LocalAgentSetupVerificationState;
@@ -138,6 +141,7 @@ export type WindowsPrinterDiscoveryCommandOutput = {
   stdout?: string | Buffer | null;
   stderr?: string | Buffer | null;
   exitCode?: number | null;
+  timedOut?: boolean;
 };
 
 export type WindowsPrinterDiscoveryDependencies = {
@@ -301,6 +305,7 @@ const execFileDetailed = (file: string, args: string[]) =>
           stdout: stdout || "",
           stderr: stderr || error?.message || "",
           exitCode,
+          timedOut: error?.killed === true && error?.signal === "SIGTERM",
         });
       }
     );
@@ -551,7 +556,7 @@ const buildCommandDiagnostics = (
   return {
     command,
     commandPath: toCleanString(output.commandPath || "powershell.exe", 500) || "powershell.exe",
-    exitCode: Number.isFinite(Number(output.exitCode)) ? Number(output.exitCode) : null,
+    exitCode: output.exitCode ?? null,
     stdoutLength: byteLengthForCommandOutput(output.stdout),
     stderr: truncateDiagnosticText(stderr, 1200),
     rawStdoutSample: truncateDiagnosticText(stdout, 1600),
@@ -794,18 +799,28 @@ export const resolveSelectedPrinter = (
   };
 };
 
+export function resolveDiscoveredPrinter(printers: LocalAgentPrinter[], persistedPrinterId: string | null) {
+  const labelPrinters = printers.filter(printer => !isVirtualNonLabelPrinter(printer));
+  const persisted = labelPrinters.find(printer => printer.printerId === persistedPrinterId);
+  if (persistedPrinterId && !persisted) return resolveSelectedPrinter([], null);
+  return resolveSelectedPrinter(labelPrinters, persistedPrinterId);
+}
+
 export const buildSetupVerification = (params: {
   printers: LocalAgentPrinter[];
   selection: LocalAgentPrinterSelection;
   connected: boolean;
   inventoryError?: string | null;
+  discoveryState?: PrinterDiscoveryState;
 }): LocalAgentSetupVerification => {
   const printerCount = params.printers.length;
   const onlinePrinterCount = params.printers.filter((printer) => printer.online).length;
 
   if (printerCount === 0) {
     return {
-      state: "NO_PRINTERS",
+      state: params.discoveryState === "TIMED_OUT" ? "ENUMERATION_TIMED_OUT"
+        : params.discoveryState === "FAILED" ? "ENUMERATION_FAILED"
+          : params.discoveryState === "PENDING" ? "INVENTORY_PENDING" : "NO_PRINTERS",
       success: false,
       message: params.inventoryError || "Windows did not report any printers yet.",
       printerCount,
@@ -856,9 +871,9 @@ export const buildSetupVerification = (params: {
 };
 
 const WINDOWS_GET_PRINTER_COMMAND =
-  "Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
+  "$ErrorActionPreference='Stop'; Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
 const WINDOWS_CIM_PRINTER_COMMAND =
-  "Get-CimInstance Win32_Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Default,Network,Local,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
+  "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Default,Network,Local,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
 const WINDOWS_PRINTER_PORT_COMMAND =
   "Get-PrinterPort | Select-Object Name,PrinterHostAddress,PortNumber | ConvertTo-Json -Depth 4 -Compress";
 
@@ -868,6 +883,7 @@ export const listWindowsLocalPrinters = async (
   printers: LocalAgentPrinter[];
   error: string | null;
   diagnostics: LocalAgentPrinterDiscoveryDiagnostics;
+  discoveryState: PrinterDiscoveryState;
 }> => {
   const execPowerShellJsonCommand = dependencies.execPowerShellJsonCommand || runWindowsPowerShellJsonCommand;
   const portProbe = dependencies.portProbe || isWindowsNetworkPortReachable;
@@ -919,8 +935,10 @@ export const listWindowsLocalPrinters = async (
     primaryRows = [];
   }
 
+  const primaryOk = primaryOutput.exitCode === 0 && !primaryOutput.timedOut && !primaryParseError;
+  const fallbackOk = fallbackOutput.exitCode === 0 && !fallbackOutput.timedOut && !fallbackParseError;
   const selectedSource: LocalAgentPrinterDiscoverySource =
-    primaryRows.length > 0 ? "powershell-get-printer" : fallbackRows.length > 0 ? "cim" : "none";
+    primaryOk && primaryRows.length > 0 ? "powershell-get-printer" : fallbackOk && fallbackRows.length > 0 ? "cim" : "none";
   const selectedRows =
     selectedSource === "powershell-get-printer" ? primaryRows : selectedSource === "cim" ? fallbackRows : [];
   const primaryCommandDiagnostics = buildCommandDiagnostics("powershell-get-printer", primaryOutput, primaryParseError);
@@ -1017,10 +1035,12 @@ export const listWindowsLocalPrinters = async (
     })),
   });
 
-  if (printers.length > 0) return { printers, error: null, diagnostics };
+  if (printers.length > 0) return { printers, error: null, diagnostics, discoveryState: "AVAILABLE" };
+  if (primaryOk || fallbackOk) return { printers, error: null, diagnostics, discoveryState: "EMPTY" };
 
   return {
     printers: [],
+    discoveryState: primaryOutput.timedOut || fallbackOutput.timedOut ? "TIMED_OUT" : "FAILED",
     error:
       diagnostics.primaryError ||
       diagnostics.fallbackError ||
@@ -1034,6 +1054,7 @@ export const listLocalPrinters = async (): Promise<{
   printers: LocalAgentPrinter[];
   error: string | null;
   diagnostics?: LocalAgentPrinterDiscoveryDiagnostics;
+  discoveryState?: PrinterDiscoveryState;
 }> => {
   if (process.platform === "win32") {
     return listWindowsLocalPrinters();
@@ -1171,6 +1192,7 @@ const waitForWindowsJobCompletion = async (params: { printerId: string; jobRef: 
     return {
       confirmed: false as const,
       confirmationUnavailable: true as const,
+      outcome: "COMPLETION_UNAVAILABLE" as const,
       queue: "windows" as const,
       jobRef: params.jobRef,
     };
@@ -1201,6 +1223,7 @@ const waitForWindowsJobCompletion = async (params: { printerId: string; jobRef: 
       return {
         confirmed: false as const,
         confirmationUnavailable: true as const,
+        outcome: "COMPLETION_UNAVAILABLE" as const,
         queue: "windows" as const,
         jobRef: params.jobRef,
       };
@@ -1219,7 +1242,13 @@ const waitForWindowsJobCompletion = async (params: { printerId: string; jobRef: 
     await sleep(JOB_POLL_MS);
   }
 
-  throw new Error(`Timed out waiting for Windows spool completion of job ${jobId}.`);
+  return {
+    confirmed: false as const,
+    confirmationUnavailable: true as const,
+    outcome: "COMPLETION_UNAVAILABLE" as const,
+    queue: "windows" as const,
+    jobRef: params.jobRef,
+  };
 };
 
 export const waitForLocalPrintJobCompletion = async (params: {

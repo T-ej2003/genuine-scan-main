@@ -724,10 +724,11 @@ export const createVerifySupportApi = (core: ApiClientCore) => ({
     });
   },
 
-  async createSupportIssueReport(formData: FormData) {
+  async createSupportIssueReport(body: Blob) {
     return core.request(`/support/reports`, {
       method: "POST",
-      body: formData,
+      body,
+      headers: { "Content-Type": body.type },
       skipJson: true,
       timeoutMs: 45_000,
     });

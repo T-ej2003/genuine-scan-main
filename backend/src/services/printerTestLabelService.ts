@@ -471,7 +471,7 @@ export const pendingGatewayPrinterTestLease = (printerId: string) => {
 
 export const claimLocalAgentPrinterTestJob = async (params: {
   printerIds: string[];
-  connectorBoundary?: PrinterTestConnectorBoundary;
+  connectorBoundary?: PrinterTestConnectorBoundary & { diagnosticRecoveryVersion?: string; diagnosticRecoveryGeneration?: string };
 }) => {
   if (params.connectorBoundary) {
     for (const printerId of params.printerIds) {
@@ -481,7 +481,9 @@ export const claimLocalAgentPrinterTestJob = async (params: {
         printerId,
         connector: params.connectorBoundary,
       });
-      if (result?.available) return result as GatewayPrinterTestClaim;
+      if (result?.available) return result as GatewayPrinterTestClaim | {
+        recovery: true; testJobId: string; recoveryRequestId: string; payloadHash: string; recoveryGeneration: string;
+      };
     }
     return null;
   }

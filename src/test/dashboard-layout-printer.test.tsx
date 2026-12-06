@@ -813,7 +813,7 @@ describe("DashboardLayout printer connection dialog", () => {
       expect(screen.getByText("Printing Status")).toBeInTheDocument();
     });
     expect((await screen.findAllByText("ZDesigner ZT410-300dpi ZPL")).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: /active printer/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^selected printer$/i })).toBeInTheDocument();
   });
 
   it("shows the fresh local Zebra instead of stale backend saved printer fields", async () => {

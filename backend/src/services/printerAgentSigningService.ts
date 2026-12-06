@@ -88,7 +88,9 @@ export const buildPrinterAgentSessionPayload = (input: {
     | "label_failed"
     | "test_ack"
     | "test_confirmed"
-    | "test_failed";
+    | "test_failed"
+    | "test_unknown_fenced"
+    | "test_completion_unavailable";
   registrationId?: string | null;
   agentId: string;
   deviceFingerprint: string;
@@ -108,6 +110,7 @@ export const buildPrinterAgentSessionPayload = (input: {
   executionGeneration?: string | null;
   executionDeviceSerial?: string | null;
   deviceJobRef?: string | null;
+  payloadHash?: string | null;
   spoolIdentity?: { documentName: string; submittedAt: string };
 }) =>
   [
@@ -133,6 +136,7 @@ export const buildPrinterAgentSessionPayload = (input: {
     ])] : []),
     ...(input.dispatchEvidenceVersion === 1 ? ["dispatch-evidence-v1"] : []),
     ...(input.receiptRecoveryVersion === 1 ? ["receipt-recovery-v1"] : []),
+    ...(input.messageType === "test_unknown_fenced" ? ["diagnostic-fence-v1", input.payloadHash || ""] : []),
     ...(input.spoolIdentity ? ["windows-spool-identity-v1", JSON.stringify([
       input.deviceJobRef, input.spoolIdentity.documentName, input.spoolIdentity.submittedAt,
     ])] : []),

@@ -221,7 +221,7 @@ function Get-PrinterSetupUrl {
     return $null
   }
 
-  return "$WebAppBaseUrl/printer-diagnostics"
+  return "$WebAppBaseUrl/printer-setup"
 }
 
 function Open-PrinterSetup {
@@ -366,10 +366,10 @@ function Wait-ForVerifiedStatus {
 
       $setupVerification = Get-SetupVerification -StatusPayload $statusPayload
       if ($null -eq $setupVerification -or [string]::IsNullOrWhiteSpace([string]$setupVerification.state)) {
-        continue
+        $setupVerification = [pscustomobject]@{ state = "INVENTORY_PENDING"; message = "The connector is running. Waiting for printer discovery." }
       }
 
-      if ($setupVerification.state -in @("READY", "NO_PRINTERS", "PRINTER_UNAVAILABLE")) {
+      if ($setupVerification.state -in @("READY", "NO_PRINTERS", "PRINTER_UNAVAILABLE", "ENUMERATION_FAILED", "ENUMERATION_TIMED_OUT", "INVENTORY_PENDING")) {
         $verified = [pscustomobject]@{
           status = $statusPayload
           setupVerification = $setupVerification

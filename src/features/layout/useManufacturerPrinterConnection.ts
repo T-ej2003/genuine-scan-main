@@ -169,7 +169,7 @@ export function useManufacturerPrinterConnection({
       : selectedPrinter?.model || null,
     deviceName: shouldUseManagedPrinterSummary ? null : printerStatus.deviceName,
   });
-  const printerFeedLabel = printerStatusLive ? "Live updates" : "Checking status";
+  const printerFeedLabel = printerStatusLive ? "Receiving updates" : "Checking status";
   const printerUpdatedLabel = formatPrinterTimestamp(printerStatus.lastHeartbeatAt);
   const printerRefreshPaused = Boolean((printerStatus as PrinterConnectionStatusDTO & { refreshPaused?: boolean }).refreshPaused);
   const printerRateLimited = Boolean((printerStatus as PrinterConnectionStatusDTO & { rateLimited?: boolean }).rateLimited);

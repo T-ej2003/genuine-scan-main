@@ -31,6 +31,7 @@ vi.mock("@/lib/api-client", () => ({
     createNetworkPrinter: vi.fn(),
     discoverRegisteredPrinter: vi.fn(),
     testPrinterLabel: vi.fn(),
+    closeDiagnosticAsUnknown: vi.fn(),
     selectLocalPrinter: vi.fn(),
   },
 }));
@@ -283,6 +284,29 @@ describe("PrinterSetupPage", () => {
     expect(screen.queryByRole("button", { name: "Download signed connector" })).not.toBeInTheDocument();
   });
 
+  it("requests an unknown outcome only for the original diagnostic and current printer registration", async () => {
+    const diagnosticId = "124c4d4a-695f-4f7b-9948-da65c7edea1f";
+    const registered = { name: "Same queue", nativePrinterId: "printer-1", connectionType: "LOCAL_AGENT", isActive: true };
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    setRuntime({ data: {
+      registeredPrinters: [
+        { ...registered, id: "old-profile", printerRegistrationId: "prior-registration" },
+        { ...registered, id: "virtual-profile", printerRegistrationId: "current-registration", virtualQueue: true },
+        { ...registered, id: "current-profile", printerRegistrationId: "current-registration" },
+      ],
+      remoteStatus: { registrationId: "current-registration", selectedPrinterId: "printer-1",
+        diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId },
+    }, refetch: refresh });
+    vi.mocked(apiClient.closeDiagnosticAsUnknown).mockResolvedValue({
+      success: true, data: { status: "WAITING_FOR_CONNECTOR" },
+    });
+    renderWithQueryClient(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: /close previous test as unknown/i }));
+    await waitFor(() => expect(apiClient.closeDiagnosticAsUnknown).toHaveBeenCalledWith("current-profile", diagnosticId));
+    expect(apiClient.testPrinterLabel).not.toHaveBeenCalled();
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Waiting for the connector" })));
+  });
+
   it("shows a queued setup test label as pending connector confirmation", async () => {
     setRuntime({
       data: {
@@ -292,6 +316,7 @@ describe("PrinterSetupPage", () => {
             name: "ZDesigner ZT410-300dpi ZPL",
             connectionType: "LOCAL_AGENT",
             printerRegistrationId: "current-registration",
+            nativePrinterId: "printer-1",
             isActive: true,
             deliveryMode: "DIRECT",
             commandLanguage: "ZPL",

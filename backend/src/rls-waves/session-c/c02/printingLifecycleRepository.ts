@@ -190,7 +190,7 @@ export const registerPrintingConnector = (input: {
 export const mutatePrintingTestLabelJob = (input: {
   capability?: string | null;
   requestId: string;
-  operation: "QUEUE" | "CLAIM" | "ACK" | "CONFIRM" | "FAIL";
+  operation: "QUEUE" | "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "REQUEST_UNKNOWN" | "SETTLE_UNKNOWN" | "COMPLETION_UNAVAILABLE";
   printerId: string;
   connector?: Record<string, unknown>;
   job?: Record<string, unknown>;

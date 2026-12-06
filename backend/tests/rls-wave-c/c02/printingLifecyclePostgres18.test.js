@@ -685,6 +685,13 @@ async function main() {
   denied(app, holdDiagnostic("LEASE"), /DIAGNOSTIC_RECONCILIATION_REQUIRED/);
   assert.equal(json(app, hold("RELEASE")).idempotent, true);
   bridgeTransition.verifyReleasedRollback();
+  const acceptanceRepairSql = readFileSync(path.join(__dirname,
+    "../../../../scripts/rls/production-successor/acceptance-repair/forward.sql"), "utf8")
+    .replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_");
+  psql(admin, `BEGIN;
+${acceptanceRepairSql}
+COMMIT;`);
+
   denied(app, hold("REQUEST"), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, socketClaim(sessionB)).available, false);
 
@@ -3107,6 +3114,88 @@ async function main() {
     'retirement-fixture-agent','retirement-fixture-device','retirement_claim_nonce',now()::timestamp,
     '${requestId()}','CLAIM',NULL,NULL,'${ids.retirementPrinter}',NULL,NULL,'{}'::jsonb)`,
     /CONNECTOR_BOUNDARY_DENIED|query returned no rows/);
+
+  // An expired ACKed diagnostic can close without evidence of physical output.
+  const diagnosticPrinter = randomUUID(), diagnosticRegistration = randomUUID(), diagnosticSession = randomUUID();
+  const unknownId = randomUUID(), oldQueued = randomUUID();
+  const diagnosticPayload = "^XA^FDMSCQR TEST^FS^XZ";
+  const diagnosticHash = hash(diagnosticPayload);
+  psql(admin, `INSERT INTO public."PrinterRegistration"(id,"userId","orgId","licenseeId","deviceFingerprint","agentId","publicKeyPem","trustStatus","approvedAt","updatedAt")
+    VALUES ('${diagnosticRegistration}','${ids.maker}','${ids.orgA}','${ids.licenseeA}','diagnostic-device','diagnostic-agent',
+      '${signingPublicKey.replace(/'/g, "''")}','TRUSTED',now(),now());
+    INSERT INTO public."Printer"(id,name,"connectionType","commandLanguage","nativePrinterId","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","agentId","deviceFingerprint","isActive","updatedAt")
+    VALUES ('${diagnosticPrinter}','Diagnostic Zebra','LOCAL_AGENT','ZPL','diagnostic-queue','${diagnosticRegistration}',
+      '${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}','diagnostic-agent','diagnostic-device',true,now());`);
+  assert.equal(json(app, sessionSql("OPEN", diagnosticSession, {
+    connectionId: randomUUID(), helloNonce: `signed_hello_${diagnosticSession}`, expirySeconds: 3600,
+    printerId: diagnosticPrinter, selectedPrinterId: "diagnostic-queue",
+    agentId: "diagnostic-agent", deviceFingerprint: "diagnostic-device",
+  }, diagnosticRegistration)).state, "CONNECTED");
+  const diagnosticHeartbeat = () => json(app, sessionSql("ADVANCE", diagnosticSession, {
+    messageSeq: 1, messageType: "heartbeat", signatureVerified: true,
+    signedPayloadHash: hash("diagnostic-heartbeat"), signatureHash: hash("diagnostic-signature"),
+    heartbeatNonce: `nonce_${diagnosticSession}`, heartbeatIssuedAt: new Date().toISOString(),
+    printerId: diagnosticPrinter, selectedPrinterId: "diagnostic-queue",
+    agentId: "diagnostic-agent", deviceFingerprint: "diagnostic-device",
+    printerHealth: { healthVersion: 1, selectedPrinterId: "diagnostic-queue", observedAt: new Date().toISOString(),
+      discovered: true, queueAvailable: true, online: true },
+  }, diagnosticRegistration));
+  assert.equal(diagnosticHeartbeat().lastMessageSeq, 1);
+  const queueRecoveryDiagnostic = id => json(app, `SELECT app_rls.printing_test_label_job(
+    '${caps.maker}','${requestId()}','QUEUE','${diagnosticPrinter}','{}'::jsonb,jsonb_build_object(
+      'testJobId','${id}','status','PENDING','expiresAt',now()+interval '1 minute','code','TEST',
+      'payloadContent','${diagnosticPayload}','payloadHash','${diagnosticHash}'))`);
+  const recoverAsUnknown = (capability, printer = diagnosticPrinter, id = unknownId) => `SELECT app_rls.printing_test_label_job(
+    '${capability}','${requestId()}','REQUEST_UNKNOWN','${printer}','{}'::jsonb,'${JSON.stringify({ testJobId: id })}'::jsonb)`;
+  const diagnosticMessage = (operation, job = {}, generation = "0", sessionId = diagnosticSession) => `SELECT app_rls.printing_test_label_job(
+    NULL,'${requestId()}','${operation}','${diagnosticPrinter}',
+    jsonb_build_object('registrationId','${diagnosticRegistration}','agentId','diagnostic-agent','deviceFingerprint','diagnostic-device',
+      'nonce','nonce_${requestId()}','issuedAt',now(),'sessionId','${sessionId}','diagnosticRecoveryVersion','1',
+      'diagnosticRecoveryGeneration','${generation}'),'${JSON.stringify(job)}'::jsonb)`;
+  const expireRecoveryDiagnostic = () => psql(admin, `UPDATE public."Printer" SET metadata=jsonb_set(
+    metadata,'{pendingLocalAgentTestLabel,expiresAt}',to_jsonb(now()-interval '1 minute'),false) WHERE id='${diagnosticPrinter}'`);
+  const unclaimed = randomUUID();
+  assert.equal(queueRecoveryDiagnostic(unclaimed).status, "PENDING");
+  expireRecoveryDiagnostic();
+  assert.equal(json(app, diagnosticMessage("CLAIM")).available, false);
+  assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status' FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "EXPIRED");
+  assert.equal(queueRecoveryDiagnostic(unknownId).status, "PENDING");
+  assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
+  assert.equal(json(app, diagnosticMessage("ACK", { testJobId: unknownId, metadata: { deviceJobRef: "synthetic-original-spool" } })).status, "ACKED");
+  assert.equal(json(app, diagnosticMessage("COMPLETION_UNAVAILABLE", { testJobId: unknownId })).status, "ACKED");
+  denied(app, recoverAsUnknown(caps.maker), /DIAGNOSTIC_STATE_CHANGED/);
+  expireRecoveryDiagnostic();
+  assert.match(psql(app, recoverAsUnknown(caps.outsider), true, true), /ERROR:\s+42501:\s+PRINTING_TEST_LABEL_DENIED/);
+  denied(app, recoverAsUnknown(caps.maker, ids.foreignPrinter), /query returned no rows|PRINTING_TEST_LABEL_DENIED/);
+  denied(app, recoverAsUnknown(caps.maker, diagnosticPrinter, unclaimed), /DIAGNOSTIC_STATE_CHANGED/);
+  const inventoryBefore = psql(admin, `SELECT jsonb_object_agg(status,count) FROM
+    (SELECT status,count(*) FROM public."QRCode" GROUP BY status) buckets`);
+  psql(admin, `INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"updatedAt")
+    VALUES('${oldQueued}','${ids.batch}','${ids.maker}','${diagnosticPrinter}','PENDING','LOCAL_AGENT','QUEUED',1,now())`);
+  assert.equal(json(app, recoverAsUnknown(caps.maker)).status, "WAITING_FOR_CONNECTOR");
+  assert.equal(json(app, recoverAsUnknown(caps.maker)).idempotent, true);
+  const fence = json(app, diagnosticMessage("CLAIM"));
+  assert.equal(fence.recovery, true);
+  assert.equal(fence.testJobId, unknownId);
+  assert.equal(fence.payloadHash, diagnosticHash);
+  assert.equal(fence.payloadContent, undefined, "a fence instruction must never carry a printable payload");
+  const fenced = { testJobId: unknownId, recoveryRequestId: fence.recoveryRequestId, payloadHash: diagnosticHash };
+  denied(app, diagnosticMessage("SETTLE_UNKNOWN", fenced, "1"), /DIAGNOSTIC_STATE_CHANGED/);
+  denied(app, diagnosticMessage("SETTLE_UNKNOWN", fenced, "0", randomUUID()), /CONNECTOR_SESSION_NOT_ACTIVE/);
+  denied(app, diagnosticMessage("SETTLE_UNKNOWN", { ...fenced, payloadHash: hash("different") }), /DIAGNOSTIC_STATE_CHANGED/);
+  assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", fenced)).status, "UNKNOWN");
+  assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", fenced)).idempotent, true);
+  denied(app, diagnosticMessage("CONFIRM", { testJobId: unknownId }), /DIAGNOSTIC_STATE_CHANGED/);
+  assert.equal(psql(admin,`SELECT count(*) FROM public."AuditLog" WHERE action='PRINTER_TEST_LABEL_UNKNOWN_SETTLED'
+    AND "entityId"='${diagnosticPrinter}' AND details->'ackMetadata'->>'deviceJobRef'='synthetic-original-spool'`), "1");
+  assert.equal(psql(admin,`SELECT coalesce(metadata->>'lastTestLabelConfirmedAt','absent') FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "absent");
+  assert.equal(psql(admin, `SELECT jsonb_object_agg(status,count) FROM
+    (SELECT status,count(*) FROM public."QRCode" GROUP BY status) buckets`), inventoryBefore);
+  assert.equal(json(app, `SELECT app_rls.printing_connector_event('${diagnosticRegistration}','diagnostic-agent','diagnostic-device',
+    'nonce_${requestId()}',now()::timestamp,'${requestId()}','CLAIM',NULL,NULL,'${diagnosticPrinter}',NULL,NULL,'{}'::jsonb)`).available, false);
+  assert.equal(psql(admin,`SELECT status FROM public."PrintJob" WHERE id='${oldQueued}'`), "PENDING");
+  assert.equal(queueRecoveryDiagnostic(randomUUID()).status, "PENDING");
+  assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
 
   const rollback = readFileSync(
     path.resolve(__dirname, "../../../src/rls-waves/session-c/c02/printingLifecycleRollback.sql"),

@@ -351,7 +351,7 @@ export function PrinterStatusDialog({
 
                 <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 text-xs text-slate-600">
                   <div className="rounded-xl border border-white/80 bg-white/85 px-3 py-2">
-                    <div className="font-medium text-slate-500">Active printer</div>
+                    <div className="font-medium text-slate-500">Selected printer</div>
                     <div className="mt-1 font-semibold text-slate-900">
                       {shouldUseManagedPrinterSummary
                         ? preferredManagedNetworkPrinter?.name || "Managed printer"
@@ -369,7 +369,7 @@ export function PrinterStatusDialog({
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Status updates</div>
+                  <div className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Platform status updates</div>
                   <div className="mt-1 text-lg font-semibold text-slate-950">{printerFeedLabel}</div>
                 </div>
                 <div
@@ -379,7 +379,7 @@ export function PrinterStatusDialog({
                   )}
                 >
                   <Wifi className="h-3.5 w-3.5" />
-                  {printerStatusLive ? "Live updates" : "Refreshing"}
+                  {printerStatusLive ? "Receiving updates" : "Refreshing"}
                 </div>
               </div>
 
@@ -394,7 +394,7 @@ export function PrinterStatusDialog({
                 <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
                   <RefreshCw className="mt-0.5 h-4 w-4 text-slate-500" />
                   <div>
-                    <div className="font-medium text-slate-900">Connection refresh</div>
+                    <div className="font-medium text-slate-900">Connector evidence age</div>
                     <div className="text-xs text-slate-600">{formatPrinterAge(printerAgeSeconds)}</div>
                   </div>
                 </div>
@@ -405,7 +405,7 @@ export function PrinterStatusDialog({
                     <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-600" />
                   )}
                   <div>
-                    <div className="font-medium text-slate-900">Current state</div>
+                    <div className="font-medium text-slate-900">Production printing readiness</div>
                     <div className="text-xs text-slate-600">{effectivePrinterDiagnostics.badgeLabel}</div>
                   </div>
                 </div>
@@ -483,7 +483,7 @@ export function PrinterStatusDialog({
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Printer roster</div>
+                <div className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Current workstation printers</div>
                 <div className="mt-1 text-lg font-semibold text-slate-950">
                   {detectedPrinters.length > 0 ? printerDiscoveryCountLabel : "No printer connection detected"}
                 </div>
@@ -575,7 +575,7 @@ export function PrinterStatusDialog({
                           disabled={printerSwitching || isActive}
                           onClick={() => onSwitchLocalPrinter(row.printerId)}
                         >
-                          {isActive ? "Active printer" : "Use this printer"}
+                          {isActive ? "Selected printer" : "Use this printer"}
                         </Button>
                       </div>
                     </div>

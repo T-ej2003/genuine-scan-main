@@ -84,6 +84,8 @@ export const sessionClientMessageSchema = z.object({
     "test_ack",
     "test_confirmed",
     "test_failed",
+    "test_unknown_fenced",
+    "test_completion_unavailable",
   ]),
   sessionId: z.string().trim().uuid(),
   chunkId: z.string().trim().uuid().optional().nullable(),

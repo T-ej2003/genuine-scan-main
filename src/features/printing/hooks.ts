@@ -23,7 +23,7 @@ export type ManufacturerPrinterRuntime = {
   registeredPrinters: RegisteredPrinterDTO[];
   preferredPrinterId: string | null;
   localInventory: unknown[];
-  localBinding: { printerId: string | null; agentId: string | null; deviceFingerprint: string | null } | null;
+  localBinding: { printerId: string | null; agentId: string | null; deviceFingerprint: string | null; persistentSessionConnected?: boolean } | null;
   authorizationRejected?: boolean;
   deviceVerified?: boolean;
   rosterUnavailable?: boolean;
@@ -159,7 +159,7 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
         } satisfies PrinterConnectionStatusDTO)
       : buildFallbackPrinterStatus(authorizationRejected ? [] : localPrinters, "Printer verification unavailable", previous?.remoteStatus);
 
-  const detectedPrinters = localPrinters.length ? localPrinters : remoteStatus.printers || [];
+  const detectedPrinters = localPrinters;
   const preferredPrinterId =
     String(
       chooseStablePrinterSelection(
@@ -178,7 +178,7 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
       error: localResponse.success
         ? String((localResponse.data as { error?: string } | undefined)?.error || "").trim() || null
         : String(localResponse.error || "Local print agent is unavailable"),
-      checkedAt: new Date().toISOString(),
+      checkedAt: local?.inventoryObservedAt || new Date().toISOString(),
     },
     remoteStatus,
     detectedPrinters: authorizationRejected ? [] : detectedPrinters,
@@ -189,6 +189,7 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
     localBinding: !authorizationRejected && local ? {
       printerId: local.selectedPrinterId || local.printerId || null,
       agentId: local.agentId || null, deviceFingerprint: local.deviceFingerprint || null,
+      persistentSessionConnected: local.inventoryObservedAt ? local.websocket?.connected === true : undefined,
     } : null,
     authorizationRejected,
     localResult: authorizationRejected ? undefined : localResponse,

@@ -7,6 +7,7 @@ import apiClient from "@/lib/api-client";
 import {
   buildSupportDiagnosticsPayload,
   captureSupportScreenshot,
+  encodeSupportMultipart,
   formatSupportIssueSubmissionError,
   getSanitizedSupportPageUrl,
   getSanitizedSupportSourcePath,
@@ -15,7 +16,7 @@ import {
   onSupportIssue,
   reportSupportRuntimeIssue,
   serializeSupportDiagnosticsPayload,
-  SUPPORT_SCREENSHOT_MAX_BYTES,
+  SUPPORT_MANUAL_BODY_BYTES,
   type SupportRuntimeIssue,
 } from "@/lib/support-diagnostics";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -97,18 +98,6 @@ export function SupportIssueLauncher() {
   }, [isEligible]);
 
   useEffect(() => {
-    if (!open || !isEligible) return;
-    if (screenshotFile || capturing) return;
-    setCapturing(true);
-    captureSupportScreenshot()
-      .then((file) => {
-        if (!file) return;
-        setScreenshotFile(file);
-      })
-      .finally(() => setCapturing(false));
-  }, [open, screenshotFile, capturing, isEligible]);
-
-  useEffect(() => {
     if (!screenshotFile) {
       setScreenshotPreviewUrl(null);
       return;
@@ -140,7 +129,7 @@ export function SupportIssueLauncher() {
     setScreenshotPreviewUrl(null);
   };
 
-  const submit = async () => {
+  const submit = async (withoutScreenshot = false) => {
     const summary = title.trim();
     if (summary.length < 5) {
       toast({ title: "Add a short summary", description: "Please describe the issue in at least 5 characters.", variant: "destructive" });
@@ -155,15 +144,29 @@ export function SupportIssueLauncher() {
       const form = new FormData();
       form.append("title", summary);
       form.append("description", description.trim());
-      form.append("sourcePath", getSanitizedSupportSourcePath());
+      form.append("sourcePath", getSanitizedSupportSourcePath().slice(0, 500));
       form.append("pageUrl", getSanitizedSupportPageUrl());
       form.append("autoDetected", String(!manualMode));
       form.append("diagnostics", serializeSupportDiagnosticsPayload(diagnostics));
-      if (screenshotFile && screenshotFile.size <= SUPPORT_SCREENSHOT_MAX_BYTES) {
-        form.append("screenshot", screenshotFile);
+      if (screenshotFile && !withoutScreenshot) form.append("screenshot", screenshotFile);
+
+      let body = await encodeSupportMultipart(form);
+      if (body.size > SUPPORT_MANUAL_BODY_BYTES) {
+        form.set("diagnostics", JSON.stringify({ release: diagnostics.release, redacted: true, truncated: true }));
+        body = await encodeSupportMultipart(form);
+      }
+      if (body.size > SUPPORT_MANUAL_BODY_BYTES) {
+        toast({
+          title: "Report exceeds the upload limit",
+          description: screenshotFile && !withoutScreenshot
+            ? "Use Send without screenshot to keep your report text and submit it."
+            : "Shorten your description and try again. Your draft is still here.",
+          variant: "destructive",
+        });
+        return;
       }
 
-      const res = await apiClient.createSupportIssueReport(form);
+      const res = await apiClient.createSupportIssueReport(body);
       if (!res.success) {
         toast({
           title: "Could not submit report",
@@ -287,8 +290,7 @@ export function SupportIssueLauncher() {
 
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs text-muted-foreground">
-                  Screenshot capture, runtime diagnostics, and recent redacted network summaries are included to speed
-                  up troubleshooting.
+                  A redacted diagnostic summary is included. You can choose to attach a screenshot.
                 </div>
                 <Button
                   type="button"
@@ -303,14 +305,14 @@ export function SupportIssueLauncher() {
                   }}
                 >
                   {capturing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}
-                  Recapture
+                  {screenshotFile ? "Recapture" : "Capture screenshot"}
                 </Button>
               </div>
 
               {screenshotPreviewUrl ? (
                 <img
                   src={screenshotPreviewUrl}
-                  alt="Auto-captured diagnostic screenshot"
+                  alt="Diagnostic screenshot"
                   className="mt-3 h-32 w-full rounded-md border object-cover"
                 />
               ) : (
@@ -324,7 +326,12 @@ export function SupportIssueLauncher() {
               <Button variant="outline" onClick={() => setOpen(false)} disabled={submitting}>
                 Cancel
               </Button>
-              <Button onClick={submit} disabled={submitting}>
+              {screenshotFile ? (
+                <Button variant="outline" onClick={() => void submit(true)} disabled={submitting}>
+                  Send without screenshot
+                </Button>
+              ) : null}
+              <Button onClick={() => void submit()} disabled={submitting}>
                 {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <SendHorizontal className="mr-2 h-4 w-4" />}
                 Send report
               </Button>

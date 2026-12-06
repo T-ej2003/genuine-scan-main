@@ -44,6 +44,8 @@ export const printerConnectionStatusSchema = z
     compatibilityReason: z.string().nullable().optional(),
     eligibleForPrinting: z.boolean(),
     diagnosticRecoveryRequired: z.boolean().optional(),
+    diagnosticRecoveryId: z.string().uuid().nullable().optional(),
+    diagnosticRecoveryRequested: z.boolean().optional(),
     connectionClass: z.enum(["TRUSTED", "COMPATIBILITY", "BLOCKED"]).optional(),
     trustMode: z.enum(["SIGNED_ATTESTATION", "STRICT_MTLS"]).optional(),
     securePrinterSession: z.boolean().optional(),

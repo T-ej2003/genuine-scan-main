@@ -27,8 +27,8 @@ describe("support response delivery refresh", () => {
     } } as Awaited<ReturnType<typeof apiClient.getSupportIssueReports>>);
 
     const realSetInterval = window.setInterval.bind(window);
-    const interval = vi.spyOn(window, "setInterval");
-    const clear = vi.spyOn(window, "clearInterval");
+    const interval = vi.spyOn(window as Window, "setInterval");
+    const clear = vi.spyOn(window as Window, "clearInterval");
     let refresh: (() => void) | undefined;
     let refreshTimer: number | undefined;
     interval.mockImplementation((callback, delay) => {
@@ -69,12 +69,12 @@ describe("support response delivery refresh", () => {
     const realClearInterval = window.clearInterval.bind(window);
     const activeRefreshes = new Map<number, () => void>();
     let refresh: (() => void) | undefined;
-    vi.spyOn(window, "setInterval").mockImplementation((callback, delay) => {
+    vi.spyOn(window as Window, "setInterval").mockImplementation((callback, delay) => {
       const id = realSetInterval(callback, delay);
       if (delay === 120_000) activeRefreshes.set(id, callback as () => void);
       return id;
     });
-    vi.spyOn(window, "clearInterval").mockImplementation((id) => {
+    vi.spyOn(window as Window, "clearInterval").mockImplementation((id) => {
       if (id !== undefined) activeRefreshes.delete(id);
       return realClearInterval(id);
     });
@@ -103,7 +103,7 @@ describe("support response delivery refresh", () => {
       id: "report-2", title: "Old issue", status: "RESPONDED", createdAt: "2026-03-01T00:00:00Z",
       respondedAt: new Date(Date.now() - ageMinutes * 60_000).toISOString(), emailDeliveryStatus: "FAILED",
     }], total: 1 } } as Awaited<ReturnType<typeof apiClient.getSupportIssueReports>>);
-    const interval = vi.spyOn(window, "setInterval");
+    const interval = vi.spyOn(window as Window, "setInterval");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, unmount } = renderHook(() => useSupportIssueReports(), {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
@@ -119,8 +119,8 @@ describe("support response delivery refresh", () => {
       id: "report-3", title: "Printer issue", status: "RESPONDED", createdAt: "2026-03-01T00:00:00Z",
       respondedAt: new Date().toISOString(), emailDeliveryStatus: "PENDING",
     }], total: 1 } } as Awaited<ReturnType<typeof apiClient.getSupportIssueReports>>);
-    const interval = vi.spyOn(window, "setInterval");
-    const clear = vi.spyOn(window, "clearInterval");
+    const interval = vi.spyOn(window as Window, "setInterval");
+    const clear = vi.spyOn(window as Window, "clearInterval");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, unmount } = renderHook(() => useSupportIssueReports(), {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,

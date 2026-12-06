@@ -19,16 +19,20 @@ const mockModule = (name, exportsValue) => {
   require.cache[filename] = { id: filename, filename, loaded: true, exports: exportsValue };
 };
 mockModule("local-print-agent/state.js", { loadAgentState: async () => state });
+const cups = require("../dist/local-print-agent/cups");
+let discoveryAvailable = false;
 mockModule("local-print-agent/cups.js", {
-  listLocalPrinters: async () => ({ printers: [{ printerId: "test-printer" }], error: null }),
-  resolveSelectedPrinter: () => ({ printerId: "test-printer", printerName: "Test printer" }),
+  ...cups,
+  listLocalPrinters: async () => discoveryAvailable
+    ? { printers: [{ printerId: "test-printer", printerName: "Test printer", online: true, languages: ["ZPL"], queueStatus: "Normal" }], error: null, discoveryState: "AVAILABLE" }
+    : { printers: [], error: "Temporary test discovery failure", discoveryState: "FAILED" },
 });
-const { startDirectPrintWorker, getPersistentPrintSessionStatus } = require("../dist/local-print-agent/directPrintWorker");
+const { startDirectPrintWorker, getPersistentPrintSessionStatus, requestDirectPrintWake } = require("../dist/local-print-agent/directPrintWorker");
 
 const waitFor = async (condition) => {
   const deadline = Date.now() + 5_000;
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for connector recovery");
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for connector recovery: ${getPersistentPrintSessionStatus().lastError || "no error reported"}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 };
@@ -76,6 +80,11 @@ const waitFor = async (condition) => {
   state.backendUrl = `http://127.0.0.1:${server.address().port}`;
   const stop = startDirectPrintWorker();
   try {
+    await waitFor(() => getPersistentPrintSessionStatus().lastRejectReasonCode === "printer_discovery_failed");
+    assert.equal(upgrades, 0, "discovery failure must withhold the session");
+    assert.equal(getPersistentPrintSessionStatus().selectedPrinterId, state.selectedPrinterId);
+    discoveryAvailable = true;
+    requestDirectPrintWake("fixture_discovery_restored");
     await waitFor(() => signedHeartbeats === 1);
     assert.equal(upgrades, 2, "connector must reconnect once after the rejected upgrade");
     assert(signedHello && getPersistentPrintSessionStatus().connected, "authenticated session must recover automatically");
