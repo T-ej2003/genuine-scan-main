@@ -16,6 +16,7 @@ import { APP_ONLY } from "../aws/production-app-only-contract.mjs";
 import { buildAppOnlyVerifierCommand, authenticateAppOnlyVerifierResult } from "../aws/production-app-only-verifier-command.mjs";
 import { buildPrintingRoutineDeltaCommand, canonicalPrintingRoutineDelta } from "../aws/apply-production-printing-routine-delta.mjs";
 import { buildB03DeltaPackage } from "../aws/production-b03-delta-package.mjs";
+import { readSuccessorPackage } from "../aws/production-rls-successor-executor.mjs";
 import { buildC02CombinedPackage } from "../aws/production-c02-combined-package.mjs";
 import { buildProductionSevenRoutinePackage } from "../aws/production-seven-routine-package.mjs";
 import { buildProductionPrintingRestorationPackage, buildProductionPrintingRestorationTaskDefinition } from "../aws/production-printing-restoration-package.mjs";
@@ -358,7 +359,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assertAppOnlyCandidateAncestor(context);
       const packageChecksums = JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8"));
       const requirements = createAppOnlyRequirements({ ...context, catalogue, packageChecksums });
-      const successorManifest = JSON.parse(fs.readFileSync(path.join(root, "scripts/rls/production-successor/forward.manifest.json"), "utf8"));
+      const repairForward = readSuccessorPackage("forward", root);
+      const successorManifest = repairForward.manifest;
       const deviceBinding = requirements.objects.routines.find(({ identity }) =>
         identity === "app_rls.printing_upgrade_device_binding(p_capability text, p_request_id text, p_printer_id text)");
       assert.equal(deviceBinding?.sha256, "95b2a0253e2612b2fc99ca19ae7b2f7b1b709e203e3f6f21add7502d9e5a5f1d");
@@ -1429,8 +1431,25 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.equal(classifyProductionRlsCatalogue(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements).classification,
         RLS_PROBE_CLASSIFICATIONS.MATCH);
 
+      const repairRollback = readSuccessorPackage("rollback", root);
+      const repairCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
+      const fingerprint = objects => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
+      const applyRepair = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
+        `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply sealed diagnostic repair SQL to disposable catalogue");
+      applyRepair(repairRollback);
+      const repairPredecessorObjects = await repairCatalogue();
+      const previousRelease = JSON.parse(fs.readFileSync(path.join(root, "scripts/rls/production-successor/forward.manifest.json"), "utf8"));
+      assert.deepEqual(fingerprint(repairPredecessorObjects), previousRelease.after);
+      assert.throws(() => applyRepair(repairForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await repairCatalogue(), repairPredecessorObjects, "failed forward application must restore the predecessor");
+      applyRepair(repairForward);
+      assert.deepEqual(await repairCatalogue(), requirements.objects);
+      applyRepair(repairRollback);
+      assert.deepEqual(await repairCatalogue(), repairPredecessorObjects);
+
       const basePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "20-context-helpers.sql"), "utf8");
-      const upgradePrintingFunctions = fs.readFileSync(path.join(sqlRoot, "22-printing-upgrade.sql"), "utf8");
+      const upgradePrintingFunctions = run("git", ["show",
+        "40312de79f8f1355d74707d7a6f5b2082b600876:scripts/rls/sql/generated/22-printing-upgrade.sql"]);
       const overriddenPrintingNames = PRINTING_RELEASE_NAMES.filter(name =>
         [basePrintingFunctions, upgradePrintingFunctions].every(source =>
           source.includes(`CREATE OR REPLACE FUNCTION app_rls.${name}(`)));
@@ -1516,7 +1535,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "already-converged privilege unchanged"), "f");
 
       replacePrintingOverrides(upgradePrintingFunctions, "restore printing upgrade routines after disposable probe");
-      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
+      assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), repairPredecessorObjects);
       const oldSource = (file) => run("git", ["show", `d785aa7f1e154f37c0dc621082e3f6c46d5d5aec:${file}`]);
       const oldFunctions = oldSource("scripts/rls/sql/generated/20-context-helpers.sql");
       const oldPolicies = oldSource("scripts/rls/sql/generated/30-policies.sql");
@@ -1726,6 +1745,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         `SELECT c.oid||':'||c.relrowsecurity||':'||c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='${table}'`, "table identity after")), tableIdentities);
       await administratorClient.$transaction(tx => replaceB03Policies(tx, currentPolicySource));
       replacePrintingOverrides(upgradePrintingFunctions, "apply separate printing upgrade routines in disposable database");
+      assert.deepEqual(await repairCatalogue(), repairPredecessorObjects);
+      applyRepair(repairForward);
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
     } finally { await Promise.all([maintenanceClient.$disconnect(), administratorClient.$disconnect(), verifier.$disconnect()]); }
