@@ -197,6 +197,15 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
     "JWT link claims never decide manufacturer authority; PostgreSQL revalidates the requested link"
   );
 
+  const passwordManufacturer = boundary({ ...manufacturer, authAssurance: "PASSWORD", mfaVerifiedAt: null });
+  assert.equal(passwordManufacturer.context.authAssurance, "password-verified");
+  assert.equal(passwordManufacturer.context.manufacturerId, ids.manufacturer);
+  assert.equal(
+    boundary({ ...manufacturer, mfaVerifiedAt: new Date(now - 2 * 60 * 60_000).toISOString() }).context.authAssurance,
+    "mfa-verified",
+    "manufacturer batch reads do not require fresh step-up assurance"
+  );
+
   const platformBoundary = boundary(platform, { requestedLicenseeId: ids.licenseeA });
   assert.deepEqual(platformBoundary.where, { licenseeId: ids.licenseeA });
   assert.equal(platformBoundary.context.authAssurance, "mfa-verified");
@@ -205,8 +214,10 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
     () => boundary({ ...tenant, sessionStage: "MFA_BOOTSTRAP" }),
     () => boundary({ ...tenant, orgId: null }),
     () => boundary(tenant, { requestedLicenseeId: ids.licenseeB }),
-    () => boundary({ ...manufacturer, authAssurance: "PASSWORD" }),
-    () => boundary({ ...manufacturer, mfaVerifiedAt: new Date(now - 2 * 60 * 60_000).toISOString() }),
+    () => boundary({ ...manufacturer, authAssurance: undefined }),
+    () => boundary({ ...manufacturer, sessionStage: "MFA_BOOTSTRAP" }),
+    () => boundary({ ...platform, authAssurance: "PASSWORD" }, { requestedLicenseeId: ids.licenseeA }),
+    () => boundary({ ...platform, mfaVerifiedAt: new Date(now - 2 * 60 * 60_000).toISOString() }, { requestedLicenseeId: ids.licenseeA }),
     () => boundary(platform),
     () => boundary({ ...platform, licenseeId: ids.licenseeA }, { requestedLicenseeId: ids.licenseeA }),
     () => boundary(tenant, { requestId: "bad request id" }),
@@ -274,14 +285,22 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
   const listQueries = state.queryCalls.filter((call) =>
     call.values[2] === "request.list.1" && call.values[5] === "GET /api/qr/batches"
   );
-  assert(listQueries.length >= 7, "list executes the complete named-function repository path");
+  assert.deepEqual(listQueries.map(call => /app_rls\.(\w+)/.exec(call.sql)?.[1]), [
+    "batch_operational_scope", "batch_operational_rows", "batch_operational_total",
+    "batch_inventory_rollups", "batch_unassigned_ranges", "batch_status_fallback",
+  ], "list executes the complete scoped path without repeating child accounting");
   const listAuditId = listQueries[0].values[3];
   assert(listQueries.every((call) => call.values[3] === listAuditId), "all list functions share one audit id");
   assert(listQueries.every((call) => call.values[6] == null),
     "list summary functions are bound to null focus");
 
   const mapQueries = state.queryCalls.filter((call) => call.values[5] === "GET /api/qr/batches/:id/allocation-map");
-  assert.equal(mapQueries.length, 10, "501 lineage rows use two bounded summary chunks");
+  assert.deepEqual(mapQueries.map(call => /app_rls\.(\w+)/.exec(call.sql)?.[1]).sort(), [
+    "batch_operational_scope", "batch_operational_rows",
+    "batch_inventory_rollups", "batch_inventory_rollups", "batch_unassigned_ranges",
+    "batch_reservable_qr_summaries", "batch_reservable_qr_summaries",
+    "batch_status_fallback", "batch_status_fallback",
+  ].sort(), "501 lineage rows use two summary chunks while only the parent needs a range query");
   assert(mapQueries.every((call) => call.values[3] === mapQueries[0].values[3]), "map functions share one audit id");
   assert(mapQueries.every((call) => call.values[6] === ids.batch),
     "map scope and rows are bound to the authorized focus batch");
