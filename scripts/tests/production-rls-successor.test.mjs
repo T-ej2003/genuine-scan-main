@@ -51,6 +51,22 @@ test("operator diagnostic release binds the fixed package and its inverse", () =
   assert.throws(() => readSuccessorPackage("forward", undefined, "../operator-diagnostic"));
 });
 
+test("batch accounting successor changes only the invoker rows routine", () => {
+  const forward = readSuccessorPackage("forward", undefined, "batch-accounting");
+  const rollback = readSuccessorPackage("rollback", undefined, "batch-accounting");
+  assert.deepEqual(forward.manifest.before, readSuccessorPackage("forward", undefined, "operator-diagnostic").manifest.after);
+  assert.deepEqual(rollback.manifest.after, forward.manifest.before);
+  assert.deepEqual(rollback.manifest.before, forward.manifest.after);
+  for (const name of ["tables", "policies", "schemas", "roles"]) {
+    assert.equal(forward.manifest.before[name], forward.manifest.after[name]);
+  }
+  for (const direction of [forward, rollback]) {
+    assert.equal(direction.statements.length, 3);
+    assert.match(direction.statements[1], /^CREATE OR REPLACE FUNCTION app_rls.batch_operational_rows\(audit_id text,/);
+    assert.doesNotMatch(direction.statements[1], /SECURITY DEFINER/);
+  }
+});
+
 test("fixed successor task uses the reviewed private identity and one-use token", () => {
   const database = { DBInstanceIdentifier: "mscqr-production-rls-green-phase2", DbiResourceId: statement.databaseResourceId,
     Endpoint: { Address: statement.databaseHostname, Port: 5432 }, EngineVersion: "18.4", DBInstanceStatus: "available" };

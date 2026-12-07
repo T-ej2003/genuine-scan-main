@@ -1,0 +1,54 @@
+SET LOCAL ROLE "mscqr_prd_rls_phase2_owner";
+CREATE OR REPLACE FUNCTION app_rls.batch_operational_rows(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, page_limit integer, page_offset integer)
+ RETURNS TABLE(row_data jsonb)
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'app_rls'
+ SET jit TO 'off'
+AS $function$
+DECLARE fingerprint text; focus_licensee_id text; source_batch_id text;
+BEGIN
+  fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
+  IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR page_limit IS NULL OR page_offset IS NULL
+     OR page_limit NOT BETWEEN 0 AND 500 OR page_offset<0
+     OR (focus_batch_id IS NULL AND page_limit=0)
+  THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+  IF focus_batch_id IS NOT NULL THEN
+    SELECT f."licenseeId",coalesce(f."rootBatchId",f."parentBatchId",f."id")
+      INTO focus_licensee_id,source_batch_id
+    FROM public."Batch" f WHERE f."id"=focus_batch_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+  END IF;
+  RETURN QUERY
+  SELECT to_jsonb(b) || jsonb_build_object(
+    'licensee',jsonb_build_object('id',l."id",'name',l."name",'prefix',l."prefix"),
+    'manufacturer',CASE WHEN m."id" IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',m."id",'name',m."name",'email',m."email") END,
+    '_count',jsonb_build_object('qrCodes',(SELECT count(*) FROM public."QRCode" qcode WHERE qcode."batchId"=b."id"))
+  ) || CASE WHEN focus_batch_id IS NULL THEN jsonb_build_object(
+    'parentBatch',CASE WHEN parent_b."id" IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',parent_b."id",'name',parent_b."name") END,
+    'rootBatch',CASE WHEN root_b."id" IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',root_b."id",'name',root_b."name") END
+  ) ELSE '{}'::jsonb END
+  FROM public."Batch" b
+  JOIN public."Licensee" l ON l."id"=b."licenseeId"
+  LEFT JOIN public."User" m ON m."id"=b."manufacturerId"
+  LEFT JOIN public."Batch" parent_b ON parent_b."id"=b."parentBatchId"
+  LEFT JOIN public."Batch" root_b ON root_b."id"=b."rootBatchId"
+  WHERE (focus_batch_id IS NULL AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
+  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
+  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
+  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
+  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
+    AND scope_ml."licenseeId"=b."licenseeId"
+    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+    AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
+))))
+     OR (focus_batch_id IS NOT NULL AND b."licenseeId"=focus_licensee_id
+       AND (b."id"=source_batch_id OR b."parentBatchId"=source_batch_id OR b."rootBatchId"=source_batch_id))
+  ORDER BY CASE WHEN focus_batch_id IS NULL THEN b."updatedAt" END DESC,
+           CASE WHEN focus_batch_id IS NULL THEN b."createdAt" END DESC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN b."createdAt" END ASC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN b."id" END ASC
+  LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
+  OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END;
+END
+$function$;
+RESET ROLE;

@@ -1433,14 +1433,16 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   END IF;
   RETURN QUERY
-  SELECT to_jsonb(b) || jsonb_build_object(
+  WITH page AS MATERIALIZED (
+  SELECT b.${q("id")} AS id,b.${q("manufacturerId")} AS manufacturer_id,
+    b.${q("updatedAt")} AS updated_at,b.${q("createdAt")} AS created_at,
+    to_jsonb(b) || jsonb_build_object(
     'licensee',jsonb_build_object('id',l.${q("id")},'name',l.${q("name")},'prefix',l.${q("prefix")}),
-    'manufacturer',CASE WHEN m.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',m.${q("id")},'name',m.${q("name")},'email',m.${q("email")}) END,
-    '_count',jsonb_build_object('qrCodes',(SELECT count(*) FROM public.${q("QRCode")} qcode WHERE qcode.${q("batchId")}=b.${q("id")}))
+    'manufacturer',CASE WHEN m.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',m.${q("id")},'name',m.${q("name")},'email',m.${q("email")}) END
   ) || CASE WHEN focus_batch_id IS NULL THEN jsonb_build_object(
     'parentBatch',CASE WHEN parent_b.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',parent_b.${q("id")},'name',parent_b.${q("name")}) END,
     'rootBatch',CASE WHEN root_b.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',root_b.${q("id")},'name',root_b.${q("name")}) END
-  ) ELSE '{}'::jsonb END
+  ) ELSE '{}'::jsonb END AS data
   FROM public.${q("Batch")} b
   JOIN public.${q("Licensee")} l ON l.${q("id")}=b.${q("licenseeId")}
   LEFT JOIN public.${q("User")} m ON m.${q("id")}=b.${q("manufacturerId")}
@@ -1454,7 +1456,37 @@ BEGIN
            CASE WHEN focus_batch_id IS NOT NULL THEN b.${q("createdAt")} END ASC,
            CASE WHEN focus_batch_id IS NOT NULL THEN b.${q("id")} END ASC
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
-  OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END;
+  OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
+  ), parent_counts AS (
+    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total
+    FROM page p JOIN public.${q("QRCode")} qr ON qr.${q("batchId")}=p.id
+    WHERE p.manufacturer_id IS NULL
+    GROUP BY qr.${q("batchId")}
+  ), child_groups AS (
+    SELECT array_agg(child.id ORDER BY child.id) AS batch_ids
+    FROM (
+      SELECT p.id,(row_number() OVER (ORDER BY p.id)-1)/500 AS chunk
+      FROM page p WHERE p.manufacturer_id IS NOT NULL
+    ) child GROUP BY child.chunk
+  ), child_summaries AS (
+    SELECT summary.*
+    FROM child_groups g CROSS JOIN LATERAL app_rls.batch_reservable_qr_summaries(
+      audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+    ) summary
+  )
+  SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
+    CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
+      ELSE (cs.accounting->>'totalAllocated')::bigint END
+  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+    '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
+      'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
+  ) END
+  FROM page p LEFT JOIN parent_counts pc ON pc.batch_id=p.id
+  LEFT JOIN child_summaries cs ON cs.batch_id=p.id
+  ORDER BY CASE WHEN focus_batch_id IS NULL THEN p.updated_at END DESC,
+           CASE WHEN focus_batch_id IS NULL THEN p.created_at END DESC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN p.created_at END ASC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN p.id END ASC;
 END
 $function$;
 
