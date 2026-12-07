@@ -788,7 +788,9 @@ export function BatchPrintJobDialog({
                         ? "Print run stopped"
                         : activeCompleted
                           ? "Print run completed"
-                          : activeWaitingForConfirmation
+                          : activePrintJob?.priorJobRecoveryRequired
+                            ? "Previous print recovery required"
+                            : activeWaitingForConfirmation
                             ? "Printed confirmation pending"
                             : "Preparing secure payload"}
                 </div>

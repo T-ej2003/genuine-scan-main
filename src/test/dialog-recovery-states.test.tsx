@@ -13,6 +13,22 @@ import type { PrintJobRow } from "@/features/batches/types";
 import { ManufacturerDetailsDialog } from "@/features/manufacturers/components/ManufacturerDetailsDialog";
 
 describe("dialog recovery states", () => {
+  it("shows a prior-run fence on a queued print run without showing it as running", () => {
+    const job: PrintJobRow = {
+      id: "job-queued", createdAt: "2026-12-07T15:38:10Z", status: "PENDING",
+      printMode: "LOCAL_AGENT", quantity: 5, priorJobRecoveryRequired: true,
+    };
+    const props = { open: true, phase: "Waiting for connector", total: 5, printed: 0, remaining: 5 };
+    const { rerender } = render(<PrintProgressDialog {...props} activeJob={job} confirmedJob={job} />);
+    expect(screen.getByRole("heading", { name: "Print run blocked" })).toBeInTheDocument();
+    expect(screen.getByText(/keeps its reserved labels/)).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for connector")).not.toBeInTheDocument();
+    expect(screen.queryByText(/print is still running/i)).not.toBeInTheDocument();
+    const recovered = { ...job, priorJobRecoveryRequired: false };
+    rerender(<PrintProgressDialog {...props} activeJob={recovered} confirmedJob={recovered} />);
+    expect(screen.getByText("Waiting for connector")).toBeInTheDocument();
+  });
+
   it("shows only the retirement decisions allowed by the scoped response", async () => {
     const list = vi.spyOn(apiClient, "getPrintRetirements").mockResolvedValueOnce({
       success: true,

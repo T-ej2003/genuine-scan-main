@@ -78,6 +78,17 @@ describe("Start print run dialogue lifecycle", () => {
   });
   afterEach(() => { setRequestCoordinatorScope(null); vi.clearAllMocks(); });
 
+  it("blocks a connected printer until the previous print run is recovered", async () => {
+    vi.mocked(apiClient.getPrinterConnectionStatus).mockResolvedValue({
+      success: true, data: { ...verified, eligibleForPrinting: false, priorJobRecoveryRequired: true },
+    });
+    render(<Wrapper><MountedPrintDialog /></Wrapper>);
+    fireEvent.click(screen.getByRole("button", { name: "Open print run" }));
+    expect(await screen.findByText("Previous print recovery required")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start print run" })).toBeDisabled();
+    expect(apiClient.createPrintJob).not.toHaveBeenCalled();
+  });
+
   it("renders reconciled run facts and only server-permitted controls from the list", async () => {
     const run = (id: string, status: PrintJobRow["status"], actions: NonNullable<PrintJobRow["runSummary"]>["allowedActions"], complete = true): PrintJobRow => ({
       id, jobNumber: id, status, quantity: 2, printMode: "LOCAL_AGENT", createdAt: batch.createdAt,

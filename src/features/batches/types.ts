@@ -237,6 +237,7 @@ export type PrinterSelectionNotice = {
 
 export type PrintJobRow = {
   runSummary?: PrintRunSummaryDTO | null;
+  priorJobRecoveryRequired?: boolean;
   id: string;
   jobNumber?: string | null;
   status: "PENDING" | "SENT" | "PAUSED" | "CONFIRMED" | "PARTIALLY_COMPLETED" | "FAILED" | "STOPPED" | "CANCELLED";

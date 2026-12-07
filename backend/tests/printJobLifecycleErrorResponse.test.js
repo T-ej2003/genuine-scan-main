@@ -112,6 +112,13 @@ const recoveryPending = describePrintJobCreateFailure({
 assert.strictEqual(recoveryPending.status, 409);
 assert.strictEqual(recoveryPending.payload.code, "RECOVERY_REQUIRED_BEFORE_NEW_PRINT");
 assert.match(recoveryPending.payload.message, /verify printer recovery/i);
+const readinessRecoveryPending = describePrintJobCreateFailure({
+  message: "PRINTER_NOT_TRUSTED",
+  printerStatus: { priorJobRecoveryRequired: true },
+});
+assert.strictEqual(readinessRecoveryPending.status, 409);
+assert.strictEqual(readinessRecoveryPending.payload.code, recoveryPending.payload.code);
+assert.strictEqual(readinessRecoveryPending.payload.message, recoveryPending.payload.message);
 
 const activeJobFailure = describePrintJobCreateFailure(
   Object.assign(new Error("Prisma raw query failed"), {

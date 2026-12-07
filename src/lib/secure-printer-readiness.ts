@@ -4,6 +4,7 @@ type PrinterStatusLike = {
   connected?: boolean | null;
   eligibleForPrinting?: boolean | null;
   diagnosticRecoveryRequired?: boolean | null;
+  priorJobRecoveryRequired?: boolean | null;
   trusted?: boolean | null;
   compatibilityMode?: boolean | null;
   stale?: boolean | null;
@@ -43,6 +44,7 @@ export type SecurePrintReadiness = {
     | "CONNECTOR_UPDATE_REQUIRED"
     | "SECURE_SESSION_MISSING"
     | "DIAGNOSTIC_RECOVERY_REQUIRED"
+    | "PRIOR_JOB_RECOVERY_REQUIRED"
     | "PRINTER_NOT_ELIGIBLE";
   badgeLabel: "Ready" | "Needs check" | "Blocked";
   tone: "success" | "warning" | "danger";
@@ -65,6 +67,7 @@ export const isSecurePrintReady = (status?: PrinterStatusLike | null) =>
       !status?.persistentSessionUpdateRequired &&
       status?.eligibleForPrinting &&
       !status?.diagnosticRecoveryRequired &&
+      !status?.priorJobRecoveryRequired &&
       status?.trusted &&
 	      status?.securePrinterSession !== false &&
 	      status?.freshHelperHeartbeat !== false &&
@@ -103,6 +106,19 @@ export const buildSecurePrintReadiness = (status?: PrinterStatusLike | null): Se
       tone: "danger",
       summary: "Printer diagnostic recovery required.",
       detail: "Verify the outcome of the previous test label before printing or sending another test.",
+      recoveryAction: "none",
+      canRetry: false,
+    };
+  }
+
+  if (status?.priorJobRecoveryRequired) {
+    return {
+      ready: false,
+      reasonCode: "PRIOR_JOB_RECOVERY_REQUIRED",
+      badgeLabel: "Blocked",
+      tone: "danger",
+      summary: "A previous print run needs recovery.",
+      detail: "Open the earlier run from Batches and complete its recovery before starting another print run.",
       recoveryAction: "none",
       canRetry: false,
     };

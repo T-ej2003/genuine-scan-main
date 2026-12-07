@@ -98,6 +98,22 @@ test("fixed successor task uses the reviewed private identity and one-use token"
   assert.throws(() => prepareSuccessorTask({ envelope, ca, source, database: { ...database, DbiResourceId: "db-other" }, verification }));
 });
 
+test("printing recovery successor keeps the helper private and binds the two scoped policy replacements", () => {
+  const accounting = readSuccessorPackage("forward", undefined, "batch-accounting");
+  const forward = readSuccessorPackage("forward", undefined, "printing-recovery");
+  const rollback = readSuccessorPackage("rollback", undefined, "printing-recovery");
+  assert.deepEqual(forward.manifest.before, accounting.manifest.after);
+  assert.deepEqual(forward.manifest.after, rollback.manifest.before);
+  assert.deepEqual(forward.manifest.before, rollback.manifest.after);
+  for (const name of ["tables", "schemas", "roles"]) {
+    assert.equal(forward.manifest.before[name], forward.manifest.after[name]);
+  }
+  assert.ok(forward.statements.includes("REVOKE ALL ON FUNCTION app_rls.printing_prior_job_recovery_required(text,text,jsonb) FROM PUBLIC;"));
+  assert.ok(!forward.statements.some(sql => /^GRANT EXECUTE/.test(sql)));
+  assert.equal(forward.statements.filter(sql => /^ALTER POLICY/.test(sql)).length, 2);
+  assert.ok(rollback.statements.includes("DROP FUNCTION app_rls.printing_prior_job_recovery_required(text, text, jsonb);"));
+});
+
 test("successor transaction checks exact ledger, writer drain and predecessor before DDL", async () => {
   const writes = [];
   const tx = {
