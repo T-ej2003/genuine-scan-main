@@ -15,8 +15,11 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
   const [closing, setClosing] = useState(false);
   if (!status?.diagnosticRecoveryRequired) return null;
 
-  const printer = currentPrinters.find(row => row.connectionType === "LOCAL_AGENT"
-    && row.printerRegistrationId === status.registrationId && row.nativePrinterId === status.selectedPrinterId);
+  const matchingPrinters = currentPrinters.filter(row => row.connectionType === "LOCAL_AGENT"
+    && row.printerRegistrationId === status.registrationId
+    && [row.id, row.nativePrinterId].includes(status.selectedPrinterId)
+    && (!status.printerId || [row.id, row.nativePrinterId].includes(status.printerId)));
+  const printer = matchingPrinters.length === 1 ? matchingPrinters[0] : undefined;
   const diagnosticId = status.diagnosticRecoveryId;
   const closeDiagnostic = async () => {
     if (!printer || !diagnosticId || closing) return;
@@ -40,6 +43,9 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
       <p className="text-sm text-muted-foreground">
         MSCQR could not verify that the test printed. Closing it as unknown keeps the original record and blocks a repeat.
       </p>
+      {(!status.connected || status.stale || status.signedAttestation?.fresh === false) && (
+        <p className="text-sm">Open the connector on the original workstation and refresh printer status to restore its connection.</p>
+      )}
       {status.diagnosticRecoveryRequested ? (
         <p className="text-sm">Waiting for the selected connector to finish closing the test. Keep it running.</p>
       ) : printer && diagnosticId ? (

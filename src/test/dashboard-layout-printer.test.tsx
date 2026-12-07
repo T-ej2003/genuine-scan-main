@@ -252,6 +252,20 @@ describe("DashboardLayout printer connection dialog", () => {
 
   afterEach(() => setRequestCoordinatorScope(null));
 
+  it("directs the operator to printer setup when the previous diagnostic blocks printing", async () => {
+    localStorageState.set(onboardingKey, "dismissed");
+    vi.mocked(apiClient.getPrinterConnectionStatus).mockResolvedValue({
+      success: true,
+      data: { ...trustedPrinterStatus, eligibleForPrinting: false, diagnosticRecoveryRequired: true },
+    });
+
+    renderLayout(<MemoryRouter><DashboardLayout>Dashboard content</DashboardLayout></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /printing needs review/i }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Printing Status" }));
+    expect(await dialog.findByRole("button", { name: "Open printer setup to recover" })).toBeInTheDocument();
+  });
+
   it("opens the printer dialog even when the local agent is unreachable", async () => {
     localStorageState.set(onboardingKey, "dismissed");
 

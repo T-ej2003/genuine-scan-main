@@ -183,6 +183,7 @@ type PrinterStatusDialogProps = {
   onOpenChange: (open: boolean) => void;
   effectivePrinterDiagnostics: PrinterDiagnosticSummary;
   effectivePrinterReady: boolean;
+  diagnosticRecoveryRequired: boolean;
   printerUnavailable: boolean;
   printerIdentity: PrinterIdentity;
   printerSummaryMessage: string;
@@ -223,6 +224,7 @@ export function PrinterStatusDialog({
   onOpenChange,
   effectivePrinterDiagnostics,
   effectivePrinterReady,
+  diagnosticRecoveryRequired,
   printerUnavailable,
   printerIdentity,
   printerSummaryMessage,
@@ -337,6 +339,11 @@ export function PrinterStatusDialog({
                   </p>
                   <p className="text-xs leading-5 text-slate-600">{effectivePrinterDiagnostics.detail}</p>
                   <p className="text-xs leading-5 text-slate-600">{printerNextStep}</p>
+                  {diagnosticRecoveryRequired ? (
+                    <Button variant="outline" onClick={() => { onOpenChange(false); onOpenPrinterSetup(); }}>
+                      Open printer setup to recover
+                    </Button>
+                  ) : null}
                     {printerDegraded ? (
                       <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
                         {printerDegradedMessage}

@@ -150,12 +150,12 @@ export function SupportIssueLauncher() {
       form.append("diagnostics", serializeSupportDiagnosticsPayload(diagnostics));
       if (screenshotFile && !withoutScreenshot) form.append("screenshot", screenshotFile);
 
-      let body = await encodeSupportMultipart(form);
-      if (body.size > SUPPORT_MANUAL_BODY_BYTES) {
+      let multipart = await encodeSupportMultipart(form);
+      if (multipart.body.size > SUPPORT_MANUAL_BODY_BYTES) {
         form.set("diagnostics", JSON.stringify({ release: diagnostics.release, redacted: true, truncated: true }));
-        body = await encodeSupportMultipart(form);
+        multipart = await encodeSupportMultipart(form);
       }
-      if (body.size > SUPPORT_MANUAL_BODY_BYTES) {
+      if (multipart.body.size > SUPPORT_MANUAL_BODY_BYTES) {
         toast({
           title: "Report exceeds the upload limit",
           description: screenshotFile && !withoutScreenshot
@@ -166,7 +166,7 @@ export function SupportIssueLauncher() {
         return;
       }
 
-      const res = await apiClient.createSupportIssueReport(body);
+      const res = await apiClient.createSupportIssueReport(multipart);
       if (!res.success) {
         toast({
           title: "Could not submit report",

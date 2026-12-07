@@ -95,10 +95,10 @@ describe("shared manufacturer printer readiness", () => {
     await reportBatch({ context: "start print", reason: remote.error });
     await reportBatch({ context: "start print", reason: remote.error });
     expect(apiClient.createSupportIssueReport).toHaveBeenCalledTimes(2);
-    for (const [body] of vi.mocked(apiClient.createSupportIssueReport).mock.calls) {
-      expect(body.type).toMatch(/^multipart\/form-data;.*boundary=/);
+    for (const [{ body, contentType }] of vi.mocked(apiClient.createSupportIssueReport).mock.calls) {
+      expect(contentType).toMatch(/^multipart\/form-data;.*boundary=/);
       expect(body.size).toBeLessThanOrEqual(7168);
-      const form = await new Response(await body.arrayBuffer(), { headers: { "Content-Type": body.type } }).formData();
+      const form = await new Response(await body.arrayBuffer(), { headers: { "Content-Type": contentType } }).formData();
       expect(form.get("autoDetected")).toBe("true");
       expect(form.get("screenshot")).toBeNull();
       expect(form.get("diagnostics")).toContain("DIAGNOSTIC_RECOVERY_REQUIRED");

@@ -61,14 +61,14 @@ export function createManufacturerPrinterFailureReporter({ user, printerFailureR
     printerFailureInFlightRef.current = true;
     printerFailureReportRef.current = { signature, at: now };
     try {
-      const body = await encodeAutomaticPrinterReport("Automatic printer connection report", {
+      const multipart = await encodeAutomaticPrinterReport("Automatic printer connection report", {
         localReachable: params.localResult.success,
         localReady,
         printerCount: params.printers.length,
         readiness: buildSecurePrintReadiness(params.remoteStatus).reasonCode,
       });
-      if (!isCurrent() || body.size > SUPPORT_AUTOMATIC_BODY_BYTES) return;
-      await apiClient.createSupportIssueReport(body);
+      if (!isCurrent() || multipart.body.size > SUPPORT_AUTOMATIC_BODY_BYTES) return;
+      await apiClient.createSupportIssueReport(multipart);
     } catch {
       // Keep the normal UX path clear.
     } finally {

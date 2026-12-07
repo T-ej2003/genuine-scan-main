@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
 import type { User, UserRole } from "@/types";
 
 const mockLogout = vi.fn();
@@ -70,6 +71,7 @@ vi.mock("@/features/layout/useManufacturerPrinterConnection", () => ({
     printerModeLabel: "Ready",
     printerTitle: "Printing ready",
     effectivePrinterReady: true,
+    securePrintReadiness: buildSecurePrintReadiness({ connected: true, trusted: true, eligibleForPrinting: true }),
     printerDegraded: false,
     openPrinterConnectionDialog: vi.fn(),
     clearPrinterDialogSession: vi.fn(),

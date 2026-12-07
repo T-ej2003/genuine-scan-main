@@ -34,13 +34,13 @@ export function createBatchPrinterFailureReporter({ selectedPrinterId, printerSt
     printerFailureReportRef.current = { signature, at: now };
 
     try {
-      const body = await encodeAutomaticPrinterReport("Automatic Batches printer report", {
+      const multipart = await encodeAutomaticPrinterReport("Automatic Batches printer report", {
         printerCount: detectedPrinters.length,
         readiness: buildSecurePrintReadiness(printerStatus).reasonCode,
         selectionPresent: Boolean(selectedPrinterId),
       });
-      if (body.size > SUPPORT_AUTOMATIC_BODY_BYTES) return false;
-      const response = await apiClient.createSupportIssueReport(body);
+      if (multipart.body.size > SUPPORT_AUTOMATIC_BODY_BYTES) return false;
+      const response = await apiClient.createSupportIssueReport(multipart);
       return Boolean(response.success);
     } catch {
       // Avoid interrupting print flow when auto-reporting fails.

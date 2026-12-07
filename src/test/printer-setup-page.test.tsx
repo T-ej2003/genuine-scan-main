@@ -1,7 +1,8 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import PrinterSetupPage from "@/pages/PrinterSetup";
 import apiClient from "@/lib/api-client";
@@ -285,26 +286,43 @@ describe("PrinterSetupPage", () => {
   });
 
   it("requests an unknown outcome only for the original diagnostic and current printer registration", async () => {
-    const diagnosticId = "124c4d4a-695f-4f7b-9948-da65c7edea1f";
+    const diagnosticId = "8df4cce3-098c-4a66-a5c6-b5b70be69ce7";
     const registered = { name: "Same queue", nativePrinterId: "printer-1", connectionType: "LOCAL_AGENT", isActive: true };
     const refresh = vi.fn().mockResolvedValue(undefined);
-    setRuntime({ data: {
-      registeredPrinters: [
-        { ...registered, id: "old-profile", printerRegistrationId: "prior-registration" },
-        { ...registered, id: "virtual-profile", printerRegistrationId: "current-registration", virtualQueue: true },
-        { ...registered, id: "current-profile", printerRegistrationId: "current-registration" },
-      ],
-      remoteStatus: { registrationId: "current-registration", selectedPrinterId: "printer-1",
-        diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId },
-    }, refetch: refresh });
+    const registeredPrinters = [
+      { ...registered, id: "old-profile", printerRegistrationId: "prior-registration" },
+      { ...registered, id: "virtual-profile", printerRegistrationId: "current-registration", virtualQueue: true },
+      { ...registered, id: "current-profile", printerRegistrationId: "current-registration" },
+    ];
+    const remoteStatus = { connected: true, trusted: true, registrationId: "current-registration", printerId: "current-profile",
+      selectedPrinterId: "current-profile", diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId };
+    setRuntime({ data: { registeredPrinters, remoteStatus }, refetch: refresh });
     vi.mocked(apiClient.closeDiagnosticAsUnknown).mockResolvedValue({
       success: true, data: { status: "WAITING_FOR_CONNECTOR" },
     });
-    renderWithQueryClient(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = <MemoryRouter><PrinterSetupPage /></MemoryRouter>;
+    const { rerender } = render(view, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+    expect(await screen.findByRole("button", { name: /print live test label/i })).toBeDisabled();
+    expect(screen.getByText("The connector is connected to MSCQR.")).toBeInTheDocument();
+    expect(screen.getByText("Printer diagnostic recovery required.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /close previous test as unknown/i }));
     await waitFor(() => expect(apiClient.closeDiagnosticAsUnknown).toHaveBeenCalledWith("current-profile", diagnosticId));
     expect(apiClient.testPrinterLabel).not.toHaveBeenCalled();
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Waiting for the connector" })));
+    expect(refresh).toHaveBeenCalledOnce();
+
+    setRuntime({ data: { registeredPrinters, remoteStatus: { ...remoteStatus, stale: true, diagnosticRecoveryRequested: true } }, refetch: refresh });
+    rerender(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
+    expect(screen.getByText(/open the connector on the original workstation/i)).toBeInTheDocument();
+    expect(screen.getByText(/waiting for the selected connector/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /close previous test as unknown/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /print live test label/i })).toBeDisabled();
+
+    setRuntime({ data: { registeredPrinters, remoteStatus: { ...remoteStatus, diagnosticRecoveryRequired: false } }, refetch: refresh });
+    rerender(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
+    expect(screen.queryByText("Previous printer test needs review")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /print live test label/i })).toBeEnabled();
   });
 
   it("shows a queued setup test label as pending connector confirmation", async () => {

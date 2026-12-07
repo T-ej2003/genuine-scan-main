@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { verifyPackagedConnectorDownload } from "./preserve-production-connector-download.mjs";
 
 const sourceReleaseRoot = path.resolve(process.argv[2] || "local-print-agent/releases");
 const outputRoot = path.resolve(process.argv[3] || "local-print-agent-runtime");
@@ -88,23 +90,41 @@ const previous = latestRelease.publishedAt &&
     release.platforms?.windows?.signatureStatus === "signed" &&
     release.platforms.windows.trustLevel === "production")
     .sort((left, right) => compareVersion(right.version, left.version))[0];
-let previousRuntimeRelease;
-if (previous) {
-  const platform = previous.platforms.windows;
+const preservationPath = path.join(sourceReleaseRoot, "production-download-receipt.json");
+let preservedEntries = [];
+let historical = previous ? [previous] : [];
+if (fs.existsSync(preservationPath)) {
+  const receipt = JSON.parse(fs.readFileSync(preservationPath, "utf8"));
+  assert.equal(receipt.version, manifest.latestVersion, "Production download receipt has a different latest version");
+  preservedEntries = receipt.preservedReleases;
+  const versions = new Set(preservedEntries.map((entry) => entry.version));
+  assert.equal(versions.size, preservedEntries.length, "Duplicate production download receipt entry");
+  assert.ok(versions.has(manifest.latestVersion), "Production download receipt omits the latest release");
+  historical = preservedEntries.filter((entry) => entry.version !== manifest.latestVersion).map((entry) => {
+    const release = manifest.releases.find((item) => item.version === entry.version);
+    assert.ok(release?.publishedAt && release.platforms?.windows, "Preserved Windows release is missing from the manifest");
+    return release;
+  });
+}
+
+const historicalRuntimeReleases = historical.map((release) => {
+  const platform = release.platforms.windows;
   if (!copyFilePreservingPath(platform.relativePath)) {
     throw new Error(`Previous signed connector is missing: ${platform.relativePath}`);
   }
-  previousRuntimeRelease = { ...previous, platforms: { windows: platform } };
-}
+  return { ...release, platforms: { windows: platform } };
+});
 
 const runtimeManifest = {
   ...manifest,
-  releases: [latestRuntimeRelease, ...(previousRuntimeRelease ? [previousRuntimeRelease] : []),
+  releases: [latestRuntimeRelease, ...historicalRuntimeReleases,
     ...manifest.releases.filter((release) => release.version !== manifest.latestVersion &&
-      release.version !== previousRuntimeRelease?.version && release.publishedAt === null &&
-      Object.keys(release.platforms || {}).length === 0 && release.certification)],
+      release.publishedAt === null && Object.keys(release.platforms || {}).length === 0 && release.certification)],
 };
 fs.writeFileSync(path.join(outputReleaseRoot, "manifest.json"), `${JSON.stringify(runtimeManifest, null, 2)}\n`);
+for (const entry of preservedEntries) {
+  verifyPackagedConnectorDownload(outputReleaseRoot, entry.version, entry.sha256, manifest.latestVersion, entry.scope ?? "none");
+}
 
 console.log(
   JSON.stringify(
@@ -114,7 +134,7 @@ console.log(
       referencedArtifactsCopied,
       latestDirFilesCopied,
       platforms: Object.keys(latestRuntimeRelease.platforms),
-      previousSignedVersion: previousRuntimeRelease?.version || null,
+      previousSignedVersion: historicalRuntimeReleases[0]?.version || null,
     },
     null,
     2

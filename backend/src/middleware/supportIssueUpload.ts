@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import multer from "multer";
+import type { RequestHandler } from "express";
 import { randomUUID } from "crypto";
 
 const uploadsRoot = path.resolve(
@@ -34,14 +35,34 @@ const fileFilter: multer.Options["fileFilter"] = (_req, file, cb) => {
   cb(null, true);
 };
 
-export const supportIssueUpload = multer({
+const supportIssueUpload = multer({
   storage,
   limits: {
     fileSize: Number(process.env.SUPPORT_REPORT_SCREENSHOT_MAX_BYTES || String(6 * 1024 * 1024)),
     files: 1,
   },
   fileFilter,
-});
+}).single("screenshot");
+
+export const parseSupportIssueUpload: RequestHandler = (req, res, next) => {
+  supportIssueUpload(req, res, (error: unknown) => {
+    if (error instanceof multer.MulterError) {
+      const tooLarge = error.code.startsWith("LIMIT_") && error.code !== "LIMIT_UNEXPECTED_FILE";
+      res.status(tooLarge ? 413 : 400).json({
+        success: false, error: tooLarge ? "Support report upload exceeds its limit." : "Invalid Support report attachment.",
+      });
+      return;
+    }
+    if (error instanceof Error && (
+      error.message === "Unexpected end of form" || error.message === "Multipart: Boundary not found"
+      || error.message === "Malformed part header" || error.message === "Unsupported screenshot format"
+    )) {
+      res.status(400).json({ success: false, error: "Invalid Support report upload. Please try attaching the report again." });
+      return;
+    }
+    next(error);
+  });
+};
 
 export const resolveSupportIssueUploadPath = (fileName: string) => path.resolve(uploadsRoot, fileName);
 export const supportIssueUploadsDirectory = uploadsRoot;

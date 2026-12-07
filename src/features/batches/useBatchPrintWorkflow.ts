@@ -843,8 +843,9 @@ export function useBatchPrintWorkflow({
     relinkingPrinter,
     selectedLocalProfileRegistrationStale,
     onRelinkSelectedPrinter: relinkSelectedPrinter,
+    diagnosticRecoveryRequired: selectedPrinterProfile?.connectionType === "LOCAL_AGENT" && securePrintReadiness.reasonCode === "DIAGNOSTIC_RECOVERY_REQUIRED",
     onPrintDiagnosticTestLabel: () => {
-      if (printing) return;
+      if (printing || (selectedPrinterProfile?.connectionType === "LOCAL_AGENT" && securePrintReadiness.reasonCode === "DIAGNOSTIC_RECOVERY_REQUIRED")) return;
       void runSingleFlightAction(actionInFlightRef, `diagnostic-test-label:${selectedPrinterProfile?.id || "none"}`, () =>
         printDiagnosticTestLabelAction({ selectedPrinterProfile, setPrinting, toast })
       );

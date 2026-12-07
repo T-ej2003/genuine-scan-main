@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { createApiClientCore } from "@/lib/api/internal-client-core";
+import { createVerifySupportApi } from "@/lib/api/internal-client-verify-support";
 
 import {
   buildSupportDiagnosticsPayload,
+  encodeSupportMultipart,
   formatSupportIssueSubmissionError,
   getSanitizedSupportPageUrl,
   recordSupportNetworkLog,
@@ -9,6 +12,33 @@ import {
   sanitizeSupportUrl,
   serializeSupportDiagnosticsPayload,
 } from "@/lib/support-diagnostics";
+
+it("retains the case-sensitive browser boundary for the same measured body", async () => {
+  const boundary = "----WebKitFormBoundaryAbC123";
+  const contentType = `multipart/form-data; boundary=${boundary}`;
+  const wireBody = `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\nPrinter support\r\n--${boundary}--\r\n`;
+  const response = new Response(wireBody, { headers: { "Content-Type": contentType } });
+  const ResponseConstructor = vi.spyOn(globalThis, "Response").mockImplementationOnce(function () { return response; });
+  try {
+    const encoded = await encodeSupportMultipart(new FormData());
+    expect(encoded.contentType).toBe(contentType);
+    expect(encoded.body.type).not.toBe(contentType);
+    const send = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ success: true }, { status: 201 }));
+    try {
+      expect((await createVerifySupportApi(createApiClientCore()).createSupportIssueReport(encoded)).success).toBe(true);
+      expect(send).toHaveBeenCalledOnce();
+      const [, transmitted] = send.mock.calls[0];
+      expect(new Headers(transmitted?.headers).get("Content-Type")).toBe(contentType);
+      expect(transmitted?.body).toBe(encoded.body);
+      expect(await (transmitted?.body as Blob).text()).toBe(wireBody);
+      expect((transmitted?.body as Blob).size).toBe(new TextEncoder().encode(wireBody).byteLength);
+    } finally {
+      send.mockRestore();
+    }
+  } finally {
+    ResponseConstructor.mockRestore();
+  }
+});
 
 describe("incident failure isolation", () => {
   it("retains telemetry evidence without a popup and selects a simultaneous critical business failure", async () => {

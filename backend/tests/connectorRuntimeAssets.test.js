@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
@@ -6,11 +7,13 @@ const { spawnSync } = require('node:child_process');
 
 const script = path.join(__dirname, '../scripts/create-connector-runtime-assets.mjs');
 const latest = '2026.11.6.2', predecessor = '2026.10.29.1', older = '2026.6.26', candidate = '2026.11.22.1';
+const installerName = version => `MSCQR-Connector-Windows-${version}.exe`;
+const digest = version => createHash('sha256').update(version).digest('hex');
 const release = (version, { scope, published = true, signature = 'signed', trust = 'production', packageMissing = false, fileMissing = false } = {}) => ({
   version, publishedAt: published ? '2026-11-06T00:00:00Z' : null, fileMissing,
   platforms: packageMissing ? {} : { windows: {
     signatureStatus: signature, trustLevel: trust, ...(scope ? { installationScope: scope } : {}),
-    relativePath: `${version}/windows/${version}.exe`,
+    relativePath: `${version}/windows/${installerName(version)}`, sha256: digest(version),
   } },
 });
 
@@ -33,6 +36,12 @@ const cases = [
   { name: 'missing published latest file fails closed', releases: [release(latest, { fileMissing: true }), release(predecessor)], error: /Published connector artifact is missing/ },
   { name: 'unsigned published latest fails closed', releases: [release(latest, { signature: 'unsigned' }), release(predecessor)], error: /not signed and production-trusted/ },
   { name: 'missing eligible predecessor file fails closed', releases: [release(latest, { scope: 'fresh-install-only' }), release(predecessor, { fileMissing: true })], error: /Previous signed connector is missing/ },
+  { name: 'backend-only receipt retains all published downloads and legacy trust',
+    releases: [release(latest, { scope: 'fresh-install-only' }), release(predecessor), release(older, { trust: 'trusted' })],
+    preserve: [latest, predecessor, older], expected: [latest, predecessor, older] },
+  { name: 'backend-only receipt rejects altered historical bytes',
+    releases: [release(latest, { scope: 'fresh-install-only' }), release(predecessor), release(older, { trust: 'trusted' })],
+    preserve: [latest, predecessor, older], tamper: older, error: /Expected values to be strictly equal/ },
   { name: 'stale latest metadata fails closed', latestVersion: predecessor, releases: [release(predecessor), release(latest)], error: /invalid or stale latestVersion/ },
   { name: 'malformed version metadata fails closed', releases: [release(latest), release('2026.bad')], error: /invalid or stale latestVersion/ },
 ];
@@ -46,9 +55,16 @@ for (const testCase of cases) {
       if (!item.platforms.windows || item.fileMissing) continue;
       const file = path.join(source, item.platforms.windows.relativePath);
       mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, item.version);
+      writeFileSync(file, item.version === testCase.tamper ? 'changed' : item.version);
     }
     writeFileSync(path.join(source, 'manifest.json'), JSON.stringify({ latestVersion: testCase.latestVersion || latest, releases: testCase.releases }));
+    if (testCase.preserve) {
+      const preservedReleases = testCase.preserve.map(version => ({
+        version, sha256: digest(version),
+        scope: testCase.releases.find(release => release.version === version).platforms.windows.installationScope ?? null,
+      }));
+      writeFileSync(path.join(source, 'production-download-receipt.json'), JSON.stringify({ version: latest, preservedReleases }));
+    }
     const result = spawnSync(process.execPath, [script, source, output], { encoding: 'utf8' });
     if (testCase.error) {
       assert.notEqual(result.status, 0, testCase.name);
@@ -64,10 +80,10 @@ for (const testCase of cases) {
       assert.deepEqual(packaged.releases.find((item) => item.version === candidate).platforms, {});
     }
     assert.equal(Boolean(packaged.releases[0].platforms.windows), !testCase.noLatestFile, testCase.name);
-    assert.equal(existsSync(path.join(output, 'releases', latest, 'windows', `${latest}.exe`)), !testCase.noLatestFile, testCase.name);
+    assert.equal(existsSync(path.join(output, 'releases', latest, 'windows', installerName(latest))), !testCase.noLatestFile, testCase.name);
     for (const item of testCase.releases.filter((item) => item.version !== (testCase.latestVersion || latest))) {
       const retained = testCase.expected.includes(item.version);
-      assert.equal(existsSync(path.join(output, 'releases', item.version, 'windows', `${item.version}.exe`)), retained && Boolean(item.platforms.windows), testCase.name);
+      assert.equal(existsSync(path.join(output, 'releases', item.version, 'windows', installerName(item.version))), retained && Boolean(item.platforms.windows), testCase.name);
       assert.equal(packaged.releases.some((entry) => entry.version === item.version), retained, `${testCase.name}: direct versioned URL scope`);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }

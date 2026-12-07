@@ -396,6 +396,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
             onOpenChange={printerConnection.setPrinterDialogOpen}
             effectivePrinterDiagnostics={printerConnection.effectivePrinterDiagnostics}
             effectivePrinterReady={printerConnection.effectivePrinterReady}
+            diagnosticRecoveryRequired={printerConnection.securePrintReadiness.reasonCode === "DIAGNOSTIC_RECOVERY_REQUIRED"}
             printerUnavailable={printerConnection.printerUnavailable}
             printerIdentity={printerConnection.printerIdentity}
             printerSummaryMessage={printerConnection.printerSummaryMessage}
