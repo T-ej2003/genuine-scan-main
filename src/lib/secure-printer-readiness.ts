@@ -1,5 +1,10 @@
 import { sanitizePrinterUiError } from "@/lib/printer-user-facing";
 
+export const priorPrintRecoveryGuidance =
+  "Open the earlier run in Batches. If its original signed receipt can be used to settle it, a queued run can stay in place. " +
+  "If recovery requires a signed printer check, resolve any competing active or queued runs first. " +
+  "Contact Support if you are unsure which applies.";
+
 type PrinterStatusLike = {
   connected?: boolean | null;
   eligibleForPrinting?: boolean | null;
@@ -118,7 +123,7 @@ export const buildSecurePrintReadiness = (status?: PrinterStatusLike | null): Se
       badgeLabel: "Blocked",
       tone: "danger",
       summary: "A previous print run needs recovery.",
-      detail: "Open the earlier run from Batches and complete its recovery before starting another print run.",
+      detail: priorPrintRecoveryGuidance,
       recoveryAction: "none",
       canRetry: false,
     };

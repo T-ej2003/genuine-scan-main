@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { priorPrintRecoveryGuidance } from "@/lib/secure-printer-readiness";
 import type { PrintJobRow } from "@/features/batches/types";
 
 type PrintProgressDialogProps = {
@@ -163,8 +164,7 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
             </div>
           ) : recoveryBlocked ? (
             <p className="text-xs text-amber-700">
-              Open the earlier run from Batches and review its evidence. If recovery requires a signed printer check,
-              this queued run must be safely stopped first. Ask your administrator before stopping or retrying.
+              {priorPrintRecoveryGuidance}
             </p>
           ) : (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">

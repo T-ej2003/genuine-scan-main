@@ -22,12 +22,16 @@ describe("dialog recovery states", () => {
     const { rerender } = render(<PrintProgressDialog {...props} activeJob={job} confirmedJob={job} />);
     expect(screen.getByRole("heading", { name: "Print run blocked" })).toBeInTheDocument();
     expect(screen.getByText(/keeps its reserved labels/)).toBeInTheDocument();
-    expect(screen.getByText(/queued run must be safely stopped first/i)).toBeInTheDocument();
+    expect(screen.getByText(/If its original signed receipt can be used to settle it, a queued run can stay in place/i)).toBeInTheDocument();
+    expect(screen.getByText(/If recovery requires a signed printer check, resolve any competing active or queued runs first/i)).toBeInTheDocument();
+    expect(screen.getByText(/Contact Support if you are unsure which applies/i)).toBeInTheDocument();
+    expect(screen.queryByText(/automatically continue|continue automatically|abandon|identities released/i)).not.toBeInTheDocument();
     expect(screen.queryByText("Waiting for connector")).not.toBeInTheDocument();
     expect(screen.queryByText(/print is still running/i)).not.toBeInTheDocument();
     const recovered = { ...job, priorJobRecoveryRequired: false };
     rerender(<PrintProgressDialog {...props} activeJob={recovered} confirmedJob={recovered} />);
     expect(screen.getByText("Waiting for connector")).toBeInTheDocument();
+    expect(screen.queryByText(/original signed receipt/i)).not.toBeInTheDocument();
   });
 
   it("shows only the retirement decisions allowed by the scoped response", async () => {
@@ -151,6 +155,21 @@ describe("dialog recovery states", () => {
         />
       </MemoryRouter>,
     );
+
+  it("explains conditional recovery in the Start Print Run dialog's current run", () => {
+    renderPrintDialog({
+      printJobId: "job-queued",
+      authoritativeProgressJob: {
+        id: "job-queued", createdAt: "2026-12-07T15:38:10Z", status: "PENDING",
+        printMode: "LOCAL_AGENT", quantity: 5, priorJobRecoveryRequired: true,
+      },
+    });
+
+    expect(screen.getByText("Previous print recovery required")).toBeInTheDocument();
+    expect(screen.getByText(/If its original signed receipt can be used/i)).toBeInTheDocument();
+    expect(screen.getByText(/resolve any competing active or queued runs first/i)).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for connector acceptance|continue automatically|identities released/i)).not.toBeInTheDocument();
+  });
 
   it("shows max per-run print quantity and constrains the quantity input", () => {
     renderPrintDialog({ readyToPrintCount: 919, maxRunQuantity: 919, printQuantity: "919" });

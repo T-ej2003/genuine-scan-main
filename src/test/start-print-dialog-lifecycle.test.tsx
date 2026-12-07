@@ -85,6 +85,9 @@ describe("Start print run dialogue lifecycle", () => {
     render(<Wrapper><MountedPrintDialog /></Wrapper>);
     fireEvent.click(screen.getByRole("button", { name: "Open print run" }));
     expect(await screen.findByText("Previous print recovery required")).toBeInTheDocument();
+    expect(screen.getAllByText(/If its original signed receipt can be used/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/resolve any competing active or queued runs first/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/continue automatically|identities released/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start print run" })).toBeDisabled();
     expect(apiClient.createPrintJob).not.toHaveBeenCalled();
   });
