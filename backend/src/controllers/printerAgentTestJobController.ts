@@ -1,6 +1,9 @@
+import { diagnosticAttempt } from "../services/printerDiagnosticChallenge";
+import { extractIdempotencyKey } from "../services/idempotencyService";
+import { publishPrinterConnectionChangeForUser } from "../services/printerConnectionService";
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
-import { Prisma, UserRole } from "@prisma/client";
+import { PrinterConnectionType, Prisma, UserRole, type Printer } from "@prisma/client";
 import { z } from "zod";
 import type { AuthRequest } from "../middleware/auth";
 import { mutatePrintingTestLabelJob } from "../rls-waves/session-c/c02/printingLifecycleRepository";
@@ -21,6 +24,22 @@ import { verifyLocalAgentRequest } from "../services/localAgentRequestAuthServic
 import { localAgentErrorResponse } from "./printerAgentJobController";
 
 const diagnosticUnknownSchema = z.object({ recoveryDiagnosticId: z.string().uuid() }).strict();
+const pendingDiagnosticSchema = z.object({
+  pendingLocalAgentTestLabel: z.object({
+    testJobId: z.string().uuid(),
+    expiresAt: z.string().datetime({ offset: true }),
+    status: z.enum(["CLAIMED", "ACKED", "FAILED"]),
+    claimedAt: z.string().min(1),
+  }),
+});
+
+export const projectDiagnosticRecovery = (printer: Pick<Printer, "connectionType" | "metadata">) => {
+  if (printer.connectionType !== PrinterConnectionType.LOCAL_AGENT) return null;
+  const parsed = pendingDiagnosticSchema.safeParse(printer.metadata);
+  if (!parsed.success) return null;
+  const { testJobId, expiresAt } = parsed.data.pendingLocalAgentTestLabel;
+  return { diagnosticId: testJobId, expiresAt };
+};
 
 export const requestDiagnosticUnknown = async (req: AuthRequest, res: Response, printerId: string) => {
   if (req.user?.role !== UserRole.MANUFACTURER_ADMIN) {
@@ -47,6 +66,71 @@ export const requestDiagnosticUnknown = async (req: AuthRequest, res: Response, 
     console.error("Printer diagnostic recovery request failed", { requestId, code: known?.code });
     return res.status(500).json({ success: false, error: "Could not request printer test recovery." });
   }
+};
+
+const verifyDiagnosticSchema = z.object({
+  diagnosticId: z.string().uuid(),
+  verificationCode: z.string().regex(/^[0-9]{6}$/),
+  readableLabelConfirmed: z.literal(true),
+}).strict();
+
+const verificationErrors = {
+  DIAGNOSTIC_NOT_ACKNOWLEDGED: [409, "Wait for the connector to acknowledge the test."],
+  DIAGNOSTIC_STATE_CHANGED: [409, "The original printer test is no longer available for verification."],
+  IDEMPOTENCY_CONFLICT: [409, "This verification request was already used."],
+  DIAGNOSTIC_VERIFICATION_EXPIRED: [410, "The verification window has expired."],
+  DIAGNOSTIC_VERIFICATION_INCORRECT: [422, "The code did not match. Check the printed label and try again."],
+  DIAGNOSTIC_VERIFICATION_ATTEMPTS_EXHAUSTED: [429, "No verification attempts remain for this label."],
+} as const;
+
+export const verifyPrinterDiagnostic = async (req: AuthRequest, res: Response) => {
+  if (req.user?.role !== UserRole.MANUFACTURER_ADMIN) {
+    return res.status(403).json({ success: false, error: "Access denied" });
+  }
+  const parsed = verifyDiagnosticSchema.safeParse(req.body);
+  const printerId = z.string().uuid().safeParse(req.params.printerId);
+  const idempotencyKey = extractIdempotencyKey(req.headers) ||
+    (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : null);
+  if (!parsed.success || !printerId.success || !idempotencyKey || idempotencyKey.length > 160) {
+    return res.status(400).json({ success: false, code: "INVALID_DIAGNOSTIC_VERIFICATION_REQUEST",
+      error: "Enter the six-digit code and confirm that the test label is readable." });
+  }
+
+  const { diagnosticId, verificationCode } = parsed.data;
+  const boundary = { capability: req.databaseSessionCapability,
+    requestId: String((req as AuthRequest & { requestId?: string }).requestId || ""), printerId: printerId.data };
+  try {
+    const context = await mutatePrintingTestLabelJob({ ...boundary, operation: "OPERATOR_CONTEXT", job: { testJobId: diagnosticId } });
+    const result = context?.binding && context?.keyId
+      ? await mutatePrintingTestLabelJob({ ...boundary, operation: "OPERATOR_VERIFY", job: {
+        testJobId: diagnosticId, binding: context.binding,
+        ...diagnosticAttempt({ keyId: context.keyId, binding: context.binding, code: verificationCode,
+          actorId: req.user.userId, idempotencyKey }),
+      } })
+      : { status: "DIAGNOSTIC_STATE_CHANGED" };
+    if (result?.status === "OPERATOR_VERIFIED") {
+      publishPrinterConnectionChangeForUser(req.user.userId);
+      return res.json({ success: true, data: {
+        diagnosticId, status: "OPERATOR_VERIFIED", evidenceType: "OPERATOR_ATTESTED", verifiedAt: result.verifiedAt,
+      } });
+    }
+    const code = String(result?.status || "");
+    if (Object.hasOwn(verificationErrors, code)) {
+      const [status, error] = verificationErrors[code as keyof typeof verificationErrors];
+      if (status === 422 || status === 429) publishPrinterConnectionChangeForUser(req.user.userId);
+      return res.status(status).json({ success: false, code, error, data: {
+        ...(typeof result.attemptsRemaining === "number" ? { attemptsRemaining: result.attemptsRemaining } : {}),
+        ...(typeof result.recoveryEligibleAt === "string" ? { recoveryEligibleAt: result.recoveryEligibleAt } : {}),
+      } });
+    }
+  } catch (error: unknown) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.meta?.code === "42501" || error.meta?.code === "P0002")) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    console.error("Diagnostic verification failed", { requestId: boundary.requestId });
+  }
+  return res.status(500).json({ success: false, error: "Could not verify the printer test." });
 };
 
 const connectorBoundary = (req: Request, parsed: any, registration: any) => ({

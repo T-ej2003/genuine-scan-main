@@ -195,6 +195,59 @@ describe("printing api request control", () => {
     expect((options?.headers as Record<string, string>)["x-idempotency-key"]).toContain("printer-test-label");
   });
 
+  it("reuses one ambiguous diagnostic intent and starts a fresh intent after receiving its result", async () => {
+    const queued = new Map<string, string>();
+    const seenKeys: string[] = [];
+    const request = vi.fn(async (_endpoint: string, options?: RequestInit) => {
+      const key = (options?.headers as Record<string, string>)["x-idempotency-key"];
+      seenKeys.push(key);
+      if (!queued.has(key)) queued.set(key, `diagnostic-${queued.size + 1}`);
+      if (seenKeys.length === 1) return { success: false, status: 0, unknownOutcome: true };
+      if (seenKeys.length === 2) return { success: true, status: 202 };
+      return { success: true, status: 200, data: { diagnosticId: queued.get(key) } };
+    });
+    const api = createPrintingApi(createCore(request));
+
+    await api.testPrinterLabel("intent-printer", true);
+    await api.testPrinterLabel("intent-printer", true);
+    const [reconciled, duplicate] = await Promise.all([
+      api.testPrinterLabel("intent-printer", true),
+      api.testPrinterLabel("intent-printer", true),
+    ]);
+    expect(reconciled.data.diagnosticId).toBe("diagnostic-1");
+    expect(duplicate).toEqual(reconciled);
+    expect(seenKeys).toHaveLength(3);
+    expect(new Set(seenKeys).size).toBe(1);
+
+    const replacement = await api.testPrinterLabel("intent-printer", true);
+
+    expect(replacement.data.diagnosticId).toBe("diagnostic-2");
+    expect(seenKeys[3]).not.toBe(seenKeys[0]);
+    expect(seenKeys).toEqual(seenKeys.map(key => expect.stringMatching(
+      /^printer-test-label:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+    )));
+    expect(queued.size).toBe(2);
+  });
+
+  it("starts a fresh diagnostic after the server settles the exact unanswered intent", async () => {
+    const keys: string[] = [];
+    const request = vi.fn(async (_endpoint: string, options?: RequestInit) => {
+      keys.push((options?.headers as Record<string, string>)["x-idempotency-key"]);
+      return { success: false, status: 0, unknownOutcome: true };
+    });
+    const api = createPrintingApi(createCore(request));
+
+    await api.testPrinterLabel("settled-intent", true);
+    await api.testPrinterLabel("settled-intent", true, crypto.randomUUID());
+    expect(keys[1]).toBe(keys[0]);
+
+    const settledIntentId = keys[0].slice("printer-test-label:".length);
+    await api.testPrinterLabel("settled-intent", true, settledIntentId);
+    expect(keys[2]).not.toBe(keys[0]);
+    await api.testPrinterLabel("settled-intent", true, settledIntentId);
+    expect(keys[3]).toBe(keys[2]);
+  });
+
   it("deduplicates concurrent printer status requests", async () => {
     let resolveRequest: ((response: ApiResponse<RequestPayload>) => void) | null = null;
     const request = vi.fn(

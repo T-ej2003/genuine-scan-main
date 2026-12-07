@@ -1,3 +1,4 @@
+import { createDiagnosticChallenge } from "./printerDiagnosticChallenge";
 import { createHash, randomUUID } from "crypto";
 import {
   PrintPayloadType,
@@ -67,10 +68,16 @@ export type PrinterTestLabelResult = {
   deviceJobRef: string | null;
   dispatchedAt: string;
   confirmedAt: string;
+  diagnosticId?: string;
+  dispatchExpiresAt?: string;
+  verificationMode?: "OPERATOR_CHALLENGE";
 };
 
 type GatewayPrinterTestClaim = {
   executionGeneration?: string | null;
+  sealedPayload?: string;
+  verificationBinding?: string;
+  verificationKeyId?: string;
   testJobId: string;
   connectionType: "NETWORK_DIRECT" | "NETWORK_IPP" | "LOCAL_AGENT";
   code: string;
@@ -391,12 +398,19 @@ const enqueueGatewayPrinterTestJob = (params: {
 const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
   printer: RegisteredPrinterWithStatus;
   actorUserId: string;
+  operatorChallenge?: boolean;
+  intentId?: string;
   boundary: { capability: string; requestId: string };
   onDispatchStateChange?: (state: "not_dispatched" | "queue_uncertain" | "dispatch_started" | "confirmed") => void;
 }): Promise<PrinterTestLabelResult> => {
   const context = buildPrinterTestScanContext(params);
   const now = new Date();
-  const payloadContent = buildKnownGoodDiagnosticZplPayload();
+  const testJobId = randomUUID();
+  const legacyPayload = params.operatorChallenge ? null : buildKnownGoodDiagnosticZplPayload();
+  const payload = legacyPayload === null
+    ? createDiagnosticChallenge([testJobId, params.actorUserId, params.printer.orgId || "", params.printer.licenseeId || "",
+      params.printer.id, params.printer.printerRegistrationId || ""])
+    : { payloadContent: legacyPayload, payloadHash: sha256Hex(legacyPayload) };
   params.onDispatchStateChange?.("queue_uncertain");
   let stored;
   try {
@@ -405,7 +419,8 @@ const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
       operation: "QUEUE",
       printerId: params.printer.id,
       job: {
-        testJobId: randomUUID(),
+        testJobId,
+        ...(params.operatorChallenge && params.intentId ? { intentId: params.intentId } : {}),
         status: "PENDING",
         createdAt: now.toISOString(),
         expiresAt: new Date(now.getTime() + PRINTER_TEST_LABEL_TIMEOUT_MS).toISOString(),
@@ -426,8 +441,7 @@ const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
         calibrationProfile: (params.printer.calibrationProfile as Record<string, unknown> | null) || null,
         jobNumber: `SETUP-TEST-${context.code}`,
         payloadType: PrintPayloadType.ZPL,
-        payloadContent,
-        payloadHash: sha256Hex(payloadContent),
+        ...payload,
         commandLanguage: PrinterLanguageKind.ZPL,
       },
     });
@@ -440,9 +454,12 @@ const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
   return {
     outcome: "queued",
     message: stored?.idempotent
-      ? "A live setup test label is already queued. Keep MSCQR Connector running until it prints and confirms."
-      : "Live setup test label queued. Keep MSCQR Connector 2026.6.26 running until it prints and confirms.",
-    confirmationMode: "LOCAL_QUEUE",
+      ? "A test label is already queued. Wait for the printed verification code."
+      : "Test label queued. Keep the connector running while the printer test is in progress.",
+    confirmationMode: stored?.verificationMode === "OPERATOR_CHALLENGE" ? null : "LOCAL_QUEUE",
+    ...(stored?.verificationMode === "OPERATOR_CHALLENGE" ? {
+      diagnosticId: stored.testJobId, dispatchExpiresAt: stored.expiresAt, verificationMode: "OPERATOR_CHALLENGE" as const,
+    } : {}),
     connectionType: PrinterConnectionType.LOCAL_AGENT,
     deliveryMode: PrinterDeliveryMode.DIRECT,
     payloadType: (stored?.payloadType || PrintPayloadType.ZPL) as PrintPayloadType,
@@ -749,6 +766,8 @@ const dispatchDirectRawTestLabel = async (params: {
 export const printTestLabelForRegisteredPrinter = async (params: {
   printer: RegisteredPrinterWithStatus;
   actorUserId: string;
+  operatorChallenge?: boolean;
+  intentId?: string;
   boundary: { capability: string; requestId: string };
   onDispatchStateChange?: (state: "not_dispatched" | "queue_uncertain" | "dispatch_started" | "confirmed") => void;
 }) => {

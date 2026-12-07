@@ -35,6 +35,20 @@ export const localPrinterSchema = z
 
 export const localPrinterArraySchema = z.array(localPrinterSchema);
 
+export const diagnosticVerificationSchema = z.object({
+  diagnosticId: z.string().uuid(),
+  printerId: z.string(),
+  status: z.enum(["READY_TO_TEST", "WAITING_FOR_ACK", "AWAITING_OPERATOR", "ATTEMPTS_EXHAUSTED", "EXPIRED",
+    "OPERATOR_VERIFIED", "RECOVERY_REQUIRED", "RECOVERY_REQUESTED", "UNKNOWN"]),
+  dispatchExpiresAt: z.string().datetime({ offset: true }),
+  verificationExpiresAt: z.string().datetime({ offset: true }).nullable(),
+  recoveryEligibleAt: z.string().datetime({ offset: true }).nullable(),
+  settledIntentId: z.string().uuid().nullable().optional(),
+  attemptsRemaining: z.number().int().min(0).max(5).nullable(),
+  verifiedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type DiagnosticVerificationDTO = z.infer<typeof diagnosticVerificationSchema>;
+
 export const printerConnectionStatusSchema = z
   .object({
     connected: z.boolean(),
@@ -43,6 +57,7 @@ export const printerConnectionStatusSchema = z
     degraded: z.boolean().optional(),
     compatibilityReason: z.string().nullable().optional(),
     eligibleForPrinting: z.boolean(),
+    diagnosticVerification: diagnosticVerificationSchema.nullable().optional(),
     diagnosticRecoveryRequired: z.boolean().optional(),
     diagnosticRecoveryId: z.string().uuid().nullable().optional(),
     diagnosticRecoveryRequested: z.boolean().optional(),
@@ -109,6 +124,11 @@ export const registeredPrinterSchema = z
     deliveryMode: z.enum(["DIRECT", "SITE_GATEWAY"]).optional(),
     nativePrinterId: z.string().nullable().optional(),
     printerRegistrationId: z.string().nullable().optional(),
+    diagnosticVerification: diagnosticVerificationSchema.nullable().optional(),
+    diagnosticRecovery: z.object({
+      diagnosticId: z.string().uuid(),
+      expiresAt: z.string().datetime({ offset: true }),
+    }).nullable().optional(),
     virtualQueue: z.boolean().optional(),
     isActive: z.boolean(),
     isDefault: z.boolean().optional(),

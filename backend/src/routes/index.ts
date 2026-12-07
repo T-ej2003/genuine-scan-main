@@ -207,6 +207,7 @@ import {
   ackLocalAgentPrinterTestJob,
   confirmLocalAgentPrinterTestJob,
   failLocalAgentPrinterTestJob,
+  verifyPrinterDiagnostic,
 } from "../controllers/printerAgentTestJobController";
 import {
   createNetworkPrinter,
@@ -1952,6 +1953,19 @@ protectedMutationRouter.post(
   printMutationActorLimiter,
   requireCsrf,
   testPrinterLabel
+);
+protectedMutationRouter.post(
+  "/manufacturer/printers/:printerId/test-label/verify",
+  printMutationPreAuthRouteLimiter,
+  authenticate,
+  requireOpsUser,
+  requireRecentSensitiveAuth,
+  enforceTenantIsolation,
+  printMutationRouteLimiter,
+  printMutationIpLimiter,
+  printMutationActorLimiter,
+  requireCsrf,
+  verifyPrinterDiagnostic
 );
 protectedMutationRouter.post(
   "/manufacturer/printers/:id/discover",

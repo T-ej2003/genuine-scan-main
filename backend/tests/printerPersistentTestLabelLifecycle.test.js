@@ -82,6 +82,7 @@ mockModule("rls-waves/session-c/c02/printingLifecycleRepository.js", {
       return { ...current, available: true };
     }
     if (job.testJobId !== current.testJobId) return { matched: false };
+    if (operation === "CONFIRM" && current.verificationMode === "OPERATOR_CHALLENGE") return { matched: false };
     const status = operation === "ACK" ? "ACKED" : operation === "CONFIRM" ? "CONFIRMED" : "FAILED";
     printer.metadata.pendingLocalAgentTestLabel = { ...current, status };
     if (operation === "CONFIRM") {
@@ -129,7 +130,7 @@ const connectorBoundary = {
   queueMode = "reject";
   await assert.rejects(
     () => printTestLabelForRegisteredPrinter({
-      printer, actorUserId: "manufacturer-local-test-1", boundary,
+      printer, actorUserId: "manufacturer-local-test-1", operatorChallenge: true, boundary,
       onDispatchStateChange: (state) => dispatchStates.push(state),
     }),
     /SQL rejected queue before commit/,
@@ -140,7 +141,7 @@ const connectorBoundary = {
   queueMode = "commit-lost";
   await assert.rejects(
     () => printTestLabelForRegisteredPrinter({
-      printer, actorUserId: "manufacturer-local-test-1", boundary,
+      printer, actorUserId: "manufacturer-local-test-1", operatorChallenge: true, boundary,
       onDispatchStateChange: (state) => dispatchStates.push(state),
     }),
     /Queue response lost after commit/,
@@ -151,7 +152,7 @@ const connectorBoundary = {
   assert(committedJob, "the durable queue must retain an ambiguously committed job");
   queueMode = "normal";
   const recovered = await printTestLabelForRegisteredPrinter({
-    printer, actorUserId: "manufacturer-local-test-1", boundary,
+    printer, actorUserId: "manufacturer-local-test-1", operatorChallenge: true, boundary,
     onDispatchStateChange: (state) => dispatchStates.push(state),
   });
   assert.equal(printer.metadata.pendingLocalAgentTestLabel.testJobId, committedJob.testJobId,
@@ -164,6 +165,7 @@ const connectorBoundary = {
   const queued = await printTestLabelForRegisteredPrinter({
     printer,
     actorUserId: "manufacturer-local-test-1",
+    operatorChallenge: true,
     boundary,
     onDispatchStateChange: (state) => dispatchStates.push(state),
   });
@@ -171,6 +173,31 @@ const connectorBoundary = {
   assert.deepEqual(dispatchStates, ["queue_uncertain", "dispatch_started"], "durable queue acceptance starts dispatch");
   assert(printer.metadata.pendingLocalAgentTestLabel, "queued setup test job should be persisted on printer metadata");
   assert(!printer.metadata.lastTestLabelConfirmedAt, "queued setup test must not mark the printer confirmed");
+  assert.equal(queued.verificationMode, "OPERATOR_CHALLENGE");
+  assert.equal(queued.confirmationMode, null);
+  assert(!("sealedPayload" in queued));
+  assert(!("payloadHash" in queued));
+  const { openDiagnosticPayload, diagnosticAttempt } = require("../dist/services/printerDiagnosticChallenge");
+  const stored = printer.metadata.pendingLocalAgentTestLabel;
+  const digits = /Verification code: ([0-9]{6})/.exec(openDiagnosticPayload(stored))[1];
+  const secrets = { current: process.env.JWT_SECRET_CURRENT, previous: process.env.JWT_SECRET_PREVIOUS };
+  try {
+    process.env.JWT_SECRET_PREVIOUS = secrets.current || process.env.JWT_SECRET;
+    process.env.JWT_SECRET_CURRENT = "synthetic-next-diagnostic-test-key-only";
+    const rotatedPayload = openDiagnosticPayload(stored);
+    assert.match(rotatedPayload, /Verification code: [0-9]{6}/);
+    assert.equal(diagnosticAttempt({
+      keyId: stored.verificationKeyId, binding: stored.verificationBinding, code: digits,
+      actorId: "operator", idempotencyKey: "synthetic-attempt",
+    }).candidate, stored.verifier);
+    delete process.env.JWT_SECRET_PREVIOUS;
+    assert.throws(() => openDiagnosticPayload(stored), /DIAGNOSTIC_KEY_UNAVAILABLE/);
+  } finally {
+    if (secrets.current === undefined) delete process.env.JWT_SECRET_CURRENT;
+    else process.env.JWT_SECRET_CURRENT = secrets.current;
+    if (secrets.previous === undefined) delete process.env.JWT_SECRET_PREVIOUS;
+    else process.env.JWT_SECRET_PREVIOUS = secrets.previous;
+  }
 
   const claim = await claimLocalAgentPrinterTestJob({ printerIds: [printer.id], connectorBoundary });
   assert(claim, "persisted setup test job should be claimable by any backend task");
@@ -187,7 +214,7 @@ const connectorBoundary = {
   assert.equal(acknowledged, true, "connector ack should update the persistent setup test job");
   assert.equal(printer.metadata.pendingLocalAgentTestLabel.status, "ACKED", "ack should be persisted");
 
-  const confirmed = await confirmLocalAgentPrinterTestJob({
+  const confirm = () => confirmLocalAgentPrinterTestJob({
     printerId: printer.id,
     testJobId: claim.testJobId,
     payloadType: claim.payloadType,
@@ -196,7 +223,11 @@ const connectorBoundary = {
     metadata: { payloadHash: claim.payloadHash },
     connectorBoundary,
   });
-  assert.equal(confirmed, true, "connector confirm should update the persistent setup test job");
+  assert.equal(await confirm(), false, "a connector frame must never settle an operator challenge");
+  assert(!printer.metadata.lastTestLabelConfirmedAt);
+  // A retained diagnostic without operator challenge fields keeps its original flow.
+  delete printer.metadata.pendingLocalAgentTestLabel.verificationMode;
+  assert.equal(await confirm(), true, "legacy diagnostic retains its connector confirmation contract");
   assert(printer.metadata.lastTestLabelConfirmedAt, "connector confirm should record setup test proof");
   assert.doesNotThrow(
     () => assertPrinterTestLabelConfirmed(printer),
@@ -207,6 +238,7 @@ const connectorBoundary = {
   const other = await printTestLabelForRegisteredPrinter({
     printer,
     actorUserId: "manufacturer-local-test-1",
+    operatorChallenge: true,
     boundary,
   });
   const otherClaim = await claimLocalAgentPrinterTestJob({ printerIds: [printer.id], connectorBoundary });

@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useToast } from "@/hooks/use-toast";
 import { OtherSavedPrinters } from "@/components/printing/OtherSavedPrinters";
-import { PrinterDiagnosticRecovery } from "@/components/printing/PrinterDiagnosticRecovery";
+import { isWaitingForPrinterDiagnosticAck, PrinterDiagnosticRecovery } from "@/components/printing/PrinterDiagnosticRecovery";
 import { PrinterQueueRemediation } from "@/components/printing/PrinterQueueRemediation";
 import { PrinterZplSetupNotice } from "@/components/printing/PrinterZplSetupNotice";
 import apiClient from "@/lib/api-client";
@@ -379,8 +379,8 @@ export default function PrinterSetupPage() {
   const otherPrinters = registeredPrinters.filter((printer) => !currentPrinters.includes(printer));
   const helperReadiness = useMemo(() => buildSecurePrintReadiness(remoteStatus), [remoteStatus]);
   const connectorConnected = remoteStatus?.connected === true && !remoteStatus.stale;
-  const testRequiresRecovery = (printer: RegisteredPrinterDTO) => Boolean(
-    remoteStatus?.diagnosticRecoveryRequired && printer.connectionType === "LOCAL_AGENT"
+  const testRequiresRecovery = (printer: RegisteredPrinterDTO) => Boolean(isWaitingForPrinterDiagnosticAck(remoteStatus, printer.id)
+    || remoteStatus?.diagnosticRecoveryRequired && printer.connectionType === "LOCAL_AGENT"
       && printer.printerRegistrationId === remoteStatus.registrationId
       && (!remoteStatus.printerId && !remoteStatus.selectedPrinterId
         || printer.id === remoteStatus.printerId || printer.nativePrinterId === remoteStatus.printerId
@@ -569,14 +569,14 @@ export default function PrinterSetupPage() {
     }
   });
   };
-
   const testExistingPrinter = async (printerId: string) => {
     const printer = currentPrinters.find(row => row.id === printerId);
     if (!printer || testRequiresRecovery(printer) || testingPrinterId === printerId) return;
     return runSingleFlightAction(`test-existing-printer:${printerId}`, async () => {
       setTestingPrinterId(printerId);
       try {
-        const response = await apiClient.testPrinterLabel(printerId);
+        const response = await apiClient.testPrinterLabel(printerId, detectedPlatform === "windows" && printer.connectionType === "LOCAL_AGENT",
+          remoteStatus?.diagnosticVerification?.printerId === printerId ? remoteStatus.diagnosticVerification.settledIntentId : undefined);
         const data = (response.data as PrinterTestLabelResponse | undefined) || undefined;
         const queued = response.success && data?.outcome === "queued";
         const confirmed = response.success && data?.outcome === "confirmed";

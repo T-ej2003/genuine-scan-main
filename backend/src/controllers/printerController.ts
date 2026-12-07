@@ -16,7 +16,7 @@ import { createSensitiveActionApproval, SENSITIVE_ACTION_KEYS } from "../service
 import {
   extractIdempotencyKey,
 } from "../services/idempotencyService";
-import { requestDiagnosticUnknown } from "./printerAgentTestJobController";
+import { projectDiagnosticRecovery, requestDiagnosticUnknown } from "./printerAgentTestJobController";
 import { mapPrinterIdempotencyError } from "./printerIdempotencyResponse";
 import { networkPrinterSchema, networkPrinterUpdateSchema, printerIdParamSchema } from "./printerRequestSchemas";
 import {
@@ -79,7 +79,7 @@ const resolveScope = (req: AuthRequest) => ({
   licenseeId: getEffectiveLicenseeId(req),
 });
 
-const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
+const validatePrinterTransport = async (req: AuthRequest, printer: any, operatorRetest = false) => {
   let ok = false;
   let detail = "Printer is not ready.";
   let latencyMs: number | null = null;
@@ -91,7 +91,8 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
       operation: "PRINTER_STATUS",
       subjectId: req.user!.userId,
     });
-    const ready = status?.trusted && status?.connected && status?.eligibleForPrinting;
+    const ready = status?.trusted && status?.connected && (status?.eligibleForPrinting ||
+      (operatorRetest && status?.eligibleForDiagnostic === true));
     const selected = status?.registrationId && status.registrationId === printer.printerRegistrationId &&
       status?.printerId && [printer.id, printer.nativePrinterId].includes(status.printerId);
     diagnosticRecoveryRequired = Boolean(selected && status.diagnosticRecoveryRequired);
@@ -157,6 +158,7 @@ export const listPrinters = async (req: AuthRequest, res: Response) => {
 
     return res.json({ success: true, data: rows.map((printer: Printer) => ({
       ...printer,
+      diagnosticRecovery: projectDiagnosticRecovery(printer),
       virtualQueue: printer.connectionType === PrinterConnectionType.LOCAL_AGENT &&
         isVirtualPrinterIdentity(printer.nativePrinterId, printer.name, printer.model),
     })) });
@@ -360,6 +362,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     const printerId = paramsParsed.data.id;
 
     if (req.body?.recoveryDiagnosticId !== undefined) return requestDiagnosticUnknown(req, res, printerId);
+    const operatorChallenge = req.body?.verificationMode === "OPERATOR_CHALLENGE";
     const scope = resolveScope(req);
     try {
       const key = String(extractIdempotencyKey(req.headers as any, req.body as any) || "").trim();
@@ -370,7 +373,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
         action: "PRINTER_TEST_LABEL" as const,
         actorScope: `tenant:${scope.licenseeId || scope.orgId || "none"}:user:${scope.userId}:printer:${printerId}`,
         key,
-        payload: { printerId },
+        payload: operatorChallenge ? { printerId, verificationMode: "OPERATOR_CHALLENGE" } : { printerId },
       };
       idempotency = { ...(await beginPrintingIdempotency(context)), context };
     } catch (error) {
@@ -408,7 +411,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
         error: "A previous diagnostic still needs reconciliation. Verify its outcome before sending another label.",
       });
     };
-    const validation = await validatePrinterTransport(req, printer);
+    const validation = await validatePrinterTransport(req, printer, operatorChallenge);
     if (validation.diagnosticRecoveryRequired) return reconciliationRequired();
 
     if (!validation.ok) {
@@ -443,7 +446,8 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     try {
       const result = await printTestLabelForRegisteredPrinter({
         printer: printer as any,
-        actorUserId: scope.userId,
+        actorUserId: scope.userId, operatorChallenge,
+        intentId: /^printer-test-label:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(diagnosticContext.key)?.[1],
         onDispatchStateChange: (state) => { dispatchState.current = state; },
         boundary: {
           capability: printingCapability(req),

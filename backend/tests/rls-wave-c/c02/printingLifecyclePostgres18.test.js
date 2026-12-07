@@ -691,6 +691,34 @@ async function main() {
   psql(admin, `BEGIN;
 ${acceptanceRepairSql}
 COMMIT;`);
+  const operatorSql = direction => readFileSync(path.join(__dirname,
+    "../../../../scripts/rls/production-successor/operator-diagnostic", direction + ".sql"), "utf8")
+    .replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_");
+  const operatorFingerprint = () => psql(admin, `SELECT md5(jsonb_agg(jsonb_build_array(
+    p.proname,pg_get_functiondef(p.oid),p.proowner,p.proacl) ORDER BY p.proname)::text)
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='app_rls'
+    AND p.proname IN ('printing_readiness','printing_printer_administration','printing_test_label_job','printing_create_job','printing_connector_event')`);
+  const predecessorOperatorFingerprint = operatorFingerprint();
+  const operatorForward = operatorSql("forward");
+  denied(admin, `BEGIN;
+${operatorForward}
+SELECT 1/0;
+COMMIT;`, /division by zero/);
+  assert.equal(operatorFingerprint(), predecessorOperatorFingerprint);
+  psql(admin, `BEGIN;
+${operatorForward}
+COMMIT;`);
+  const successorOperatorFingerprint = operatorFingerprint();
+  assert.notEqual(successorOperatorFingerprint, predecessorOperatorFingerprint);
+  psql(admin, `BEGIN;
+${operatorSql("rollback")}
+COMMIT;`);
+  assert.equal(operatorFingerprint(), predecessorOperatorFingerprint);
+  psql(admin, `BEGIN;
+${operatorForward}
+COMMIT;`);
+  assert.equal(operatorFingerprint(), successorOperatorFingerprint);
+
 
   denied(app, hold("REQUEST"), /MAINTENANCE_HOLD_DENIED/);
   assert.equal(json(app, socketClaim(sessionB)).available, false);
@@ -1137,6 +1165,17 @@ COMMIT;`);
   assert.equal(json(app, `SELECT app_rls.printing_connector_identity(
     'LOCAL_AGENT','printing-agent','printing-device','${ids.printer}',NULL,NULL,'VERIFY'
   )`).eligibleForPrinting, true, "legacy compatibility attestation remains available after relink");
+  const readLegacyPrinterStatus = () => json(app, `SELECT app_rls.printing_readiness(
+    '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+  const legacyNativeQueue = readLegacyPrinterStatus();
+  assert.equal(legacyNativeQueue.registrationId, ids.registration);
+  assert.equal(legacyNativeQueue.selectedPrinterId, "printing-native");
+  assert.equal(legacyNativeQueue.eligibleForPrinting, true, "legacy signed queue identity resolves the saved printer");
+  psql(admin, `UPDATE public."Printer" SET metadata=coalesce(metadata,'{}'::jsonb)||'{"operatorVerificationRequired":true}'::jsonb
+    WHERE id='${ids.printer}'`);
+  assert.equal(readLegacyPrinterStatus().eligibleForPrinting, false,
+    "legacy queue identity must not bypass enrolled configuration verification");
+  psql(admin, `UPDATE public."Printer" SET metadata=metadata-'operatorVerificationRequired' WHERE id='${ids.printer}'`);
   const testJobId = "50000000-0000-4000-8000-000000000901";
   const queuedTest = json(app, `SELECT app_rls.printing_test_label_job(
     '${caps.maker}','${requestId()}','QUEUE','${ids.printer}','{}'::jsonb,
@@ -1281,7 +1320,7 @@ COMMIT;`);
   ) /* printing_test_label_lock_order_probe */`);
   const [registrationResult, createResult, diagnosticResult] = await Promise.all([registrationHolder, createAttempt, diagnosticAttempt]);
   assert.equal(registrationResult.status, 0, registrationResult.output);
-  assert.equal(createResult.status, 0, createResult.output);
+  assert.equal(createResult.status, 0, `Legacy device-confirmed setup must admit a production job: ${createResult.output}`);
   assert.equal(diagnosticResult.status, 0, diagnosticResult.output);
   assert.equal(JSON.parse(diagnosticResult.output).available, false);
   const created = JSON.parse(createResult.output);
@@ -1754,14 +1793,14 @@ COMMIT;`);
   const { signAccessToken }=require("../../../dist/services/auth/tokenService");
   const { sealCookieToken }=require("../../../dist/services/auth/cookieTokenProtectionService");
   const server=await new Promise(resolve=>{const server=createBackendApp().listen(0,"127.0.0.1",()=>resolve(server));});
-  const httpList=async(name,expected,extraHeaders={})=>{
+  const httpList=async(name,expected,extraHeaders={},endpoint="print-reissue-requests",httpServer=server)=>{
     const role=name==="maker"?"MANUFACTURER_ADMIN":"LICENSEE_ADMIN";
     const scopeVersion=name==="maker"?psql(admin,`SELECT to_char("updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId"='${ids.maker}' AND "licenseeId"='${ids.licenseeA}'`):null;
     const headers=name?{
       authorization:`Bearer ${signAccessToken({userId:ids[name],email:"printing-http@example.invalid",role,sessionId:ids[`${name}Refresh`],orgId:name==="outsider"?ids.orgB:ids.orgA,licenseeId:name==="outsider"?ids.licenseeB:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
       "x-database-session-capability":sealCookieToken(caps[name],"auth.database-session"),...extraHeaders,
     }:extraHeaders;
-    const response=await fetch(`http://127.0.0.1:${server.address().port}/api/manufacturer/print-reissue-requests`,{headers});
+    const response=await fetch(`http://127.0.0.1:${httpServer.address().port}/api/manufacturer/${endpoint}`,{headers});
     assert.equal(response.status,expected,`printing list HTTP status ${response.status}`);
     return response.json();
   };
@@ -3123,9 +3162,9 @@ COMMIT;`);
   psql(admin, `INSERT INTO public."PrinterRegistration"(id,"userId","orgId","licenseeId","deviceFingerprint","agentId","publicKeyPem","trustStatus","approvedAt","updatedAt")
     VALUES ('${diagnosticRegistration}','${ids.maker}','${ids.orgA}','${ids.licenseeA}','diagnostic-device','diagnostic-agent',
       '${signingPublicKey.replace(/'/g, "''")}','TRUSTED',now(),now());
-    INSERT INTO public."Printer"(id,name,"connectionType","commandLanguage","nativePrinterId","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","agentId","deviceFingerprint","isActive","updatedAt")
-    VALUES ('${diagnosticPrinter}','Diagnostic Zebra','LOCAL_AGENT','ZPL','diagnostic-queue','${diagnosticRegistration}',
-      '${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}','diagnostic-agent','diagnostic-device',true,now());`);
+    INSERT INTO public."Printer"(id,name,model,"connectionType","commandLanguage","nativePrinterId","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","agentId","deviceFingerprint","isActive","capabilitySummary","updatedAt")
+    VALUES ('${diagnosticPrinter}','ZDesigner ZT410-300dpi ZPL','ZT410','LOCAL_AGENT','ZPL','diagnostic-queue','${diagnosticRegistration}',
+      '${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}','diagnostic-agent','diagnostic-device',true,'{"languages":["ZPL"],"dpi":300}'::jsonb,now());`);
   assert.equal(json(app, sessionSql("OPEN", diagnosticSession, {
     connectionId: randomUUID(), helloNonce: `signed_hello_${diagnosticSession}`, expirySeconds: 3600,
     printerId: diagnosticPrinter, selectedPrinterId: "diagnostic-queue",
@@ -3163,11 +3202,32 @@ COMMIT;`);
   assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
   assert.equal(json(app, diagnosticMessage("ACK", { testJobId: unknownId, metadata: { deviceJobRef: "synthetic-original-spool" } })).status, "ACKED");
   assert.equal(json(app, diagnosticMessage("COMPLETION_UNAVAILABLE", { testJobId: unknownId })).status, "ACKED");
+  const recoveryReadServer = await new Promise(resolve => {
+    const listener = createBackendApp().listen(0, "127.0.0.1", () => resolve(listener));
+  });
+  try {
+    const deadline = psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'expiresAt' FROM public."Printer" WHERE id='${diagnosticPrinter}'`);
+    const ownPrinters = await httpList("maker", 200, {}, "printers", recoveryReadServer);
+    assert.deepEqual(ownPrinters.data.find(row => row.id === diagnosticPrinter)?.diagnosticRecovery, {
+      diagnosticId: unknownId, expiresAt: deadline,
+    });
+    assert(Date.parse(deadline) > Date.now());
+    const foreignPrinters = await httpList("outsider", 200, {}, "printers", recoveryReadServer);
+    assert(!foreignPrinters.data.some(row => row.id === diagnosticPrinter), "foreign scope must not expose the recovery deadline");
+  } finally {
+    await new Promise(resolve => recoveryReadServer.close(resolve));
+  }
   denied(app, recoverAsUnknown(caps.maker), /DIAGNOSTIC_STATE_CHANGED/);
   expireRecoveryDiagnostic();
   assert.match(psql(app, recoverAsUnknown(caps.outsider), true, true), /ERROR:\s+42501:\s+PRINTING_TEST_LABEL_DENIED/);
   denied(app, recoverAsUnknown(caps.maker, ids.foreignPrinter), /query returned no rows|PRINTING_TEST_LABEL_DENIED/);
   denied(app, recoverAsUnknown(caps.maker, diagnosticPrinter, unclaimed), /DIAGNOSTIC_STATE_CHANGED/);
+  const operatorAdmissionBatch = randomUUID();
+  const operatorAdmissionQr = randomUUID();
+  psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","sampleScanPolicy","updatedAt")
+    VALUES('${operatorAdmissionBatch}','Operator admission','${ids.licenseeA}','${ids.maker}','OP-1','OP-1',1,'CODES_GENERATED','{"mode":"ONE_PER_PRINT_JOB"}',now());
+    INSERT INTO public."QRCode"(id,code,"displayCode","licenseeId","batchId",status,"updatedAt")
+    VALUES('${operatorAdmissionQr}','${operatorAdmissionQr}','OP-1','${ids.licenseeA}','${operatorAdmissionBatch}','ALLOCATED',now());`);
   const inventoryBefore = psql(admin, `SELECT jsonb_object_agg(status,count) FROM
     (SELECT status,count(*) FROM public."QRCode" GROUP BY status) buckets`);
   psql(admin, `INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"updatedAt")
@@ -3216,8 +3276,296 @@ COMMIT;`);
     testJobId: legacyDiagnosticId, recoveryRequestId: legacyFence.recoveryRequestId, payloadHash: legacyFence.payloadHash,
   })).status, "UNKNOWN");
   denied(app, diagnosticMessage("CONFIRM", { testJobId: legacyDiagnosticId }), /DIAGNOSTIC_STATE_CHANGED/);
-  assert.equal(queueRecoveryDiagnostic(randomUUID()).status, "PENDING");
-  assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
+  const { createDiagnosticChallenge } = require("../../../dist/services/printerDiagnosticChallenge");
+  const operatorHello = { type: "hello", registrationId: diagnosticRegistration, agentId: "diagnostic-agent",
+    deviceFingerprint: "diagnostic-device", selectedPrinterId: "diagnostic-queue", connectorVersion: "2026.12.6.1",
+    nonce: randomUUID(), issuedAt: new Date().toISOString(),
+    printerHealth: { capabilities: { supportsPersistentPrintSession: true } } };
+  operatorHello.signature = sessionSigning.signPrinterAgentPayload(signingPrivateKey,
+    sessionSigning.buildPrinterAgentSessionPayload({ ...operatorHello, messageType: "hello" }));
+  const operatorSession = await signedSessionBoundary.openTrustedPrinterAgentSession(operatorHello);
+  let operatorSequence = 0;
+  const signedOperatorMessage = (type, extra = {}) => {
+    const frame = { type, sessionId: operatorSession.id, messageSeq: ++operatorSequence,
+      nonce: randomUUID(), issuedAt: new Date().toISOString(), ...extra };
+    frame.signature = sessionSigning.signPrinterAgentPayload(signingPrivateKey,
+      sessionSigning.buildPrinterAgentSessionPayload({ ...frame, messageType: type,
+        registrationId: diagnosticRegistration, agentId: operatorHello.agentId, deviceFingerprint: operatorHello.deviceFingerprint,
+        selectedPrinterId: operatorHello.selectedPrinterId, connectorVersion: operatorHello.connectorVersion }));
+    return frame;
+  };
+  const sendOperator = (type, extra) =>
+    signedSessionBoundary.handleTrustedSessionProgressMessage(operatorSession, signedOperatorMessage(type, extra));
+  const refreshOperatorHealth = () => sendOperator("heartbeat", {
+    printerHealth: { healthVersion: 1, selectedPrinterId: operatorHello.selectedPrinterId,
+      observedAt: new Date().toISOString(), discovered: true, queueAvailable: true, online: true },
+  });
+  const readOperatorReadiness = () => json(app, `SELECT app_rls.printing_readiness(
+    '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+  const operatorProductionAdmission = () => `SELECT app_rls.printing_create_job(
+    '${caps.maker}','printing-create-job','${requestId()}','${operatorAdmissionBatch}','${diagnosticPrinter}',1,
+    NULL,NULL,'LOCAL_AGENT','ZPL',NULL,jsonb_build_array(jsonb_build_object(
+       'qrCodeId','${operatorAdmissionQr}','tokenNonce','${hash("operator-admission-nonce")}',
+       'tokenHash','${hash("operator-admission-token")}',
+       'tokenIssuedAt',clock_timestamp(),'tokenExpiresAt',clock_timestamp()+interval '1 minute')))`;
+  const assertProductionBlocked = () => {
+    assert.equal(readOperatorReadiness().eligibleForPrinting, false);
+    denied(app, operatorProductionAdmission(), /PRINTER_TEST_LABEL_REQUIRED/);
+  };
+  const operatorServer = await new Promise(resolve => {
+    const listener = createBackendApp().listen(0, "127.0.0.1", () => resolve(listener));
+  });
+  try {
+    const operatorCase = async ({ exhaust, faultProof = false, lateAck = false, firstAttempt = false, expiryRace = false }) => {
+      const testJobId = randomUUID();
+      const intentId = randomUUID();
+      const resourcePath = `/diagnostic-${testJobId}`;
+      psql(admin, `UPDATE public."Printer" SET "resourcePath"='${resourcePath}' WHERE id='${diagnosticPrinter}'`);
+      const challenge = createDiagnosticChallenge([testJobId, ids.maker, ids.orgA, ids.licenseeA,
+        diagnosticPrinter, diagnosticRegistration]);
+      const input = { testJobId, intentId, status: "PENDING", expiresAt: new Date(Date.now() + 90_000).toISOString(),
+        code: "TEST", payloadType: "ZPL", printerRegistrationId: diagnosticRegistration, ...challenge };
+      const queued = json(app, `SELECT app_rls.printing_test_label_job('${caps.maker}','${requestId()}',
+        'QUEUE','${diagnosticPrinter}','{}'::jsonb,'${JSON.stringify(input)}'::jsonb)`);
+      assert.equal(queued.status, "PENDING");
+      assert.equal(queued.sealedPayload, undefined);
+      await refreshOperatorHealth();
+      assertProductionBlocked();
+      const claim = await signedSessionBoundary.buildNextPrintChunkForSession(operatorSession);
+      assert.equal(claim.type, "test_label");
+      assert.equal(claim.testJobId, testJobId);
+      const challengeCode = /Verification code: ([0-9]{6})/.exec(claim.payloadContent)[1];
+      assert.equal(claim.verifier, undefined);
+      assert.equal(claim.sealedPayload, undefined);
+      assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false,
+        "the challenge has only one printable claim");
+      const ack = { testJobId, deviceJobRef: "winspool-id:diagnostic-queue:42",
+        payloadHash: challenge.payloadHash, printPath: "windows-raw-zpl" };
+      await assert.rejects(sendOperator("test_ack", { ...ack, payloadHash: hash("other") }), /Raw query failed|DIAGNOSTIC_STATE_CHANGED/);
+      await assert.rejects(sendOperator("test_ack", { ...ack, deviceJobRef: "winspool-id:foreign:42" }),
+        /Raw query failed|DIAGNOSTIC_STATE_CHANGED/);
+      if (lateAck) psql(admin, `UPDATE public."Printer" SET metadata=jsonb_set(metadata,
+        '{pendingLocalAgentTestLabel,expiresAt}',to_jsonb(clock_timestamp())) WHERE id='${diagnosticPrinter}'`);
+      if (lateAck) {
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, null);
+        assert.equal(readOperatorReadiness().diagnosticRecoveryRequired, true);
+        assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false);
+        assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status'
+          FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "CLAIMED");
+      }
+      assert.equal((await sendOperator("test_ack", ack)).ok, true);
+      if (lateAck) {
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, null);
+        assert.equal(readOperatorReadiness().diagnosticRecoveryRequired, true);
+        assert.equal(psql(admin, `SELECT coalesce(metadata->'pendingLocalAgentTestLabel'->>'verificationExpiresAt','absent')
+          FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "absent");
+        const late = await psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId));
+        assert.equal(late.status, 0);
+        const fence = json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id));
+        assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", { testJobId, recoveryRequestId: fence.recoveryRequestId,
+          payloadHash: challenge.payloadHash }, "0", operatorSession.id)).status, "UNKNOWN");
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, intentId);
+        return;
+      }
+      const deadline = psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'verificationExpiresAt'
+        FROM public."Printer" WHERE id='${diagnosticPrinter}'`);
+      assert(Date.parse(deadline) > Date.now());
+      assertProductionBlocked();
+      assert.equal((await sendOperator("test_ack", ack)).ok, true);
+      assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'verificationExpiresAt'
+        FROM public."Printer" WHERE id='${diagnosticPrinter}'`), deadline);
+      assert.equal((await sendOperator("test_completion_unavailable", { testJobId })).ok, true);
+      await assert.rejects(sendOperator("test_confirmed", ack), /Raw query failed|DIAGNOSTIC_STATE_CHANGED/);
+      denied(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId), /DIAGNOSTIC_STATE_CHANGED/);
+      const printerResponse = await httpList("maker", 200, {}, "printers", operatorServer);
+      const projected = printerResponse.data.find(row => row.id === diagnosticPrinter);
+      assert.equal(projected.diagnosticVerification.status, "AWAITING_OPERATOR");
+      for (const secret of [challenge.verifier, challenge.sealedPayload, challenge.payloadHash, challenge.verificationBinding]) {
+        assert(!JSON.stringify(printerResponse).includes(secret));
+      }
+      assert(!JSON.stringify(printerResponse).includes("Verification code:"));
+      const scopeVersion=psql(admin,`SELECT to_char("updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId"='${ids.maker}' AND "licenseeId"='${ids.licenseeA}'`);
+      const verify = async (verificationCode, idempotencyKey = randomUUID(), diagnosticId = testJobId, printerId = diagnosticPrinter) => {
+        const response = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${printerId}/test-label/verify`, {
+          method: "POST", headers: { "content-type": "application/json", "x-idempotency-key": idempotencyKey,
+            authorization: `Bearer ${signAccessToken({userId:ids.maker,email:"printing-http@example.invalid",role:"MANUFACTURER_ADMIN",
+              sessionId:ids.makerRefresh,orgId:ids.orgA,licenseeId:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
+            "x-database-session-capability":sealCookieToken(caps.maker,"auth.database-session") },
+          body: JSON.stringify({ diagnosticId, verificationCode, readableLabelConfirmed: true }),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      assert.equal((await verify(challengeCode, randomUUID(), randomUUID())).status, 409);
+      if (firstAttempt) {
+        const signedOut = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${diagnosticPrinter}/test-label/verify`, {
+          method: "POST", headers: { "content-type": "application/json", "x-idempotency-key": randomUUID() },
+          body: JSON.stringify({ diagnosticId:testJobId, verificationCode:challengeCode, readableLabelConfirmed:true }),
+        });
+        assert.equal(signedOut.status,401);
+        assert.equal((await verify(challengeCode, randomUUID(), testJobId, ids.foreignPrinter)).status,403);
+        psql(admin,`UPDATE public."Printer" SET "resourcePath"='/operator-fixture-change' WHERE id='${diagnosticPrinter}'`);
+        assert.equal((await verify(challengeCode)).status,409);
+        psql(admin,`UPDATE public."Printer" SET "resourcePath"='${resourcePath}' WHERE id='${diagnosticPrinter}'`);
+        const [correct, recovery] = await Promise.all([
+          verify(challengeCode), psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId)),
+        ]);
+        assert.equal(correct.status,200, JSON.stringify(correct.body));
+        assert.notEqual(recovery.status,0);
+        return;
+      }
+      if (expiryRace) {
+        psql(admin,`UPDATE public."Printer" SET metadata=jsonb_set(jsonb_set(metadata,
+          '{pendingLocalAgentTestLabel,verificationExpiresAt}',to_jsonb(clock_timestamp())),
+          '{pendingLocalAgentTestLabel,recoveryEligibleAt}',to_jsonb(clock_timestamp())) WHERE id='${diagnosticPrinter}'`);
+        const [expired, recovery] = await Promise.all([
+          verify(challengeCode), psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId)),
+        ]);
+        assert([409,410].includes(expired.status), JSON.stringify(expired.body));
+        assert.equal(recovery.status,0);
+        const fence = json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id));
+        assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", { testJobId, recoveryRequestId:fence.recoveryRequestId,
+          payloadHash:challenge.payloadHash }, "0", operatorSession.id)).status,"UNKNOWN");
+        return;
+      }
+      const wrong = challengeCode === "000000" ? "000001" : "000000";
+      const firstKey = randomUUID();
+      const first = await verify(wrong, firstKey);
+      assert.equal(first.status, 422, JSON.stringify(first.body));
+      assert.equal(first.body.data.attemptsRemaining, 4);
+      assertProductionBlocked();
+      assert.deepEqual(await verify(wrong, firstKey), first);
+      assert.equal((await verify(challengeCode, firstKey)).status, 409);
+      const others = await Promise.all([verify(wrong), verify(wrong), verify(wrong)]);
+      assert.deepEqual(others.map(result => result.body.data?.attemptsRemaining).sort(), [1,2,3]);
+      const lastKey = randomUUID();
+      if (faultProof) {
+        for (const [table, predicate] of [
+          ["AuditLog", `action <> 'PRINTER_TEST_LABEL_OPERATOR_VERIFIED'`],
+          ["SecurityEventOutbox", `coalesce(payload->>'action','') <> 'PRINTER_TEST_LABEL_OPERATOR_VERIFIED'`],
+        ]) {
+          const constraint = `"operator_verification_fixture_fault"`;
+          psql(admin, `BEGIN; SET LOCAL ROLE "mscqr_rls_cert_owner";
+            ALTER TABLE public."${table}" ADD CONSTRAINT ${constraint} CHECK (${predicate}) NOT VALID; COMMIT;`);
+          try {
+            assert.equal((await verify(challengeCode, lastKey)).status, 500);
+            const pending = json(admin, `SELECT metadata->'pendingLocalAgentTestLabel' FROM public."Printer"
+              WHERE id='${diagnosticPrinter}'`);
+            assert.equal(pending.status, "ACKED");
+            assert.equal(pending.verificationAttempts.length, 4);
+            assert.equal(psql(admin, `SELECT count(*) FROM public."AuditLog" WHERE action='PRINTER_TEST_LABEL_OPERATOR_VERIFIED'
+              AND details->>'testJobId'='${testJobId}'`), "0");
+          } finally {
+            psql(admin, `BEGIN; SET LOCAL ROLE "mscqr_rls_cert_owner";
+              ALTER TABLE public."${table}" DROP CONSTRAINT ${constraint}; COMMIT;`);
+          }
+        }
+      }
+      const final = await verify(exhaust ? wrong : challengeCode, lastKey);
+      assert.equal(final.status, exhaust ? 429 : 200, JSON.stringify(final.body));
+      assert.deepEqual(await verify(exhaust ? wrong : challengeCode, lastKey), final);
+      if (exhaust) {
+        assert.equal((await verify(challengeCode)).status, 429);
+        assertProductionBlocked();
+        psql(admin, `UPDATE public."Printer" SET metadata=jsonb_set(metadata,
+          '{pendingLocalAgentTestLabel,recoveryEligibleAt}',to_jsonb(now()-interval '1 second')) WHERE id='${diagnosticPrinter}'`);
+        assert.equal(json(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId)).status, "WAITING_FOR_CONNECTOR");
+        const fence = json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id));
+        assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", { testJobId,
+          recoveryRequestId: fence.recoveryRequestId, payloadHash: challenge.payloadHash }, "0", operatorSession.id)).status, "UNKNOWN");
+        assertProductionBlocked();
+        return;
+      }
+      assert.equal(final.body.data.evidenceType, "OPERATOR_ATTESTED");
+      assert.equal((await sendOperator("test_completion_unavailable", { testJobId })).ok, true);
+      const settled = json(admin, `SELECT metadata->'pendingLocalAgentTestLabel' FROM public."Printer"
+        WHERE id='${diagnosticPrinter}'`);
+      assert.equal(settled.confirmedAt, undefined);
+      assert.equal(settled.ackMetadata.deviceJobRef, ack.deviceJobRef);
+      assert.equal(settled.verifier, undefined);
+      assert.equal(psql(admin, `SELECT count(*) FROM public."AuditLog" WHERE action='PRINTER_TEST_LABEL_OPERATOR_VERIFIED'
+        AND details->>'testJobId'='${testJobId}'`), "1");
+      assert.equal(psql(admin, `SELECT count(*) FROM public."SecurityEventOutbox" WHERE payload->>'action'='PRINTER_TEST_LABEL_OPERATOR_VERIFIED'
+        AND payload->'details'->>'testJobId'='${testJobId}'`), "1");
+      const updated = await httpList("maker", 200, {}, "printers", operatorServer);
+      assert.equal(updated.data.find(row => row.id === diagnosticPrinter).diagnosticVerification.status, "OPERATOR_VERIFIED");
+      await refreshOperatorHealth();
+      assert.equal(readOperatorReadiness().eligibleForPrinting, true);
+      assert.equal(json(app, `BEGIN; ${operatorProductionAdmission()}; ROLLBACK;`).job.status, "PENDING");
+      psql(admin,`UPDATE public."Printer" SET "resourcePath"='/operator-retest' WHERE id='${diagnosticPrinter}'`);
+      const changed = json(app, `SELECT app_rls.printing_readiness(
+        '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+      assert.equal(changed.diagnosticVerification.status, "READY_TO_TEST");
+      assert.equal(changed.eligibleForPrinting, false, "a changed configuration remains blocked for production");
+      assert.equal(changed.eligibleForDiagnostic, true, "a changed configuration may print the replacement diagnostic");
+      assertProductionBlocked();
+      const queueReplacement = (intentId) => fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${diagnosticPrinter}/test-label`, {
+        method:"POST", headers: { "content-type":"application/json", "x-idempotency-key":`printer-test-label:${intentId}`,
+          authorization:`Bearer ${signAccessToken({userId:ids.maker,email:"printing-http@example.invalid",role:"MANUFACTURER_ADMIN",
+            sessionId:ids.makerRefresh,orgId:ids.orgA,licenseeId:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
+          "x-database-session-capability":sealCookieToken(caps.maker,"auth.database-session") },
+        body: JSON.stringify({ verificationMode:"OPERATOR_CHALLENGE" }),
+      });
+      const replacementIntentId = randomUUID();
+      const replacement = await queueReplacement(replacementIntentId);
+      const replacementBody = await replacement.json();
+      assert.equal(replacement.status, 200, JSON.stringify(replacementBody));
+      const replaced = replacementBody.data;
+      assert.equal(replaced.outcome, "queued");
+      assert.notEqual(replaced.diagnosticId, testJobId);
+      const replay = await queueReplacement(replacementIntentId);
+      assert.equal(replay.status, 200);
+      assert.equal((await replay.json()).data.diagnosticId, replaced.diagnosticId);
+      assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, null);
+      assertProductionBlocked();
+      psql(admin, `UPDATE public."Printer" SET metadata=jsonb_set(metadata,
+        '{pendingLocalAgentTestLabel,expiresAt}',to_jsonb(clock_timestamp())) WHERE id='${diagnosticPrinter}'`);
+      assert.equal(readOperatorReadiness().diagnosticVerification.status, "EXPIRED");
+      assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
+      assertProductionBlocked();
+      assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false);
+      const expiredDiagnostic = json(admin, `SELECT jsonb_build_object('status', job->>'status', 'dispatchEvidence',
+        job ?| ARRAY['claimedAt','ackedAt','ackMetadata','serverClaim','serverBoundAck','recoveryRequestId'])
+        FROM public."Printer" p CROSS JOIN LATERAL (SELECT p.metadata->'pendingLocalAgentTestLabel' AS job) diagnostic
+        WHERE p.id='${diagnosticPrinter}'`);
+      assert.deepEqual(expiredDiagnostic, { status: "EXPIRED", dispatchEvidence: false });
+      assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
+      assertProductionBlocked();
+
+      const newIntentId = randomUUID();
+      const retry = await queueReplacement(newIntentId);
+      const retryBody = await retry.json();
+      assert.equal(retry.status, 200, JSON.stringify(retryBody));
+      assert.notEqual(retryBody.data.diagnosticId, replaced.diagnosticId);
+      const retryClaim = await signedSessionBoundary.buildNextPrintChunkForSession(operatorSession);
+      assert.equal(retryClaim.testJobId, retryBody.data.diagnosticId);
+      const retryCode = /Verification code: ([0-9]{6})/.exec(retryClaim.payloadContent)[1];
+      assert.equal((await sendOperator("test_ack", { ...ack, testJobId: retryClaim.testJobId,
+        payloadHash: retryClaim.payloadHash })).ok, true);
+      assertProductionBlocked();
+      const retryVerified = await verify(retryCode, randomUUID(), retryClaim.testJobId);
+      assert.equal(retryVerified.status, 200, JSON.stringify(retryVerified.body));
+      assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, newIntentId);
+      assert.equal(readOperatorReadiness().eligibleForPrinting, true);
+      assert.equal(json(app, `BEGIN; ${operatorProductionAdmission()}; ROLLBACK;`).job.status, "PENDING");
+      assert.equal(psql(admin, `SELECT metadata->'lastOperatorVerifiedDiagnostic'->'configuration'->>'resourcePath'
+        FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "/operator-retest");
+    };
+    // Prior fixture phases share this maker's limiter bucket. Start the separate operator
+    // scenario at the normal empty bucket without adjusting any application rate limits.
+    const redis = await require("../../../dist/services/redisService").getRedisClient();
+    await redis.del(`rl:public:print.mutation:actor:${hash(ids.maker).slice(0, 16)}:resource:global`);
+    await operatorCase({ lateAck:true });
+    await operatorCase({ firstAttempt:true });
+    await operatorCase({ expiryRace:true });
+    await operatorCase({ exhaust:true });
+    await operatorCase({ exhaust:false, faultProof:true });
+    assert.equal(psql(admin, `SELECT jsonb_object_agg(status,count) FROM
+      (SELECT status,count(*) FROM public."QRCode" GROUP BY status) buckets`), inventoryBefore);
+    assert.equal(psql(admin,`SELECT status FROM public."PrintJob" WHERE id='${oldQueued}'`), "PENDING");
+  } finally {
+    await new Promise(resolve => operatorServer.close(resolve));
+  }
 
   const rollback = readFileSync(
     path.resolve(__dirname, "../../../src/rls-waves/session-c/c02/printingLifecycleRollback.sql"),

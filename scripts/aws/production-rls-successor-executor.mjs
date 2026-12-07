@@ -14,18 +14,21 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const digest = (rows) => Object.fromEntries(Object.entries(hashProductionRlsCatalogue(rows))
   .map(([name, entries]) => [name, sha(canonicalJson(entries))]));
 
-export function readSuccessorPackage(direction, repositoryRoot = root) {
+export function readSuccessorPackage(direction, repositoryRoot = root, packageId = "acceptance-repair") {
   assert.ok(direction === "forward" || direction === "rollback");
-  const files = path.join(repositoryRoot, "scripts/rls/production-successor/acceptance-repair");
+  assert.ok(packageId === "acceptance-repair" || packageId === "operator-diagnostic", "Unknown fixed successor package");
+  const files = path.join(repositoryRoot, "scripts/rls/production-successor", packageId);
   const manifests = Object.fromEntries(["forward", "rollback"].map((name) => [
     name, fs.readFileSync(path.join(files, name + ".manifest.json")),
   ]));
   const manifest = JSON.parse(manifests[direction]);
   assert.equal(manifest.kind, "MSCQR_FIXED_RLS_SUCCESSOR_V1");
   assert.equal(manifest.direction, direction);
+  assert.equal(manifest.packageId ?? "acceptance-repair", packageId);
   assert.equal(manifest.database, "mscqr_production_rls_green_phase2");
   assert.equal(manifest.databaseResourceId, "db-3C27FYJOJ2IY27X7QGQG5YB4IM");
   const reverse = JSON.parse(manifests[direction === "forward" ? "rollback" : "forward"]);
+  assert.equal(reverse.packageId ?? "acceptance-repair", packageId);
   assert.deepEqual(manifest.before, reverse.after);
   assert.deepEqual(manifest.after, reverse.before);
   const sql = fs.readFileSync(path.join(files, direction + ".sql"), "utf8");
@@ -64,6 +67,7 @@ export function authenticateSuccessorApproval({ statement, signatureBase64 }, pk
   assert.equal(statement.source, source);
   assert.match(source, /^[a-f0-9]{40}$/);
   assert.equal(statement.direction, pkg.manifest.direction);
+  assert.equal(statement.packageId ?? "acceptance-repair", pkg.manifest.packageId ?? "acceptance-repair");
   assert.equal(statement.forwardManifestSha256, pkg.forwardManifestSha256);
   assert.equal(statement.rollbackManifestSha256, pkg.rollbackManifestSha256);
   assert.equal(statement.runnerSha256, sha(fs.readFileSync(fileURLToPath(import.meta.url))));
@@ -124,7 +128,7 @@ async function main() {
   try {
     assert.equal(process.argv.length, 2);
     const envelope = JSON.parse(process.env.MSCQR_SUCCESSOR_APPROVAL);
-    const pkg = readSuccessorPackage(envelope.statement.direction);
+    const pkg = readSuccessorPackage(envelope.statement.direction, undefined, envelope.statement.packageId);
     const statement = authenticateSuccessorApproval(envelope, pkg, process.env.RELEASE_GIT_SHA);
     const meta = new URL(process.env.ECS_CONTAINER_METADATA_URI_V4);
     assert.equal(meta.origin, "http://169.254.170.2");

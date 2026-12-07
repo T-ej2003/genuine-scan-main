@@ -2,6 +2,7 @@ import { BASE_URL, type ApiClientCore } from "@/lib/api/internal-client-core";
 import { createLocalAgentPrintingApi } from "@/lib/api/internal-client-local-agent";
 import { createPrintingOperationsApi } from "@/lib/api/internal-client-printing-operations";
 import { subscribeManagedEventSource } from "@/lib/api/managed-event-source";
+import { getRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import { normalizePrintJobView } from "@/lib/print-job-view";
 import {
   controlledPrinterMutation,
@@ -224,13 +225,23 @@ export const createPrintingApi = (core: ApiClientCore) => ({
     );
   },
 
-  async testPrinterLabel(printerId: string) {
-    const actionKey = buildPrinterActionKey("printer-test-label", [printerId]);
-    return controlledPrinterMutation(actionKey, () =>
+  async testPrinterLabel(printerId: string, operatorChallenge = false, settledIntentId?: string | null) {
+    const actionKey = JSON.stringify(["printer-test-label", getRequestCoordinatorScope(), printerId, operatorChallenge]);
+    return controlledPrinterMutation(actionKey, intentId =>
       core.request<any>(`/manufacturer/printers/${encodeURIComponent(printerId)}/test-label`, {
         method: "POST",
-        headers: { "x-idempotency-key": actionKey },
-      })
+        headers: { "x-idempotency-key": `printer-test-label:${intentId}` },
+        ...(operatorChallenge ? { body: JSON.stringify({ verificationMode: "OPERATOR_CHALLENGE" }) } : {}),
+      }), { settledId: settledIntentId }
+    );
+  },
+
+  async verifyPrinterDiagnostic(printerId: string, diagnosticId: string, verificationCode: string, idempotencyKey: string) {
+    return core.request<{ status?: "OPERATOR_VERIFIED"; attemptsRemaining?: number }>(
+      `/manufacturer/printers/${encodeURIComponent(printerId)}/test-label/verify`, {
+        method: "POST", headers: { "x-idempotency-key": idempotencyKey },
+        body: JSON.stringify({ diagnosticId, verificationCode, readableLabelConfirmed: true }),
+      }
     );
   },
 
