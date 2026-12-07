@@ -3442,6 +3442,23 @@ COMMIT;`);
         AND payload->'details'->>'testJobId'='${testJobId}'`), "1");
       const updated = await httpList("maker", 200, {}, "printers", operatorServer);
       assert.equal(updated.data.find(row => row.id === diagnosticPrinter).diagnosticVerification.status, "OPERATOR_VERIFIED");
+      psql(admin,`UPDATE public."Printer" SET "resourcePath"='/operator-retest' WHERE id='${diagnosticPrinter}'`);
+      const changed = json(app, `SELECT app_rls.printing_readiness(
+        '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+      assert.equal(changed.diagnosticVerification.status, "READY_TO_TEST");
+      assert.equal(changed.eligibleForPrinting, false, "a changed configuration remains blocked for production");
+      assert.equal(changed.eligibleForDiagnostic, true, "a changed configuration may print the replacement diagnostic");
+      const replacement = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${diagnosticPrinter}/test-label`, {
+        method:"POST", headers: { "content-type":"application/json", "x-idempotency-key":randomUUID(),
+          authorization:`Bearer ${signAccessToken({userId:ids.maker,email:"printing-http@example.invalid",role:"MANUFACTURER_ADMIN",
+            sessionId:ids.makerRefresh,orgId:ids.orgA,licenseeId:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
+          "x-database-session-capability":sealCookieToken(caps.maker,"auth.database-session") },
+        body: JSON.stringify({ verificationMode:"OPERATOR_CHALLENGE" }),
+      });
+      assert.equal(replacement.status, 200);
+      const replaced = (await replacement.json()).data;
+      assert.equal(replaced.outcome, "queued");
+      assert.notEqual(replaced.diagnosticId, testJobId);
     };
     // Prior fixture phases share this maker's limiter bucket. Start the separate operator
     // scenario at the normal empty bucket without adjusting any application rate limits.

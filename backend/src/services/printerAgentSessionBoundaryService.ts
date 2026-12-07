@@ -513,6 +513,8 @@ export const handleTrustedSessionProgressMessage = async (
           job: {
             testJobId: input.testJobId,
             metadata: { ...input.metadata, signedMessageDigest: hash(signedPayload) },
+            // The signature covers the ACK and claim identity. These fields come from the same
+            // authenticated socket and PostgreSQL checks them against the immutable server claim.
             serverBound: { payloadHash: message.payloadHash, queue: session.selectedPrinterId, printPath: message.printPath },
           },
         });

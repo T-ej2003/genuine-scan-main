@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "8001298f626e85a7a7d2e313323ae32e61d301c35131f6ed8f2bf7325294e161",
+  "sourceContractSha256": "0b6d11302bbf02e3df419d8018eb3095a2dd063e498851cff921e321a3e6f302",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -72,7 +72,7 @@
     },
     {
       "path": "scripts/rls/production-successor/operator-diagnostic/forward.sql",
-      "sha256": "673ba98642a7771827a2c755cd3dab0a0b8a80f22733b2ad840c5cfbf0a6b0ba"
+      "sha256": "4a3d30489e3b03bce4019c16695ecaf5966f67f998b8b68c9c40838d6d2e5f1b"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
@@ -452,7 +452,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:8001298f626e85a7a7d2e313323ae32e61d301c35131f6ed8f2bf7325294e161",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:0b6d11302bbf02e3df419d8018eb3095a2dd063e498851cff921e321a3e6f302",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

@@ -5389,18 +5389,9 @@ BEGIN
           'diagnosticRecoveryId',diagnostic.id,
           'diagnosticRecoveryRequested',coalesce(diagnostic.requested,false),
           'diagnosticVerification',diagnostic.verification,
-          'eligibleForPrinting',pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
-            AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized
-            AND coalesce((pa.metadata->>'connected')::boolean,false)
-        AND (pa.metadata->>'source' IS DISTINCT FROM 'PERSISTENT_SESSION'
-          OR pa.metadata->'printerHealth'->>'healthVersion'='1')
-        AND NOT EXISTS (SELECT 1 FROM public."PrinterAttestation" newer
-          WHERE newer."printerRegistrationId"=pa."printerRegistrationId"
-            AND newer.metadata->>'source'='PERSISTENT_SESSION'
-            AND (newer."createdAt",newer.id)>(pa."createdAt",pa.id))
-            AND NOT coalesce(diagnostic.pending,false)
-            AND coalesce(diagnostic.verification->>'status','')<>'READY_TO_TEST'
-            AND coalesce(pa.metadata->>'selectedPrinterId',pa.metadata->>'printerId','')<>'',
+          'eligibleForDiagnostic',coalesce(diagnostic_transport.ready,false),
+          'eligibleForPrinting',coalesce(diagnostic_transport.ready,false)
+            AND coalesce(diagnostic.verification->>'status','')<>'READY_TO_TEST',
           'connectionClass',CASE WHEN pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
             AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized
             THEN 'TRUSTED' ELSE 'BLOCKED' END,
@@ -5478,6 +5469,17 @@ BEGIN
             AND p."isActive" AND p."connectionType"='LOCAL_AGENT'
             AND device.test IS NOT NULL
       ) diagnostic ON true
+      CROSS JOIN LATERAL (SELECT pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
+            AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized
+            AND coalesce((pa.metadata->>'connected')::boolean,false)
+        AND (pa.metadata->>'source' IS DISTINCT FROM 'PERSISTENT_SESSION'
+          OR pa.metadata->'printerHealth'->>'healthVersion'='1')
+        AND NOT EXISTS (SELECT 1 FROM public."PrinterAttestation" newer
+          WHERE newer."printerRegistrationId"=pa."printerRegistrationId"
+            AND newer.metadata->>'source'='PERSISTENT_SESSION'
+            AND (newer."createdAt",newer.id)>(pa."createdAt",pa.id))
+            AND NOT coalesce(diagnostic.pending,false)
+            AND coalesce(pa.metadata->>'selectedPrinterId',pa.metadata->>'printerId','')<>'' AS ready) diagnostic_transport
     );
   END IF;
 

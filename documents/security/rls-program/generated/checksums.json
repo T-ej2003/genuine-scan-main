@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "algorithm": "sha256",
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "8001298f626e85a7a7d2e313323ae32e61d301c35131f6ed8f2bf7325294e161",
+  "sourceContractSha256": "0b6d11302bbf02e3df419d8018eb3095a2dd063e498851cff921e321a3e6f302",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "productionApprovalContractSha256": null,
   "sourceContractInputs": [
@@ -60,7 +60,7 @@
     },
     {
       "path": "scripts/rls/production-successor/operator-diagnostic/forward.sql",
-      "sha256": "673ba98642a7771827a2c755cd3dab0a0b8a80f22733b2ad840c5cfbf0a6b0ba"
+      "sha256": "4a3d30489e3b03bce4019c16695ecaf5966f67f998b8b68c9c40838d6d2e5f1b"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
@@ -417,32 +417,32 @@
   ],
   "files": {
     "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",
-    "10-roles.sql": "f8ce340d8b317e212baa4c232840547dc2bb251d22ad9dbc954ab6fce0ad8c86",
-    "15-migration-preflight.sql": "e65957444eb52a3d08ce4f6390de5d92e5165548a5f36df8ee8ede0d74660d56",
-    "11-ownership-grants.sql": "88371c0c9847552fe729096530392fb21f27414234efe96b39c9c320a26e389b",
-    "20-context-helpers.sql": "31ca59cc2e159c5d68821729572421c1cd17683a7afc3309fa2bce04d347602d",
-    "22-printing-upgrade.sql": "b13f01a702074065436bae0d9882723042e6a714bd570792ec486ea3fbc7c1b9",
-    "21-runtime-grants.sql": "2ce611e0ab280b4bed48c03605d41a4ed25c5bc7c6009a1a9f2bcda0818161c4",
-    "30-policies.sql": "9549f60b6bf6228d3d45297152582435ca4f4b1f023e8b85744343bbba8b84df",
-    "40-post-apply-verification.sql": "17f7fe1e75a9db33ca887452a4a59d0e9caaf7d2169004ce18a7a0ec7fe3e9eb",
+    "10-roles.sql": "6a959a86f5bf03b92eb24d511d434b0bc168fc35dd5d9918c0a1b5c1de1e2dff",
+    "15-migration-preflight.sql": "a35e8c2da0d892e89fc98797036bd41b123f8bb69f329edebb1d6335c17588f8",
+    "11-ownership-grants.sql": "0151961f07dc615816fe6110fc5d05cf29d12aaf3da7bef7b363fae5fa653056",
+    "20-context-helpers.sql": "af0a94e16931054b6625ae167a7ab9fee592d3ba26f5f0e9771ac177faf3646d",
+    "22-printing-upgrade.sql": "6dffc4f4e72c580f4bd5fe32123f0c40aba82858702bf048eec4966d70beb972",
+    "21-runtime-grants.sql": "ee16664d986b90f4e41dd0facd1cfc970ee9f001d51e4504ba6d5e52cc27572b",
+    "30-policies.sql": "3da39db5aee7c145d0f472bc26f3a98f0871016d10779e5d59c9f1775fd01347",
+    "40-post-apply-verification.sql": "b113c459aa4fe17117c11756f14f21b8bbc71ce8ea41126a54590b06dd9e2ef3",
     "50-certification-fixtures.sql": "78df5820fe2178a15078a8f82c5603a21f38b526085d36720c6d39438fa57deb",
-    "90-clean-room-role-cleanup.sql": "2f0572cbaf11aaf22ea7e5663762a8c5105c93d5eba35db891bf5a6422508b9a",
+    "90-clean-room-role-cleanup.sql": "f772004deee9e69351b118f3e5fb177cf7ab174d705262475db3061378eb51cf",
     "admin-bootstrap.sql": "5b4c0bcaa258038280d31bf4a85379d504809a04ec9205634ed4fc91494e46fb",
     "migration.sql": "ea5e0babccc4b268943d4e9ea7b28d0f6b7f1f9136edc7acb1b866082baf9e4a",
     "admin-ownership.sql": "a10897614902c090d720464868cdc616d36c4c367cc032de0bdf8007cfcae6be",
     "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
     "verification.sql": "aa4791230fb7e1b8f9bd8d26358e462fbc7c59d8dd91993a6bcd848310b7f0f5",
     "clean-room-cleanup.sql": "6e34330ad5addc0cb5918614f98933dd74daa517f5297a460a59c6de16a7c721",
-    "full-rls-implementation-manifest.json": "26ec727a9805374c530dc3ce35aff00f5176bd5b69e7bc5cfb830155e4d810e6",
-    "package-execution-report.json": "5742c3692b18baee827f8ea5fa209c604ec64531965dfed5f4392b8ce908b143",
+    "full-rls-implementation-manifest.json": "90546b439c5c9e89a75710df8f09579f13731d414ecc032647d8fbd6ad83f009",
+    "package-execution-report.json": "404bed3da9701abf4be5aaed6c3622f6494722f56bea6752840c720be9ff582c",
     "contract-only-implementation-inventory.json": "0c9185292b94689f035464ccbdb30b3e3c11ffe3ca3909c07db5b6bf20536bc5",
     "workflow-call-path-evidence.json": "b8699501b0572e91598f265d86c5b359b5f0c31da6920cfe9595137304c0fc4b",
-    "expected-catalog-snapshot.json": "816addcae818b266f2da97efe5c00928ffe905cad8dfd495160198b9ee38f82d",
+    "expected-catalog-snapshot.json": "ba70fbac22edb83214c418c5b8c3288259ec1bffdce2ca8d3dc11533221b855c",
     "column-privilege-report.json": "b9ca69dca59024cdb40debe65ca201919808ff69caa14545401bb4b40fda1b18",
     "privilege-diff-report.json": "d75120eb1743e5b3ecd03ba751af31ccc664e2ac070bb89639dd23351457e188",
     "ownership-diff-report.json": "8ca297eedbeca0d066b61f197cb81668a6e331a3345f4798bd1ac918418532e5",
     "force-rls-report.json": "e19743a078149bcd068622978d2aeba43fd6d6dadc56ff8f00301b12732f1be2",
     "policy-inventory-report.json": "c0fabd32ae98d4f234715e73769b80c8f8fc6d1209fcc6176642f63bd4a7512d",
-    "role-lifecycle-report.json": "0628480466695ff4fcbc09a889488b0ccc3f194a65b92b36d9a157b561f06e92"
+    "role-lifecycle-report.json": "ab5a314008b3cbc3eabda461a54481d286c855a2c4031797f18320d2238d7db4"
   }
 }

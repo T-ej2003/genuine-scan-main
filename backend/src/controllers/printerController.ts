@@ -79,7 +79,7 @@ const resolveScope = (req: AuthRequest) => ({
   licenseeId: getEffectiveLicenseeId(req),
 });
 
-const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
+const validatePrinterTransport = async (req: AuthRequest, printer: any, operatorRetest = false) => {
   let ok = false;
   let detail = "Printer is not ready.";
   let latencyMs: number | null = null;
@@ -91,7 +91,8 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any) => {
       operation: "PRINTER_STATUS",
       subjectId: req.user!.userId,
     });
-    const ready = status?.trusted && status?.connected && status?.eligibleForPrinting;
+    const ready = status?.trusted && status?.connected && (status?.eligibleForPrinting ||
+      (operatorRetest && status.diagnosticVerification?.status === "READY_TO_TEST" && status.eligibleForDiagnostic === true));
     const selected = status?.registrationId && status.registrationId === printer.printerRegistrationId &&
       status?.printerId && [printer.id, printer.nativePrinterId].includes(status.printerId);
     diagnosticRecoveryRequired = Boolean(selected && status.diagnosticRecoveryRequired);
@@ -410,7 +411,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
         error: "A previous diagnostic still needs reconciliation. Verify its outcome before sending another label.",
       });
     };
-    const validation = await validatePrinterTransport(req, printer);
+    const validation = await validatePrinterTransport(req, printer, operatorChallenge);
     if (validation.diagnosticRecoveryRequired) return reconciliationRequired();
 
     if (!validation.ok) {
