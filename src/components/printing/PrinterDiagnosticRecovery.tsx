@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -13,16 +13,26 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
 }) {
   const { toast } = useToast();
   const [closing, setClosing] = useState(false);
-  if (!status?.diagnosticRecoveryRequired) return null;
+  const [deadlineCheck, setDeadlineCheck] = useState(0);
 
-  const matchingPrinters = currentPrinters.filter(row => row.connectionType === "LOCAL_AGENT"
+  const matchingPrinters = status?.diagnosticRecoveryRequired ? currentPrinters.filter(row => row.connectionType === "LOCAL_AGENT"
     && row.printerRegistrationId === status.registrationId
     && [row.id, row.nativePrinterId].includes(status.selectedPrinterId)
-    && (!status.printerId || [row.id, row.nativePrinterId].includes(status.printerId)));
+    && (!status.printerId || [row.id, row.nativePrinterId].includes(status.printerId))) : [];
   const printer = matchingPrinters.length === 1 ? matchingPrinters[0] : undefined;
-  const diagnosticId = status.diagnosticRecoveryId;
+  const diagnosticId = status?.diagnosticRecoveryId;
+  const recovery = printer?.diagnosticRecovery;
+  const deadline = recovery && recovery.diagnosticId === diagnosticId ? Date.parse(recovery.expiresAt) : NaN;
+  const needsWait = Number.isFinite(deadline) && deadline > Date.now();
+  useEffect(() => {
+    if (!needsWait) return;
+    const timer = window.setTimeout(() => setDeadlineCheck(check => check + 1), Math.min(deadline - Date.now(), 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [deadline, deadlineCheck, needsWait]);
+
+  if (!status?.diagnosticRecoveryRequired) return null;
   const closeDiagnostic = async () => {
-    if (!printer || !diagnosticId || closing) return;
+    if (!printer || !diagnosticId || closing || !(Date.now() >= deadline)) return;
     setClosing(true);
     try {
       const result = await apiClient.closeDiagnosticAsUnknown(printer.id, diagnosticId);
@@ -48,10 +58,15 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
       )}
       {status.diagnosticRecoveryRequested ? (
         <p className="text-sm">Waiting for the selected connector to finish closing the test. Keep it running.</p>
+      ) : printer && diagnosticId && Number.isFinite(deadline) ? (
+        <>
+          {needsWait && <p className="text-sm">The test is still unresolved. You can close it as unknown after {new Date(deadline).toLocaleString(undefined, { timeZoneName: "short" })}.</p>}
+          <Button type="button" variant="outline" disabled={closing || needsWait} onClick={() => void closeDiagnostic()}>
+            Close previous test as unknown
+          </Button>
+        </>
       ) : printer && diagnosticId ? (
-        <Button type="button" variant="outline" disabled={closing} onClick={() => void closeDiagnostic()}>
-          Close previous test as unknown
-        </Button>
+        <p className="text-sm">The recovery deadline is unavailable. Refresh printer status to check the original test.</p>
       ) : (
         <p className="text-sm">Connect the original printer and refresh its status.</p>
       )}

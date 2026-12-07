@@ -16,7 +16,7 @@ import { createSensitiveActionApproval, SENSITIVE_ACTION_KEYS } from "../service
 import {
   extractIdempotencyKey,
 } from "../services/idempotencyService";
-import { requestDiagnosticUnknown } from "./printerAgentTestJobController";
+import { projectDiagnosticRecovery, requestDiagnosticUnknown } from "./printerAgentTestJobController";
 import { mapPrinterIdempotencyError } from "./printerIdempotencyResponse";
 import { networkPrinterSchema, networkPrinterUpdateSchema, printerIdParamSchema } from "./printerRequestSchemas";
 import {
@@ -157,6 +157,7 @@ export const listPrinters = async (req: AuthRequest, res: Response) => {
 
     return res.json({ success: true, data: rows.map((printer: Printer) => ({
       ...printer,
+      diagnosticRecovery: projectDiagnosticRecovery(printer),
       virtualQueue: printer.connectionType === PrinterConnectionType.LOCAL_AGENT &&
         isVirtualPrinterIdentity(printer.nativePrinterId, printer.name, printer.model),
     })) });

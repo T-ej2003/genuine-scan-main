@@ -1754,14 +1754,14 @@ COMMIT;`);
   const { signAccessToken }=require("../../../dist/services/auth/tokenService");
   const { sealCookieToken }=require("../../../dist/services/auth/cookieTokenProtectionService");
   const server=await new Promise(resolve=>{const server=createBackendApp().listen(0,"127.0.0.1",()=>resolve(server));});
-  const httpList=async(name,expected,extraHeaders={})=>{
+  const httpList=async(name,expected,extraHeaders={},endpoint="print-reissue-requests",httpServer=server)=>{
     const role=name==="maker"?"MANUFACTURER_ADMIN":"LICENSEE_ADMIN";
     const scopeVersion=name==="maker"?psql(admin,`SELECT to_char("updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId"='${ids.maker}' AND "licenseeId"='${ids.licenseeA}'`):null;
     const headers=name?{
       authorization:`Bearer ${signAccessToken({userId:ids[name],email:"printing-http@example.invalid",role,sessionId:ids[`${name}Refresh`],orgId:name==="outsider"?ids.orgB:ids.orgA,licenseeId:name==="outsider"?ids.licenseeB:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
       "x-database-session-capability":sealCookieToken(caps[name],"auth.database-session"),...extraHeaders,
     }:extraHeaders;
-    const response=await fetch(`http://127.0.0.1:${server.address().port}/api/manufacturer/print-reissue-requests`,{headers});
+    const response=await fetch(`http://127.0.0.1:${httpServer.address().port}/api/manufacturer/${endpoint}`,{headers});
     assert.equal(response.status,expected,`printing list HTTP status ${response.status}`);
     return response.json();
   };
@@ -3163,6 +3163,21 @@ COMMIT;`);
   assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
   assert.equal(json(app, diagnosticMessage("ACK", { testJobId: unknownId, metadata: { deviceJobRef: "synthetic-original-spool" } })).status, "ACKED");
   assert.equal(json(app, diagnosticMessage("COMPLETION_UNAVAILABLE", { testJobId: unknownId })).status, "ACKED");
+  const recoveryReadServer = await new Promise(resolve => {
+    const listener = createBackendApp().listen(0, "127.0.0.1", () => resolve(listener));
+  });
+  try {
+    const deadline = psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'expiresAt' FROM public."Printer" WHERE id='${diagnosticPrinter}'`);
+    const ownPrinters = await httpList("maker", 200, {}, "printers", recoveryReadServer);
+    assert.deepEqual(ownPrinters.data.find(row => row.id === diagnosticPrinter)?.diagnosticRecovery, {
+      diagnosticId: unknownId, expiresAt: deadline,
+    });
+    assert(Date.parse(deadline) > Date.now());
+    const foreignPrinters = await httpList("outsider", 200, {}, "printers", recoveryReadServer);
+    assert(!foreignPrinters.data.some(row => row.id === diagnosticPrinter), "foreign scope must not expose the recovery deadline");
+  } finally {
+    await new Promise(resolve => recoveryReadServer.close(resolve));
+  }
   denied(app, recoverAsUnknown(caps.maker), /DIAGNOSTIC_STATE_CHANGED/);
   expireRecoveryDiagnostic();
   assert.match(psql(app, recoverAsUnknown(caps.outsider), true, true), /ERROR:\s+42501:\s+PRINTING_TEST_LABEL_DENIED/);

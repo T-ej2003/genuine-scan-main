@@ -109,6 +109,10 @@ export const registeredPrinterSchema = z
     deliveryMode: z.enum(["DIRECT", "SITE_GATEWAY"]).optional(),
     nativePrinterId: z.string().nullable().optional(),
     printerRegistrationId: z.string().nullable().optional(),
+    diagnosticRecovery: z.object({
+      diagnosticId: z.string().uuid(),
+      expiresAt: z.string().datetime({ offset: true }),
+    }).nullable().optional(),
     virtualQueue: z.boolean().optional(),
     isActive: z.boolean(),
     isDefault: z.boolean().optional(),

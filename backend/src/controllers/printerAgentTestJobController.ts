@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
-import { Prisma, UserRole } from "@prisma/client";
+import { PrinterConnectionType, Prisma, UserRole, type Printer } from "@prisma/client";
 import { z } from "zod";
 import type { AuthRequest } from "../middleware/auth";
 import { mutatePrintingTestLabelJob } from "../rls-waves/session-c/c02/printingLifecycleRepository";
@@ -21,6 +21,22 @@ import { verifyLocalAgentRequest } from "../services/localAgentRequestAuthServic
 import { localAgentErrorResponse } from "./printerAgentJobController";
 
 const diagnosticUnknownSchema = z.object({ recoveryDiagnosticId: z.string().uuid() }).strict();
+const pendingDiagnosticSchema = z.object({
+  pendingLocalAgentTestLabel: z.object({
+    testJobId: z.string().uuid(),
+    expiresAt: z.string().datetime({ offset: true }),
+    status: z.enum(["CLAIMED", "ACKED", "FAILED"]),
+    claimedAt: z.string().min(1),
+  }),
+});
+
+export const projectDiagnosticRecovery = (printer: Pick<Printer, "connectionType" | "metadata">) => {
+  if (printer.connectionType !== PrinterConnectionType.LOCAL_AGENT) return null;
+  const parsed = pendingDiagnosticSchema.safeParse(printer.metadata);
+  if (!parsed.success) return null;
+  const { testJobId, expiresAt } = parsed.data.pendingLocalAgentTestLabel;
+  return { diagnosticId: testJobId, expiresAt };
+};
 
 export const requestDiagnosticUnknown = async (req: AuthRequest, res: Response, printerId: string) => {
   if (req.user?.role !== UserRole.MANUFACTURER_ADMIN) {

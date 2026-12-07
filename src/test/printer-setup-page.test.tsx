@@ -1,10 +1,11 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import PrinterSetupPage from "@/pages/PrinterSetup";
+import { PrinterDiagnosticRecovery } from "@/components/printing/PrinterDiagnosticRecovery";
 import apiClient from "@/lib/api-client";
 import { renderWithQueryClient } from "@/test/render-with-query-client";
 import { useManufacturerPrinterRuntime } from "@/features/printing/manufacturer-printer-runtime";
@@ -292,7 +293,8 @@ describe("PrinterSetupPage", () => {
     const registeredPrinters = [
       { ...registered, id: "old-profile", printerRegistrationId: "prior-registration" },
       { ...registered, id: "virtual-profile", printerRegistrationId: "current-registration", virtualQueue: true },
-      { ...registered, id: "current-profile", printerRegistrationId: "current-registration" },
+      { ...registered, id: "current-profile", printerRegistrationId: "current-registration",
+        diagnosticRecovery: { diagnosticId, expiresAt: "2020-01-01T00:00:00.000Z" } },
     ];
     const remoteStatus = { connected: true, trusted: true, registrationId: "current-registration", printerId: "current-profile",
       selectedPrinterId: "current-profile", diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId };
@@ -323,6 +325,43 @@ describe("PrinterSetupPage", () => {
     rerender(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
     expect(screen.queryByText("Previous printer test needs review")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /print live test label/i })).toBeEnabled();
+  });
+
+  it("waits for the original diagnostic's deadline and rejects a stale printer-list record", () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date("2026-12-07T11:43:32.297Z");
+      vi.setSystemTime(now);
+      const diagnosticId = "8df4cce3-098c-4a66-a5c6-b5b70be69ce7";
+      const status = {
+        connected: true, trusted: true, compatibilityMode: false, eligibleForPrinting: false,
+        stale: false, requiredForPrinting: true, lastHeartbeatAt: null, ageSeconds: null,
+        registrationId: "registration", selectedPrinterId: "queue",
+        diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId,
+      };
+      const printer = {
+        id: "printer", name: "Zebra", nativePrinterId: "queue", printerRegistrationId: "registration",
+        isActive: true, connectionType: "LOCAL_AGENT" as const,
+      };
+      const refresh = vi.fn();
+      const expiresAt = new Date(now.getTime() + 1000).toISOString();
+      const view = (id: string) => <PrinterDiagnosticRecovery status={status} refresh={refresh}
+        currentPrinters={[{ ...printer, diagnosticRecovery: { diagnosticId: id, expiresAt } }]} />;
+      const { rerender } = render(view("b7d43394-6abf-4f85-a8cd-62252030cc70"));
+      expect(screen.getByText(/recovery deadline is unavailable/i)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /close previous test/i })).not.toBeInTheDocument();
+      rerender(view(diagnosticId));
+      const action = screen.getByRole("button", { name: /close previous test/i });
+      expect(screen.getByText(/you can close it as unknown after/i)).toBeInTheDocument();
+      expect(action).toBeDisabled();
+      fireEvent.click(action);
+      expect(apiClient.closeDiagnosticAsUnknown).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(action).toBeEnabled();
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a queued setup test label as pending connector confirmation", async () => {
