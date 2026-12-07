@@ -54,9 +54,11 @@ test("preserves current signed download alongside a newer target", async () => {
   try {
     const receipt = await preserveProductionConnectorDownload(f.root, f.origin, true);
     assert.equal(receipt.sha256, digest);
+    assert.deepEqual(receipt.preservedReleases.map(release => release.version), [currentVersion]);
     const manifest = JSON.parse(fs.readFileSync(f.file, "utf8"));
     assert.equal(manifest.releases[0].version, f.target.version);
     assert.equal(manifest.releases[1].platforms.windows.sha256, digest);
+    assert.equal(manifest.releases.some(release => release.version === previousVersion), false);
     assert.deepEqual(fs.readFileSync(path.join(f.root, receipt.relativePath)), bytes);
   } finally { await f.close(); }
 });
@@ -79,6 +81,14 @@ test("backend-only publication retains the existing release as latest", async ()
     assert.throws(() => verifyPackagedConnectorDownload(f.root, currentVersion, digest, f.target.version));
     fs.writeFileSync(path.join(f.root, preserved.relativePath), "changed installer");
     assert.throws(() => verifyPackagedConnectorDownload(f.root, currentVersion, digest));
+  } finally { await f.close(); }
+});
+
+test("retains production history when staging the same latest version", async () => {
+  const f = await fixture(currentVersion);
+  try {
+    const receipt = await preserveProductionConnectorDownload(f.root, f.origin, true);
+    assert.deepEqual(receipt.preservedReleases.map(release => release.version), [currentVersion, previousVersion]);
   } finally { await f.close(); }
 });
 

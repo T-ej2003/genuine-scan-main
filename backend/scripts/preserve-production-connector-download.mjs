@@ -87,13 +87,16 @@ export async function preserveProductionConnectorDownload(releaseRoot, origin = 
   assert.match(latestVersion, versionPattern);
   const signed = releases.filter(release => release.productionSignedAvailable === true);
   assert.equal(new Set(signed.map(release => release.version)).size, signed.length, "Duplicate signed production release");
-  assert.ok(signed.some(release => release.version === latestVersion), "The latest production download must be signed");
+  const current = signed.find(release => release.version === latestVersion);
+  assert.ok(current, "The latest production download must be signed");
 
   const manifestPath = path.join(releaseRoot, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.ok(manifest.releases.some((release) => release.version === manifest.latestVersion) && versionPattern.test(manifest.latestVersion));
+  // An advancing connector release uses the existing latest-plus-predecessor runtime policy.
+  const advancesLatest = targetStaged && manifest.latestVersion !== latestVersion;
   const preservedReleases = [];
-  for (const release of signed) {
+  for (const release of advancesLatest ? [current] : signed) {
     assert.ok(release.version.localeCompare(latestVersion, "en", { numeric: true }) <= 0,
       "A signed production download is newer than the production latest version");
     assert.ok(release.version.localeCompare(manifest.latestVersion, "en", { numeric: true }) <= 0,
