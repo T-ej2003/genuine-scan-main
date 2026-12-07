@@ -521,11 +521,16 @@ BEGIN
               WHEN nullif(device.test->>'expiresAt','')::timestamptz<=clock_timestamp() THEN 'EXPIRED'
               ELSE 'WAITING_FOR_ACK' END) END AS verification FROM public."Printer" p
           CROSS JOIN LATERAL (SELECT p.metadata->'pendingLocalAgentTestLabel' AS test) device
-          WHERE p.id=pa.metadata->>'printerId'
+          WHERE (p.id=pa.metadata->>'printerId' OR (
+            pa.metadata->>'source' IS DISTINCT FROM 'PERSISTENT_SESSION'
+            AND p."nativePrinterId"=coalesce(pa.metadata->>'selectedPrinterId',pa.metadata->>'printerId')
+          ))
             AND p."printerRegistrationId"=pr.id AND p."assignedUserId"=pr."userId"
             AND p."licenseeId" IS NOT DISTINCT FROM pr."licenseeId"
             AND p."orgId" IS NOT DISTINCT FROM pr."orgId"
             AND p."isActive" AND p."connectionType"='LOCAL_AGENT'
+          ORDER BY (p.id=pa.metadata->>'printerId') DESC NULLS LAST
+          LIMIT 1
       ) diagnostic ON true
       CROSS JOIN LATERAL (SELECT pr."trustStatus"='TRUSTED'::public."PrinterTrustStatus"
             AND pa."expiresAt">transaction_timestamp() AND pa."trustValid" AND pa."signatureValid" AND pa.session_authorized

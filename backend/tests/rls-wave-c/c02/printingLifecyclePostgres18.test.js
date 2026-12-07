@@ -1165,6 +1165,17 @@ COMMIT;`);
   assert.equal(json(app, `SELECT app_rls.printing_connector_identity(
     'LOCAL_AGENT','printing-agent','printing-device','${ids.printer}',NULL,NULL,'VERIFY'
   )`).eligibleForPrinting, true, "legacy compatibility attestation remains available after relink");
+  const readLegacyPrinterStatus = () => json(app, `SELECT app_rls.printing_readiness(
+    '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+  const legacyNativeQueue = readLegacyPrinterStatus();
+  assert.equal(legacyNativeQueue.registrationId, ids.registration);
+  assert.equal(legacyNativeQueue.selectedPrinterId, "printing-native");
+  assert.equal(legacyNativeQueue.eligibleForPrinting, true, "legacy signed queue identity resolves the saved printer");
+  psql(admin, `UPDATE public."Printer" SET metadata=coalesce(metadata,'{}'::jsonb)||'{"operatorVerificationRequired":true}'::jsonb
+    WHERE id='${ids.printer}'`);
+  assert.equal(readLegacyPrinterStatus().eligibleForPrinting, false,
+    "legacy queue identity must not bypass enrolled configuration verification");
+  psql(admin, `UPDATE public."Printer" SET metadata=metadata-'operatorVerificationRequired' WHERE id='${ids.printer}'`);
   const testJobId = "50000000-0000-4000-8000-000000000901";
   const queuedTest = json(app, `SELECT app_rls.printing_test_label_job(
     '${caps.maker}','${requestId()}','QUEUE','${ids.printer}','{}'::jsonb,
