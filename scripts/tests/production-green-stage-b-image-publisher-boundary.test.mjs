@@ -387,8 +387,11 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.match(text, /INSTALLER_SHA256/);
   const verifier = steps.find(step => step.name === "Verify certified connector bytes inside the published image").run;
   assert.match(verifier, /docker run --rm --net none --entrypoint node/);
-  assert.match(verifier, /verify_connector "\$CURRENT_CONNECTOR_VERSION" "\$CURRENT_CONNECTOR_SHA256" "\$CONNECTOR_VERSION"/);
-  assert.match(verifier, /verify_connector "\$CONNECTOR_VERSION" "\$INSTALLER_SHA256" "\$CONNECTOR_VERSION" "\$CONNECTOR_SCOPE"/);
+  const prune = steps.find(step => step.name === "Limit connector build context to served releases").run;
+  assert.match(prune, /preservedReleases\.map\(release => release\.version\)/);
+  assert.match(verifier, /jq -er '\.preservedReleases\[\] \| \[\.version, \.sha256, \.scope\] \| @tsv'/);
+  assert.match(verifier, /verify_connector "\$version" "\$digest" "\$latest_version" "\$scope"/);
+  assert.match(verifier, /if \[\[ "\$CONNECTOR_DISTRIBUTION" == "true" \]\]; then\s+latest_version="\$CONNECTOR_VERSION"\s+verify_connector "\$CONNECTOR_VERSION" "\$INSTALLER_SHA256" "\$latest_version" "\$CONNECTOR_SCOPE"/);
   assert.match(text, /backend-only/);
   assert.match(text, /SOURCE_RELEASE_SHA/);
   assert.match(text, /@sha256:/);

@@ -186,7 +186,7 @@ jobs:
           node --input-type=module - <<'NODE'
           import fs from 'node:fs';
           const current = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/current-connector.json', 'utf8'));
-          fs.appendFileSync(process.env.GITHUB_ENV, `CURRENT_CONNECTOR_VERSION=${current.version}\nCURRENT_CONNECTOR_SHA256=${current.sha256}\n`);
+          fs.appendFileSync(process.env.GITHUB_ENV, `CURRENT_CONNECTOR_VERSION=${current.version}\n`);
           NODE
 
       - name: Stage pinned unpublished bridge candidate metadata
@@ -258,12 +258,8 @@ jobs:
           import path from 'node:path';
           const root = 'backend/local-print-agent/releases';
           const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
-          const keep = new Set([manifest.latestVersion, process.env.CURRENT_CONNECTOR_VERSION]);
-          const previous = manifest.releases.filter(release => release.publishedAt &&
-            release.platforms?.windows?.signatureStatus === 'signed' &&
-            release.version.localeCompare(manifest.latestVersion, 'en', { numeric: true }) < 0)
-            .sort((left, right) => right.version.localeCompare(left.version, 'en', { numeric: true }))[0];
-          if (previous) keep.add(previous.version);
+          const { preservedReleases } = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/current-connector.json`, 'utf8'));
+          const keep = new Set([manifest.latestVersion, ...preservedReleases.map(release => release.version)]);
           for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
             if (entry.isDirectory() && /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(entry.name) && !keep.has(entry.name)) {
               fs.rmSync(path.join(root, entry.name), { recursive: true });
@@ -344,12 +340,15 @@ jobs:
             docker run --rm --net none --entrypoint node -v "$verifier:/tmp/verify-connector.mjs:ro" \
               "$BACKEND_IMAGE" /tmp/verify-connector.mjs verify /app/local-print-agent/releases "$@"
           }
+          latest_version="$CURRENT_CONNECTOR_VERSION"
           if [[ "$CONNECTOR_DISTRIBUTION" == "true" ]]; then
-            verify_connector "$CURRENT_CONNECTOR_VERSION" "$CURRENT_CONNECTOR_SHA256" "$CONNECTOR_VERSION"
-            verify_connector "$CONNECTOR_VERSION" "$INSTALLER_SHA256" "$CONNECTOR_VERSION" "$CONNECTOR_SCOPE"
-          else
-            verify_connector "$CURRENT_CONNECTOR_VERSION" "$CURRENT_CONNECTOR_SHA256"
+            latest_version="$CONNECTOR_VERSION"
+            verify_connector "$CONNECTOR_VERSION" "$INSTALLER_SHA256" "$latest_version" "$CONNECTOR_SCOPE"
           fi
+          preserved="$(jq -er '.preservedReleases[] | [.version, .sha256, .scope] | @tsv' "$RUNNER_TEMP/current-connector.json")"
+          while IFS=$'\t' read -r version digest scope; do
+            verify_connector "$version" "$digest" "$latest_version" "$scope"
+          done <<< "$preserved"
 
       - name: Verify unpublished bridge permit inside the immutable image
         if: inputs.connector_bridge_candidate_metadata
