@@ -3307,11 +3307,12 @@ COMMIT;`);
   try {
     const operatorCase = async ({ exhaust, faultProof = false, lateAck = false, firstAttempt = false, expiryRace = false }) => {
       const testJobId = randomUUID();
+      const intentId = randomUUID();
       const resourcePath = `/diagnostic-${testJobId}`;
       psql(admin, `UPDATE public."Printer" SET "resourcePath"='${resourcePath}' WHERE id='${diagnosticPrinter}'`);
       const challenge = createDiagnosticChallenge([testJobId, ids.maker, ids.orgA, ids.licenseeA,
         diagnosticPrinter, diagnosticRegistration]);
-      const input = { testJobId, status: "PENDING", expiresAt: new Date(Date.now() + 90_000).toISOString(),
+      const input = { testJobId, intentId, status: "PENDING", expiresAt: new Date(Date.now() + 90_000).toISOString(),
         code: "TEST", payloadType: "ZPL", printerRegistrationId: diagnosticRegistration, ...challenge };
       const queued = json(app, `SELECT app_rls.printing_test_label_job('${caps.maker}','${requestId()}',
         'QUEUE','${diagnosticPrinter}','{}'::jsonb,'${JSON.stringify(input)}'::jsonb)`);
@@ -3334,8 +3335,17 @@ COMMIT;`);
         /Raw query failed|DIAGNOSTIC_STATE_CHANGED/);
       if (lateAck) psql(admin, `UPDATE public."Printer" SET metadata=jsonb_set(metadata,
         '{pendingLocalAgentTestLabel,expiresAt}',to_jsonb(clock_timestamp())) WHERE id='${diagnosticPrinter}'`);
+      if (lateAck) {
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, null);
+        assert.equal(readOperatorReadiness().diagnosticRecoveryRequired, true);
+        assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false);
+        assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status'
+          FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "CLAIMED");
+      }
       assert.equal((await sendOperator("test_ack", ack)).ok, true);
       if (lateAck) {
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, null);
+        assert.equal(readOperatorReadiness().diagnosticRecoveryRequired, true);
         assert.equal(psql(admin, `SELECT coalesce(metadata->'pendingLocalAgentTestLabel'->>'verificationExpiresAt','absent')
           FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "absent");
         const late = await psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId));
@@ -3343,6 +3353,7 @@ COMMIT;`);
         const fence = json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id));
         assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", { testJobId, recoveryRequestId: fence.recoveryRequestId,
           payloadHash: challenge.payloadHash }, "0", operatorSession.id)).status, "UNKNOWN");
+        assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, intentId);
         return;
       }
       const deadline = psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'verificationExpiresAt'
@@ -3502,8 +3513,11 @@ COMMIT;`);
       assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
       assertProductionBlocked();
       assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false);
-      assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status'
-        FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "EXPIRED");
+      const expiredDiagnostic = json(admin, `SELECT jsonb_build_object('status', job->>'status', 'dispatchEvidence',
+        job ?| ARRAY['claimedAt','ackedAt','ackMetadata','serverClaim','serverBoundAck','recoveryRequestId'])
+        FROM public."Printer" p CROSS JOIN LATERAL (SELECT p.metadata->'pendingLocalAgentTestLabel' AS job) diagnostic
+        WHERE p.id='${diagnosticPrinter}'`);
+      assert.deepEqual(expiredDiagnostic, { status: "EXPIRED", dispatchEvidence: false });
       assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
       assertProductionBlocked();
 
