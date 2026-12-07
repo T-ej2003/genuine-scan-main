@@ -5450,8 +5450,10 @@ BEGIN
             CASE WHEN device.test->>'verificationMode'='OPERATOR_CHALLENGE' THEN jsonb_build_object(
             'diagnosticId',device.test->>'testJobId','printerId',p.id,
             'settledIntentId',CASE WHEN device.test->>'status' IN ('CONFIRMED','UNKNOWN')
-              OR (device.test->>'status'='PENDING' AND NOT (device.test ? 'claimedAt')
-                AND nullif(device.test->>'expiresAt','')::timestamptz<=clock_timestamp())
+              OR (NOT (device.test ? 'claimedAt') AND (
+                device.test->>'status'='EXPIRED'
+                OR (device.test->>'status'='PENDING' AND nullif(device.test->>'expiresAt','')::timestamptz<=clock_timestamp())
+              ))
               THEN device.test->>'intentId' END,
             'dispatchExpiresAt',device.test->>'expiresAt',
             'verificationExpiresAt',device.test->>'verificationExpiresAt',

@@ -3501,6 +3501,11 @@ COMMIT;`);
       assert.equal(readOperatorReadiness().diagnosticVerification.status, "EXPIRED");
       assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
       assertProductionBlocked();
+      assert.equal(json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id)).available, false);
+      assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status'
+        FROM public."Printer" WHERE id='${diagnosticPrinter}'`), "EXPIRED");
+      assert.equal(readOperatorReadiness().diagnosticVerification.settledIntentId, replacementIntentId);
+      assertProductionBlocked();
 
       const newIntentId = randomUUID();
       const retry = await queueReplacement(newIntentId);
