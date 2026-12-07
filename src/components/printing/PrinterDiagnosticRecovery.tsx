@@ -43,6 +43,9 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
       <p className="text-sm text-muted-foreground">
         MSCQR could not verify that the test printed. Closing it as unknown keeps the original record and blocks a repeat.
       </p>
+      {(!status.connected || status.stale || status.signedAttestation?.fresh === false) && (
+        <p className="text-sm">Open the connector on the original workstation and refresh printer status to restore its connection.</p>
+      )}
       {status.diagnosticRecoveryRequested ? (
         <p className="text-sm">Waiting for the selected connector to finish closing the test. Keep it running.</p>
       ) : printer && diagnosticId ? (

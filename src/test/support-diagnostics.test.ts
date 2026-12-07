@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { createApiClientCore } from "@/lib/api/internal-client-core";
+import { createVerifySupportApi } from "@/lib/api/internal-client-verify-support";
 
 import {
   buildSupportDiagnosticsPayload,
@@ -21,7 +23,18 @@ it("retains the case-sensitive browser boundary for the same measured body", asy
     const encoded = await encodeSupportMultipart(new FormData());
     expect(encoded.contentType).toBe(contentType);
     expect(encoded.body.type).not.toBe(contentType);
-    expect(await encoded.body.text()).toBe(wireBody);
+    const send = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ success: true }, { status: 201 }));
+    try {
+      expect((await createVerifySupportApi(createApiClientCore()).createSupportIssueReport(encoded)).success).toBe(true);
+      expect(send).toHaveBeenCalledOnce();
+      const [, transmitted] = send.mock.calls[0];
+      expect(new Headers(transmitted?.headers).get("Content-Type")).toBe(contentType);
+      expect(transmitted?.body).toBe(encoded.body);
+      expect(await (transmitted?.body as Blob).text()).toBe(wireBody);
+      expect((transmitted?.body as Blob).size).toBe(new TextEncoder().encode(wireBody).byteLength);
+    } finally {
+      send.mockRestore();
+    }
   } finally {
     ResponseConstructor.mockRestore();
   }

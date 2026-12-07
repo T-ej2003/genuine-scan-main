@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
 
 describe("secure printer readiness", () => {
+  it("returns a fail-closed projection during initial loading and when the printer projection is absent", () => {
+    expect(buildSecurePrintReadiness({ trustReason: "Checking current printer verification." })).toMatchObject({
+      ready: false, reasonCode: "VERIFICATION_PENDING",
+    });
+    expect(buildSecurePrintReadiness(null)).toMatchObject({ ready: false, reasonCode: "HELPER_OFFLINE" });
+    expect(buildSecurePrintReadiness(undefined)).toMatchObject({ ready: false, reasonCode: "HELPER_OFFLINE" });
+  });
+
   it("blocks a healthy local connector while the previous diagnostic outcome is unresolved", () => {
     const healthy = { connected: true, trusted: true, eligibleForPrinting: true, connectionClass: "TRUSTED" };
     expect(buildSecurePrintReadiness({ ...healthy, diagnosticRecoveryRequired: true })).toMatchObject({
