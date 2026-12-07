@@ -2689,7 +2689,7 @@ const applyRuntimeImplementationAuthority = (workflowManifest) => {
         "backend/src/services/batchAllocationService.ts",
         "backend/src/services/printReservationService.ts",
       ],
-      tenantScopeRule: "An ACTIVE database-revalidated tenant administrator uses its canonical active licensee and organization; an ACTIVE fresh-MFA manufacturer reads only batches assigned to that actor across current active linked licensees or one linked selector; an ACTIVE fresh-MFA platform administrator supplies one explicit active licensee selector. Both list and allocation-map roots use fixed purpose batch-operational-read and immutable request attribution.",
+      tenantScopeRule: "An ACTIVE database-revalidated tenant administrator uses its canonical active licensee and organization; an ACTIVE password-or-stronger manufacturer reads only batches assigned to that actor across current active linked licensees or one linked selector; an ACTIVE fresh-MFA platform administrator supplies one explicit active licensee selector. Both list and allocation-map roots use fixed purpose batch-operational-read and immutable request attribution.",
       contextRequirements: [
         "transaction-local canonical actor context",
         "database-revalidated ACTIVE actor, role and scope",
@@ -2702,7 +2702,7 @@ const applyRuntimeImplementationAuthority = (workflowManifest) => {
       authorizationBoundaryType: "authenticated-context",
       expectedAllowedScenarios: [
         "An ACTIVE LICENSEE_ADMIN or ORG_ADMIN lists and paginates its tenant batches and reads an in-scope allocation map.",
-        "An ACTIVE fresh-MFA manufacturer reads assigned batches across current active links or narrows to one linked licensee.",
+        "An ACTIVE password-or-stronger manufacturer reads assigned batches across current active links or narrows to one linked licensee.",
         "An ACTIVE fresh-MFA platform administrator reads one explicitly selected active licensee.",
         "Batch ordering, totals, lineage ordering, inventory fallback, reservable print counts and response projections remain unchanged.",
         "One immutable BATCH_OPERATIONAL_READ attribution commits in the same transaction before serialization.",

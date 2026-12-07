@@ -74,6 +74,19 @@ test("batch accounting successor binds two invoker routines and one scoped read 
   assert.equal(forward.statements[3].replace(statementCheck, () => requestCheck), rollback.statements[3]);
 });
 
+test("combined release makes both reviewed deltas one exact atomic successor", () => {
+  const packageId = "batch-accounting-printing-recovery";
+  for (const direction of ["forward", "rollback"]) {
+    const names = direction === "forward" ? ["batch-accounting", "printing-recovery"] : ["printing-recovery", "batch-accounting"];
+    const [first, last] = names.map(name => readSuccessorPackage(direction, undefined, name));
+    const combined = readSuccessorPackage(direction, undefined, packageId);
+    assert.deepEqual(first.manifest.after, last.manifest.before);
+    assert.deepEqual(combined.manifest.before, first.manifest.before);
+    assert.deepEqual(combined.manifest.after, last.manifest.after);
+    assert.deepEqual(combined.statements, [...first.statements, ...last.statements]);
+  }
+});
+
 test("fixed successor task uses the reviewed private identity and one-use token", () => {
   const database = { DBInstanceIdentifier: "mscqr-production-rls-green-phase2", DbiResourceId: statement.databaseResourceId,
     Endpoint: { Address: statement.databaseHostname, Port: 5432 }, EngineVersion: "18.4", DBInstanceStatus: "available" };

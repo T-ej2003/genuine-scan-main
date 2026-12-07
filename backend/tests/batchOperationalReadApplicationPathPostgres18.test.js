@@ -332,6 +332,35 @@ const main = async () => {
       data: { sessionCapabilityExpiresAt: sessionExpiry },
     });
 
+    const tenantSession = { id: "10000000-0000-4000-9000-000000000031" };
+    await bootstrap.refreshToken.update({
+      where: tenantSession, data: { sessionCapabilityRevokedAt: new Date() },
+    });
+    assert.equal((await invoke(getBatches, {
+      user: tenantClaims(), requestId: "batch-pg-revoked-session", originalUrl: "/api/qr/batches",
+    })).status, 404);
+    await bootstrap.refreshToken.update({
+      where: tenantSession, data: { sessionCapabilityRevokedAt: null },
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL plan_cache_mode=force_generic_plan");
+      await tx.$executeRawUnsafe(`PREPARE batch_scope_review(text,text,text,text) AS
+        SELECT scope_fingerprint FROM app_rls.batch_operational_scope(
+          $1,'batch-operational-read',$2,$3,$4,'GET /api/qr/batches',NULL)`);
+      try {
+        const tenant = await tx.$queryRawUnsafe(`EXECUTE batch_scope_review(
+          '${capabilities.tenant}','batch-pg-plan-tenant',gen_random_uuid()::text,'${ids.licenseeA}')`);
+        const manufacturer = await tx.$queryRawUnsafe(`EXECUTE batch_scope_review(
+          '${capabilities.manufacturer}','batch-pg-plan-manufacturer',gen_random_uuid()::text,NULL)`);
+        assert.equal(tenant.length, 1);
+        assert.equal(manufacturer.length, 1);
+        assert.notEqual(tenant[0].scope_fingerprint, manufacturer[0].scope_fingerprint);
+      } finally {
+        await tx.$executeRawUnsafe("DEALLOCATE batch_scope_review");
+      }
+    });
+
     await bootstrap.manufacturerLicenseeLink.delete({
       where: { manufacturerId_licenseeId: { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA } },
     });
@@ -368,10 +397,14 @@ const main = async () => {
     await assert.rejects(prisma.$queryRawUnsafe('SELECT "passwordHash" FROM public."User"'), /permission denied/i);
     await assert.rejects(prisma.$queryRawUnsafe('SELECT "id" FROM public."PrintItem"'), /permission denied/i);
 
-    await Promise.all([1, 2].map((index) => invoke(getBatches, {
-      user: tenantClaims(), requestId: success(`batch-pg-concurrent-${index}`), query: { limit: "1" },
-      originalUrl: "/api/qr/batches",
-    }).then((response) => expectSuccess(response, `concurrent read ${index}`))));
+    const concurrent = await Promise.all([
+      invoke(getBatches, { user: tenantClaims(), requestId: success("batch-pg-concurrent-tenant"),
+        originalUrl: "/api/qr/batches" }),
+      invoke(getBatches, { user: manufacturerClaims(), requestId: success("batch-pg-concurrent-manufacturer"),
+        originalUrl: "/api/qr/batches" }),
+    ]);
+    assert(!expectSuccess(concurrent[0], "concurrent tenant read").data.some(row => row.id === ids.foreign));
+    assert.deepEqual(expectSuccess(concurrent[1], "concurrent manufacturer read").data.map(row => row.id), [ids.foreign, ids.childA]);
 
     const auditRows = await bootstrap.auditLog.findMany({
       where: { action: "BATCH_OPERATIONAL_READ" },
@@ -385,7 +418,7 @@ const main = async () => {
     for (const requestId of [
       "batch-pg-foreign-scope", "batch-pg-foreign-focus", "batch-pg-missing-platform-selector",
       "batch-pg-weak-platform", "batch-pg-forged-actor",
-      "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-stale-membership",
+      "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-revoked-session", "batch-pg-stale-membership",
       "batch-pg-malformed-context", "batch-pg-wrong-purpose",
     ]) {
       assert(!auditRows.some((row) => row.details?.requestId === requestId), `${requestId} denial must not commit success attribution`);
