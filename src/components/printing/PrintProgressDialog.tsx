@@ -163,7 +163,8 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
             </div>
           ) : recoveryBlocked ? (
             <p className="text-xs text-amber-700">
-              Open the earlier run from Batches and complete its recovery. This run may continue automatically once the printer is clear.
+              Open the earlier run from Batches and review its evidence. If recovery requires a signed printer check,
+              this queued run must be safely stopped first. Ask your administrator before stopping or retrying.
             </p>
           ) : (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">

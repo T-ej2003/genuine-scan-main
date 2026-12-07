@@ -22,6 +22,7 @@ describe("dialog recovery states", () => {
     const { rerender } = render(<PrintProgressDialog {...props} activeJob={job} confirmedJob={job} />);
     expect(screen.getByRole("heading", { name: "Print run blocked" })).toBeInTheDocument();
     expect(screen.getByText(/keeps its reserved labels/)).toBeInTheDocument();
+    expect(screen.getByText(/queued run must be safely stopped first/i)).toBeInTheDocument();
     expect(screen.queryByText("Waiting for connector")).not.toBeInTheDocument();
     expect(screen.queryByText(/print is still running/i)).not.toBeInTheDocument();
     const recovered = { ...job, priorJobRecoveryRequired: false };
