@@ -19,6 +19,7 @@ export const cleanRoomSourcePaths = [...new Set([
   "backend/src/rls-waves/session-a/productionRotationInventoryRollback.sql",
   "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
   "scripts/rls/production-successor/acceptance-repair/forward.sql",
+  "scripts/rls/production-successor/operator-diagnostic/forward.sql",
   "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
   "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
   "scripts/rls/lib/rotation-inventory-contract.mjs",

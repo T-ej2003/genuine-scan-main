@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import PrinterSetupPage from "@/pages/PrinterSetup";
+import { PrinterDiagnosticVerificationForm } from "@/components/printing/PrinterDiagnosticVerificationForm";
 import { PrinterDiagnosticRecovery } from "@/components/printing/PrinterDiagnosticRecovery";
 import apiClient from "@/lib/api-client";
 import { renderWithQueryClient } from "@/test/render-with-query-client";
@@ -34,6 +35,7 @@ vi.mock("@/lib/api-client", () => ({
     discoverRegisteredPrinter: vi.fn(),
     testPrinterLabel: vi.fn(),
     closeDiagnosticAsUnknown: vi.fn(),
+    verifyPrinterDiagnostic: vi.fn(),
     selectLocalPrinter: vi.fn(),
   },
 }));
@@ -364,7 +366,42 @@ describe("PrinterSetupPage", () => {
     }
   });
 
-  it("shows a queued setup test label as pending connector confirmation", async () => {
+  it("submits leading-zero verification only after the operator attests readability", async () => {
+    const diagnosticId = "8df4cce3-098c-4a66-a5c6-b5b70be69ce7";
+    const deadline = new Date(Date.now() + 60_000).toISOString();
+    const refresh = vi.fn();
+    const verification = {
+      diagnosticId, printerId: "selected", dispatchExpiresAt: deadline, verificationExpiresAt: deadline,
+      recoveryEligibleAt: deadline, verifiedAt: null, status: "AWAITING_OPERATOR" as const, attemptsRemaining: 5,
+    };
+    vi.mocked(apiClient.verifyPrinterDiagnostic).mockResolvedValueOnce({
+      success: false, status: 422, error: "The code did not match.", data: { attemptsRemaining: 4 },
+    }).mockResolvedValueOnce({ success: true, data: { status: "OPERATOR_VERIFIED" } });
+
+    const { container } = render(<PrinterDiagnosticVerificationForm verification={verification} refresh={refresh} />);
+    const code = screen.getByLabelText(/enter the verification code/i);
+    const checkbox = screen.getByRole("checkbox");
+    const form = container.querySelector("form")!;
+    fireEvent.change(code, { target: { value: "012345" } });
+    fireEvent.submit(form);
+    expect(apiClient.verifyPrinterDiagnostic).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
+    fireEvent.submit(form);
+    expect(code).toHaveValue("");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The code did not match.");
+    expect(screen.getByText(/4 attempts remaining/)).toBeInTheDocument();
+    fireEvent.change(code, { target: { value: "001234" } });
+    fireEvent.click(checkbox);
+    fireEvent.submit(form);
+    expect(await screen.findByText("Printer verified by operator.")).toBeInTheDocument();
+    expect(apiClient.verifyPrinterDiagnostic).toHaveBeenNthCalledWith(1, "selected", diagnosticId, "012345", expect.any(String));
+    expect(apiClient.verifyPrinterDiagnostic).toHaveBeenNthCalledWith(2, "selected", diagnosticId, "001234", expect.any(String));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("queues the Windows operator challenge without treating it as verification", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Win32");
     setRuntime({
       data: {
         registeredPrinters: [
@@ -407,7 +444,7 @@ describe("PrinterSetupPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /print live test label/i }));
 
     await waitFor(() => {
-      expect(apiClient.testPrinterLabel).toHaveBeenCalledWith("printer-profile-zebra");
+      expect(apiClient.testPrinterLabel).toHaveBeenCalledWith("printer-profile-zebra", true);
       expect(toastMock).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Live test label queued",

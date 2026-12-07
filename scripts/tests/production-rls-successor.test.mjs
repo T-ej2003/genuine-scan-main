@@ -36,6 +36,21 @@ test("successor authorization fixes source, direction, both manifests, exact rev
   }), /Invalid successor release authorization/);
 });
 
+test("operator diagnostic release binds the fixed package and its inverse", () => {
+  const forward = readSuccessorPackage("forward", undefined, "operator-diagnostic");
+  const rollback = readSuccessorPackage("rollback", undefined, "operator-diagnostic");
+  assert.deepEqual(forward.manifest.before, pkg.manifest.after);
+  assert.deepEqual(rollback.manifest.after, forward.manifest.before);
+  assert.deepEqual(rollback.manifest.before, forward.manifest.after);
+  assert.equal(forward.statements.filter(sql => sql.startsWith("CREATE OR REPLACE FUNCTION")).length, 3);
+  const approved = { ...statement, packageId: "operator-diagnostic",
+    forwardManifestSha256: forward.forwardManifestSha256, rollbackManifestSha256: forward.rollbackManifestSha256 };
+  assert.equal(authenticateSuccessorApproval({ ...envelope, statement: approved }, forward, source, verification), approved);
+  assert.throws(() => authenticateSuccessorApproval({ ...envelope,
+    statement: { ...approved, packageId: "acceptance-repair" } }, forward, source, verification));
+  assert.throws(() => readSuccessorPackage("forward", undefined, "../operator-diagnostic"));
+});
+
 test("fixed successor task uses the reviewed private identity and one-use token", () => {
   const database = { DBInstanceIdentifier: "mscqr-production-rls-green-phase2", DbiResourceId: statement.databaseResourceId,
     Endpoint: { Address: statement.databaseHostname, Port: 5432 }, EngineVersion: "18.4", DBInstanceStatus: "available" };

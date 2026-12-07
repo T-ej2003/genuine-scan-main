@@ -12,7 +12,7 @@ import { createProductionAwsCommandRunner, PRODUCTION_AWS_CREDENTIAL_SOURCE } fr
 import { STAGE_B } from "./production-green-stage-b-contract.mjs";
 
 export function prepareSuccessorTask({ envelope, ca, source, database, verification }) {
-  const pkg = readSuccessorPackage(envelope.statement.direction);
+  const pkg = readSuccessorPackage(envelope.statement.direction, undefined, envelope.statement.packageId);
   const approval = authenticateSuccessorApproval(envelope, pkg, source, verification);
   assert.equal(database.DBInstanceIdentifier, "mscqr-production-rls-green-phase2");
   assert.equal(database.DbiResourceId, approval.databaseResourceId);

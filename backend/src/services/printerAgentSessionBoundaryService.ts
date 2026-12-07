@@ -1,3 +1,4 @@
+import { openDiagnosticPayload } from "./printerDiagnosticChallenge";
 import { createHash, randomUUID } from "crypto";
 import { PrintPayloadType } from "@prisma/client";
 import prisma from "../config/database";
@@ -34,7 +35,6 @@ import { logger } from "../utils/logger";
 import { publishPrinterConnectionChangeForUser } from "./printerConnectionService";
 import { qualifiedZebraRecoveryDevice } from "./printReceiptRecoveryService";
 import {
-  acknowledgeLocalAgentPrinterTestJob,
   claimLocalAgentPrinterTestJob,
   confirmLocalAgentPrinterTestJob,
   failLocalAgentPrinterTestJob,
@@ -368,6 +368,12 @@ export const buildNextPrintChunkForSession = async (
     if ("recovery" in test && test.recovery === true) {
       return { type: "test_fence_unknown" as const, sessionId: session.id, ...test };
     }
+    if ("sealedPayload" in test && test.sealedPayload) {
+      const { sealedPayload, verificationBinding, verificationKeyId, ...work } = test;
+      if (!verificationBinding || !verificationKeyId || !work.payloadHash) throw new Error("DIAGNOSTIC_CLAIM_INCOMPLETE");
+      const payloadContent = openDiagnosticPayload({ sealedPayload, verificationBinding, verificationKeyId, payloadHash: work.payloadHash });
+      return { type: "test_label" as const, sessionId: session.id, ...work, payloadContent };
+    }
     return { type: "test_label" as const, sessionId: session.id, ...test };
   }
 
@@ -483,7 +489,6 @@ export const handleTrustedSessionProgressMessage = async (
   const signedPayload = verifyMessage(session, message);
 
   if (message.type.startsWith("test_")) {
-    await mutateActiveSession(session, "ADVANCE", message, signedPayload);
     const connectorBoundary = {
       sessionId: session.id,
       registrationId: session.registrationId,
@@ -499,6 +504,24 @@ export const handleTrustedSessionProgressMessage = async (
       metadata: { messageSeq: message.messageSeq, deviceJobRef: message.deviceJobRef || null },
       connectorBoundary,
     };
+    if (message.type === "test_ack") {
+      await prisma.$transaction(async client => {
+        await mutateActiveSession(session, "ADVANCE", message, signedPayload, client);
+        const result = await mutatePrintingTestLabelJob({
+          client, requestId: connectorBoundary.requestId, operation: "ACK", printerId: session.printerId,
+          connector: { ...connectorBoundary, executionGeneration: session.executionGeneration },
+          job: {
+            testJobId: input.testJobId,
+            metadata: { ...input.metadata, signedMessageDigest: hash(signedPayload) },
+            serverBound: { payloadHash: message.payloadHash, queue: session.selectedPrinterId, printPath: message.printPath },
+          },
+        });
+        if (result?.matched !== true) throw Object.assign(new Error("Diagnostic acknowledgement did not match."), { statusCode: 409 });
+      });
+      publishPrinterConnectionChangeForUser(session.manufacturerId);
+      return { ok: true as const };
+    }
+    await mutateActiveSession(session, "ADVANCE", message, signedPayload);
     if (message.type === "test_unknown_fenced" || message.type === "test_completion_unavailable") {
       const settle = message.type === "test_unknown_fenced";
       if (settle && (!isLocalAgentBuildAtLeast(session.connectorVersion, DIAGNOSTIC_FENCE_MIN_VERSION) || !message.chunkId ||
@@ -513,8 +536,7 @@ export const handleTrustedSessionProgressMessage = async (
           diagnosticRecoveryGeneration: message.executionGeneration },
         job: { testJobId: input.testJobId, recoveryRequestId: message.chunkId, payloadHash: message.payloadHash },
       });
-    } else if (message.type === "test_ack") await acknowledgeLocalAgentPrinterTestJob(input);
-    else if (message.type === "test_confirmed") await confirmLocalAgentPrinterTestJob({
+    } else if (message.type === "test_confirmed") await confirmLocalAgentPrinterTestJob({
       ...input,
       payloadType: (message.payloadType || PrintPayloadType.ZPL) as PrintPayloadType,
       deviceJobRef: message.deviceJobRef || null,

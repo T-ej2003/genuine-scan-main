@@ -361,6 +361,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     const printerId = paramsParsed.data.id;
 
     if (req.body?.recoveryDiagnosticId !== undefined) return requestDiagnosticUnknown(req, res, printerId);
+    const operatorChallenge = req.body?.verificationMode === "OPERATOR_CHALLENGE";
     const scope = resolveScope(req);
     try {
       const key = String(extractIdempotencyKey(req.headers as any, req.body as any) || "").trim();
@@ -371,7 +372,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
         action: "PRINTER_TEST_LABEL" as const,
         actorScope: `tenant:${scope.licenseeId || scope.orgId || "none"}:user:${scope.userId}:printer:${printerId}`,
         key,
-        payload: { printerId },
+        payload: operatorChallenge ? { printerId, verificationMode: "OPERATOR_CHALLENGE" } : { printerId },
       };
       idempotency = { ...(await beginPrintingIdempotency(context)), context };
     } catch (error) {
@@ -444,7 +445,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
     try {
       const result = await printTestLabelForRegisteredPrinter({
         printer: printer as any,
-        actorUserId: scope.userId,
+        actorUserId: scope.userId, operatorChallenge,
         onDispatchStateChange: (state) => { dispatchState.current = state; },
         boundary: {
           capability: printingCapability(req),

@@ -224,13 +224,23 @@ export const createPrintingApi = (core: ApiClientCore) => ({
     );
   },
 
-  async testPrinterLabel(printerId: string) {
-    const actionKey = buildPrinterActionKey("printer-test-label", [printerId]);
+  async testPrinterLabel(printerId: string, operatorChallenge = false) {
+    const actionKey = buildPrinterActionKey("printer-test-label", operatorChallenge ? [printerId, "operator-challenge"] : [printerId]);
     return controlledPrinterMutation(actionKey, () =>
       core.request<any>(`/manufacturer/printers/${encodeURIComponent(printerId)}/test-label`, {
         method: "POST",
         headers: { "x-idempotency-key": actionKey },
+        ...(operatorChallenge ? { body: JSON.stringify({ verificationMode: "OPERATOR_CHALLENGE" }) } : {}),
       })
+    );
+  },
+
+  async verifyPrinterDiagnostic(printerId: string, diagnosticId: string, verificationCode: string, idempotencyKey: string) {
+    return core.request<{ status?: "OPERATOR_VERIFIED"; attemptsRemaining?: number }>(
+      `/manufacturer/printers/${encodeURIComponent(printerId)}/test-label/verify`, {
+        method: "POST", headers: { "x-idempotency-key": idempotencyKey },
+        body: JSON.stringify({ diagnosticId, verificationCode, readableLabelConfirmed: true }),
+      }
     );
   },
 
