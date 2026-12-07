@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { withP2TestApp, P2TestDbSkip } = require("./helpers/p2TestDb");
-const { ids, issueBearerTokens, seedP2Fixtures } = require("./helpers/p2SeedFactories");
+const { emails, ids, issueBearerTokenForUser, issueBearerTokens, seedP2Fixtures } = require("./helpers/p2SeedFactories");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -92,11 +92,22 @@ const authHeader = (token) => ({
     compactForm.set("description", body.description);
     compactForm.set("autoDetected", "true");
     compactForm.set("diagnostics", JSON.stringify({ localReachable: true, readiness: "DIAGNOSTIC_RECOVERY_REQUIRED" }));
-    const encoded = await new Response(compactForm).blob();
+    const nativeEncoding = new Response(compactForm);
+    const nativeBoundary = nativeEncoding.headers.get("Content-Type").split("boundary=")[1];
+    const browserBoundary = "----WebKitFormBoundaryAbC123XyZ";
+    const browserContentType = `multipart/form-data; boundary=${browserBoundary}`;
+    const encoded = new Blob([(await nativeEncoding.text()).replaceAll(nativeBoundary, browserBoundary)], { type: browserContentType });
     assert(encoded.size <= 7168);
-    const compactResponse = await fetch(`${baseUrl}/api/support/reports`, {
-      method: "POST", headers: { ...authHeader(tokens.manufacturerA), "Content-Type": encoded.type }, body: encoded,
+    assert.notEqual(encoded.type, browserContentType);
+    const passwordSession = await issueBearerTokenForUser(preauthPrisma, ids.manufacturerA, emails.manufacturerA);
+    assert.equal(verifyAccessToken(passwordSession.accessToken).authAssurance, "PASSWORD");
+    const submitCompact = (contentType) => fetch(`${baseUrl}/api/support/reports`, {
+      method: "POST", headers: { ...authHeader(passwordSession), "Content-Type": contentType }, body: encoded,
     });
+    const malformedBoundary = await submitCompact(encoded.type);
+    assert.equal(malformedBoundary.status, 400, await malformedBoundary.text());
+    assert.equal(await prisma.supportIssueReport.count({ where: { title: body.title } }), 0);
+    const compactResponse = await submitCompact(browserContentType);
     const compactText = await compactResponse.text();
     const valid = { status: compactResponse.status, text: compactText, payload: JSON.parse(compactText) };
     assert.equal(valid.status, 201, valid.text);

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   buildSupportDiagnosticsPayload,
+  encodeSupportMultipart,
   formatSupportIssueSubmissionError,
   getSanitizedSupportPageUrl,
   recordSupportNetworkLog,
@@ -9,6 +10,22 @@ import {
   sanitizeSupportUrl,
   serializeSupportDiagnosticsPayload,
 } from "@/lib/support-diagnostics";
+
+it("retains the case-sensitive browser boundary for the same measured body", async () => {
+  const boundary = "----WebKitFormBoundaryAbC123";
+  const contentType = `multipart/form-data; boundary=${boundary}`;
+  const wireBody = `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\nPrinter support\r\n--${boundary}--\r\n`;
+  const response = new Response(wireBody, { headers: { "Content-Type": contentType } });
+  const ResponseConstructor = vi.spyOn(globalThis, "Response").mockImplementationOnce(function () { return response; });
+  try {
+    const encoded = await encodeSupportMultipart(new FormData());
+    expect(encoded.contentType).toBe(contentType);
+    expect(encoded.body.type).not.toBe(contentType);
+    expect(await encoded.body.text()).toBe(wireBody);
+  } finally {
+    ResponseConstructor.mockRestore();
+  }
+});
 
 describe("incident failure isolation", () => {
   it("retains telemetry evidence without a popup and selects a simultaneous critical business failure", async () => {

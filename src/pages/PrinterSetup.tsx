@@ -377,7 +377,14 @@ export default function PrinterSetupPage() {
   );
   const otherPrinters = registeredPrinters.filter((printer) => !currentPrinters.includes(printer));
   const helperReadiness = useMemo(() => buildSecurePrintReadiness(remoteStatus), [remoteStatus]);
-  const localReady = helperReadiness.ready;
+  const connectorConnected = remoteStatus?.connected === true && !remoteStatus.stale;
+  const testRequiresRecovery = (printer: RegisteredPrinterDTO) => Boolean(
+    remoteStatus?.diagnosticRecoveryRequired && printer.connectionType === "LOCAL_AGENT"
+      && printer.printerRegistrationId === remoteStatus.registrationId
+      && (!remoteStatus.printerId && !remoteStatus.selectedPrinterId
+        || printer.id === remoteStatus.printerId || printer.nativePrinterId === remoteStatus.printerId
+        || printer.id === remoteStatus.selectedPrinterId || printer.nativePrinterId === remoteStatus.selectedPrinterId)
+  );
   const helperVersion = String(remoteStatus?.agentVersion || "").trim();
   const latestHelperVersion = String(connectorReleaseQuery.data?.latestVersion || "").trim();
   const detectedPlatformRelease = detectedPlatform === "unknown"
@@ -439,6 +446,10 @@ export default function PrinterSetupPage() {
       : "Recommended: save this as a direct label printer";
   }, [form.deliveryMode, suggestion]);
 
+  const localProfiles = currentPrinters.filter(printer =>
+    printer.connectionType === "LOCAL_AGENT" && printer.nativePrinterId === selectedPrinter?.printerId);
+  const selectedLocalProfile = localProfiles.find(printer => printer.id === remoteStatus?.printerId)
+    || (localProfiles.length === 1 ? localProfiles[0] : undefined);
   const suggestedPathState = getSuggestedPathState(suggestion);
   const missingSetupDetails = useMemo(() => getMissingSetupDetails(form, suggestion), [form, suggestion]);
   const hasLocalOnlyIppAddress = useMemo(
@@ -559,7 +570,8 @@ export default function PrinterSetupPage() {
   };
 
   const testExistingPrinter = async (printerId: string) => {
-    if (testingPrinterId === printerId) return;
+    const printer = currentPrinters.find(row => row.id === printerId);
+    if (!printer || testRequiresRecovery(printer) || testingPrinterId === printerId) return;
     return runSingleFlightAction(`test-existing-printer:${printerId}`, async () => {
       setTestingPrinterId(printerId);
       try {
@@ -635,6 +647,8 @@ export default function PrinterSetupPage() {
           </div>
         </div>
 
+        <PrinterDiagnosticRecovery status={remoteStatus} currentPrinters={currentPrinters} refresh={refreshReadiness} />
+
         <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
           <Card>
             <CardHeader>
@@ -647,12 +661,19 @@ export default function PrinterSetupPage() {
             <CardContent className="space-y-3 text-sm">
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <div>
-                  <div className="font-medium">Helper status</div>
+                  <div className="font-medium">Connector connection</div>
                   <div className="text-xs text-muted-foreground">
-                    {localReady ? "The helper is online and trusted for secure printing." : helperReadiness.summary}
+                    {connectorConnected ? "The connector is connected to MSCQR." : "MSCQR has no current connector connection."}
                   </div>
                 </div>
-                <Badge variant={localReady ? "default" : "secondary"}>{localReady ? "Ready" : "Waiting"}</Badge>
+                <Badge variant={connectorConnected ? "default" : "secondary"}>{connectorConnected ? "Connected" : "Unavailable"}</Badge>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div>
+                  <div className="font-medium">Production printing readiness</div>
+                  <div className="text-xs text-muted-foreground">{helperReadiness.summary}</div>
+                </div>
+                <Badge variant={helperReadiness.ready ? "default" : "secondary"}>{helperReadiness.badgeLabel}</Badge>
               </div>
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <div>
@@ -785,7 +806,6 @@ export default function PrinterSetupPage() {
               </div>
             </div>
 
-            <PrinterDiagnosticRecovery status={remoteStatus} currentPrinters={currentPrinters} refresh={refreshReadiness} />
             {selectedPrinter ? <PrinterZplSetupNotice printer={selectedPrinter} onRefreshPrinter={refreshReadiness} /> : null}
 
             {recommendedUsbPrinter && selectedPrinter ? (
@@ -824,7 +844,11 @@ export default function PrinterSetupPage() {
                   <Button variant="outline" onClick={() => navigate(APP_PATHS.connectorDownload)}>
                     Step 1: Update connector
                   </Button>
-                  <Button variant="outline" onClick={() => testExistingPrinter(currentPrinters[0]?.id || "")} disabled={!currentPrinters[0]?.id || Boolean(testingPrinterId)}>
+                  <Button
+                    variant="outline"
+                    onClick={() => selectedLocalProfile && testExistingPrinter(selectedLocalProfile.id)}
+                    disabled={!selectedLocalProfile || testRequiresRecovery(selectedLocalProfile) || Boolean(testingPrinterId)}
+                  >
                     Step 3: Print setup test label
                   </Button>
                   <Button variant="outline" onClick={() => navigate(APP_PATHS.dashboard)}>
@@ -1021,7 +1045,7 @@ export default function PrinterSetupPage() {
                         data-testid="run-test-print"
                         variant="outline"
                         onClick={() => testExistingPrinter(printer.id)}
-                        disabled={testingPrinterId === printer.id}
+                        disabled={testingPrinterId === printer.id || testRequiresRecovery(printer)}
                       >
                         {testingPrinterId === printer.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                         Print live test label

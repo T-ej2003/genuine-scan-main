@@ -6,6 +6,7 @@ import type {
   VerificationSessionResponse,
   VerifyEntryMethod,
 } from "@/lib/api/internal-client-verify-types";
+import type { EncodedSupportMultipart } from "@/lib/support-diagnostics";
 import type { WebAuthnAuthenticationOptionsResponse, WebAuthnRegistrationOptionsResponse } from "@/lib/webauthn";
 
 type OwnershipStatusResponse = {
@@ -724,11 +725,11 @@ export const createVerifySupportApi = (core: ApiClientCore) => ({
     });
   },
 
-  async createSupportIssueReport(body: Blob) {
+  async createSupportIssueReport({ body, contentType }: EncodedSupportMultipart) {
     return core.request(`/support/reports`, {
       method: "POST",
       body,
-      headers: { "Content-Type": body.type },
+      headers: { "Content-Type": contentType },
       skipJson: true,
       timeoutMs: 45_000,
     });

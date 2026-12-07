@@ -222,6 +222,20 @@ const modulePath = require.resolve('../dist/local-print-agent/dispatchJournal');
     await fenceDiagnosticDispatch(diagnostic.testJobId, 'simulator', payloadHash);
     await assert.rejects(fenceDiagnosticDispatch(diagnostic.testJobId, 'wrong-queue', payloadHash),
       { errorCode: 'dispatch_reconciliation_required' });
+    const legacyTestId = '124c4d4a-695f-4f7b-9948-da65c7edea1f';
+    const legacyTestIdentity = `diagnostic:${legacyTestId}`;
+    const { dispatchReservationKey } = require(modulePath);
+    const legacyTestJournal = path.join(root, `${dispatchReservationKey(legacyTestIdentity, legacyTestIdentity)}.json`);
+    const historicalReservation = Buffer.from(JSON.stringify({
+      printJobId: legacyTestIdentity, printItemId: legacyTestIdentity, printerId: 'simulator', payloadHash,
+      journalVersion: 2, state: 'ATTEMPT_RESERVED', reservedAt: '2026-12-03T12:01:57.812Z',
+    }));
+    await fs.writeFile(legacyTestJournal, historicalReservation, { flag: 'wx' });
+    await fenceDiagnosticDispatch(legacyTestId, 'simulator', payloadHash);
+    assert.deepEqual(await fs.readFile(legacyTestJournal), historicalReservation, 'recovery must retain original journal evidence');
+    await assert.rejects(runPersistentDiagnosticTestJob({}, session(), {
+      ...diagnostic, testJobId: legacyTestId,
+    }, 'simulator', diagnosticAdapters), { errorCode: 'dispatch_reconciliation_required' });
     await fenceDiagnosticDispatch('claimed-but-not-submitted', 'simulator', payloadHash);
     await assert.rejects(runPersistentDiagnosticTestJob({}, session(), {
       ...diagnostic, testJobId: 'claimed-but-not-submitted',

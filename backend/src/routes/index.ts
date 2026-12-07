@@ -292,7 +292,7 @@ import {
   submitPublicRequestAccess,
   submitPublicSupportIssue,
 } from "../controllers/publicIntakeController";
-import { supportIssueUpload } from "../middleware/supportIssueUpload";
+import { parseSupportIssueUpload } from "../middleware/supportIssueUpload";
 import { enforceUploadedFileSignatures } from "../middleware/uploadSignatureValidation";
 import {
   downloadCompliancePackJobController,
@@ -2353,7 +2353,7 @@ protectedMutationRouter.post(
   protectedMutationRouteLimiter,
   enforceTenantIsolation,
   requireCsrf,
-  supportIssueUpload.single("screenshot"),
+  parseSupportIssueUpload,
   enforceUploadedFileSignatures(["image/png", "image/jpeg", "image/webp"]),
   sanitizeRequestInput,
   createSupportIssueReport

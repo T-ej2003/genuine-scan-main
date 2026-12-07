@@ -1132,6 +1132,16 @@ describe("dialog recovery states", () => {
     expect(onDiagnostic).toHaveBeenCalled();
   });
 
+  it("does not submit another diagnostic while recovery is required", () => {
+    const onDiagnostic = vi.fn();
+    renderPrintDialog({ diagnosticRecoveryRequired: true, onPrintDiagnosticTestLabel: onDiagnostic });
+
+    const button = screen.getByRole("button", { name: "Print diagnostic test label" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onDiagnostic).not.toHaveBeenCalled();
+  });
+
   it("keeps an unresolved label separate from verified printer recovery", () => {
     renderPrintDialog({
       recentPrintJobs: [{

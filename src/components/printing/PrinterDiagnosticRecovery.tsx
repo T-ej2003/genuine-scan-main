@@ -15,8 +15,11 @@ export function PrinterDiagnosticRecovery({ status, currentPrinters, refresh }: 
   const [closing, setClosing] = useState(false);
   if (!status?.diagnosticRecoveryRequired) return null;
 
-  const printer = currentPrinters.find(row => row.connectionType === "LOCAL_AGENT"
-    && row.printerRegistrationId === status.registrationId && row.nativePrinterId === status.selectedPrinterId);
+  const matchingPrinters = currentPrinters.filter(row => row.connectionType === "LOCAL_AGENT"
+    && row.printerRegistrationId === status.registrationId
+    && [row.id, row.nativePrinterId].includes(status.selectedPrinterId)
+    && (!status.printerId || [row.id, row.nativePrinterId].includes(status.printerId)));
+  const printer = matchingPrinters.length === 1 ? matchingPrinters[0] : undefined;
   const diagnosticId = status.diagnosticRecoveryId;
   const closeDiagnostic = async () => {
     if (!printer || !diagnosticId || closing) return;

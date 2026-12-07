@@ -285,7 +285,7 @@ describe("PrinterSetupPage", () => {
   });
 
   it("requests an unknown outcome only for the original diagnostic and current printer registration", async () => {
-    const diagnosticId = "124c4d4a-695f-4f7b-9948-da65c7edea1f";
+    const diagnosticId = "8df4cce3-098c-4a66-a5c6-b5b70be69ce7";
     const registered = { name: "Same queue", nativePrinterId: "printer-1", connectionType: "LOCAL_AGENT", isActive: true };
     const refresh = vi.fn().mockResolvedValue(undefined);
     setRuntime({ data: {
@@ -294,13 +294,16 @@ describe("PrinterSetupPage", () => {
         { ...registered, id: "virtual-profile", printerRegistrationId: "current-registration", virtualQueue: true },
         { ...registered, id: "current-profile", printerRegistrationId: "current-registration" },
       ],
-      remoteStatus: { registrationId: "current-registration", selectedPrinterId: "printer-1",
-        diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId },
+      remoteStatus: { connected: true, trusted: true, registrationId: "current-registration", printerId: "current-profile",
+        selectedPrinterId: "current-profile", diagnosticRecoveryRequired: true, diagnosticRecoveryId: diagnosticId },
     }, refetch: refresh });
     vi.mocked(apiClient.closeDiagnosticAsUnknown).mockResolvedValue({
       success: true, data: { status: "WAITING_FOR_CONNECTOR" },
     });
     renderWithQueryClient(<MemoryRouter><PrinterSetupPage /></MemoryRouter>);
+    expect(await screen.findByRole("button", { name: /print live test label/i })).toBeDisabled();
+    expect(screen.getByText("The connector is connected to MSCQR.")).toBeInTheDocument();
+    expect(screen.getByText("Printer diagnostic recovery required.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /close previous test as unknown/i }));
     await waitFor(() => expect(apiClient.closeDiagnosticAsUnknown).toHaveBeenCalledWith("current-profile", diagnosticId));
     expect(apiClient.testPrinterLabel).not.toHaveBeenCalled();

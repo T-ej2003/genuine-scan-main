@@ -128,8 +128,8 @@ describe("SupportIssueLauncher", () => {
     expect(screen.getByDisplayValue("Preserve this draft.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /send without screenshot/i }));
     await waitFor(() => expect(apiClient.createSupportIssueReport).toHaveBeenCalledOnce());
-    const [body] = vi.mocked(apiClient.createSupportIssueReport).mock.calls[0];
-    const form = await new Response(await body.arrayBuffer(), { headers: { "Content-Type": body.type } }).formData();
+    const [{ body, contentType }] = vi.mocked(apiClient.createSupportIssueReport).mock.calls[0];
+    const form = await new Response(await body.arrayBuffer(), { headers: { "Content-Type": contentType } }).formData();
     expect(body.size).toBeLessThanOrEqual(8192);
     expect(form.get("screenshot")).toBeNull();
     expect(form.get("description")).toBe("Preserve this draft.");

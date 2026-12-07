@@ -3194,6 +3194,28 @@ COMMIT;`);
   assert.equal(json(app, `SELECT app_rls.printing_connector_event('${diagnosticRegistration}','diagnostic-agent','diagnostic-device',
     'nonce_${requestId()}',now()::timestamp,'${requestId()}','CLAIM',NULL,NULL,'${diagnosticPrinter}',NULL,NULL,'{}'::jsonb)`).available, false);
   assert.equal(psql(admin,`SELECT status FROM public."PrintJob" WHERE id='${oldQueued}'`), "PENDING");
+  const legacyDiagnosticId = randomUUID();
+  assert.equal(queueRecoveryDiagnostic(legacyDiagnosticId).status, "PENDING");
+  assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
+  assert.equal(json(app, diagnosticMessage("ACK", {
+    testJobId: legacyDiagnosticId, metadata: { deviceJobRef: "synthetic-legacy-spool" },
+  })).status, "ACKED");
+  expireRecoveryDiagnostic();
+  // Historical ACKs predate the typed completion-unavailable message.
+  const legacyReadiness = json(app, `SELECT app_rls.printing_readiness(
+    '${caps.maker}','printing-readiness','${requestId()}','PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+  assert.equal(legacyReadiness.printerId, diagnosticPrinter);
+  assert.equal(legacyReadiness.diagnosticRecoveryId, legacyDiagnosticId);
+  assert.equal(legacyReadiness.diagnosticRecoveryRequired, true);
+  assert.equal(legacyReadiness.eligibleForPrinting, false);
+  assert.equal(json(app, recoverAsUnknown(caps.maker, diagnosticPrinter, legacyDiagnosticId)).status, "WAITING_FOR_CONNECTOR");
+  const legacyFence = json(app, diagnosticMessage("CLAIM"));
+  assert.equal(legacyFence.testJobId, legacyDiagnosticId);
+  assert.equal(legacyFence.payloadContent, undefined);
+  assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", {
+    testJobId: legacyDiagnosticId, recoveryRequestId: legacyFence.recoveryRequestId, payloadHash: legacyFence.payloadHash,
+  })).status, "UNKNOWN");
+  denied(app, diagnosticMessage("CONFIRM", { testJobId: legacyDiagnosticId }), /DIAGNOSTIC_STATE_CHANGED/);
   assert.equal(queueRecoveryDiagnostic(randomUUID()).status, "PENDING");
   assert.equal(json(app, diagnosticMessage("CLAIM")).status, "CLAIMED");
 

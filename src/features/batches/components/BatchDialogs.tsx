@@ -172,6 +172,7 @@ type PrintJobDialogProps = {
   relinkingPrinter: boolean;
   selectedLocalProfileRegistrationStale: boolean;
   onRelinkSelectedPrinter: () => void;
+  diagnosticRecoveryRequired?: boolean;
   onPrintDiagnosticTestLabel: () => void;
   printing: boolean;
   onStartPrint: () => void;
@@ -300,6 +301,7 @@ export function BatchPrintJobDialog({
   relinkingPrinter,
   selectedLocalProfileRegistrationStale,
   onRelinkSelectedPrinter,
+  diagnosticRecoveryRequired = false,
   onPrintDiagnosticTestLabel,
   printing,
   onStartPrint,
@@ -734,8 +736,8 @@ export function BatchPrintJobDialog({
                   state={
                     printing
                       ? createUiActionState("pending", "Printing a diagnostic test label.")
-                      : !selectedPrinterProfile
-                        ? createUiActionState("disabled", "Choose a saved printer before printing a diagnostic label.")
+                      : diagnosticRecoveryRequired
+                        ? createUiActionState("disabled", "Close the previous diagnostic in Printer Setup before sending another test.")
                         : createUiActionState("enabled")
                   }
                   idleLabel="Print diagnostic test label"
