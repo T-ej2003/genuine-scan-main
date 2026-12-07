@@ -3151,9 +3151,9 @@ COMMIT;`);
   psql(admin, `INSERT INTO public."PrinterRegistration"(id,"userId","orgId","licenseeId","deviceFingerprint","agentId","publicKeyPem","trustStatus","approvedAt","updatedAt")
     VALUES ('${diagnosticRegistration}','${ids.maker}','${ids.orgA}','${ids.licenseeA}','diagnostic-device','diagnostic-agent',
       '${signingPublicKey.replace(/'/g, "''")}','TRUSTED',now(),now());
-    INSERT INTO public."Printer"(id,name,"connectionType","commandLanguage","nativePrinterId","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","agentId","deviceFingerprint","isActive","updatedAt")
-    VALUES ('${diagnosticPrinter}','Diagnostic Zebra','LOCAL_AGENT','ZPL','diagnostic-queue','${diagnosticRegistration}',
-      '${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}','diagnostic-agent','diagnostic-device',true,now());`);
+    INSERT INTO public."Printer"(id,name,model,"connectionType","commandLanguage","nativePrinterId","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","agentId","deviceFingerprint","isActive","capabilitySummary","updatedAt")
+    VALUES ('${diagnosticPrinter}','ZDesigner ZT410-300dpi ZPL','ZT410','LOCAL_AGENT','ZPL','diagnostic-queue','${diagnosticRegistration}',
+      '${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}','diagnostic-agent','diagnostic-device',true,'{"languages":["ZPL"],"dpi":300}'::jsonb,now());`);
   assert.equal(json(app, sessionSql("OPEN", diagnosticSession, {
     connectionId: randomUUID(), helloNonce: `signed_hello_${diagnosticSession}`, expirySeconds: 3600,
     printerId: diagnosticPrinter, selectedPrinterId: "diagnostic-queue",
@@ -3455,8 +3455,9 @@ COMMIT;`);
           "x-database-session-capability":sealCookieToken(caps.maker,"auth.database-session") },
         body: JSON.stringify({ verificationMode:"OPERATOR_CHALLENGE" }),
       });
-      assert.equal(replacement.status, 200);
-      const replaced = (await replacement.json()).data;
+      const replacementBody = await replacement.json();
+      assert.equal(replacement.status, 200, JSON.stringify(replacementBody));
+      const replaced = replacementBody.data;
       assert.equal(replaced.outcome, "queued");
       assert.notEqual(replaced.diagnosticId, testJobId);
     };
