@@ -42,7 +42,7 @@ test("operator diagnostic release binds the fixed package and its inverse", () =
   assert.deepEqual(forward.manifest.before, pkg.manifest.after);
   assert.deepEqual(rollback.manifest.after, forward.manifest.before);
   assert.deepEqual(rollback.manifest.before, forward.manifest.after);
-  assert.equal(forward.statements.filter(sql => sql.startsWith("CREATE OR REPLACE FUNCTION")).length, 3);
+  assert.equal(forward.statements.filter(sql => sql.startsWith("CREATE OR REPLACE FUNCTION")).length, 5);
   const approved = { ...statement, packageId: "operator-diagnostic",
     forwardManifestSha256: forward.forwardManifestSha256, rollbackManifestSha256: forward.rollbackManifestSha256 };
   assert.equal(authenticateSuccessorApproval({ ...envelope, statement: approved }, forward, source, verification), approved);

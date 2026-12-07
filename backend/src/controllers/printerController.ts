@@ -92,7 +92,7 @@ const validatePrinterTransport = async (req: AuthRequest, printer: any, operator
       subjectId: req.user!.userId,
     });
     const ready = status?.trusted && status?.connected && (status?.eligibleForPrinting ||
-      (operatorRetest && status.diagnosticVerification?.status === "READY_TO_TEST" && status.eligibleForDiagnostic === true));
+      (operatorRetest && status?.eligibleForDiagnostic === true));
     const selected = status?.registrationId && status.registrationId === printer.printerRegistrationId &&
       status?.printerId && [printer.id, printer.nativePrinterId].includes(status.printerId);
     diagnosticRecoveryRequired = Boolean(selected && status.diagnosticRecoveryRequired);
@@ -447,6 +447,7 @@ export const testPrinterLabel = async (req: AuthRequest, res: Response) => {
       const result = await printTestLabelForRegisteredPrinter({
         printer: printer as any,
         actorUserId: scope.userId, operatorChallenge,
+        intentId: /^printer-test-label:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(diagnosticContext.key)?.[1],
         onDispatchStateChange: (state) => { dispatchState.current = state; },
         boundary: {
           capability: printingCapability(req),

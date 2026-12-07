@@ -400,6 +400,7 @@ describe("PrinterSetupPage", () => {
   });
 
   it("queues the Windows operator challenge without treating it as verification", async () => {
+    const settledIntentId = crypto.randomUUID();
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
     vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Win32");
     setRuntime({
@@ -423,6 +424,7 @@ describe("PrinterSetupPage", () => {
           connected: true,
           eligibleForPrinting: true,
           agentVersion: "2026.6.26",
+          diagnosticVerification: { printerId: "printer-profile-zebra", status: "UNKNOWN", settledIntentId },
         },
       },
       refetch: vi.fn().mockResolvedValue(undefined),
@@ -444,7 +446,7 @@ describe("PrinterSetupPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: /print live test label/i }));
 
     await waitFor(() => {
-      expect(apiClient.testPrinterLabel).toHaveBeenCalledWith("printer-profile-zebra", true);
+      expect(apiClient.testPrinterLabel).toHaveBeenCalledWith("printer-profile-zebra", true, settledIntentId);
       expect(toastMock).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Live test label queued",

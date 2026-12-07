@@ -43,6 +43,7 @@ export const diagnosticVerificationSchema = z.object({
   dispatchExpiresAt: z.string().datetime({ offset: true }),
   verificationExpiresAt: z.string().datetime({ offset: true }).nullable(),
   recoveryEligibleAt: z.string().datetime({ offset: true }).nullable(),
+  settledIntentId: z.string().uuid().nullable().optional(),
   attemptsRemaining: z.number().int().min(0).max(5).nullable(),
   verifiedAt: z.string().datetime({ offset: true }).nullable(),
 });

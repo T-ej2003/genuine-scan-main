@@ -399,6 +399,7 @@ const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
   printer: RegisteredPrinterWithStatus;
   actorUserId: string;
   operatorChallenge?: boolean;
+  intentId?: string;
   boundary: { capability: string; requestId: string };
   onDispatchStateChange?: (state: "not_dispatched" | "queue_uncertain" | "dispatch_started" | "confirmed") => void;
 }): Promise<PrinterTestLabelResult> => {
@@ -419,6 +420,7 @@ const enqueuePersistentLocalAgentPrinterTestJob = async (params: {
       printerId: params.printer.id,
       job: {
         testJobId,
+        ...(params.operatorChallenge && params.intentId ? { intentId: params.intentId } : {}),
         status: "PENDING",
         createdAt: now.toISOString(),
         expiresAt: new Date(now.getTime() + PRINTER_TEST_LABEL_TIMEOUT_MS).toISOString(),
@@ -765,6 +767,7 @@ export const printTestLabelForRegisteredPrinter = async (params: {
   printer: RegisteredPrinterWithStatus;
   actorUserId: string;
   operatorChallenge?: boolean;
+  intentId?: string;
   boundary: { capability: string; requestId: string };
   onDispatchStateChange?: (state: "not_dispatched" | "queue_uncertain" | "dispatch_started" | "confirmed") => void;
 }) => {

@@ -569,14 +569,14 @@ export default function PrinterSetupPage() {
     }
   });
   };
-
   const testExistingPrinter = async (printerId: string) => {
     const printer = currentPrinters.find(row => row.id === printerId);
     if (!printer || testRequiresRecovery(printer) || testingPrinterId === printerId) return;
     return runSingleFlightAction(`test-existing-printer:${printerId}`, async () => {
       setTestingPrinterId(printerId);
       try {
-        const response = await apiClient.testPrinterLabel(printerId, detectedPlatform === "windows" && printer.connectionType === "LOCAL_AGENT");
+        const response = await apiClient.testPrinterLabel(printerId, detectedPlatform === "windows" && printer.connectionType === "LOCAL_AGENT",
+          remoteStatus?.diagnosticVerification?.printerId === printerId ? remoteStatus.diagnosticVerification.settledIntentId : undefined);
         const data = (response.data as PrinterTestLabelResponse | undefined) || undefined;
         const queued = response.success && data?.outcome === "queued";
         const confirmed = response.success && data?.outcome === "confirmed";

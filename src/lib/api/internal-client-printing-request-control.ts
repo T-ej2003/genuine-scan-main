@@ -23,6 +23,7 @@ type PrinterGetCacheState = {
 
 type PrinterMutationState = {
   inFlight: Promise<ApiResponse<unknown>> | null;
+  intentId?: string;
 };
 
 export const PRINTER_STATUS_MIN_REFRESH_MS = 45_000;
@@ -156,7 +157,8 @@ export const controlledPrinterGetLegacy = async <T>(
 
 export const controlledPrinterMutation = async <T>(
   actionKey: string,
-  request: () => Promise<ApiResponse<T>>
+  request: (intentId?: string) => Promise<ApiResponse<T>>,
+  intent?: { settledId?: string | null }
 ): Promise<ApiResponse<T>> => {
   const cacheKey = String(actionKey || "").trim();
   if (!cacheKey) return request();
@@ -165,11 +167,19 @@ export const controlledPrinterMutation = async <T>(
   printerMutationCache.set(cacheKey, state);
 
   if (state.inFlight) return state.inFlight as Promise<ApiResponse<T>>;
-
-  state.inFlight = request()
+  if (intent && (!state.intentId || state.intentId === intent.settledId)) state.intentId = crypto.randomUUID();
+  let terminal = !intent;
+  state.inFlight = request(state.intentId)
+    .then(response => {
+      terminal = !intent || (
+        !response.unknownOutcome && (response.success || response.status !== undefined) && response.status !== 0 &&
+        response.status !== 202 && !(response.status && response.status >= 500)
+      );
+      return response;
+    })
     .finally(() => {
       state.inFlight = null;
-      printerMutationCache.delete(cacheKey);
+      if (terminal) printerMutationCache.delete(cacheKey);
     }) as Promise<ApiResponse<unknown>>;
 
   return state.inFlight as Promise<ApiResponse<T>>;
