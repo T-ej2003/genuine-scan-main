@@ -3287,7 +3287,7 @@ COMMIT;`);
     const listener = createBackendApp().listen(0, "127.0.0.1", () => resolve(listener));
   });
   try {
-    const operatorCase = async ({ exhaust, faultProof = false, lateAck = false }) => {
+    const operatorCase = async ({ exhaust, faultProof = false, lateAck = false, firstAttempt = false, expiryRace = false }) => {
       const testJobId = randomUUID();
       const challenge = createDiagnosticChallenge([testJobId, ids.maker, ids.orgA, ids.licenseeA,
         diagnosticPrinter, diagnosticRegistration]);
@@ -3342,8 +3342,8 @@ COMMIT;`);
       assert(!JSON.stringify(printerResponse).includes("Verification code:"));
       const scopeVersion=psql(admin,`SELECT to_char("updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
         FROM public."ManufacturerLicenseeLink" WHERE "manufacturerId"='${ids.maker}' AND "licenseeId"='${ids.licenseeA}'`);
-      const verify = async (verificationCode, idempotencyKey = randomUUID(), diagnosticId = testJobId) => {
-        const response = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${diagnosticPrinter}/test-label/verify`, {
+      const verify = async (verificationCode, idempotencyKey = randomUUID(), diagnosticId = testJobId, printerId = diagnosticPrinter) => {
+        const response = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${printerId}/test-label/verify`, {
           method: "POST", headers: { "content-type": "application/json", "x-idempotency-key": idempotencyKey,
             authorization: `Bearer ${signAccessToken({userId:ids.maker,email:"printing-http@example.invalid",role:"MANUFACTURER_ADMIN",
               sessionId:ids.makerRefresh,orgId:ids.orgA,licenseeId:ids.licenseeA,scopeVersion,authenticatedAt:new Date().toISOString()})}`,
@@ -3353,6 +3353,37 @@ COMMIT;`);
         return { status: response.status, body: await response.json() };
       };
       assert.equal((await verify(challengeCode, randomUUID(), randomUUID())).status, 409);
+      if (firstAttempt) {
+        const signedOut = await fetch(`http://127.0.0.1:${operatorServer.address().port}/api/manufacturer/printers/${diagnosticPrinter}/test-label/verify`, {
+          method: "POST", headers: { "content-type": "application/json", "x-idempotency-key": randomUUID() },
+          body: JSON.stringify({ diagnosticId:testJobId, verificationCode:challengeCode, readableLabelConfirmed:true }),
+        });
+        assert.equal(signedOut.status,401);
+        assert.equal((await verify(challengeCode, randomUUID(), testJobId, ids.foreignPrinter)).status,403);
+        psql(admin,`UPDATE public."Printer" SET "resourcePath"='/operator-fixture-change' WHERE id='${diagnosticPrinter}'`);
+        assert.equal((await verify(challengeCode)).status,409);
+        psql(admin,`UPDATE public."Printer" SET "resourcePath"=NULL WHERE id='${diagnosticPrinter}'`);
+        const [correct, recovery] = await Promise.all([
+          verify(challengeCode), psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId)),
+        ]);
+        assert.equal(correct.status,200, JSON.stringify(correct.body));
+        assert.notEqual(recovery.status,0);
+        return;
+      }
+      if (expiryRace) {
+        psql(admin,`UPDATE public."Printer" SET metadata=jsonb_set(jsonb_set(metadata,
+          '{pendingLocalAgentTestLabel,verificationExpiresAt}',to_jsonb(clock_timestamp())),
+          '{pendingLocalAgentTestLabel,recoveryEligibleAt}',to_jsonb(clock_timestamp())) WHERE id='${diagnosticPrinter}'`);
+        const [expired, recovery] = await Promise.all([
+          verify(challengeCode), psqlAsync(app, recoverAsUnknown(caps.maker, diagnosticPrinter, testJobId)),
+        ]);
+        assert([409,410].includes(expired.status), JSON.stringify(expired.body));
+        assert.equal(recovery.status,0);
+        const fence = json(app, diagnosticMessage("CLAIM", {}, "0", operatorSession.id));
+        assert.equal(json(app, diagnosticMessage("SETTLE_UNKNOWN", { testJobId, recoveryRequestId:fence.recoveryRequestId,
+          payloadHash:challenge.payloadHash }, "0", operatorSession.id)).status,"UNKNOWN");
+        return;
+      }
       const wrong = challengeCode === "000000" ? "000001" : "000000";
       const firstKey = randomUUID();
       const first = await verify(wrong, firstKey);
@@ -3407,6 +3438,8 @@ COMMIT;`);
       assert.equal(settled.verifier, undefined);
       assert.equal(psql(admin, `SELECT count(*) FROM public."AuditLog" WHERE action='PRINTER_TEST_LABEL_OPERATOR_VERIFIED'
         AND details->>'testJobId'='${testJobId}'`), "1");
+      assert.equal(psql(admin, `SELECT count(*) FROM public."SecurityEventOutbox" WHERE payload->>'action'='PRINTER_TEST_LABEL_OPERATOR_VERIFIED'
+        AND payload->'details'->>'testJobId'='${testJobId}'`), "1");
       const updated = await httpList("maker", 200, {}, "printers", operatorServer);
       assert.equal(updated.data.find(row => row.id === diagnosticPrinter).diagnosticVerification.status, "OPERATOR_VERIFIED");
     };
@@ -3415,6 +3448,8 @@ COMMIT;`);
     const redis = await require("../../../dist/services/redisService").getRedisClient();
     await redis.del(`rl:public:print.mutation:actor:${hash(ids.maker).slice(0, 16)}:resource:global`);
     await operatorCase({ lateAck:true });
+    await operatorCase({ firstAttempt:true });
+    await operatorCase({ expiryRace:true });
     await operatorCase({ exhaust:true });
     await operatorCase({ exhaust:false, faultProof:true });
     assert.equal(psql(admin, `SELECT jsonb_object_agg(status,count) FROM

@@ -360,7 +360,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const packageChecksums = JSON.parse(fs.readFileSync(path.join(evidenceRoot, "checksums.json"), "utf8"));
       const requirements = createAppOnlyRequirements({ ...context, catalogue, packageChecksums });
       const repairForward = readSuccessorPackage("forward", root);
-      const successorManifest = repairForward.manifest;
+      const operatorForward = readSuccessorPackage("forward", root, "operator-diagnostic");
+      const operatorRollback = readSuccessorPackage("rollback", root, "operator-diagnostic");
+      assert.deepEqual(operatorForward.manifest.before, repairForward.manifest.after);
+      const successorManifest = operatorForward.manifest;
       const deviceBinding = requirements.objects.routines.find(({ identity }) =>
         identity === "app_rls.printing_upgrade_device_binding(p_capability text, p_request_id text, p_printer_id text)");
       assert.equal(deviceBinding?.sha256, "95b2a0253e2612b2fc99ca19ae7b2f7b1b709e203e3f6f21add7502d9e5a5f1d");
@@ -1436,6 +1439,15 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const fingerprint = objects => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRepair = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
         `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply sealed diagnostic repair SQL to disposable catalogue");
+      applyRepair(operatorRollback);
+      const operatorPredecessorObjects = await repairCatalogue();
+      assert.deepEqual(fingerprint(operatorPredecessorObjects), repairForward.manifest.after);
+      assert.throws(() => applyRepair(operatorForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects, "failed operator successor must restore its predecessor");
+      applyRepair(operatorForward);
+      assert.deepEqual(await repairCatalogue(), requirements.objects);
+      applyRepair(operatorRollback);
+      assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects);
       applyRepair(repairRollback);
       const repairPredecessorObjects = await repairCatalogue();
       const previousRelease = JSON.parse(fs.readFileSync(path.join(root, "scripts/rls/production-successor/forward.manifest.json"), "utf8"));
@@ -1443,7 +1455,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.throws(() => applyRepair(repairForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
       assert.deepEqual(await repairCatalogue(), repairPredecessorObjects, "failed forward application must restore the predecessor");
       applyRepair(repairForward);
-      assert.deepEqual(await repairCatalogue(), requirements.objects);
+      assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects);
       applyRepair(repairRollback);
       assert.deepEqual(await repairCatalogue(), repairPredecessorObjects);
 
@@ -1747,6 +1759,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       replacePrintingOverrides(upgradePrintingFunctions, "apply separate printing upgrade routines in disposable database");
       assert.deepEqual(await repairCatalogue(), repairPredecessorObjects);
       applyRepair(repairForward);
+      assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects);
+      applyRepair(operatorForward);
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
     } finally { await Promise.all([maintenanceClient.$disconnect(), administratorClient.$disconnect(), verifier.$disconnect()]); }
