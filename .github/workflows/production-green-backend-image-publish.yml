@@ -185,7 +185,13 @@ jobs:
           node backend/scripts/preserve-production-connector-download.mjs backend/local-print-agent/releases "$staged" > "$RUNNER_TEMP/current-connector.json"
           node --input-type=module - <<'NODE'
           import fs from 'node:fs';
-          const current = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/current-connector.json', 'utf8'));
+          const receiptPath = process.env.RUNNER_TEMP + '/current-connector.json';
+          const current = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+          const root = 'backend/local-print-agent/releases';
+          const manifest = JSON.parse(fs.readFileSync(root + '/manifest.json', 'utf8'));
+          if (current.version === manifest.latestVersion) {
+            fs.copyFileSync(receiptPath, root + '/production-download-receipt.json');
+          }
           fs.appendFileSync(process.env.GITHUB_ENV, `CURRENT_CONNECTOR_VERSION=${current.version}\n`);
           NODE
 

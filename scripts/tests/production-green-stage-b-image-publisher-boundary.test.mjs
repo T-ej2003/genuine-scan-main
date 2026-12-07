@@ -387,6 +387,8 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.match(text, /INSTALLER_SHA256/);
   const verifier = steps.find(step => step.name === "Verify certified connector bytes inside the published image").run;
   assert.match(verifier, /docker run --rm --net none --entrypoint node/);
+  const stage = steps.find(step => step.name === "Preserve current production connector download").run;
+  assert.match(stage, /if \(current\.version === manifest\.latestVersion\) \{\s+fs\.copyFileSync\(receiptPath, root \+ '\/production-download-receipt\.json'\)/);
   const prune = steps.find(step => step.name === "Limit connector build context to served releases").run;
   assert.match(prune, /preservedReleases\.map\(release => release\.version\)/);
   assert.match(verifier, /jq -er '\.preservedReleases\[\] \| \[\.version, \.sha256, \(\.scope \/\/ "none"\)\] \| @tsv'/);
