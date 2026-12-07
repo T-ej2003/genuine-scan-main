@@ -51,6 +51,42 @@ test("operator diagnostic release binds the fixed package and its inverse", () =
   assert.throws(() => readSuccessorPackage("forward", undefined, "../operator-diagnostic"));
 });
 
+test("batch accounting successor binds two invoker routines and one scoped read policy", () => {
+  const forward = readSuccessorPackage("forward", undefined, "batch-accounting");
+  const rollback = readSuccessorPackage("rollback", undefined, "batch-accounting");
+  assert.deepEqual(forward.manifest.before, readSuccessorPackage("forward", undefined, "operator-diagnostic").manifest.after);
+  assert.deepEqual(rollback.manifest.after, forward.manifest.before);
+  assert.deepEqual(rollback.manifest.before, forward.manifest.after);
+  for (const name of ["tables", "schemas", "roles"]) {
+    assert.equal(forward.manifest.before[name], forward.manifest.after[name]);
+  }
+  assert.notEqual(forward.manifest.before.policies, forward.manifest.after.policies);
+  for (const direction of [forward, rollback]) {
+    assert.equal(direction.statements.length, 5);
+    assert.match(direction.statements[1], /^CREATE OR REPLACE FUNCTION app_rls.batch_operational_rows\(audit_id text,/);
+    assert.match(direction.statements[2], /^CREATE OR REPLACE FUNCTION app_rls.batch_reservable_qr_summaries\(audit_id text,/);
+    assert.doesNotMatch(direction.statements.slice(1, 3).join("\n"), /SECURITY DEFINER/);
+    assert.match(direction.statements[3], /^ALTER POLICY "full_rls_internal_authowner_qrcode_select" ON public\."QRCode" USING \(/);
+  }
+  const requestCheck = "(app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$'::text)";
+  const statementCheck = `( SELECT ${requestCheck})`;
+  assert.ok(forward.statements[3].includes(statementCheck));
+  assert.equal(forward.statements[3].replace(statementCheck, () => requestCheck), rollback.statements[3]);
+});
+
+test("combined release makes both reviewed deltas one exact atomic successor", () => {
+  const packageId = "batch-accounting-printing-recovery";
+  for (const direction of ["forward", "rollback"]) {
+    const names = direction === "forward" ? ["batch-accounting", "printing-recovery"] : ["printing-recovery", "batch-accounting"];
+    const [first, last] = names.map(name => readSuccessorPackage(direction, undefined, name));
+    const combined = readSuccessorPackage(direction, undefined, packageId);
+    assert.deepEqual(first.manifest.after, last.manifest.before);
+    assert.deepEqual(combined.manifest.before, first.manifest.before);
+    assert.deepEqual(combined.manifest.after, last.manifest.after);
+    assert.deepEqual(combined.statements, [...first.statements, ...last.statements]);
+  }
+});
+
 test("fixed successor task uses the reviewed private identity and one-use token", () => {
   const database = { DBInstanceIdentifier: "mscqr-production-rls-green-phase2", DbiResourceId: statement.databaseResourceId,
     Endpoint: { Address: statement.databaseHostname, Port: 5432 }, EngineVersion: "18.4", DBInstanceStatus: "available" };
@@ -73,6 +109,22 @@ test("fixed successor task uses the reviewed private identity and one-use token"
   assert.ok(executor.includes(`VOLUME ["${mount.containerPath}"]`));
   assert.ok(executor.includes("USER node"));
   assert.throws(() => prepareSuccessorTask({ envelope, ca, source, database: { ...database, DbiResourceId: "db-other" }, verification }));
+});
+
+test("printing recovery successor keeps the helper private and binds the two scoped policy replacements", () => {
+  const accounting = readSuccessorPackage("forward", undefined, "batch-accounting");
+  const forward = readSuccessorPackage("forward", undefined, "printing-recovery");
+  const rollback = readSuccessorPackage("rollback", undefined, "printing-recovery");
+  assert.deepEqual(forward.manifest.before, accounting.manifest.after);
+  assert.deepEqual(forward.manifest.after, rollback.manifest.before);
+  assert.deepEqual(forward.manifest.before, rollback.manifest.after);
+  for (const name of ["tables", "schemas", "roles"]) {
+    assert.equal(forward.manifest.before[name], forward.manifest.after[name]);
+  }
+  assert.ok(forward.statements.includes("REVOKE ALL ON FUNCTION app_rls.printing_prior_job_recovery_required(text,text,jsonb) FROM PUBLIC;"));
+  assert.ok(!forward.statements.some(sql => /^GRANT EXECUTE/.test(sql)));
+  assert.equal(forward.statements.filter(sql => /^ALTER POLICY/.test(sql)).length, 2);
+  assert.ok(rollback.statements.includes("DROP FUNCTION app_rls.printing_prior_job_recovery_required(text, text, jsonb);"));
 });
 
 test("successor transaction checks exact ledger, writer drain and predecessor before DDL", async () => {

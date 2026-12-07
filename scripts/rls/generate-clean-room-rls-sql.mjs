@@ -368,6 +368,12 @@ const printingOperatorDiagnostic = fs.readFileSync(path.join(repoRoot, "scripts/
   .split("\n").slice(3, -3).join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
+const printingPriorRecovery = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery/forward.sql"), "utf8")
+  .split("\n").filter((line) =>
+    !/^(SET LOCAL ROLE |RESET ROLE;|(?:GRANT|REVOKE) CREATE ON SCHEMA |ALTER POLICY )/.test(line))
+  .join("\n")
+  .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
+  .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
 const printingLifecycleUpgradeAppSignatures = printingLifecycleUpgradeContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("app")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingLifecycleWorkerSignatures = printingLifecycleBaseContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("worker")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingLifecycleBaseOwnerPrivileges = [...new Map(printingLifecycleBaseContracts.flatMap((contract) => contract.security.ownerPrivileges || []).map((entry) => [JSON.stringify(entry), entry])).values()];
@@ -1249,7 +1255,9 @@ $function$;`;
 const batchOperationalAssurance = `(((${tenantAdminRoles} OR ${manufacturerRoles}) AND app_rls.current_assurance() IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR (${platformRoles} AND app_rls.current_assurance() IN ('mfa-verified','step-up-verified','dual-approved-break-glass')))`;
 // Cache the row lookup, but retain a live expiry check for every policy row.
 const operationalSessionBinding = `(current_user=${lit(roleNames.authOwner)} AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline()))`;
-const batchOperationalBase = `(${operationalSessionBinding} AND app_rls.attributed_request() AND app_rls.current_purpose()='batch-operational-read' AND app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$' AND ${batchOperationalAssurance})`;
+const batchOperationalRequestId = `app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$'`;
+const batchOperationalGate = (requestIdCheck) => `(${operationalSessionBinding} AND app_rls.attributed_request() AND app_rls.current_purpose()='batch-operational-read' AND ${requestIdCheck} AND ${batchOperationalAssurance})`;
+const batchOperationalBase = batchOperationalGate(batchOperationalRequestId);
 const batchOperationalLinkedLicensee = (licenseeExpression) => `EXISTS (
   SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} scope_ml
   JOIN public.${q("Licensee")} scope_l ON scope_l.${q("id")}=scope_ml.${q("licenseeId")}
@@ -1433,14 +1441,16 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   END IF;
   RETURN QUERY
-  SELECT to_jsonb(b) || jsonb_build_object(
+  WITH page AS MATERIALIZED (
+  SELECT b.${q("id")} AS id,b.${q("manufacturerId")} AS manufacturer_id,
+    b.${q("updatedAt")} AS updated_at,b.${q("createdAt")} AS created_at,
+    to_jsonb(b) || jsonb_build_object(
     'licensee',jsonb_build_object('id',l.${q("id")},'name',l.${q("name")},'prefix',l.${q("prefix")}),
-    'manufacturer',CASE WHEN m.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',m.${q("id")},'name',m.${q("name")},'email',m.${q("email")}) END,
-    '_count',jsonb_build_object('qrCodes',(SELECT count(*) FROM public.${q("QRCode")} qcode WHERE qcode.${q("batchId")}=b.${q("id")}))
+    'manufacturer',CASE WHEN m.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',m.${q("id")},'name',m.${q("name")},'email',m.${q("email")}) END
   ) || CASE WHEN focus_batch_id IS NULL THEN jsonb_build_object(
     'parentBatch',CASE WHEN parent_b.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',parent_b.${q("id")},'name',parent_b.${q("name")}) END,
     'rootBatch',CASE WHEN root_b.${q("id")} IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('id',root_b.${q("id")},'name',root_b.${q("name")}) END
-  ) ELSE '{}'::jsonb END
+  ) ELSE '{}'::jsonb END AS data
   FROM public.${q("Batch")} b
   JOIN public.${q("Licensee")} l ON l.${q("id")}=b.${q("licenseeId")}
   LEFT JOIN public.${q("User")} m ON m.${q("id")}=b.${q("manufacturerId")}
@@ -1454,7 +1464,37 @@ BEGIN
            CASE WHEN focus_batch_id IS NOT NULL THEN b.${q("createdAt")} END ASC,
            CASE WHEN focus_batch_id IS NOT NULL THEN b.${q("id")} END ASC
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
-  OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END;
+  OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
+  ), parent_counts AS (
+    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total
+    FROM page p JOIN public.${q("QRCode")} qr ON qr.${q("batchId")}=p.id
+    WHERE p.manufacturer_id IS NULL
+    GROUP BY qr.${q("batchId")}
+  ), child_groups AS (
+    SELECT array_agg(child.id ORDER BY child.id) AS batch_ids
+    FROM (
+      SELECT p.id,(row_number() OVER (ORDER BY p.id)-1)/500 AS chunk
+      FROM page p WHERE p.manufacturer_id IS NOT NULL
+    ) child GROUP BY child.chunk
+  ), child_summaries AS (
+    SELECT summary.*
+    FROM child_groups g CROSS JOIN LATERAL app_rls.batch_reservable_qr_summaries(
+      audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+    ) summary
+  )
+  SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
+    CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
+      ELSE (cs.accounting->>'totalAllocated')::bigint END
+  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+    '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
+      'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
+  ) END
+  FROM page p LEFT JOIN parent_counts pc ON pc.batch_id=p.id
+  LEFT JOIN child_summaries cs ON cs.batch_id=p.id
+  ORDER BY CASE WHEN focus_batch_id IS NULL THEN p.updated_at END DESC,
+           CASE WHEN focus_batch_id IS NULL THEN p.created_at END DESC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN p.created_at END ASC,
+           CASE WHEN focus_batch_id IS NOT NULL THEN p.id END ASC;
 END
 $function$;
 
@@ -1527,44 +1567,6 @@ BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
   IF ${batchOperationalArrayGuardSql} THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   RETURN QUERY
-  WITH inventory AS (
-  SELECT qcode."batchId",qcode.status,coalesce(qcode."displayCode",qcode.code) AS serial,
-    pi.state AS item_state,ps.status AS session_status,pj.status AS job_status,pj."pipelineState" AS job_pipeline,
-    pi."printConfirmedAt",pi."confirmationDeadlineAt",pi."pipelineState" AS item_pipeline,
-    (pi."issuedAt" IS NOT NULL OR pi."dispatchedAt" IS NOT NULL OR pi."agentAckedAt" IS NOT NULL OR
-      pi."deviceJobRef" IS NOT NULL OR coalesce(pi."dispatchMetadata",'null'::jsonb) NOT IN ('null'::jsonb,'{}'::jsonb) OR
-      coalesce(pi."confirmationEvidence",'null'::jsonb) NOT IN ('null'::jsonb,'{}'::jsonb)) AS has_evidence,
-    (qcode."printJobId"=pj.id AND ps."batchId"=qcode."batchId" AND pj."batchId"=qcode."batchId") AS current_binding,
-    (qcode.status='ALLOCATED' AND qcode."printJobId" IS NULL
-    AND (pi.id IS NULL OR (pi."issuedAt" IS NULL AND pi."dispatchedAt" IS NULL AND pi."agentAckedAt" IS NULL
-      AND pi."deviceJobRef" IS NULL AND coalesce(pi."dispatchMetadata",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
-      AND ps."batchId"=qcode."batchId" AND pj."batchId"=qcode."batchId" AND pi."printConfirmedAt" IS NULL
-      AND coalesce(pi."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
-      AND ((pi.state IN ('FAILED','FROZEN') AND ps.status IN ('CANCELLED','FAILED') AND pj.status IN ('CANCELLED','FAILED')
-        AND (pi."deadLetterReason" IN ('operator_abandoned_unconfirmed_run','pre_dispatch_failure','connector_payload_validation_failed_before_dispatch','printer_agent_payload_failed_before_dispatch')
-          OR pi."failureReason" ILIKE ANY(ARRAY['%operator closed unconfirmed failed print run%','%operator abandoned unconfirmed print run%','%before any printer acknowledgement%','%pre-dispatch%','%pre dispatch%'])))
-        OR (pi.state='CANCELLED' AND ps.status='STOPPED' AND pj.status IN ('STOPPED','PARTIALLY_COMPLETED')))))) AS available
-  FROM public.${q("QRCode")} qcode
-  LEFT JOIN public.${q("PrintItem")} pi ON pi.${q("qrCodeId")}=qcode.${q("id")}
-  LEFT JOIN public.${q("PrintSession")} ps ON ps.${q("id")}=pi.${q("printSessionId")}
-  LEFT JOIN public.${q("PrintJob")} pj ON pj.${q("id")}=ps.${q("printJobId")}
-  WHERE qcode."batchId"=ANY(batch_ids)
-  ), classified AS (
-    SELECT *,CASE
-      WHEN status='BLOCKED' THEN 'retiredBlocked'
-      WHEN current_binding AND status IN ('PRINTED','SCANNED','REDEEMED') AND
-        item_state IN ('PRINT_CONFIRMED','CLOSED') AND "printConfirmedAt" IS NOT NULL THEN 'confirmedPrinted'
-      WHEN available THEN 'available'
-      WHEN current_binding AND status='ACTIVATED' AND item_state IN ('RESERVED','ISSUED','AGENT_ACKED')
-        AND session_status IN ('ACTIVE','PAUSED','RESUME_PENDING','RETRY_WAITING')
-        AND job_status IN ('PENDING','SENT','PAUSED')
-        AND job_pipeline<>'NEEDS_OPERATOR_ACTION' AND item_pipeline<>'NEEDS_OPERATOR_ACTION'
-        AND ("confirmationDeadlineAt" IS NULL OR "confirmationDeadlineAt">=transaction_timestamp()) THEN 'reservedInProgress'
-      WHEN "printConfirmedAt" IS NULL AND (has_evidence OR item_state IN ('FROZEN','ISSUED','AGENT_ACKED')
-        OR job_pipeline='NEEDS_OPERATOR_ACTION') THEN 'awaitingRecovery'
-      ELSE 'needsReconciliation' END AS bucket
-    FROM inventory
-  )
   SELECT ids.id,count(*) FILTER (WHERE available),min(serial) FILTER (WHERE available),max(serial) FILTER (WHERE available),
     jsonb_build_object(
       'totalAllocated',count(bucket),
@@ -1594,7 +1596,45 @@ BEGIN
           AND active_session.status IN ('ACTIVE','PAUSED','RESUME_PENDING')
       ))
   FROM (SELECT DISTINCT unnest(batch_ids) AS id) ids
-  LEFT JOIN classified ON classified."batchId"=ids.id
+  -- Stream the protected rows into the aggregate without a materialized inventory CTE.
+  LEFT JOIN (
+    SELECT *,CASE
+      WHEN status='BLOCKED' THEN 'retiredBlocked'
+      WHEN current_binding AND status IN ('PRINTED','SCANNED','REDEEMED') AND
+        item_state IN ('PRINT_CONFIRMED','CLOSED') AND "printConfirmedAt" IS NOT NULL THEN 'confirmedPrinted'
+      WHEN available THEN 'available'
+      WHEN current_binding AND status='ACTIVATED' AND item_state IN ('RESERVED','ISSUED','AGENT_ACKED')
+        AND session_status IN ('ACTIVE','PAUSED','RESUME_PENDING','RETRY_WAITING')
+        AND job_status IN ('PENDING','SENT','PAUSED')
+        AND job_pipeline<>'NEEDS_OPERATOR_ACTION' AND item_pipeline<>'NEEDS_OPERATOR_ACTION'
+        AND ("confirmationDeadlineAt" IS NULL OR "confirmationDeadlineAt">=transaction_timestamp()) THEN 'reservedInProgress'
+      WHEN "printConfirmedAt" IS NULL AND (has_evidence OR item_state IN ('FROZEN','ISSUED','AGENT_ACKED')
+        OR job_pipeline='NEEDS_OPERATOR_ACTION') THEN 'awaitingRecovery'
+      ELSE 'needsReconciliation' END AS bucket
+    FROM (
+      SELECT qcode."batchId",qcode.status,coalesce(qcode."displayCode",qcode.code) AS serial,
+        pi.state AS item_state,ps.status AS session_status,pj.status AS job_status,pj."pipelineState" AS job_pipeline,
+        pi."printConfirmedAt",pi."confirmationDeadlineAt",pi."pipelineState" AS item_pipeline,
+        (pi."issuedAt" IS NOT NULL OR pi."dispatchedAt" IS NOT NULL OR pi."agentAckedAt" IS NOT NULL OR
+          pi."deviceJobRef" IS NOT NULL OR coalesce(pi."dispatchMetadata",'null'::jsonb) NOT IN ('null'::jsonb,'{}'::jsonb) OR
+          coalesce(pi."confirmationEvidence",'null'::jsonb) NOT IN ('null'::jsonb,'{}'::jsonb)) AS has_evidence,
+        (qcode."printJobId"=pj.id AND ps."batchId"=qcode."batchId" AND pj."batchId"=qcode."batchId") AS current_binding,
+        (qcode.status='ALLOCATED' AND qcode."printJobId" IS NULL
+        AND (pi.id IS NULL OR (pi."issuedAt" IS NULL AND pi."dispatchedAt" IS NULL AND pi."agentAckedAt" IS NULL
+          AND pi."deviceJobRef" IS NULL AND coalesce(pi."dispatchMetadata",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
+          AND ps."batchId"=qcode."batchId" AND pj."batchId"=qcode."batchId" AND pi."printConfirmedAt" IS NULL
+          AND coalesce(pi."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
+          AND ((pi.state IN ('FAILED','FROZEN') AND ps.status IN ('CANCELLED','FAILED') AND pj.status IN ('CANCELLED','FAILED')
+            AND (pi."deadLetterReason" IN ('operator_abandoned_unconfirmed_run','pre_dispatch_failure','connector_payload_validation_failed_before_dispatch','printer_agent_payload_failed_before_dispatch')
+              OR pi."failureReason" ILIKE ANY(ARRAY['%operator closed unconfirmed failed print run%','%operator abandoned unconfirmed print run%','%before any printer acknowledgement%','%pre-dispatch%','%pre dispatch%'])))
+            OR (pi.state='CANCELLED' AND ps.status='STOPPED' AND pj.status IN ('STOPPED','PARTIALLY_COMPLETED')))))) AS available
+      FROM public.${q("QRCode")} qcode
+      LEFT JOIN public.${q("PrintItem")} pi ON pi.${q("qrCodeId")}=qcode.${q("id")}
+      LEFT JOIN public.${q("PrintSession")} ps ON ps.${q("id")}=pi.${q("printSessionId")}
+      LEFT JOIN public.${q("PrintJob")} pj ON pj.${q("id")}=ps.${q("printJobId")}
+      WHERE qcode."batchId"=ANY(batch_ids)
+    ) inventory
+  ) classified ON classified."batchId"=ids.id
   GROUP BY ids.id;
 END
 $function$;`;
@@ -2025,7 +2065,8 @@ const internalPolicySlices = [
     {
       table: "QRCode", name: "full_rls_internal_batch_qrcode", command: "SELECT",
       columns: ["id", "batchId", "licenseeId", "status", "code", "displayCode", "printJobId"],
-      predicate: `${batchOperationalBase} AND (((${tenantAdminRoles} OR ${platformRoles}) AND ${q("licenseeId")}=app_rls.current_licensee_id()) OR ${manufacturerRoles})`,
+      // The binder fixes the request ID for this statement. The policy still checks live expiry per row.
+      predicate: `${batchOperationalGate(`(SELECT ${batchOperationalRequestId})`)} AND (((${tenantAdminRoles} OR ${platformRoles}) AND ${q("licenseeId")}=app_rls.current_licensee_id()) OR ${manufacturerRoles})`,
     },
     {
       table: "InventoryStatusRollup", name: "full_rls_internal_batch_rollup", command: "SELECT",
@@ -3010,6 +3051,7 @@ ${setRole(roleNames.authOwner)}
 ${printingLifecycleUpgradeSource}
 ${printingAcceptanceRepair}
 ${printingOperatorDiagnostic}
+${printingPriorRecovery}
 ${readContractSources(printingDeviceBindingContracts, [["{{APP_ROLE}}", roleNames.app]])}
 ${printingLifecycleUpgradeAppSignatures.map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${q(roleNames.app)};`).join("\n")}
 ${resetRole}

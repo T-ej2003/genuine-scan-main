@@ -477,6 +477,7 @@ export const createPrintingApi = (core: ApiClientCore) => ({
       degraded?: boolean;
       compatibilityReason?: string | null;
       eligibleForPrinting: boolean;
+      priorJobRecoveryRequired?: boolean;
       connectionClass: "TRUSTED" | "COMPATIBILITY" | "BLOCKED";
       trustMode?: "SIGNED_ATTESTATION" | "STRICT_MTLS";
       securePrinterSession?: boolean;

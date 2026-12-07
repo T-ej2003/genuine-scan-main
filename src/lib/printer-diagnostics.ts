@@ -45,6 +45,7 @@ export type PrinterConnectionStatusLike = {
   compatibilityReason?: string | null;
   eligibleForPrinting: boolean;
   diagnosticRecoveryRequired?: boolean;
+  priorJobRecoveryRequired?: boolean;
   connectionClass?: "TRUSTED" | "COMPATIBILITY" | "BLOCKED";
   stale: boolean;
   trustStatus?: string;

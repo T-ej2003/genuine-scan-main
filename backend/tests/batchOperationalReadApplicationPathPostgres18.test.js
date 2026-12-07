@@ -332,6 +332,35 @@ const main = async () => {
       data: { sessionCapabilityExpiresAt: sessionExpiry },
     });
 
+    const tenantSession = { id: "10000000-0000-4000-9000-000000000031" };
+    await bootstrap.refreshToken.update({
+      where: tenantSession, data: { sessionCapabilityRevokedAt: new Date() },
+    });
+    assert.equal((await invoke(getBatches, {
+      user: tenantClaims(), requestId: "batch-pg-revoked-session", originalUrl: "/api/qr/batches",
+    })).status, 404);
+    await bootstrap.refreshToken.update({
+      where: tenantSession, data: { sessionCapabilityRevokedAt: null },
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL plan_cache_mode=force_generic_plan");
+      await tx.$executeRawUnsafe(`PREPARE batch_scope_review(text,text,text,text) AS
+        SELECT scope_fingerprint FROM app_rls.batch_operational_scope(
+          $1,'batch-operational-read',$2,$3,$4,'GET /api/qr/batches',NULL)`);
+      try {
+        const tenant = await tx.$queryRawUnsafe(`EXECUTE batch_scope_review(
+          '${capabilities.tenant}','batch-pg-plan-tenant',gen_random_uuid()::text,'${ids.licenseeA}')`);
+        const manufacturer = await tx.$queryRawUnsafe(`EXECUTE batch_scope_review(
+          '${capabilities.manufacturer}','batch-pg-plan-manufacturer',gen_random_uuid()::text,NULL)`);
+        assert.equal(tenant.length, 1);
+        assert.equal(manufacturer.length, 1);
+        assert.notEqual(tenant[0].scope_fingerprint, manufacturer[0].scope_fingerprint);
+      } finally {
+        await tx.$executeRawUnsafe("DEALLOCATE batch_scope_review");
+      }
+    });
+
     await bootstrap.manufacturerLicenseeLink.delete({
       where: { manufacturerId_licenseeId: { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA } },
     });
@@ -368,10 +397,14 @@ const main = async () => {
     await assert.rejects(prisma.$queryRawUnsafe('SELECT "passwordHash" FROM public."User"'), /permission denied/i);
     await assert.rejects(prisma.$queryRawUnsafe('SELECT "id" FROM public."PrintItem"'), /permission denied/i);
 
-    await Promise.all([1, 2].map((index) => invoke(getBatches, {
-      user: tenantClaims(), requestId: success(`batch-pg-concurrent-${index}`), query: { limit: "1" },
-      originalUrl: "/api/qr/batches",
-    }).then((response) => expectSuccess(response, `concurrent read ${index}`))));
+    const concurrent = await Promise.all([
+      invoke(getBatches, { user: tenantClaims(), requestId: success("batch-pg-concurrent-tenant"),
+        originalUrl: "/api/qr/batches" }),
+      invoke(getBatches, { user: manufacturerClaims(), requestId: success("batch-pg-concurrent-manufacturer"),
+        originalUrl: "/api/qr/batches" }),
+    ]);
+    assert(!expectSuccess(concurrent[0], "concurrent tenant read").data.some(row => row.id === ids.foreign));
+    assert.deepEqual(expectSuccess(concurrent[1], "concurrent manufacturer read").data.map(row => row.id), [ids.foreign, ids.childA]);
 
     const auditRows = await bootstrap.auditLog.findMany({
       where: { action: "BATCH_OPERATIONAL_READ" },
@@ -385,7 +418,7 @@ const main = async () => {
     for (const requestId of [
       "batch-pg-foreign-scope", "batch-pg-foreign-focus", "batch-pg-missing-platform-selector",
       "batch-pg-weak-platform", "batch-pg-forged-actor",
-      "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-stale-membership",
+      "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-revoked-session", "batch-pg-stale-membership",
       "batch-pg-malformed-context", "batch-pg-wrong-purpose",
     ]) {
       assert(!auditRows.some((row) => row.details?.requestId === requestId), `${requestId} denial must not commit success attribution`);
@@ -468,6 +501,8 @@ const main = async () => {
       assert.equal(owned.available, total - 2 - owned.retiredBlocked - owned.needsReconciliation);
       assert.equal(owned.complete, false);
       assert.equal(ownedBatch._count.qrCodes, total);
+      assert.equal(Object.hasOwn(ownedBatch, "reservableSummary"), false);
+      assert.equal(Object.hasOwn(ownedBatch, "_reservableSummary"), false);
       assert.deepEqual(ownedBatch.inventoryCounts, {
         dormant: 0, active: 0, activated: 1, allocated: total - 2 * (total / 100) - 1,
         printed: total / 100, redeemed: 0, blocked: total / 100, scanned: 0,
@@ -476,6 +511,70 @@ const main = async () => {
       console.log(`${total} owned identities via manufacturer batch application path ${elapsedMs}ms`);
       previousTotal = total;
     }
+
+    await bootstrap.$transaction(async (tx) => {
+      const job = await tx.printJob.create({ data: {
+        batchId: ids.childA, manufacturerId: ids.manufacturerA, quantity: 1, status: "PENDING",
+      } });
+      const session = await tx.printSession.create({ data: {
+        printJobId: job.id, batchId: ids.childA, manufacturerId: ids.manufacturerA,
+        status: "ACTIVE", totalItems: 1,
+      } });
+      const qr = await tx.qRCode.update({
+        where: { code: "batch-owned-stress-3" }, data: { status: "ACTIVATED", printJobId: job.id },
+      });
+      await tx.printItem.create({ data: { printSessionId: session.id, qrCodeId: qr.id, code: qr.code } });
+    });
+    const withReservation = expectSuccess(await invoke(getBatches, {
+      user: manufacturerClaims(), requestId: "batch-pg-six-bucket-accounting",
+      query: { licenseeId: ids.licenseeA }, originalUrl: "/api/qr/batches",
+    }), "all six accounting buckets").data.find((row) => row.id === ids.childA).printAccounting;
+    assert.deepEqual(withReservation, {
+      totalAllocated: 200000, available: 195998, reservedInProgress: 1, confirmedPrinted: 1,
+      awaitingRecovery: 1, retiredBlocked: 2000, needsReconciliation: 1999, scanned: 0, redeemed: 0,
+      activePrintRun: true, complete: false,
+    });
+
+    const emptyId = "10000000-0000-4000-8000-000000000405";
+    await bootstrap.batch.create({ data: {
+      id: emptyId, name: "Empty allocation", licenseeId: ids.licenseeA, manufacturerId: ids.manufacturerA,
+      parentBatchId: ids.source, rootBatchId: ids.source, startCode: "EMPTY", endCode: "EMPTY", totalCodes: 0,
+    } });
+    const emptyMap = expectSuccess(await invoke(getBatchAllocationMap, {
+      user: tenantClaims(), requestId: "batch-pg-empty-allocation", params: { id: emptyId },
+      originalUrl: `/api/qr/batches/${emptyId}/allocation-map`,
+    }), "empty child allocation").data;
+    assert.equal(emptyMap.selectedBatch._count.qrCodes, 0);
+    assert.equal(emptyMap.selectedBatch.printAccounting.totalAllocated, 0);
+    assert.equal(emptyMap.selectedBatch.printableCodes, 0);
+
+    await prisma.$transaction(async (tx) => {
+      const requestId = "batch-pg-repeatable-read";
+      const auditId = "10000000-0000-4000-8000-000000009003";
+      const purpose = "batch-operational-read";
+      const route = "GET /api/qr/batches/:id/allocation-map";
+      const [{ scope_fingerprint: scope }] = await tx.$queryRaw`
+        SELECT scope_fingerprint FROM app_rls.batch_operational_scope(
+          ${capabilities.tenant}, ${purpose}, ${requestId}, ${auditId}, NULL::text, ${route}, ${emptyId})
+      `;
+      await bootstrap.qRCode.create({ data: {
+        code: "BOR-EMPTY-NEW", displayCode: "EMPTY", licenseeId: ids.licenseeA, batchId: emptyId, status: "ALLOCATED",
+      } });
+      const rows = await tx.$queryRaw`
+        SELECT row_data FROM app_rls.batch_operational_rows(
+          ${capabilities.tenant}, ${purpose}, ${requestId}, ${auditId}, NULL::text, ${route}, ${emptyId},
+          ${scope}, 0, 0)
+      `;
+      const empty = rows.find(({ row_data }) => row_data.id === emptyId)?.row_data;
+      assert.equal(empty?._count.qrCodes, 0, "count and accounting read the same authorized snapshot");
+      assert.equal(empty?._reservableSummary?.accounting.totalAllocated, 0);
+    }, { isolationLevel: "RepeatableRead" });
+    const committedMap = expectSuccess(await invoke(getBatchAllocationMap, {
+      user: tenantClaims(), requestId: "batch-pg-empty-after-commit", params: { id: emptyId },
+      originalUrl: `/api/qr/batches/${emptyId}/allocation-map`,
+    }), "allocation after concurrent commit").data;
+    assert.equal(committedMap.selectedBatch._count.qrCodes, 1);
+    assert.equal(committedMap.selectedBatch.printAccounting.totalAllocated, 1);
 
     console.log("batch operational reads PostgreSQL 18 application-path proof passed");
   } finally {

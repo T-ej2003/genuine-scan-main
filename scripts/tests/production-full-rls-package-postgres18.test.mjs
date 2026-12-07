@@ -363,12 +363,14 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const operatorForward = readSuccessorPackage("forward", root, "operator-diagnostic");
       const operatorRollback = readSuccessorPackage("rollback", root, "operator-diagnostic");
       assert.deepEqual(operatorForward.manifest.before, repairForward.manifest.after);
-      const successorManifest = operatorForward.manifest;
+      const combinedForward = readSuccessorPackage("forward", root, "batch-accounting-printing-recovery");
+      const combinedRollback = readSuccessorPackage("rollback", root, "batch-accounting-printing-recovery");
+      assert.deepEqual(combinedForward.manifest.before, operatorForward.manifest.after);
       const deviceBinding = requirements.objects.routines.find(({ identity }) =>
         identity === "app_rls.printing_upgrade_device_binding(p_capability text, p_request_id text, p_printer_id text)");
       assert.equal(deviceBinding?.sha256, "95b2a0253e2612b2fc99ca19ae7b2f7b1b709e203e3f6f21add7502d9e5a5f1d");
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
-        [key, canonicalSha256(rows)])), successorManifest.after, "Canonical database must match the certified successor");
+        [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
         catalogue, repositoryRoot: root, packageChecksums });
       assert.equal(securityRebaselineCanonical.protectedMainSha, sourceSha);
@@ -1439,13 +1441,22 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const fingerprint = objects => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRepair = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
         `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply sealed diagnostic repair SQL to disposable catalogue");
+      applyRepair(combinedRollback);
+      const combinedPredecessorObjects = await repairCatalogue();
+      assert.deepEqual(fingerprint(combinedPredecessorObjects), operatorForward.manifest.after);
+      assert.throws(() => applyRepair(combinedForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await repairCatalogue(), combinedPredecessorObjects, "failed combined successor must restore its predecessor");
+      applyRepair(combinedForward);
+      assert.deepEqual(await repairCatalogue(), requirements.objects);
+      applyRepair(combinedRollback);
+      assert.deepEqual(await repairCatalogue(), combinedPredecessorObjects);
       applyRepair(operatorRollback);
       const operatorPredecessorObjects = await repairCatalogue();
       assert.deepEqual(fingerprint(operatorPredecessorObjects), repairForward.manifest.after);
       assert.throws(() => applyRepair(operatorForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
       assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects, "failed operator successor must restore its predecessor");
       applyRepair(operatorForward);
-      assert.deepEqual(await repairCatalogue(), requirements.objects);
+      assert.deepEqual(await repairCatalogue(), combinedPredecessorObjects);
       applyRepair(operatorRollback);
       assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects);
       applyRepair(repairRollback);
@@ -1761,6 +1772,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       applyRepair(repairForward);
       assert.deepEqual(await repairCatalogue(), operatorPredecessorObjects);
       applyRepair(operatorForward);
+      assert.deepEqual(await repairCatalogue(), combinedPredecessorObjects);
+      applyRepair(combinedForward);
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
     } finally { await Promise.all([maintenanceClient.$disconnect(), administratorClient.$disconnect(), verifier.$disconnect()]); }

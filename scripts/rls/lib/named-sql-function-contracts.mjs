@@ -93,6 +93,7 @@ const printingLifecycleSource = "backend/src/rls-waves/session-c/c02/printingLif
 const printingUpgradeNoReplaySource = "backend/src/rls-waves/session-c/c02/printingUpgradeNoReplayDefinitions.sql";
 const printingRetirementSource = "backend/src/rls-waves/session-c/c02/printingRetirement.sql";
 const printingRunProjectionSource = "backend/src/rls-waves/session-c/c02/printingRunProjection.sql";
+const printingPriorRecoverySource = "scripts/rls/production-successor/printing-recovery/forward.sql";
 const printingLifecycleRollback = "backend/src/rls-waves/session-c/c02/printingLifecycleRollback.sql";
 const publicVerificationSource = "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql";
 const publicSupportIntakeSource = "backend/src/rls-waves/session-b/b02/publicSupportIntakeFunctions.sql";
@@ -1163,12 +1164,14 @@ const printingOwnerPrivileges = [
 ];
 const printingOwnerPolicies = [
   ...["SELECT","INSERT","UPDATE"].map(command => ["SystemCheckpoint",command,
-    `current_user={{AUTH_OWNER}} AND ((session_user IN ({{APP_ROLE}},{{WORKER_ROLE}}) AND "key"=current_setting('app.printing_maintenance_key',true) AND "key" LIKE 'connector-maintenance:%') OR (session_user={{APP_ROLE}} AND "key"=current_setting('app.printing_execution_key',true) AND "key"='connector-execution:'||${printingRegistrationId} AND ((${printingConnector} AND ${printingOperation} IN ('printing-connector-claim','printing-connector-intent'${command === 'SELECT' ? ",'printing-connector-test-label-claim'" : ""}))${command === 'SELECT' ? ` OR (${printingSession} AND ${printingOperation}='printing-create-job')` : ""})))`]),
+    `current_user={{AUTH_OWNER}} AND ((session_user IN ({{APP_ROLE}},{{WORKER_ROLE}}) AND "key"=current_setting('app.printing_maintenance_key',true) AND "key" LIKE 'connector-maintenance:%') OR (session_user={{APP_ROLE}} AND "key"=current_setting('app.printing_execution_key',true) AND "key"='connector-execution:'||${printingRegistrationId} AND ((${printingConnector} AND ${printingOperation} IN ('printing-connector-claim','printing-connector-intent'${command === 'SELECT' ? ",'printing-connector-test-label-claim'" : ""}))${command === 'SELECT' ? ` OR (${printingSession} AND ${printingOperation} IN ('printing-create-job','printing-readiness'))` : ""})))`]),
   ["Batch","SELECT",`(${printingSession} AND (id=${printingBatchId} OR ${printingOperation}='printing-readiness')) OR (${printingConnector} AND id=${printingBatchId}) OR ${printingWorker}`],
   ["Batch","UPDATE",`(${printingSession} AND id=${printingBatchId} AND ${printingOperation} IN ('printing-create-job','printing-sample-scan','printing-release','printing-reissue')) OR ${printingConnector} OR ${printingWorker}`],
   ["QRCode","SELECT",`(${printingSession} AND "batchId"=${printingBatchId}) OR (${printingConnector} AND "printJobId"=${printingJobId}) OR (${printingWorker} AND ${printingOperation}='printing-worker-network' AND "printJobId"=${printingJobId})`],
   ["QRCode","UPDATE",`(${printingSession} AND "batchId"=${printingBatchId} AND ${printingOperation} IN ('printing-create-job','printing-release','printing-sample-scan','printing-reissue')) OR (${printingSession} AND ${printingOperation}='printing-job-control' AND "printJobId"=${printingJobId}) OR (${printingRetirementRead} AND "printJobId"=${printingJobId} AND "batchId"=${printingBatchId}) OR (${printingConnector} AND "printJobId"=${printingJobId}) OR (${printingWorker} AND ${printingOperation}='printing-worker-network' AND "printJobId"=${printingJobId})`],
-  ["PrintJob","SELECT",`(${printingSession} AND ${printingOperation} IN ('printing-printer-admin-maintenance_inventory','printing-printer-admin-maintenance_authorize','printing-printer-admin-maintenance_consume','printing-printer-admin-maintenance_verify','printing-printer-admin-maintenance_release') AND "printerId" IN (SELECT jsonb_array_elements_text(nullif(current_setting('app.printing_maintenance_printers',true),'')::jsonb))) OR (${printingSession} AND (${printingOperation}='printing-readiness' OR id=${printingJobId} OR "batchId"=${printingBatchId} OR (${printingOperation}='printing-printer-admin-delete' AND "printerId"=${printingPrinterId}))) OR (${printingConnector} AND (id=${printingJobId} OR (${printingOperation} IN ('printing-connector-claim','printing-connector-gateway-claim') AND "printerId"=${printingPrinterId}))) OR ${printingWorker}`],
+  ["PrintJob","SELECT",`(${printingSession} AND ${printingOperation} IN ('printing-printer-admin-maintenance_inventory','printing-printer-admin-maintenance_authorize','printing-printer-admin-maintenance_consume','printing-printer-admin-maintenance_verify','printing-printer-admin-maintenance_release') AND "printerId" IN (SELECT jsonb_array_elements_text(nullif(current_setting('app.printing_maintenance_printers',true),'')::jsonb))) OR (${printingSession} AND (${printingOperation}='printing-readiness' OR id=${printingJobId} OR "batchId"=${printingBatchId} OR (${printingOperation}='printing-printer-admin-delete' AND "printerId"=${printingPrinterId})
+    OR (${printingOperation}='printing-create-job' AND "printerId"=${printingPrinterId}
+      AND status IN ('PAUSED','STOPPED') AND "pipelineState"='NEEDS_OPERATOR_ACTION'))) OR (${printingConnector} AND (id=${printingJobId} OR (${printingOperation} IN ('printing-connector-claim','printing-connector-gateway-claim') AND "printerId"=${printingPrinterId}))) OR ${printingWorker}`],
   ["PrintJob","INSERT",`${printingSession} AND ${printingOperation} IN ('printing-create-job','printing-reissue') AND id=${printingJobId} AND "batchId"=${printingBatchId}`],
   ["PrintJob","UPDATE",`(${printingSession} AND id=${printingJobId} AND ${printingOperation} IN ('printing-job-control','printing-sample-scan','printing-reissue','printing-qr-retirement')) OR (${printingConnector} AND (id=${printingJobId} OR (${printingOperation} IN ('printing-connector-claim','printing-connector-gateway-claim') AND "printerId"=${printingPrinterId}))) OR ${printingWorker}`],
   ["PrintSession","SELECT",`(${printingSession} AND ${printingOperation} IN ('printing-printer-admin-maintenance_inventory','printing-printer-admin-maintenance_authorize','printing-printer-admin-maintenance_consume','printing-printer-admin-maintenance_verify','printing-printer-admin-maintenance_release') AND "printerId" IN (SELECT jsonb_array_elements_text(nullif(current_setting('app.printing_maintenance_printers',true),'')::jsonb))) OR (${printingSession} AND ${printingOperation}='printing-printer-admin-diagnostic_lease' AND "printerId"=${printingPrinterId}) OR (${printingSession} AND ("batchId"=${printingBatchId} OR id=${printingSessionRowId})) OR (${printingConnector} AND (${printingOperation}='printing-connector-gateway-claim' AND "printerId"=${printingPrinterId} OR id=${printingSessionRowId} OR ("printJobId"=${printingJobId} AND ("printerRegistrationId"=${printingRegistrationId} OR (${printingOperation} IN ('printing-connector-gateway-claim','printing-connector-gateway-ack','printing-connector-gateway-confirm','printing-connector-gateway-fail') AND "printerId"=${printingPrinterId}))))) OR ${printingWorker} OR (${printingSession} AND ${printingOperation}='printing-printer-admin-delete' AND "printerId"=${printingPrinterId})`],
@@ -1785,6 +1788,21 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
     repositoryCallers:["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:readManufacturerBatchHistory"],
     inputAuthority:"database-verified session and current manufacturer assignments",
     outputColumns:["result"],disposableProbes:["printing-lifecycle-postgres18"],
+  },
+  {
+    id:"printing-prior-job-recovery-required",schema:"app_rls",name:"printing_prior_job_recovery_required",
+    internalOnly:true,
+    signature:"text,text,jsonb",returnType:"boolean",
+    identityArguments:"p_printer_id text, p_excluded_job_id text, p_execution_state jsonb",
+    definitionLocation:printingPriorRecoverySource,definitionKind:"checked-in-production-package",
+    definitionStatus:"production-reviewed",
+    security:{...printingLifecycleSecurity,functionSource:printingPriorRecoverySource,
+      rollbackDefinition:"scripts/rls/production-successor/printing-recovery/rollback.sql",
+      runtimeExecuteGrantees:[],ownerPolicies:[],ownerPrivileges:[]},
+    tableCommands:[["PrintJob","SELECT"]],
+    context:"Checks only for a prior recovery fence on the printer already authorized by the caller.",
+    inputAuthority:"Authorized admission, readiness and connector functions only.",
+    canonicalWorkflowIds:[],repositoryCallers:[],outputColumns:["result"],disposableProbes:["printing-lifecycle-postgres18"],
   },
   {
     id:"release-fix-5-maintenance-gate",schema:"app_rls",name:"printing_maintenance_gate",

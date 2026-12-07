@@ -1,0 +1,22 @@
+{
+  "kind": "MSCQR_FIXED_RLS_SUCCESSOR_V1",
+  "packageId": "batch-accounting",
+  "direction": "rollback",
+  "database": "mscqr_production_rls_green_phase2",
+  "databaseResourceId": "db-3C27FYJOJ2IY27X7QGQG5YB4IM",
+  "before": {
+    "policies": "57433b7e61ec8f385e85dc0298ad4c5aba66859bd4f2f30af8ab9f95c982a4e5",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023",
+    "routines": "3a44a6d83af0f1cc60d5c802661775bbc5bdc6a9b88fe48d9a9f489cf9138293",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "tables": "6a391c7f866eb47c03ce54036c592ffa80d6adb99e50f37c887aaa05e17c0b08"
+  },
+  "after": {
+    "routines": "eafdd71a7bbeff6a0d2f97aecfd39121ca99061d018c1c2233d96f55b5d107ae",
+    "tables": "6a391c7f866eb47c03ce54036c592ffa80d6adb99e50f37c887aaa05e17c0b08",
+    "policies": "d8357ae54fe6ccee48000b3764d404051dde0e9aeddf37713b99c9bbe0c8dc94",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "sqlSha256": "fa21225917c9df5450f3615541e9c77af1199fb3d2bb8a53fc7285ef036251ce"
+}

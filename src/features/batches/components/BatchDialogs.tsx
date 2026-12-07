@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 
 import { ManufacturerPrintRunFacts } from "@/components/batches/ManufacturerPrintRunFacts";
+import { priorPrintRecoveryGuidance } from "@/lib/secure-printer-readiness";
 import { manufacturerRunStatus } from "@/lib/print-job-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -788,7 +789,9 @@ export function BatchPrintJobDialog({
                         ? "Print run stopped"
                         : activeCompleted
                           ? "Print run completed"
-                          : activeWaitingForConfirmation
+                          : activePrintJob?.priorJobRecoveryRequired
+                            ? "Previous print recovery required"
+                            : activeWaitingForConfirmation
                             ? "Printed confirmation pending"
                             : "Preparing secure payload"}
                 </div>
@@ -815,6 +818,8 @@ export function BatchPrintJobDialog({
                       ? "The print payload was blocked before reaching the printer. No labels were printed; remaining labels are recoverable after the payload fix."
                       : activeFailed
                         ? "This print run failed before all labels were confirmed. Review recovery guidance before retrying."
+                    : activePrintJob?.priorJobRecoveryRequired
+                      ? priorPrintRecoveryGuidance
                     : activeWaitingForConfirmation
                       ? "MSCQR is waiting for printer confirmation before marking the remaining labels printed."
                       : "MSCQR is preparing the secure print payload and waiting for connector acceptance."}

@@ -198,7 +198,9 @@ export function useBatchPrintWorkflow({
     };
 
     return {
-      title: printerDiagnostics.title,
+      title: securePrintReadiness.reasonCode === "PRIOR_JOB_RECOVERY_REQUIRED"
+        ? "Previous print recovery required"
+        : printerDiagnostics.title,
       summary: selectedLocalProfileRegistrationStale
         ? "The printer is ready on this computer, but the saved printer link belongs to an older connector install."
         : printerReady
@@ -224,6 +226,7 @@ export function useBatchPrintWorkflow({
     securePrintReadiness.detail,
     securePrintReadiness.summary,
     securePrintReadiness.tone,
+    securePrintReadiness.reasonCode,
     selectedDetectedPrinter?.printerName,
     selectedLocalProfileRegistrationStale,
     selectedLocalProfileMatchesAgent,

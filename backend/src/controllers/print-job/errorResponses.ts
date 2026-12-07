@@ -37,6 +37,7 @@ type PrinterStatusLike = {
   registrationId?: string | null;
   connected?: boolean | null;
   eligibleForPrinting?: boolean | null;
+  priorJobRecoveryRequired?: boolean | null;
   stale?: boolean | null;
   trusted?: boolean | null;
   compatibilityMode?: boolean | null;
@@ -45,7 +46,6 @@ type PrinterStatusLike = {
   printerName?: string | null;
   selectedPrinterName?: string | null;
 };
-
 export type PrintJobErrorPayload = {
   success: false;
   error: string;
@@ -136,7 +136,7 @@ const reviewedSqlLifecycleErrors = {
   INVALID_STATE_TRANSITION: "This batch is not ready for a new print run. Review its lifecycle status before trying again.",
   PRINTER_ATTESTATION_STALE: "The printer connection is no longer ready. Refresh the connector and printer status before starting the print run.",
   ACTIVE_PRINT_JOB_EXISTS: "An active print run already exists for this batch. Review its status before starting another.",
-  RECOVERY_REQUIRED_BEFORE_NEW_PRINT: "Wait for the connector to verify printer recovery before starting another print run.",
+  RECOVERY_REQUIRED_BEFORE_NEW_PRINT: "Open the earlier print run to complete recovery. Wait for the connector to verify printer recovery before starting another run.",
 } as const satisfies Partial<Record<PrintJobErrorCode, string>>;
 const extractReviewedSqlLifecycleError = (error: any): keyof typeof reviewedSqlLifecycleErrors | null => {
   if (error?.code !== "P2010" || error?.meta?.code !== "P0001") return null;
@@ -148,6 +148,7 @@ export const isPhysicalOutcomeUnconfirmed = (error: any) =>
   error?.message === "PRINT_SESSION_NOT_ABANDONABLE" || (error?.code === "P2010" && error?.meta?.code === "P0001" &&
     /^ERROR:\s+PHYSICAL_OUTCOME_UNCONFIRMED(?:\r?\n|$)/.test(String(error?.meta?.message || "")));
 const classifyPrinterReadinessError = (printerStatus: PrinterStatusLike | null | undefined): PrintJobErrorCode => {
+  if (printerStatus?.priorJobRecoveryRequired) return "RECOVERY_REQUIRED_BEFORE_NEW_PRINT";
   if ((printerStatus as any)?.persistentSessionUpdateRequired || (printerStatus as any)?.connectorUpdateRequired) {
     return "CONNECTOR_UPDATE_REQUIRED";
   }
@@ -168,7 +169,6 @@ const classifyPrinterReadinessError = (printerStatus: PrinterStatusLike | null |
   }
   return "printer_not_verified";
 };
-
 type PrintJobFailureContext = {
   requestId?: string | null;
   failureStage?: string | null;
@@ -277,7 +277,7 @@ export const describePrintJobCreateFailure = (error: any, context?: PrintJobFail
       logReason: code,
       payload: withFailureContext({
         code,
-        message:
+        message: code === "RECOVERY_REQUIRED_BEFORE_NEW_PRINT" ? reviewedSqlLifecycleErrors[code] :
           code === "CONNECTOR_UPDATE_REQUIRED"
             ? "Update MSCQR Connector to use persistent print session mode."
             : code === "PRINTER_SESSION_DISCONNECTED"

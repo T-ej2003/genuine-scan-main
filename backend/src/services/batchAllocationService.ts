@@ -71,6 +71,7 @@ type BatchWithScope = {
   parentBatch?: { id: string; name: string } | null;
   rootBatch?: { id: string; name: string } | null;
   _count?: { qrCodes: number };
+  reservableSummary?: ReservableQrCodeSummary;
 };
 
 type JsonRecord = Record<string, Prisma.JsonValue | undefined>;
@@ -133,6 +134,8 @@ const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boo
   const manufacturerValue = fieldValue(row, "manufacturer");
   const manufacturer = manufacturerValue == null ? null : jsonRecord(manufacturerValue, "manufacturer");
   const countRow = jsonRecord(fieldValue(row, "_count"), "_count");
+  const summary = row._reservableSummary === undefined ? undefined
+    : jsonRecord(row._reservableSummary, "_reservableSummary");
   const licensee = namedRelation(fieldValue(row, "licensee"), "licensee", true);
   if (!licensee || !("prefix" in licensee)) throw new Error("Batch operational function returned invalid licensee");
   return {
@@ -170,6 +173,13 @@ const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boo
       rootBatch: namedRelation(fieldValue(row, "rootBatch"), "rootBatch") as BatchWithScope["rootBatch"],
     } : {}),
     _count: { qrCodes: safeCount(countRow.qrCodes, "_count.qrCodes") },
+    ...(summary ? { reservableSummary: {
+      count: safeCount(fieldValue(summary, "count"), "_reservableSummary.count"),
+      startCode: nullableString(summary, "startCode"),
+      endCode: nullableString(summary, "endCode"),
+      accounting: jsonRecord(fieldValue(summary, "accounting"), "_reservableSummary.accounting") as ReservableQrCodeSummary["accounting"],
+      statusCounts: jsonRecord(fieldValue(summary, "statusCounts"), "_reservableSummary.statusCounts") as ReservableQrCodeSummary["statusCounts"],
+    } } : {}),
   };
 };
 
@@ -350,10 +360,14 @@ const buildCountMaps = async (
   const rollups = [] as Awaited<ReturnType<typeof readRollups>>;
   const unassignedRanges = [] as Awaited<ReturnType<typeof readUnassignedRanges>>;
   const reservableSummaryMap = new Map<string, ReservableQrCodeSummary>();
+  for (const batch of batches) {
+    if (batch.reservableSummary) reservableSummaryMap.set(batch.id, batch.reservableSummary);
+  }
   for (const ids of chunks) {
     rollups.push(...await readRollups(ids));
     const parentIds = ids.filter((id) => !manufacturerBatchIds.has(id));
-    const childIds = ids.filter((id) => manufacturerBatchIds.has(id));
+    // Older database revisions return only the count, so fetch any missing child summaries.
+    const childIds = ids.filter((id) => manufacturerBatchIds.has(id) && !reservableSummaryMap.has(id));
     if (parentIds.length) unassignedRanges.push(...await readUnassignedRanges(parentIds));
     if (childIds.length) {
       for (const [batchId, summary] of await readReservableSummaries(childIds)) {
@@ -458,7 +472,7 @@ export const enrichBatchSummaries = async (
     boundary
   );
 
-  return batches.map((batch) => {
+  return batches.map(({ reservableSummary: _internalSummary, ...batch }) => {
     const counts = countsMap.get(batch.id) || emptyCounts();
     const batchKind: BatchKind = batch.manufacturerId ? "MANUFACTURER_CHILD" : "RECEIVED_PARENT";
     const unassignedRemainingCodes = batchKind === "RECEIVED_PARENT" ? counts.dormant + counts.active : 0;

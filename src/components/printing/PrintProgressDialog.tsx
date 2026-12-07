@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { priorPrintRecoveryGuidance } from "@/lib/secure-printer-readiness";
 import type { PrintJobRow } from "@/features/batches/types";
 
 type PrintProgressDialogProps = {
@@ -71,6 +72,7 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
       activeStatus === "PARTIALLY_COMPLETED" ||
       activePipelineState === "STOPPED" ||
       activeSessionStatus === "STOPPED");
+  const recoveryBlocked = !activeTerminal && Boolean((confirmedJob || activeJob)?.priorJobRecoveryRequired);
   const activeRunnable =
     ["PENDING", "SENT"].includes(activeStatus) ||
     ["ACTIVE", "RESUME_PENDING", "RETRY_WAITING"].includes(activeSessionStatus) ||
@@ -92,7 +94,7 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
       ? "Print run stopped"
       : isCompleted
         ? "Print completed"
-        : "Printing in progress";
+        : recoveryBlocked ? "Print run blocked" : "Printing in progress";
   const dialogDescription = failedBeforePrint
     ? "The secure payload was rejected before any physical label reached the printer queue."
     : props.error
@@ -101,7 +103,9 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
       ? "Confirmed labels stay recorded. Review item evidence before requesting recovery."
     : isCompleted
       ? "All labels for the current secure print session were confirmed."
-      : "Live direct-print status for your current secure print session.";
+      : recoveryBlocked
+        ? "A previous run on this printer still needs recovery. This run keeps its reserved labels."
+        : "Live direct-print status for your current secure print session.";
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -119,7 +123,9 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{props.modeLabel || "Auto path"}</Badge>
               <Badge variant="outline">{confirmedJob?.printer?.name || props.printerName || "Default printer"}</Badge>
-              <Badge variant={props.error ? "destructive" : "default"}>{failedBeforePrint ? "Failed before print" : props.phase}</Badge>
+              <Badge variant={props.error || recoveryBlocked ? "destructive" : "default"}>
+                {failedBeforePrint ? "Failed before print" : recoveryBlocked ? "Previous print recovery required" : props.phase}
+              </Badge>
             </div>
             {props.currentCode ? <div className="mt-2 text-xs text-muted-foreground">Processing the next approved label.</div> : null}
             {props.error ? <div className="mt-2 text-xs text-destructive">{props.error}</div> : null}
@@ -156,6 +162,10 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
               <CircleCheckBig className="h-3.5 w-3.5" />
               {safePrinted.toLocaleString()} of {safeTotal.toLocaleString()} labels confirmed. Only items proven unissued can be recovered.
             </div>
+          ) : recoveryBlocked ? (
+            <p className="text-xs text-amber-700">
+              {priorPrintRecoveryGuidance}
+            </p>
           ) : (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

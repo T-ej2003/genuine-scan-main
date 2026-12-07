@@ -89,6 +89,16 @@ const batch = {
   assert.deepEqual(liveChild.inventoryCounts, childStatusCounts);
   assert.deepEqual(calls.map(([operation]) => operation), ["parent", "child"], "use child status counts already computed by print accounting");
 
+  calls.length = 0;
+  const [, inlineChild] = await enrichBatchSummaries([parent, {
+    ...child,
+    reservableSummary: { count: 1, startCode: "L0151", endCode: "L0151", statusCounts: childStatusCounts },
+  }], mixedDb, boundary);
+  assert.deepEqual(inlineChild.inventoryCounts, childStatusCounts);
+  assert.equal(inlineChild.printableCodes, 1);
+  assert.equal(Object.hasOwn(inlineChild, "reservableSummary"), false);
+  assert.deepEqual(calls.map(([operation]) => operation), ["parent"], "the same scoped child accounting is used only once");
+
   for (const statusCounts of [undefined, { ...childStatusCounts, allocated: 0 }]) {
     childStatusCounts = statusCounts;
     calls.length = 0;

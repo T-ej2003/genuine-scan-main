@@ -464,8 +464,49 @@ async function main() {
   const spoolAck = { itemId: uncertainItem, payloadHash: approvedHash, details: { attemptId: originalAttempt } };
   assert.equal(json(app, recoveryCall("ACK", spoolAck)).idempotent, false);
   denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
-  assert.equal(json(app, `SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
-    '${stoppedRun}','STOP','Stop uncertain device execution')`).status, "STOPPED");
+
+  const queuedBatch = randomUUID(), queuedQr = randomUUID();
+  psql(admin, `UPDATE public."PrintJob" SET status='SENT',"pipelineState"='SENT_TO_PRINTER' WHERE id='${stoppedRun}';
+    INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
+    VALUES('${queuedBatch}','Queued before prior-job recovery','${ids.licenseeA}','${ids.maker}','QUE-01','QUE-01',1,'CODES_GENERATED',now());
+    INSERT INTO public."QRCode"(id,code,"displayCode","batchId","licenseeId",status,"updatedAt")
+    VALUES('${queuedQr}','${queuedQr}','QUE-01','${queuedBatch}','${ids.licenseeA}','ALLOCATED',now());`);
+  const admitForRecovery = (batchId, qrCodeId) => `SELECT app_rls.printing_create_job(
+    '${caps.maker}','printing-create-job','${requestId()}','${batchId}','${ids.discoveredPrinter}',1,
+    NULL,NULL,'LOCAL_AGENT','ZPL',NULL,jsonb_build_array(jsonb_build_object('qrCodeId','${qrCodeId}',
+      'tokenNonce','${hash(qrCodeId)}','tokenHash','${hash("fence:"+qrCodeId)}',
+      'tokenIssuedAt',clock_timestamp()-interval '2 seconds','tokenExpiresAt',clock_timestamp()+interval '1 hour')))`;
+  const queued = json(app, admitForRecovery(queuedBatch, queuedQr));
+  const printerStatus = () => json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
+    'PRINTER_STATUS','${ids.maker}','{}'::jsonb)`);
+  assert.equal(printerStatus().priorJobRecoveryRequired, false);
+  denied(app, `SELECT app_rls.printing_prior_job_recovery_required('${ids.discoveredPrinter}',NULL,NULL)`, /permission denied/i);
+  const stopWithPrinterLock = psqlAsync(app, `BEGIN; SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
+    '${stoppedRun}','STOP','Stop uncertain device execution'); SELECT pg_sleep(1.5) /* prior_fence_lock */; COMMIT;`);
+  let stopLockHeld = false;
+  for (let attempt = 0; attempt < 50 && !stopLockHeld; attempt += 1) {
+    stopLockHeld = Number(psql(admin, `SELECT count(*) FROM pg_stat_activity
+      WHERE wait_event='PgSleep' AND query LIKE '%prior_fence_lock%'`)) > 0;
+    if (!stopLockHeld) await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(stopLockHeld, true);
+  const blockedAdmission = await psqlAsync(app, admitForRecovery(ids.raceBatch, ids.raceQr));
+  assert.notEqual(blockedAdmission.status, 0);
+  assert.match(blockedAdmission.output, /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+  assert.equal((await stopWithPrinterLock).status, 0);
+  assert.equal(psql(admin, `SELECT status FROM public."PrintJob" WHERE id='${stoppedRun}'`), "STOPPED");
+  assert.equal(psql(admin, `SELECT count(*) FROM public."PrintJob" WHERE "batchId"='${ids.raceBatch}'`), "0");
+  assert.equal(psql(admin, `SELECT status||':'||coalesce("printJobId",'none') FROM public."QRCode" WHERE id='${ids.raceQr}'`), "ALLOCATED:none");
+  assert.equal(printerStatus().priorJobRecoveryRequired, true);
+  assert.equal(printerStatus().eligibleForPrinting, false);
+  const queuedView = (cap = caps.maker) => `SELECT app_rls.printing_run_projection('${cap}','printing-readiness',
+    '${requestId()}','JOB','${queued.job.id}','{}'::jsonb)`;
+  assert.equal(json(app, queuedView()).job.priorJobRecoveryRequired, true);
+  denied(app, queuedView(caps.outsider), /PRINTING_BOUNDARY_DENIED/);
+  const priorFenceClaim = json(app, recoveryCall("CLAIM", { details: { executionGeneration: "0" } }));
+  assert.equal(priorFenceClaim.available, false);
+  assert.equal(priorFenceClaim.reconciliationRequired, true);
+  assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "qrCodeId"='${queuedQr}'`), "RESERVED");
   // An in-flight spool lookup can finish after Stop freezes the original item.
   const { jobRef: deviceRef, ...spoolIdentity } = spool;
   assert.equal(json(app, recoveryCall("ACK", { ...spoolAck, deviceRef,
@@ -475,6 +516,13 @@ async function main() {
   const selection = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
     'PRINTABLE_ITEMS','${recoveryBatch}','{"limit":20}'::jsonb)`);
   assert.deepEqual(selection.printableItems.map(qr => qr.id).sort(), [...availableQrs].sort());
+  denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "qrCodeId"='${queuedQr}'`), "RESERVED");
+  // Explicitly abandon this synthetic unissued run before exercising signed quiescence.
+  json(app, `SELECT app_rls.printing_control_job('${caps.maker}','printing-job-control','${requestId()}',
+    '${queued.job.id}','ABANDON','Close this synthetic run before signed quiescence')`);
+  assert.equal(psql(admin, `SELECT status FROM public."PrintJob" WHERE id='${queued.job.id}'`), "CANCELLED");
+  assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "qrCodeId"='${queuedQr}' AND "issuedAt" IS NULL`), "CANCELLED");
   const executionChallenge = await issuePrintQuiescenceChallenge(recoverySocket, {
     type: "request_print_quiescence", printJobId: stoppedRun,
   });
@@ -512,6 +560,14 @@ async function main() {
   assert.equal(stoppedRunSummary().executionSafety, "VERIFICATION_PENDING");
   denied(app, createSuccessor(), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
   assert.equal(json(app, recoveryCall("CLAIM", { details: { executionGeneration: "1" } })).executionActivatedJobId, stoppedRun);
+  assert.equal(printerStatus().priorJobRecoveryRequired, false);
+  psql(admin, `DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${queuedBatch}';
+    DELETE FROM public."AuditLog" WHERE "entityId"='${queued.job.id}';
+    DELETE FROM public."PrintItem" WHERE "qrCodeId"='${queuedQr}';
+    DELETE FROM public."QRCode" WHERE id='${queuedQr}';
+    DELETE FROM public."PrintSession" WHERE "batchId"='${queuedBatch}';
+    DELETE FROM public."PrintJob" WHERE "batchId"='${queuedBatch}';
+    DELETE FROM public."Batch" WHERE id='${queuedBatch}'`);
   assert.equal(stoppedRunSummary().executionSafety, "VERIFIED");
   assert.equal(stoppedRunSummary().uncertainCount, 1);
   const successor = json(app, createSuccessor());
@@ -3567,6 +3623,10 @@ COMMIT;`);
     await new Promise(resolve => operatorServer.close(resolve));
   }
 
+  const priorRecoveryInverse = readFileSync(path.resolve(__dirname,
+    "../../../../scripts/rls/production-successor/printing-recovery/rollback.sql"), "utf8")
+    .replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_");
+  psql(admin, `BEGIN;\n${priorRecoveryInverse}\nCOMMIT;`);
   const rollback = readFileSync(
     path.resolve(__dirname, "../../../src/rls-waves/session-c/c02/printingLifecycleRollback.sql"),
     "utf8"

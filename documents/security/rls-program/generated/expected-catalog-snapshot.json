@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436",
+  "sourceContractSha256": "ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -61,6 +61,14 @@
       "sha256": "e9db9838ba0afccb1d6709a6a5f8f36798da9f410dcf0631f21d8647d5623122"
     },
     {
+      "path": "scripts/rls/production-successor/batch-accounting/forward.sql",
+      "sha256": "b9b2edcaf26ed72ca20d13751c969238b275197efcbef616b8f67e1c0adb22a7"
+    },
+    {
+      "path": "scripts/rls/production-successor/printing-recovery/forward.sql",
+      "sha256": "7863e7d278cd18d722c978e9d597e962394dfc0842866d9a8263a5d7ae3721a0"
+    },
+    {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
       "sha256": "bccf5aa2232e5efa236c0b33caad355c09580b3addd14b5bd34c388228917e29"
     },
@@ -78,7 +86,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "f857a4c0d76dc049854434403960e42428029c3de63d9fafd78251e5a3b1adbf"
+      "sha256": "cad128fcefd1f84bf3437a20ecda0dc9303eda8235c4aba4b85de8f73ac1f9e4"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -94,11 +102,11 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "f9694ab1945faf9039a95fcfeb60486571ca2881b47393a198f8872ad0f3647e"
+      "sha256": "87e3034a642bb276449f2ee8478ff862a7dd9341d2e9b058096c2548d19246d2"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
-      "sha256": "0dd2fcf0c0ad3c4f460410e4f6e000f0662ef4264be028a5731de83f68046247"
+      "sha256": "e7d03124b3504ab7a55c87629da2f255ac16c997eea83533541abef62daa30fb"
     },
     {
       "path": "scripts/rls/lib/table-inventory-baseline.mjs",
@@ -110,7 +118,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "9c3adba964bd0e6559ec8d01d719a5c02f9272a3be9811f6cac7fc4fb142f53a"
+      "sha256": "f8a53e929b41924ce49b0bc89f0d7444ee7bf6c7c061b7600ba1d8f884ad59f8"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -410,7 +418,7 @@
     },
     {
       "path": "backend/tests/batchOperationalReadApplicationPathPostgres18.test.js",
-      "sha256": "497c024faac3a471bad2435701ece6a4979b8091ae0cc5cc8dc1c40bc2338ea6"
+      "sha256": "ede71775c4563d00a48a0b99b2d2609ab06e7e02afc93cfbbc110bb986730df1"
     }
   ],
   "forceRls": [
@@ -9238,12 +9246,13 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "(current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true) IN ('printing-printer-admin-maintenance_inventory','printing-printer-admin-maintenance_authorize','printing-printer-admin-maintenance_consume','printing-printer-admin-maintenance_verify','printing-printer-admin-maintenance_release') AND \"printerId\" IN (SELECT jsonb_array_elements_text(nullif(current_setting('app.printing_maintenance_printers',true),'')::jsonb))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND (current_setting('app.printing_operation',true)='printing-readiness' OR id=current_setting('app.printing_job_id',true) OR \"batchId\"=current_setting('app.printing_batch_id',true) OR (current_setting('app.printing_operation',true)='printing-printer-admin-delete' AND \"printerId\"=current_setting('app.printing_printer_id',true)))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND (id=current_setting('app.printing_job_id',true) OR (current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-gateway-claim') AND \"printerId\"=current_setting('app.printing_printer_id',true)))) OR current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%'",
+      "scopePredicate": "(current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true) IN ('printing-printer-admin-maintenance_inventory','printing-printer-admin-maintenance_authorize','printing-printer-admin-maintenance_consume','printing-printer-admin-maintenance_verify','printing-printer-admin-maintenance_release') AND \"printerId\" IN (SELECT jsonb_array_elements_text(nullif(current_setting('app.printing_maintenance_printers',true),'')::jsonb))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND (current_setting('app.printing_operation',true)='printing-readiness' OR id=current_setting('app.printing_job_id',true) OR \"batchId\"=current_setting('app.printing_batch_id',true) OR (current_setting('app.printing_operation',true)='printing-printer-admin-delete' AND \"printerId\"=current_setting('app.printing_printer_id',true))\n    OR (current_setting('app.printing_operation',true)='printing-create-job' AND \"printerId\"=current_setting('app.printing_printer_id',true)\n      AND status IN ('PAUSED','STOPPED') AND \"pipelineState\"='NEEDS_OPERATOR_ACTION'))) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND (id=current_setting('app.printing_job_id',true) OR (current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-gateway-claim') AND \"printerId\"=current_setting('app.printing_printer_id',true)))) OR current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%'",
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-batch-history:PrintJob:SELECT",
         "contract:manufacturer-print-run-projection:PrintJob:SELECT",
         "contract:print-qr-retirement:PrintJob:SELECT",
+        "contract:printing-prior-job-recovery-required:PrintJob:SELECT",
         "contract:release-fix-5-connector-event:PrintJob:SELECT",
         "contract:release-fix-5-control-job:PrintJob:SELECT",
         "contract:release-fix-5-create-job:PrintJob:SELECT",
@@ -9873,7 +9882,7 @@
       "policyName": "full_rls_internal_authowner_qrcode_select",
       "name": "full_rls_internal_authowner_qrcode_select",
       "command": "SELECT",
-      "predicate": "((((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='dashboard-snapshot-read' AND (\n  ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))\n  OR (((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass'))\n)) AND (\n        ((SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND \"licenseeId\"=ANY(string_to_array(current_setting('app.operational_scope_licensee_ids',true),',')))\n        OR ((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') AND \"licenseeId\"=(SELECT app_rls.current_licensee_id()))\n        OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND ((SELECT app_rls.current_licensee_id()) IS NULL OR \"licenseeId\"=(SELECT app_rls.current_licensee_id())))\n      )) OR (((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='batch-operational-read' AND app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$' AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass')))) AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND \"licenseeId\"=(SELECT app_rls.current_licensee_id())) OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'))))",
+      "predicate": "((((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='dashboard-snapshot-read' AND (\n  ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))\n  OR (((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass'))\n)) AND (\n        ((SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND \"licenseeId\"=ANY(string_to_array(current_setting('app.operational_scope_licensee_ids',true),',')))\n        OR ((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') AND \"licenseeId\"=(SELECT app_rls.current_licensee_id()))\n        OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND ((SELECT app_rls.current_licensee_id()) IS NULL OR \"licenseeId\"=(SELECT app_rls.current_licensee_id())))\n      )) OR (((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='batch-operational-read' AND (SELECT app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$') AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass')))) AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND \"licenseeId\"=(SELECT app_rls.current_licensee_id())) OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'))))",
       "projectedColumns": [
         "batchId",
         "code",
@@ -9913,7 +9922,7 @@
         "dashboard-snapshot-read"
       ],
       "scopeType": "purpose-dispatched-internal-function-boundary",
-      "scopePredicate": "((((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='dashboard-snapshot-read' AND (\n  ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))\n  OR (((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass'))\n)) AND (\n        ((SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND \"licenseeId\"=ANY(string_to_array(current_setting('app.operational_scope_licensee_ids',true),',')))\n        OR ((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') AND \"licenseeId\"=(SELECT app_rls.current_licensee_id()))\n        OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND ((SELECT app_rls.current_licensee_id()) IS NULL OR \"licenseeId\"=(SELECT app_rls.current_licensee_id())))\n      )) OR (((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='batch-operational-read' AND app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$' AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass')))) AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND \"licenseeId\"=(SELECT app_rls.current_licensee_id())) OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'))))",
+      "scopePredicate": "((((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='dashboard-snapshot-read' AND (\n  ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))\n  OR (((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass'))\n)) AND (\n        ((SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND \"licenseeId\"=ANY(string_to_array(current_setting('app.operational_scope_licensee_ids',true),',')))\n        OR ((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') AND \"licenseeId\"=(SELECT app_rls.current_licensee_id()))\n        OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND ((SELECT app_rls.current_licensee_id()) IS NULL OR \"licenseeId\"=(SELECT app_rls.current_licensee_id())))\n      )) OR (((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND (SELECT app_rls.attributed_request()) AND (SELECT app_rls.current_purpose())='batch-operational-read' AND (SELECT app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$') AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND (SELECT app_rls.current_assurance()) IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR ((SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (SELECT app_rls.current_assurance()) IN ('mfa-verified','step-up-verified','dual-approved-break-glass')))) AND ((((SELECT app_rls.current_role()) IN ('LICENSEE_ADMIN','ORG_ADMIN') OR (SELECT app_rls.current_role()) IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND \"licenseeId\"=(SELECT app_rls.current_licensee_id())) OR (SELECT app_rls.current_role()) IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'))))",
       "certificationStatus": "pending",
       "internalHelperOnly": true,
       "roleKey": "authOwner"
@@ -12465,7 +12474,7 @@
         "release-fix-5-printing-lifecycle"
       ],
       "scopeType": "security-definer-owner-capability-or-exact-runtime-and-row-local-printing-scope",
-      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND ((session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%') OR (session_user='mscqr_rls_cert_app' AND \"key\"=current_setting('app.printing_execution_key',true) AND \"key\"='connector-execution:'||current_setting('app.printing_registration_id',true) AND ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-intent','printing-connector-test-label-claim')) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true)='printing-create-job'))))",
+      "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND ((session_user IN ('mscqr_rls_cert_app','mscqr_rls_cert_worker') AND \"key\"=current_setting('app.printing_maintenance_key',true) AND \"key\" LIKE 'connector-maintenance:%') OR (session_user='mscqr_rls_cert_app' AND \"key\"=current_setting('app.printing_execution_key',true) AND \"key\"='connector-execution:'||current_setting('app.printing_registration_id',true) AND ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true) IN ('printing-connector-claim','printing-connector-intent','printing-connector-test-label-claim')) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true) IN ('printing-create-job','printing-readiness')))))",
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-print-run-projection:SystemCheckpoint:SELECT",
@@ -14214,55 +14223,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:eba96330384df648c0bd22d166d77ced456bae0209925ef1dd2721914288d436"
+      "marker": "mscqr-full-rls-clean-room:certification:ec2760040d18a605f0938570e9f17c2c86b44e88ed785e234491df2aaf6d27d6"
     }
   ]
 }
