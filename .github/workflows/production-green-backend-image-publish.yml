@@ -345,7 +345,7 @@ jobs:
             latest_version="$CONNECTOR_VERSION"
             verify_connector "$CONNECTOR_VERSION" "$INSTALLER_SHA256" "$latest_version" "$CONNECTOR_SCOPE"
           fi
-          preserved="$(jq -er '.preservedReleases[] | [.version, .sha256, .scope] | @tsv' "$RUNNER_TEMP/current-connector.json")"
+          preserved="$(jq -er '.preservedReleases[] | [.version, .sha256, (.scope // "none")] | @tsv' "$RUNNER_TEMP/current-connector.json")"
           while IFS=$'\t' read -r version digest scope; do
             verify_connector "$version" "$digest" "$latest_version" "$scope"
           done <<< "$preserved"

@@ -17,26 +17,28 @@ export function verifyPackagedConnectorDownload(root, version, installerSha256, 
   const platform = release.platforms?.windows;
   assert.ok(release.publishedAt && platform);
   assert.equal(platform.signatureStatus, "signed");
-  assert.equal(platform.trustLevel, "production");
-  if (scope) assert.equal(platform.installationScope, scope);
+  assert.ok(platform.trustLevel === "production" || (version !== latestVersion && platform.trustLevel === "trusted"));
+  if (scope) assert.equal(platform.installationScope ?? "none", scope);
   assert.equal(platform.sha256, installerSha256);
   const expectedPath = `${version}/windows/MSCQR-Connector-Windows-${version}.exe`;
   assert.equal(platform.relativePath, expectedPath);
   assert.equal(sha256(fs.readFileSync(path.join(root, expectedPath))), installerSha256);
 }
 
-async function preserveSignedRelease(releaseRoot, origin, releases, current) {
+async function preserveSignedRelease(releaseRoot, origin, releases, current, latestVersion) {
   const { version, platforms: { windows } } = current;
   assert.match(version, versionPattern);
   assert.equal(current.publishedAt && Number.isFinite(Date.parse(current.publishedAt)), true);
-  assert.ok(["fresh-install-only", "certified-upgrade"].includes(windows?.installationScope));
+  const latest = version === latestVersion;
+  const scope = windows?.installationScope;
+  assert.ok(scope === "fresh-install-only" || scope === "certified-upgrade" || (!latest && scope == null));
   if (windows.installationScope === "certified-upgrade") {
     assert.ok(Array.isArray(windows.certifiedUpgradeSources) && windows.certifiedUpgradeSources.length > 0);
   }
   assert.equal(windows.signatureStatus, "signed");
-  assert.equal(windows.trustLevel, "production");
+  assert.ok(windows.trustLevel === "production" || (!latest && windows.trustLevel === "trusted"));
   assert.equal(windows.publisherName, "L&D Health Ltd");
-  assert.equal(windows.timestamped, true);
+  if (latest) assert.equal(windows.timestamped, true);
   assert.match(windows.sha256, /^[a-f0-9]{64}$/);
   assert.equal(windows.filename, `MSCQR-Connector-Windows-${version}.exe`);
   assert.equal(windows.downloadPath, `/api/public/connector/download/${version}/windows`);
@@ -46,7 +48,7 @@ async function preserveSignedRelease(releaseRoot, origin, releases, current) {
   if (matching[0]?.publishedAt) {
     assert.equal(matching[0].platforms?.windows?.sha256, windows.sha256,
       "A same-version candidate would replace the production download");
-    assert.equal(matching[0].platforms.windows.installationScope, windows.installationScope,
+    assert.equal(matching[0].platforms.windows.installationScope ?? null, scope ?? null,
       "A same-version candidate would change the production release scope");
   }
 
@@ -61,12 +63,20 @@ async function preserveSignedRelease(releaseRoot, origin, releases, current) {
   if (fs.existsSync(filePath)) assert.equal(sha256(fs.readFileSync(filePath)), windows.sha256);
   else fs.writeFileSync(filePath, bytes);
 
-  const { platform, downloadPath, downloadUrl, ...internalWindows } = windows;
+  const { platform, downloadPath, downloadUrl, installationScope, artifactType, ...internalWindows } = windows;
   const { internalArtifactsAvailable, productionSignedAvailable, productionSignedMessage, ...internalRelease } = current;
-  internalRelease.platforms = { ...matching[0]?.platforms, windows: { ...internalWindows, relativePath } };
+  internalRelease.platforms = {
+    ...matching[0]?.platforms,
+    windows: {
+      ...internalWindows,
+      ...(installationScope ? { installationScope } : {}),
+      ...(artifactType ? { artifactType } : {}),
+      relativePath,
+    },
+  };
   if (matching.length) releases[releases.indexOf(matching[0])] = internalRelease;
   else releases.push(internalRelease);
-  return { version, sha256: windows.sha256, relativePath, scope: windows.installationScope };
+  return { version, sha256: windows.sha256, relativePath, scope: scope ?? null };
 }
 
 export async function preserveProductionConnectorDownload(releaseRoot, origin = "https://www.mscqr.com", targetStaged = false) {
@@ -88,7 +98,7 @@ export async function preserveProductionConnectorDownload(releaseRoot, origin = 
       "A signed production download is newer than the production latest version");
     assert.ok(release.version.localeCompare(manifest.latestVersion, "en", { numeric: true }) <= 0,
       "Current production connector is newer than the release target");
-    preservedReleases.push(await preserveSignedRelease(releaseRoot, origin, manifest.releases, release));
+    preservedReleases.push(await preserveSignedRelease(releaseRoot, origin, manifest.releases, release, latestVersion));
   }
   if (!targetStaged) manifest.latestVersion = latestVersion;
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

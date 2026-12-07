@@ -389,7 +389,7 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.match(verifier, /docker run --rm --net none --entrypoint node/);
   const prune = steps.find(step => step.name === "Limit connector build context to served releases").run;
   assert.match(prune, /preservedReleases\.map\(release => release\.version\)/);
-  assert.match(verifier, /jq -er '\.preservedReleases\[\] \| \[\.version, \.sha256, \.scope\] \| @tsv'/);
+  assert.match(verifier, /jq -er '\.preservedReleases\[\] \| \[\.version, \.sha256, \(\.scope \/\/ "none"\)\] \| @tsv'/);
   assert.match(verifier, /verify_connector "\$version" "\$digest" "\$latest_version" "\$scope"/);
   assert.match(verifier, /if \[\[ "\$CONNECTOR_DISTRIBUTION" == "true" \]\]; then\s+latest_version="\$CONNECTOR_VERSION"\s+verify_connector "\$CONNECTOR_VERSION" "\$INSTALLER_SHA256" "\$latest_version" "\$CONNECTOR_SCOPE"/);
   assert.match(text, /backend-only/);

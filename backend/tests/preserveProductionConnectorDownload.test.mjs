@@ -120,3 +120,25 @@ test("refuses to stage a catalogue with altered historical installer bytes", asy
     await assert.rejects(preserveProductionConnectorDownload(f.root, f.origin), /Duplicate signed production release/);
   } finally { await f.close(); }
 });
+
+test("preserves signed legacy history without inventing an installation scope", async () => {
+  const f = await fixture();
+  try {
+    Object.assign(f.previous.platforms.windows, { installationScope: null, artifactType: null, trustLevel: "trusted", timestamped: false });
+    const receipt = await preserveProductionConnectorDownload(f.root, f.origin);
+    const historical = JSON.parse(fs.readFileSync(f.file, "utf8")).releases.find(release => release.version === previousVersion);
+    assert.equal(Object.hasOwn(historical.platforms.windows, "installationScope"), false);
+    assert.equal(Object.hasOwn(historical.platforms.windows, "artifactType"), false);
+    assert.equal(historical.platforms.windows.trustLevel, "trusted");
+    assert.equal(historical.platforms.windows.timestamped, false);
+    assert.equal(receipt.preservedReleases.find(release => release.version === previousVersion).scope, null);
+    assert.doesNotThrow(() => verifyPackagedConnectorDownload(f.root, previousVersion, f.previousDigest, currentVersion, "none"));
+    assert.throws(() => verifyPackagedConnectorDownload(f.root, previousVersion, f.previousDigest, currentVersion, "fresh-install-only"));
+
+    f.current.platforms.windows.installationScope = null;
+    await assert.rejects(preserveProductionConnectorDownload(f.root, f.origin));
+    f.current.platforms.windows.installationScope = "fresh-install-only";
+    f.current.platforms.windows.trustLevel = "trusted";
+    await assert.rejects(preserveProductionConnectorDownload(f.root, f.origin));
+  } finally { await f.close(); }
+});
