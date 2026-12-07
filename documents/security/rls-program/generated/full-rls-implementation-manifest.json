@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "50804444aab328336443796bc09135cd53c275e465398ce992cb6a1fb261f68f",
+  "sourceContractSha256": "d3a9300c4eca2b780ab5b9a0c6bc8651bbb67bea8af23e64d94c3276cfd09894",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -76,7 +76,7 @@
     },
     {
       "path": "scripts/rls/production-successor/batch-accounting/forward.sql",
-      "sha256": "d23c522556856c5dc040ecce69dc790fe899bf65b3660be934b601f000868d0a"
+      "sha256": "b9b2edcaf26ed72ca20d13751c969238b275197efcbef616b8f67e1c0adb22a7"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
@@ -96,7 +96,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "9d24755a4b811054ac50e4970b1ca2dd26fd53e78c6c5d605ae124d02c28feea"
+      "sha256": "702d9c69a011a09fa18c713db307c904a3a109bfd11bc32d1fa401ff7c67dc48"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -428,7 +428,7 @@
     },
     {
       "path": "backend/tests/batchOperationalReadApplicationPathPostgres18.test.js",
-      "sha256": "75a4d79631902c48f7d1beb2ace47e898a9ea6f70e304c2da319681ec4ea10ed"
+      "sha256": "669a4ffbc7ec904e5d7e862180e3479f4538229cf097521ab9f9010ff13a90e2"
     }
   ],
   "greenDatabasePattern": "^mscqr_full_rls_cert_[a-z0-9_]+$",
@@ -456,7 +456,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:50804444aab328336443796bc09135cd53c275e465398ce992cb6a1fb261f68f",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:d3a9300c4eca2b780ab5b9a0c6bc8651bbb67bea8af23e64d94c3276cfd09894",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

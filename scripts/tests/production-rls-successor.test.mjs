@@ -51,20 +51,27 @@ test("operator diagnostic release binds the fixed package and its inverse", () =
   assert.throws(() => readSuccessorPackage("forward", undefined, "../operator-diagnostic"));
 });
 
-test("batch accounting successor changes only the invoker rows routine", () => {
+test("batch accounting successor binds two invoker routines and one scoped read policy", () => {
   const forward = readSuccessorPackage("forward", undefined, "batch-accounting");
   const rollback = readSuccessorPackage("rollback", undefined, "batch-accounting");
   assert.deepEqual(forward.manifest.before, readSuccessorPackage("forward", undefined, "operator-diagnostic").manifest.after);
   assert.deepEqual(rollback.manifest.after, forward.manifest.before);
   assert.deepEqual(rollback.manifest.before, forward.manifest.after);
-  for (const name of ["tables", "policies", "schemas", "roles"]) {
+  for (const name of ["tables", "schemas", "roles"]) {
     assert.equal(forward.manifest.before[name], forward.manifest.after[name]);
   }
+  assert.notEqual(forward.manifest.before.policies, forward.manifest.after.policies);
   for (const direction of [forward, rollback]) {
-    assert.equal(direction.statements.length, 3);
+    assert.equal(direction.statements.length, 5);
     assert.match(direction.statements[1], /^CREATE OR REPLACE FUNCTION app_rls.batch_operational_rows\(audit_id text,/);
-    assert.doesNotMatch(direction.statements[1], /SECURITY DEFINER/);
+    assert.match(direction.statements[2], /^CREATE OR REPLACE FUNCTION app_rls.batch_reservable_qr_summaries\(audit_id text,/);
+    assert.doesNotMatch(direction.statements.slice(1, 3).join("\n"), /SECURITY DEFINER/);
+    assert.match(direction.statements[3], /^ALTER POLICY "full_rls_internal_authowner_qrcode_select" ON public\."QRCode" USING \(/);
   }
+  const requestCheck = "(app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$'::text)";
+  const statementCheck = `( SELECT ${requestCheck})`;
+  assert.ok(forward.statements[3].includes(statementCheck));
+  assert.equal(forward.statements[3].replace(statementCheck, () => requestCheck), rollback.statements[3]);
 });
 
 test("fixed successor task uses the reviewed private identity and one-use token", () => {

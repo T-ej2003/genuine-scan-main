@@ -479,6 +479,29 @@ const main = async () => {
       previousTotal = total;
     }
 
+    await bootstrap.$transaction(async (tx) => {
+      const job = await tx.printJob.create({ data: {
+        batchId: ids.childA, manufacturerId: ids.manufacturerA, quantity: 1, status: "PENDING",
+      } });
+      const session = await tx.printSession.create({ data: {
+        printJobId: job.id, batchId: ids.childA, manufacturerId: ids.manufacturerA,
+        status: "ACTIVE", totalItems: 1,
+      } });
+      const qr = await tx.qRCode.update({
+        where: { code: "batch-owned-stress-3" }, data: { status: "ACTIVATED", printJobId: job.id },
+      });
+      await tx.printItem.create({ data: { printSessionId: session.id, qrCodeId: qr.id, code: qr.code } });
+    });
+    const withReservation = expectSuccess(await invoke(getBatches, {
+      user: manufacturerClaims(), requestId: "batch-pg-six-bucket-accounting",
+      query: { licenseeId: ids.licenseeA }, originalUrl: "/api/qr/batches",
+    }), "all six accounting buckets").data.find((row) => row.id === ids.childA).printAccounting;
+    assert.deepEqual(withReservation, {
+      totalAllocated: 200000, available: 195998, reservedInProgress: 1, confirmedPrinted: 1,
+      awaitingRecovery: 1, retiredBlocked: 2000, needsReconciliation: 1999, scanned: 0, redeemed: 0,
+      activePrintRun: true, complete: false,
+    });
+
     const emptyId = "10000000-0000-4000-8000-000000000405";
     await bootstrap.batch.create({ data: {
       id: emptyId, name: "Empty allocation", licenseeId: ids.licenseeA, manufacturerId: ids.manufacturerA,
