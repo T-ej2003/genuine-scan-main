@@ -13,11 +13,13 @@ export function ManufacturerPrintRunFacts({ job }: { job: PrintJobRow }) {
         <div>Pending {printRunCount(summary?.pendingCount)}</div>
         <div>Failed {printRunCount(summary?.failedCount)}</div>
         <div>Uncertain {printRunCount(summary?.uncertainCount)}</div>
-        <div>Cancelled / retired {printRunCount(summary?.cancelledOrRetiredCount)}</div>
+        <div>{summary?.cancelledCount === undefined ? "Cancelled items (retirement not separated)" : "Cancelled items"} {printRunCount(summary?.cancelledCount ?? summary?.cancelledOrRetiredCount)}</div>
+        {summary?.retiredCount !== undefined && <div>Retired identities {printRunCount(summary.retiredCount)}</div>}
         <div>Range {range?.kind === "sparse" ? "Non-contiguous" : Array.from(new Set(serials)).join(" to ") || "Not recorded"}</div>
         <div>Printer {summary?.printer?.name || summary?.printer?.id || "Not recorded"}</div>
         <div>Operator {summary?.operator?.name || summary?.operator?.id || "Not recorded"}</div>
       </div>
+      {job.status === "STOPPED" && !summary?.allowedActions.includes("requestReissue") ? <p>Reissue eligibility has not been established for this run.</p> : null}
       {summary?.recoveryReason ? <p>{summary.recoveryReason}</p> : null}
       {summary?.executionSafety === "VERIFIED" ? <p>Printer recovery verified. Other eligible labels can be printed.</p> : null}
       {summary?.executionSafety === "VERIFICATION_PENDING" ? <p>Waiting for the connector to verify printer recovery.</p> : null}

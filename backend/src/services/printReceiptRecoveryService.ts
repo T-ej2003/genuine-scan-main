@@ -14,14 +14,17 @@ const profileSchema = z.array(z.object({
 }).strict()).max(128);
 
 // This is a server release allowlist, never a printer setting or connector claim.
-export const qualifiedZebraRecoveryDevice = (session: TrustedPrinterAgentSession, purpose: "receipt" | "quiescence" = "receipt") => {
-  if (session.receiptRecoveryVersion !== 1 || session.dispatchEvidenceVersion !== 1) return null;
+export const configuredZebraRecoveryDevice = (binding: { registrationId: string; printerId: string }, purpose: "receipt" | "quiescence") => {
   try {
     const profiles = profileSchema.parse(JSON.parse(process.env.PRINT_RECOVERY_QUALIFIED_ZEBRA_DEVICES || "[]"));
-    const exact = profiles.filter(entry => entry.registrationId === session.registrationId && entry.printerId === session.printerId);
+    const exact = profiles.filter(entry => entry.registrationId === binding.registrationId && entry.printerId === binding.printerId);
     return exact.length === 1 && exact[0][purpose === "receipt" ? "receiptQualified" : "quiescenceQualified"] ? exact[0] : null;
   } catch { return null; }
 };
+
+export const qualifiedZebraRecoveryDevice = (session: TrustedPrinterAgentSession, purpose: "receipt" | "quiescence" = "receipt") =>
+  session.receiptRecoveryVersion === 1 && session.dispatchEvidenceVersion === 1
+    ? configuredZebraRecoveryDevice(session, purpose) : null;
 
 const denied = () => Object.assign(new Error("Original print receipt recovery is unavailable."), {
   statusCode: 409, errorCode: "print_receipt_recovery_denied",

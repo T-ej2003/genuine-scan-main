@@ -1273,7 +1273,7 @@ const printingLifecycleSecurity = Object.freeze({
 const printingUpgradeSecurity = Object.freeze({
   ...printingLifecycleSecurity,
   ownerPrivileges:[...printingOwnerPrivileges,["PrintItemEvent","SELECT",["eventType","previousState","nextState","details"]]],
-  ownerPolicies:[...printingOwnerPolicies,["PrintItemEvent","SELECT",`${printingConnector} AND ${printingOperation}='printing-connector-upgrade-protect' AND "printItemId" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))`]],
+  ownerPolicies:[...printingOwnerPolicies,["PrintItemEvent","SELECT",`${printingConnector} AND ((${printingOperation}='printing-connector-upgrade-protect' AND "printItemId" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))) OR (${printingOperation} ='printing-connector-claim' AND "printItemId" IN (SELECT pi.id FROM public."PrintItem" pi WHERE pi."printSessionId"=${printingSessionRowId})))`]],
 });
 const publicOperation = `current_setting('app.public_verification_operation',true)`;
 const publicOwner = `current_user={{AUTH_OWNER}} AND session_user={{PREAUTH_ROLE}} AND ${publicOperation} LIKE 'public-verification-%'`;

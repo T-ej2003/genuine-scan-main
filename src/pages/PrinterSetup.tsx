@@ -1,5 +1,7 @@
+import { PrintingRecoveryLink } from "@/components/printing/PrintingRecoveryLink";
+import { PrintingRecoveryCentre } from "@/components/printing/PrintingRecoveryCentre";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, CircleHelp, Loader2, Network, PlugZap, ShieldCheck } from "lucide-react";
 
@@ -336,7 +338,7 @@ const buildRecommendedPrinterSignature = (
   });
 
 export default function PrinterSetupPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigate(), [searchParams] = useSearchParams();
   const { toast } = useToast();
   const detectedPlatform = useMemo(() => detectCurrentPlatform(), []);
   const runtime = useManufacturerPrinterRuntime();
@@ -369,7 +371,8 @@ export default function PrinterSetupPage() {
   };
 
   const localInventory = runtime?.snapshot.localInventory;
-  const inventory = useMemo(() => normalizePrinterInventoryRows(localInventory || []), [localInventory]);
+  const selectedNativeId = runtime?.snapshot.localBinding?.printerId;
+  const inventory = useMemo(() => normalizePrinterInventoryRows(localInventory || [], selectedNativeId), [localInventory, selectedNativeId]);
   const registeredPrinters = (runtime?.snapshot.registeredPrinters || []) as RegisteredPrinterDTO[];
   const remoteStatus = runtime?.snapshot.remoteStatus || null;
   const currentPrinters = registeredPrinters.filter((printer) =>
@@ -633,9 +636,7 @@ export default function PrinterSetupPage() {
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => navigate(APP_PATHS.connectorDownload)}>
-              Install printer helper
-            </Button>
+            <PrintingRecoveryLink primary />
             <Button variant="outline" asChild>
               <Link to={APP_PATHS.settings}>
                 <ArrowLeft className="h-4 w-4" />
@@ -648,7 +649,8 @@ export default function PrinterSetupPage() {
           </div>
         </div>
 
-        <PrinterDiagnosticRecovery status={remoteStatus} currentPrinters={currentPrinters} refresh={refreshReadiness} />
+        <PrintingRecoveryCentre />
+        {searchParams.get("recovery") !== "1" && <PrinterDiagnosticRecovery status={remoteStatus} currentPrinters={currentPrinters} refresh={refreshReadiness} />}
 
         <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
           <Card>
@@ -691,7 +693,7 @@ export default function PrinterSetupPage() {
                 <div>
                   <div className="font-medium">Printers found on this computer</div>
                   <div className="text-xs text-muted-foreground">
-                    {inventory.length > 0 ? `${inventory.length} printers detected on this device.` : "No printers detected on this device yet."}
+                    {runtime?.snapshot.inventoryDisplay?.stale ? `Discovery ${runtime.snapshot.inventoryDisplay.state}. Last known: ${runtime.snapshot.detectedPrinters.map(row => row.printerName).join(", ") || "no printers"}.` : inventory.length > 0 ? `${inventory.length} printers detected on this device.` : runtime?.snapshot.inventoryDisplay?.state === "empty" ? "No printers detected on this device." : "Printer discovery is unavailable."}
                   </div>
                 </div>
                 <Badge variant={inventory.length > 0 ? "default" : "secondary"}>{inventory.length}</Badge>
@@ -1002,9 +1004,7 @@ export default function PrinterSetupPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <div className="font-medium">{printer.name}</div>
-                        <Badge variant={printer.registryStatus?.state === "READY" ? "default" : "secondary"}>
-                          {printer.registryStatus?.state || "PENDING"}
-                        </Badge>
+                        {printer.diagnosticVerification?.status === "OPERATOR_VERIFIED" && <Badge>Setup verified</Badge>}
                         {printer.isDefault ? <Badge variant="outline">Default</Badge> : null}
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">

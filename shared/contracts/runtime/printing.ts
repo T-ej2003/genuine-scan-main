@@ -191,6 +191,8 @@ export const printRunSummarySchema = z.object({
   failedCount: z.number().nullable(),
   uncertainCount: z.number().nullable(),
   cancelledOrRetiredCount: z.number().nullable(),
+  cancelledCount: z.number().nullable().optional(),
+  retiredCount: z.number().nullable().optional(),
   serialRange: z.object({
     startCode: z.string().nullable(),
     endCode: z.string().nullable(),
@@ -253,6 +255,13 @@ export const printJobSchema = z
       .optional(),
     session: printJobSessionSchema.nullable().optional(),
     runSummary: printRunSummarySchema.nullable().optional(),
+    priorJobRecoveryRequired: z.boolean().optional(),
+    recoveryQualification: z.enum(["ELIGIBLE", "INELIGIBLE", "UNKNOWN"]).optional(),
+    receiptRecoveryQualification: z.enum(["ELIGIBLE", "INELIGIBLE", "UNKNOWN"]).optional(),
+    recoveryRequests: z.array(z.object({ id: z.string(), status: z.string(), targetApproverRole: z.string().nullable() })).optional(),
+    protectedCount: z.number().nullable().optional(),
+    missingExecutionReferenceCount: z.number().nullable().optional(),
+    reissueReasonCode: z.enum(["BATCH_NOT_ELIGIBLE", "EXECUTION_UNRESOLVED", "ORIGINAL_IDENTITIES_NOT_PROVEN_REUSABLE", "REQUEST_ALREADY_EXISTS"]).nullable().optional(),
   })
   .passthrough();
 

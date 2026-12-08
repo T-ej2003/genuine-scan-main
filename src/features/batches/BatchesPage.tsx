@@ -1,3 +1,4 @@
+import { PrintingRecoveryLink } from "@/components/printing/PrintingRecoveryLink";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -344,6 +345,7 @@ export default function BatchesPage() {
 
   return (
     <DashboardLayout>
+      {isManufacturer && <PrintingRecoveryLink />}
       {role === "super_admin" && <label className="mb-4 block">
         Brand scope
         <select className="ml-3 rounded border p-2" value={selectedLicenseeId} onChange={(event) => {

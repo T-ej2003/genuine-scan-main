@@ -62,10 +62,16 @@ export const createPrintJobSchema = z.object({
 }).strict();
 
 export const listPrintJobsQuerySchema = z.object({
+  recovery: z.literal("true").optional(),
+  jobId: z.string().uuid().optional(),
+  printerId: z.string().uuid().optional(),
+  beforeAt: z.string().datetime({ offset: true }).optional(),
+  beforeId: z.string().uuid().optional(),
   batchId: z.string().uuid().optional(),
   licenseeId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
-}).strict();
+}).strict().refine((input) => Boolean(input.beforeAt) === Boolean(input.beforeId) &&
+  (Boolean(input.recovery) || ![input.jobId, input.printerId, input.beforeAt].some(Boolean)));
 export const reissuePrintJobSchema = z.object({
   reason: z.string().trim().min(5).max(500),
   quantity: z.number().int().positive().max(200000).optional(),

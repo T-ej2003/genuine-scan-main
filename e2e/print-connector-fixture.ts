@@ -42,7 +42,6 @@ export const createE2EPrinterIdentity = () => {
   };
 };
 
-export const e2ePrinterIdentity = createE2EPrinterIdentity();
 type PrinterIdentity = ReturnType<typeof createE2EPrinterIdentity>;
 const printerName = String(process.env.E2E_PRINTER_PROFILE_NAME || "").trim() || "E2E Local Agent Printer";
 
@@ -106,7 +105,7 @@ const buildE2EPrinterPayload = (identity: PrinterIdentity) => {
   };
 };
 
-export const installLocalPrintAgentMock = async (page: Page, identity = e2ePrinterIdentity) => {
+export const installLocalPrintAgentMock = async (page: Page, identity: PrinterIdentity) => {
   const printerPayload = buildE2EPrinterPayload(identity);
 
   await page.route("http://127.0.0.1:17866/status**", (route) =>
@@ -140,7 +139,7 @@ export const installLocalPrintAgentMock = async (page: Page, identity = e2ePrint
   );
 };
 
-export const refreshE2EPrinterHeartbeat = async (page: Page, identity = e2ePrinterIdentity) => {
+export const refreshE2EPrinterHeartbeat = async (page: Page, identity: PrinterIdentity) => {
   const result = await page.evaluate(async (payload) => {
     const readCookie = (name: string) => {
       const match = document.cookie
@@ -238,11 +237,11 @@ export const refreshE2EPrinterHeartbeat = async (page: Page, identity = e2ePrint
 
 export const startE2ESignedConnectorSession = async (
   registrationId: string,
+  identity: PrinterIdentity,
   backendUrl?: string,
   diagnosticTransport?: { confirmed: boolean; productionConfirmed?: boolean; disconnectAfterAck?: boolean;
     abortBeforeIntent?: boolean; captureScan?: boolean; waitForDiagnosticCompletion?: () => Promise<boolean>;
     onEvidence?: (evidence: Record<string, unknown>) => void },
-  identity = e2ePrinterIdentity,
 ) => {
   const url = new URL("/api/printer-agent/session", backendUrl || process.env.VITE_API_PROXY_TARGET ||
     process.env.E2E_BACKEND_HEALTH_URL || "http://127.0.0.1:4000");

@@ -1,0 +1,22 @@
+{
+  "kind": "MSCQR_FIXED_RLS_SUCCESSOR_V1",
+  "packageId": "printing-recovery-centre",
+  "direction": "forward",
+  "database": "mscqr_production_rls_green_phase2",
+  "databaseResourceId": "db-3C27FYJOJ2IY27X7QGQG5YB4IM",
+  "before": {
+    "routines": "d341ff9c340012577029c747bc46ca79bfb575416e892875b9cf953bca4ef54d",
+    "tables": "6a391c7f866eb47c03ce54036c592ffa80d6adb99e50f37c887aaa05e17c0b08",
+    "policies": "408af5929d51d66a9650008387e5295abd04db7a78dcabca642c3fd1e7a639a6",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "after": {
+    "routines": "b3590b2c3a59a4ee30835c9f594deec1c78e5e6192cf0e6133b6fc56410a8084",
+    "tables": "6a391c7f866eb47c03ce54036c592ffa80d6adb99e50f37c887aaa05e17c0b08",
+    "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "sqlSha256": "5062dd46e84f30583f63db3b2b58a551c52e328988fac9d6ac65d58298f20969"
+}

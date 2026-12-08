@@ -29,12 +29,17 @@ export const createLocalAgentPrintingApi = () => {
         const selectedPrinterId = String((data as any).selectedPrinterId || (data as any).printerId || "").trim() || null;
         const selectedPrinterName =
           String((data as any).selectedPrinterName || (data as any).printerName || "").trim() || null;
-        const { inventoryObservedAt } = data as { inventoryObservedAt?: unknown };
+        const { inventoryObservedAt, setupVerification } = data as {
+          inventoryObservedAt?: unknown;
+          setupVerification?: { state?: unknown };
+        };
         return {
           success: true,
           data: {
             connected: Boolean((data as any).connected),
             ...(typeof inventoryObservedAt === "string" ? { inventoryObservedAt } : {}),
+            ...(!Array.isArray((data as any).printers) && !Array.isArray((data as any).devices) ? { inventoryReported: false as const } : {}),
+            ...(typeof setupVerification?.state === "string" ? { discoveryState: setupVerification.state } : {}),
             printerName: String((data as any).printerName || "").trim() || null,
             printerId: String((data as any).printerId || "").trim() || null,
             selectedPrinterId,

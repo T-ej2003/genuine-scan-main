@@ -11,13 +11,16 @@ export const printJobEvents = async (req: AuthRequest, res: Response) => {
     const printJobId = String(req.params.id || "").trim();
     if (!printJobId) return res.status(400).json({ success: false, error: "Invalid print job id" });
 
+    const recovery = req.query.recovery === "true";
+    if (recovery && req.user.role !== "MANUFACTURER_ADMIN") return res.status(403).end();
     const initial = await readPrintingProjection({
       capability: String(req.databaseSessionCapability || ""),
       requestId: String((req as AuthRequest & { requestId?: string }).requestId || ""),
-      operation: "JOB",
-      subjectId: printJobId,
+      operation: recovery ? "JOB_LIST" : "JOB",
+      subjectId: recovery ? null : printJobId,
+      options: recovery ? { recovery: true, jobId: printJobId, limit: 1 } : undefined,
     });
-    if (!initial) return res.status(404).json({ success: false, error: "Print job not found" });
+    if (!initial || (recovery && (!Array.isArray(initial) || initial[0]?.recoveryProjectionVersion !== 1))) return res.status(404).json({ success: false, error: "Print job not found" });
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -30,7 +33,7 @@ export const printJobEvents = async (req: AuthRequest, res: Response) => {
       payload: {
         reason: "initial",
         printJobId,
-        view: initial,
+        ...(recovery ? {} : { view: initial }),
         serverTime: new Date().toISOString(),
       },
     });
@@ -53,10 +56,10 @@ export const printJobEvents = async (req: AuthRequest, res: Response) => {
         channel: "printJob",
         type: event.type,
         payload: {
-          reason: event.reason,
+          ...(!recovery ? { reason: event.reason } : {}),
           printJobId,
-          ...(event.view ? { view: event.view } : {}),
-          ...(event.patch ? { patch: event.patch } : {}),
+          ...(!recovery && event.view ? { view: event.view } : {}),
+          ...(!recovery && event.patch ? { patch: event.patch } : {}),
           serverTime: event.occurredAt,
         },
         occurredAt: event.occurredAt,

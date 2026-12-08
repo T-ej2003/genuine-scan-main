@@ -263,7 +263,7 @@ describe("DashboardLayout printer connection dialog", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /printing needs review/i }));
     const dialog = within(await screen.findByRole("dialog", { name: "Printing Status" }));
-    expect(await dialog.findByRole("button", { name: "Open printer setup to recover" })).toBeInTheDocument();
+    expect(await dialog.findByRole("link", { name: "Printing Recovery Centre" })).toHaveAttribute("href", "/printer-setup?recovery=1");
   });
 
   it("opens the printer dialog even when the local agent is unreachable", async () => {

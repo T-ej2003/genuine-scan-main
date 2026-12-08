@@ -1,3 +1,4 @@
+import { PrintingRecoveryLink } from "@/components/printing/PrintingRecoveryLink";
 import { RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 
@@ -449,6 +450,7 @@ export function BatchPrintJobDialog({
       <DialogContent data-testid="create-print-job-dialog" className="max-h-[85vh] overflow-y-auto sm:max-w-[640px]">
         <DialogHeader>
           <DialogTitle>Start print run</DialogTitle>
+          <PrintingRecoveryLink jobId={activePrintJob?.id} printerId={selectedPrinterProfile?.id} onOpen={() => onOpenChange(false)} />
           <DialogDescription>
             {isManufacturerMode
               ? "Choose the assigned label quantity and verified printer for this manufacturing run."

@@ -6,6 +6,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public
 AS $fn$
 DECLARE
   result jsonb;
+  recovery_only boolean:=p_operation='JOB_LIST' AND p_options->'recovery'='true'::jsonb;
   actor_role text;
   actor_id text;
   target_job_id text;
@@ -25,6 +26,7 @@ BEGIN
     SELECT binding.role,binding."userId" INTO STRICT actor_role,actor_id
       FROM app_rls.printing_bind_actor(p_capability,p_purpose,p_request_id,NULL) binding;
     IF actor_role<>'MANUFACTURER_ADMIN' THEN
+      IF recovery_only THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
       RETURN app_rls.printing_readiness(p_capability,p_purpose,p_request_id,p_operation,p_subject_id,p_options);
     END IF;
   END IF;
@@ -47,11 +49,20 @@ BEGIN
         AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive"
         AND (nullif(p_options->>'licenseeId','') IS NULL OR b."licenseeId"=p_options->>'licenseeId')
         AND (target_job_id IS NULL OR j.id=target_job_id)
+        AND (NOT coalesce(recovery_only,false) OR (
+          (nullif(p_options->>'printerId','') IS NULL OR j."printerId"=p_options->>'printerId')
+          AND (nullif(p_options->>'jobId','') IS NOT NULL AND j.id=p_options->>'jobId'
+            OR nullif(p_options->>'jobId','') IS NULL AND
+              (j.status IN ('PENDING','SENT','PAUSED','STOPPED','FAILED','PARTIALLY_COMPLETED')
+                OR j."pipelineState"='NEEDS_OPERATOR_ACTION'))
+          AND (nullif(p_options->>'beforeAt','') IS NULL OR
+            (j."createdAt",j.id)<((p_options->>'beforeAt')::timestamptz AT TIME ZONE 'UTC',p_options->>'beforeId'))))
         AND (nullif(p_options->>'batchId','') IS NULL OR b.id=p_options->>'batchId')
         AND EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml
           WHERE ml."manufacturerId"=actor_id AND ml."licenseeId"=b."licenseeId")
       ORDER BY j."createdAt" DESC,j.id DESC
-      LIMIT LEAST(GREATEST(coalesce(NULLIF(p_options->>'limit','')::integer,100),1),500)
+      LIMIT LEAST(GREATEST(coalesce(NULLIF(p_options->>'limit','')::integer,100),1),
+        CASE WHEN recovery_only THEN 21 ELSE 500 END)
     ) scoped;
     IF p_operation='JOB' AND run_ids='[]'::jsonb THEN
       RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501';
@@ -64,10 +75,11 @@ BEGIN
         j."rangeStart",j."rangeEnd",j."failureReason",j."completedAt",j."sentAt",j."confirmedAt",j."itemCount",
         b."lifecycleState",b."releasedAt",b."suspendedAt",b."licenseeId",
         ps.id AS session_id,ps.status AS session_status,ps."completedAt" AS session_completed,
+        ps."printerRegistrationId" AS recovery_registration_id,
         ps."totalItems",ps."issuedItems",ps."confirmedItems",ps."frozenItems",
         pr.name AS printer_name, creation.actor_id, actor_user.name AS actor_name,
         CASE WHEN j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION' THEN (
-          SELECT CASE WHEN sc.value->>'state'='RELEASED' AND sc.value->>'activatedAt' IS NOT NULL
+          SELECT CASE WHEN sc.value->>'state'='RELEASED' AND sc.value->>'coverageVersion'='1' AND sc.value->>'activatedAt' IS NOT NULL
             AND (sc.value->'clearedJobs') ? j.id THEN 'VERIFIED'
             WHEN sc.value->>'jobId'=j.id THEN 'VERIFICATION_PENDING' END
           FROM public."SystemCheckpoint" sc
@@ -97,6 +109,8 @@ BEGIN
           count(*) FILTER (WHERE bucket='failed') AS failed,
           count(*) FILTER (WHERE bucket='uncertain') AS uncertain,
           count(*) FILTER (WHERE bucket='cancelled') AS cancelled,
+          count(*) FILTER (WHERE bucket='cancelled' AND qr_blocked) AS retired,
+          count(*) FILTER (WHERE bucket='uncertain' AND evidence_without_reference) AS lacking_reference,
           count(DISTINCT display_code) AS distinct_serials,
           min(display_code) AS first_serial,max(display_code) AS last_serial,
           count(serial_number) AS numeric_count,
@@ -107,7 +121,9 @@ BEGIN
           coalesce(bool_or(abandon_fence),false) AS abandon_fence,
           count(*) FILTER (WHERE safe_stopped) AS safe_stopped_count
         FROM (
-          SELECT CASE
+          SELECT q.status='BLOCKED' AS qr_blocked,
+          (evidence.present AND nullif(btrim(pi."deviceJobRef"),'') IS NULL) AS evidence_without_reference,
+          CASE
             WHEN pi.state IN ('PRINT_CONFIRMED','CLOSED') AND pi."printConfirmedAt" IS NOT NULL THEN 'confirmed'
             WHEN pi."printConfirmedAt" IS NOT NULL OR pi.state IN ('PRINT_CONFIRMED','CLOSED') THEN NULL
             WHEN pi."failureReason"='historical_physical_outcome_unknown_qr_retired' AND q.status='BLOCKED'
@@ -153,6 +169,8 @@ BEGIN
       'confirmedCount',CASE WHEN complete THEN confirmed END,'pendingCount',CASE WHEN complete THEN pending END,
       'failedCount',CASE WHEN complete THEN failed END,'uncertainCount',CASE WHEN complete THEN uncertain END,
       'cancelledOrRetiredCount',CASE WHEN complete THEN cancelled END,
+      'cancelledCount',CASE WHEN complete THEN cancelled-retired END,
+      'retiredCount',CASE WHEN complete THEN retired END,
       'serialRange',CASE
         WHEN item_count<>quantity OR distinct_serials<>quantity THEN jsonb_build_object('startCode',NULL,'endCode',NULL)
         WHEN quantity=1 THEN jsonb_build_object('startCode',first_serial,'endCode',last_serial,'kind','singleton')
@@ -195,7 +213,26 @@ BEGIN
           THEN 'requestReissue' END
       ]::text[],NULL)),
       'complete',complete
-    )),'{}'::jsonb) INTO run_summaries FROM facts;
+    ) || CASE WHEN recovery_only THEN jsonb_build_object(
+      'sessionStatus',session_status,
+      'recoveryRegistrationId',recovery_registration_id,
+      'licenseeId',"licenseeId",
+      'protectedCount',CASE WHEN complete THEN uncertain END,
+      'missingExecutionReferenceCount',CASE WHEN complete THEN lacking_reference END,
+      'reissueReasonCode',CASE
+        WHEN status<>'STOPPED' THEN NULL
+        WHEN "releasedAt" IS NOT NULL OR "suspendedAt" IS NOT NULL OR "lifecycleState" NOT IN ('CODES_GENERATED','PRINT_ACKNOWLEDGED')
+          THEN 'BATCH_NOT_ELIGIBLE'
+        WHEN "pipelineState"='NEEDS_OPERATOR_ACTION' THEN 'EXECUTION_UNRESOLVED'
+        WHEN safe_stopped_count<>quantity OR NOT complete THEN 'ORIGINAL_IDENTITIES_NOT_PROVEN_REUSABLE'
+        WHEN EXISTS (SELECT 1 FROM public."PrintReissueRequest" r WHERE r."originalPrintJobId"=facts.id AND r.status IN ('PENDING','APPROVED'))
+          THEN 'REQUEST_ALREADY_EXISTS'
+      END,
+      'requests',(SELECT coalesce(jsonb_agg(request),'[]'::jsonb)
+        FROM (SELECT r.id,r.status,r."targetApproverRole" FROM public."PrintReissueRequest" r
+          WHERE r."originalPrintJobId"=facts.id AND r."licenseeId"=facts."licenseeId"
+          ORDER BY r."createdAt" DESC,r.id DESC LIMIT 25) request)
+    ) ELSE '{}'::jsonb END),'{}'::jsonb) INTO run_summaries FROM facts;
     PERFORM set_config('app.printing_operation','printing-readiness',true),
       set_config('app.printing_run_projection_job_ids','[]',true),
       set_config('app.printing_run_projection_batch_ids','[]',true);
@@ -204,6 +241,21 @@ BEGIN
   IF run_summaries IS NULL THEN RETURN result; END IF;
   IF p_operation='JOB' THEN
     RETURN jsonb_set(result,'{job,runSummary}',run_summaries->target_job_id,true);
+  END IF;
+  IF recovery_only THEN
+    RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'recoveryProjectionVersion',1,'id',row_data->'id','jobNumber',row_data->'jobNumber',
+      'status',row_data->'status','pipelineState',row_data->'pipelineState','printMode',row_data->'printMode',
+      'quantity',row_data->'quantity','createdAt',(row_data->>'createdAt')||'Z','updatedAt',(row_data->>'updatedAt')||'Z',
+      'recoveryPrinterId',row_data->'printerId','recoveryRegistrationId',summary->'recoveryRegistrationId',
+      'recoveryRequests',summary->'requests','protectedCount',summary->'protectedCount',
+      'missingExecutionReferenceCount',summary->'missingExecutionReferenceCount','reissueReasonCode',summary->'reissueReasonCode',
+      'session',CASE WHEN summary->>'sessionStatus' IS NOT NULL THEN jsonb_build_object('status',summary->'sessionStatus') END,
+      'batch',jsonb_build_object('id',row_data->'batchId','licenseeId',summary->'licenseeId'),
+      'runSummary',summary-'recoveryRegistrationId'-'requests'-'licenseeId'-'protectedCount'-'sessionStatus'-'missingExecutionReferenceCount'-'reissueReasonCode'
+    ) ORDER BY ordinal),'[]'::jsonb)
+    FROM jsonb_array_elements(scoped_rows) WITH ORDINALITY rows(row_data,ordinal)
+    CROSS JOIN LATERAL (SELECT run_summaries->(row_data->>'id') AS summary) projection);
   END IF;
   RETURN (SELECT coalesce(jsonb_agg(row_data||jsonb_build_object('runSummary',run_summaries->(row_data->>'id'))
     ORDER BY ordinal),'[]'::jsonb) FROM jsonb_array_elements(scoped_rows) WITH ORDINALITY rows(row_data,ordinal)

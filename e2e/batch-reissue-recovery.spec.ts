@@ -127,7 +127,7 @@ const stoppedPrintJob = (state: ReissueFlowState) => ({
   runSummary: {
     jobId: "job-stopped", jobNumber: "PJ-STOPPED", batchId: "batch-manufacturer",
     requestedCount: 10, confirmedCount: 5, pendingCount: 0, failedCount: 0,
-    uncertainCount: 0, cancelledOrRetiredCount: 5,
+    uncertainCount: 0, cancelledCount: 5, retiredCount: 0, cancelledOrRetiredCount: 5,
     serialRange: { startCode: "QR-000001", endCode: "QR-000010" },
     printer: { id: "printer-local", name: "ZDesigner ZT410-300dpi ZPL" },
     operator: null, operationalStatus: "PARTIALLY_COMPLETED", recoveryReason: null,
@@ -465,7 +465,8 @@ test.describe("batch operations reissue recovery", () => {
     await manufacturerPage.getByRole("button", { name: /Stopped prints/i }).click();
     await expect(manufacturerPage.getByText("Range QR-000001 to QR-000010", { exact: true })).toBeVisible();
     await expect(manufacturerPage.getByText("Confirmed 5", { exact: true })).toBeVisible();
-    await expect(manufacturerPage.getByText("Cancelled / retired 5", { exact: true })).toBeVisible();
+    await expect(manufacturerPage.getByText("Cancelled items 5", { exact: true })).toBeVisible();
+    await expect(manufacturerPage.getByText("Retired identities 0", { exact: true })).toBeVisible();
     await manufacturerPage.getByLabel("Re-issue request reason").fill("Labels were damaged after the stopped print run.");
     await manufacturerPage.getByRole("button", { name: "Request re-issue" }).click();
 

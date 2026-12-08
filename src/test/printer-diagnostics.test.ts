@@ -11,6 +11,16 @@ import {
 } from "@/lib/printer-diagnostics";
 
 describe("printer diagnostics summary", () => {
+  it("keeps the saved native queue in the bounded Printer Setup inventory", () => {
+    const queues = Array.from({ length: 100 }, (_, index) => ({
+      printerId: `queue-${index + 1}`, printerName: `Printer ${index + 1}`,
+    }));
+    const displayed = normalizePrinterInventoryRows(queues, "queue-100");
+    expect(displayed).toHaveLength(40);
+    expect(displayed[38].printerId).toBe("queue-39");
+    expect(displayed[39].printerId).toBe("queue-100");
+  });
+
   it("keeps a selected non-Zebra ZPL printer and leaves unknown DPI unverified", () => {
     const printers = normalizePrinterInventoryRows([
       { printerId: "emulated-zpl", printerName: "Factory emulator", languages: ["ZSIM"], dpi: null, online: true },

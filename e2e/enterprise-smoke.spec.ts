@@ -8,7 +8,7 @@ import prismaPackage from "../backend/node_modules/@prisma/client/index.js";
 import { assertSafeTestDatabaseUrl } from "../backend/tests/helpers/testDbSafetyGuard.js";
 
 import { E2E_LOCAL_AGENT_BUILD_VERSION, E2E_LOCAL_AGENT_PROTOCOL_VERSION, E2E_TRANSPORT_DIAGNOSTICS_VERSION,
-  E2E_LOCAL_AGENT_CAPABILITIES, e2ePrinterIdentity, installLocalPrintAgentMock,
+  E2E_LOCAL_AGENT_CAPABILITIES, createE2EPrinterIdentity, installLocalPrintAgentMock,
   refreshE2EPrinterHeartbeat, startE2ESignedConnectorSession } from "./print-connector-fixture";
 
 const { buildPrinterAgentActionPayload, signPrinterAgentPayload } = printerAgentSigningService;
@@ -259,14 +259,15 @@ test.describe.serial("Enterprise smoke flows", () => {
       ["E2E_PRINT_QUANTITY", env.printQuantity]
     );
 
-    await installLocalPrintAgentMock(page);
+    const printerIdentity = createE2EPrinterIdentity();
+    await installLocalPrintAgentMock(page, printerIdentity);
     await login(page, env.manufacturerEmail, env.manufacturerPassword, {
       mfaBackupCode: backupCodeForRetry(env.manufacturerMfaBackupCodes, testInfo),
     });
-    const bootstrapStatus = await refreshE2EPrinterHeartbeat(page);
+    const bootstrapStatus = await refreshE2EPrinterHeartbeat(page, printerIdentity);
     const registrationId = String(bootstrapStatus.body?.data?.registrationId || "");
     expect(registrationId).toBeTruthy();
-    const connector = await startE2ESignedConnectorSession(registrationId);
+    const connector = await startE2ESignedConnectorSession(registrationId, printerIdentity);
     stopSignedConnectorSession = connector.stop;
     await goto(page, "/batches");
 
@@ -406,7 +407,7 @@ test.describe.serial("Enterprise smoke flows", () => {
           await eventReader?.cancel().catch(() => undefined);
         }
 
-        secondConnector = await startE2ESignedConnectorSession(registrationId, backendBUrl);
+        secondConnector = await startE2ESignedConnectorSession(registrationId, printerIdentity, backendBUrl);
         await expect(connector.heartbeat()).rejects.toThrow();
         await expect.poll(async () => {
           const response = await page.request.get(`${backendBUrl}/api/manufacturer/printer-agent/status`);
@@ -435,7 +436,7 @@ test.describe.serial("Enterprise smoke flows", () => {
         expect(restartedStatus.ok()).toBe(true);
         const restartedBody = await restartedStatus.json() as { data?: { eligibleForPrinting?: boolean } };
         expect(restartedBody.data?.eligibleForPrinting).toBe(false);
-        secondConnector = await startE2ESignedConnectorSession(registrationId, backendBUrl);
+        secondConnector = await startE2ESignedConnectorSession(registrationId, printerIdentity, backendBUrl);
         await expect.poll(async () => {
           const response = await page.request.get(`${backendBUrl}/api/manufacturer/printer-agent/status`);
           if (!response.ok()) return false;
@@ -609,6 +610,7 @@ test.describe.serial("Enterprise smoke flows", () => {
 test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accounting and fence", async ({ page, baseURL, browser }, info) => {
   test.setTimeout(195_000);
   expect(baseURL).toBe("http://127.0.0.1:8080");
+  const printerIdentity = createE2EPrinterIdentity();
   const disposableUrl = String(process.env.E2E_SEED_DATABASE_URL || "");
   assertSafeTestDatabaseUrl(disposableUrl);
   const database = new prismaPackage.PrismaClient({ datasources: { db: { url: disposableUrl } } });
@@ -668,7 +670,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
       trace.push({ method: "POST", path: "/api/manufacturer/printer-agent/heartbeat",
         status: response.status(), requestId: response.headers()["x-request-id"] });
     });
-    const status = await refreshE2EPrinterHeartbeat(page);
+    const status = await refreshE2EPrinterHeartbeat(page, printerIdentity);
     const registrationId = String(status.body?.data?.registrationId || "");
     expect(registrationId).not.toBe("");
     const printer = await database.printer.findFirstOrThrow({ where: {
@@ -684,7 +686,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
       confirmed: true, productionConfirmed: !process.env.QA_P0_RETIRE_DECISION && !afterAcknowledgement,
       disconnectAfterAck, abortBeforeIntent, onEvidence: evidence => trace.push(evidence),
     };
-    connector = await startE2ESignedConnectorSession(registrationId, undefined, transport);
+    connector = await startE2ESignedConnectorSession(registrationId, printerIdentity, undefined, transport);
     const path = "/api/manufacturer/printers/" + printer.id + "/test-label";
     const readDiagnostic = async () => {
       const current = await database.printer.findUniqueOrThrow({ where: { id: printer.id }, select: { metadata: true } });
@@ -731,7 +733,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
           surfaces: ["global header", "Batches", "Start Print Run", "printer setup"] });
       };
       connector.stopAutomaticHeartbeat();
-      await installLocalPrintAgentMock(page);
+      await installLocalPrintAgentMock(page, printerIdentity);
       await connector.heartbeat({ online: false });
       await assertReadiness("OFFLINE", /Printer is not eligible for secure printing/, true, /Selected printer health is unavailable/);
       await connector.heartbeat();
@@ -921,7 +923,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
         });
         trace.push({ jobId, prerequisite: "seeded uncertain attempt only; retirement via HTTP" });
       } else if (stopUi) {
-        await installLocalPrintAgentMock(page);
+        await installLocalPrintAgentMock(page, printerIdentity);
         const preferences = page.getByRole("button", { name: "Manage preferences" });
         if (await preferences.isVisible()) {
           await preferences.click();
@@ -956,9 +958,9 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
           select: { id: true, state: true, dispatchedAt: true, agentAckedAt: true, printConfirmedAt: true,
             events: { select: { eventType: true, nextState: true } } } });
         const queued = await work();
-        const body = { agentId: e2ePrinterIdentity.agentId, deviceFingerprint: e2ePrinterIdentity.deviceFingerprint,
+        const body = { agentId: printerIdentity.agentId, deviceFingerprint: printerIdentity.deviceFingerprint,
           printerId: "e2e-local-printer", nonce: randomUUID(), issuedAt: new Date().toISOString() };
-        const signature = signPrinterAgentPayload(e2ePrinterIdentity.privateKeyPem,
+        const signature = signPrinterAgentPayload(printerIdentity.privateKeyPem,
           buildPrinterAgentActionPayload({ ...body, action: "claim" }));
         const claimPath = "/api/printer-agent/local/claim";
         const origin = process.env.VITE_API_PROXY_TARGET;
@@ -1015,7 +1017,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
           expect(await attempts()).toEqual(originalEvents);
           expect(originalEvents.filter(event => event.eventType === "AGENT_ACKED")).toHaveLength(1);
           expect(acknowledged.qrCode.customerVerifiableAt).toBeNull();
-          connector = await startE2ESignedConnectorSession(registrationId, undefined, transport);
+          connector = await startE2ESignedConnectorSession(registrationId, printerIdentity, undefined, transport);
           await connector.heartbeat();
           expect(await readItem()).toEqual(acknowledged);
           expect(await attempts()).toEqual(originalEvents);
@@ -1579,7 +1581,7 @@ test("QA-P0 signed diagnostic confirmation and lost confirmation preserve accoun
     ]);
     expect(await database.qRCode.count({ where: { licenseeId: printer.licenseeId! } })).toBe(qrBefore);
     trace.push({ uncertain, qrBefore, qrAfter: qrBefore });
-    await installLocalPrintAgentMock(page);
+    await installLocalPrintAgentMock(page, printerIdentity);
     await page.goto("/batches");
     const headerStatus = page.getByRole("button", { name: "Printing Needs help", exact: true });
     const onboarding = page.getByRole("dialog", { name: "Set up printing on this computer" });
