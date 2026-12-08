@@ -258,7 +258,8 @@ export const recordConnectorEvent = async (input: {
   issuedAt: Date | string;
   requestId: string;
   operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT" | "BIND_RECOVERY_PAYLOAD" | "RECEIPT_CHALLENGE" | "RECEIPT_CONTEXT" |
-    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT";
+    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT" |
+    "LEGACY_CAPABILITY" | "LEGACY_CHALLENGE" | "LEGACY_CONTEXT" | "LEGACY_COMMIT" | "LEGACY_ACTIVATE";
   jobId: string;
   itemId?: string | null;
   printerId: string;

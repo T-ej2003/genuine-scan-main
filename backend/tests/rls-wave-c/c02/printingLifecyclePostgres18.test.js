@@ -608,6 +608,169 @@ async function main() {
     ROLLBACK;`);
   console.log("PASS PostgreSQL evidence-bound legacy retirement, independent approval and retained printer fence");
 
+  const { handleLegacyClearanceFrame } = require("../../../dist/services/legacyPrintClearanceService");
+  const { legacyClearanceDigest } = require("../../../dist/services/legacyPrintClearanceWire");
+  const legacyConnector = { ...recoverySocket, connectorVersion: "fixture-legacy-v1", selectedPrinterId: "printing-native" };
+  const source = "e".repeat(40);
+  const legacyProfile = ["mscqr.print.legacy-clearance-profile.v1", randomUUID(), ids.registration, ids.discoveredPrinter,
+    "printing-native", [governedDevice.serial, "ZT410-300dpi", "USB001", governedDevice.firmware, governedDevice.driverVersion,
+      "ZEBRA_LINK_OS_USB_DRIVER"], source, hash("disposable qualification"), new Date(Date.now()-1000).toISOString(),
+    new Date(Date.now()+300000).toISOString()];
+  const issuanceEvent = randomUUID();
+  psql(admin, `UPDATE public."PrintItem" SET "attemptCount"=1, "dispatchMetadata"="dispatchMetadata"||
+    jsonb_build_object('journalState','ATTEMPT_RESERVED','registrationId','${ids.registration}') WHERE id='${uncertainItem}';
+    INSERT INTO public."PrintItemEvent"(id,"printItemId","eventType","nextState",details,"createdAt")
+      SELECT '${issuanceEvent}',id,'ISSUED','ISSUED',jsonb_build_object('attemptId','${originalAttempt}'),"issuedAt"
+      FROM public."PrintItem" WHERE id='${uncertainItem}';
+    UPDATE public."PrinterAgentSession" SET "connectorVersion"='fixture-legacy-v1',"lastSignedHeartbeatAt"=now(),
+      metadata=metadata||'{"dispatchEvidenceVersion":1}'::jsonb
+    WHERE id='${sessionA}';`);
+  const { mkdtempSync, mkdirSync, rmSync } = require("node:fs");
+  const nativeFixtureRoot = mkdtempSync(path.join(require("node:os").tmpdir(),"mscqr-legacy-postgres-"));
+  try {
+    const journalRoot = path.join(nativeFixtureRoot,"dispatch-journal");
+    mkdirSync(journalRoot);
+    const journalName = legacyClearanceDigest(["v3",stoppedRun,uncertainItem,originalAttempt])+".json";
+    const reservedAt = psql(admin,`SELECT to_char("issuedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+      FROM public."PrintItem" WHERE id='${uncertainItem}'`);
+    const journalBytes = JSON.stringify({journalVersion:3,state:"ATTEMPT_RESERVED",printJobId:stoppedRun,
+      printItemId:uncertainItem,attemptId:originalAttempt,printerId:"printing-native",payloadHash:approvedHash,reservedAt});
+    writeFileSync(path.join(journalRoot,journalName),journalBytes);
+    process.env.PRINT_LEGACY_CLEARANCE_PROFILES = JSON.stringify([{ connectorVersion:legacyConnector.connectorVersion,
+      profile:legacyProfile, preGenerationEvidence:[[uncertainItem,originalAttempt,approvedHash,hash(journalBytes)]] }]);
+    const signedLegacy = (type, statement) => ({ type, statement,
+      signature: signPrinterAgentPayload(signingPrivateKey, recoveryWireBytes(statement).toString("utf8")) });
+    const capLegacy = () => signedLegacy("print_legacy_clearance_capability", ["mscqr.print.legacy-clearance-capability.v1",
+      ids.registration, legacyConnector.agentId, legacyConnector.deviceFingerprint, ids.discoveredPrinter, sessionA,
+      legacyClearanceDigest(legacyProfile),source,require("node:crypto").randomBytes(32).toString("base64url"),new Date().toISOString()]);
+    const capFrame = capLegacy();
+    assert.equal((await handleLegacyClearanceFrame(legacyConnector,capFrame)).type,"print_legacy_clearance_capability_accepted");
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,capFrame));
+    const requestLegacy = {type:"request_print_legacy_clearance",printJobId:stoppedRun};
+    const initialLegacy = await handleLegacyClearanceFrame(legacyConnector,requestLegacy);
+    assert.equal(initialLegacy.obligations[3][0][1],originalAttempt);
+    assert.equal(initialLegacy.obligations[3][0][4], null);
+    assert.equal(initialLegacy.obligations[3][0][8], null);
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.maker,"REQUEST")}`).status, "PENDING");
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).status, "EXECUTED");
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).idempotent, true);
+    const legacyProof = ({challenge, obligations}, incomplete = false) => {
+      const attempts = obligations[3];
+      const rows = attempts.map(([item, attempt, , , , issuedAt]) => [item,attempt,
+        legacyClearanceDigest(["v3",stoppedRun,item,attempt])+".json",hash(journalBytes),issuedAt]);
+      const challengeHash = legacyClearanceDigest(challenge), obligationHash=legacyClearanceDigest(obligations);
+      const coverage = ["mscqr.print.legacy-clearance-journal.v1",obligationHash, incomplete ? [] : rows];
+      const stamp = new Date().toISOString();
+      const evidence = ["mscqr.print.legacy-clearance-native.v1",challengeHash,obligationHash,legacyClearanceDigest(coverage),
+        legacyClearanceDigest(legacyProfile),legacyProfile[5],challenge[4],hash("fixture barrier"),stamp,stamp,
+        hash("fixture device isolation"),stamp,stamp,stamp,[],[true,1,0,0],[true,0,0,0],[false,0,0,0]];
+      const statement = ["mscqr.print.legacy-clearance-proof.v1",challengeHash,obligationHash,legacyClearanceDigest(coverage),
+        legacyClearanceDigest(evidence),stamp];
+      return { type:"print_legacy_clearance_proof", envelopeBase64url: recoveryWireBytes([statement,coverage,evidence,
+        signPrinterAgentPayload(signingPrivateKey,recoveryWireBytes(statement).toString("utf8"))]).toString("base64url") };
+    };
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(initialLegacy)));
+    const currentLegacy = await handleLegacyClearanceFrame(legacyConnector,requestLegacy);
+    assert.notEqual(currentLegacy.challenge[1],initialLegacy.challenge[1]);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy,true)));
+    psql(admin, `UPDATE public."QRCode" SET "printJobId"=NULL WHERE id='${uncertainQr}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy)));
+    psql(admin, `UPDATE public."QRCode" SET "printJobId"='${stoppedRun}' WHERE id='${uncertainQr}'`);
+    const { createLegacyClearanceSocket } = require("../../../dist/local-print-agent/legacyClearanceSocket");
+    const { createLegacyClearanceCheckpoints, legacyBarrierBinding } = require("../../../dist/local-print-agent/legacyClearanceCheckpoints");
+    const anchor = path.join(nativeFixtureRoot,"anchor");
+    const checkpoints = createLegacyClearanceCheckpoints(path.join(nativeFixtureRoot,"records"),
+      () => readFileSync(anchor,"utf8"), value => writeFileSync(anchor,legacyBarrierBinding(value),{flag:"wx"}));
+    const connectorFrames = [];
+    let nativeObservations = 0;
+    const connectorLegacy = createLegacyClearanceSocket({scope:currentLegacy.obligations[1],profile:legacyProfile,
+      sessionId:sessionA,admittedSourceSha:source,privateKeyPem:signingPrivateKey,checkpoints,journalRoot,
+      current:()=>true,send:frame=>connectorFrames.push(frame),native:async ({verifyJournal})=>{
+        await verifyJournal();
+        nativeObservations++;
+        const stamp = new Date().toISOString();
+        return {device:legacyProfile[5],drainedAt:stamp,isolationSha256:hash("fixture isolation"),
+          exclusiveFrom:stamp,startedAt:stamp,observedAt:stamp,spool:[],
+          before:[true,1,0,0],paused:[true,0,0,0],resumed:[false,0,0,0]};
+      }});
+    connectorLegacy.advertise();
+    await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+    await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+    const proofFrame = connectorFrames.shift();
+    const releasedLegacy = await handleLegacyClearanceFrame(legacyConnector,proofFrame);
+    assert.equal(releasedLegacy.release[4],"1");
+    assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,proofFrame),releasedLegacy);
+    assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,requestLegacy),releasedLegacy);
+    await connectorLegacy.handle(releasedLegacy);
+    const signedActivation = connectorFrames.shift();
+    assert.equal(connectorLegacy.activatedGeneration(),undefined);
+    assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"1"}})).reconciliationRequired,true);
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+    psql(admin,`UPDATE public."PrinterAgentSession" SET "connectionState"='DISCONNECTED' WHERE id='${sessionA}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,signedActivation));
+    psql(admin,`UPDATE public."PrinterAgentSession" SET "connectionState"='CONNECTED', "lastSignedHeartbeatAt"=now() WHERE id='${sessionA}'`);
+    const activateFrame = () => {
+      const statement = [...signedActivation.statement];
+      statement[7] = require("node:crypto").randomBytes(32).toString("base64url");
+      statement[8] = new Date().toISOString();
+      return signedLegacy("activate_print_legacy_clearance",statement);
+    };
+    await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,signedActivation));
+    assert.equal(connectorLegacy.activatedGeneration(),"1");
+    assert.equal(nativeObservations,1);
+    assert.equal(readFileSync(path.join(journalRoot,journalName),"utf8"),journalBytes);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,signedActivation));
+    assert.equal((await handleLegacyClearanceFrame(legacyConnector,activateFrame())).activation[3],"1");
+    assert.equal(printerStatus().priorJobRecoveryRequired,false);
+    assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"0"}})).reconciliationRequired,true);
+    await assert.rejects(handleLegacyClearanceFrame({ ...legacyConnector, connectorVersion: "obsolete" },activateFrame()));
+    assert.equal(psql(admin,`SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${stoppedRun}'
+      AND "eventType" IN ('CONNECTOR_LEGACY_EXECUTION_RELEASED','CONNECTOR_LEGACY_EXECUTION_ACTIVATED')`),"2");
+    assert.deepEqual(json(app,`SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
+      'PRINTABLE_ITEMS','${recoveryBatch}','{"limit":20}'::jsonb)`).printableItems.map(qr=>qr.id).sort(),[...availableQrs].sort());
+    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"BLOCKED");
+    const tokens = availableQrs.map(qrCodeId => ({ qrCodeId, tokenNonce: hash(qrCodeId),
+      tokenHash: hash("legacy-continuation:"+qrCodeId), tokenIssuedAt: new Date(Date.now()-2000).toISOString(),
+      tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() }));
+    const admitted = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}','${recoveryBatch}',
+      '${ids.discoveredPrinter}',18,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,'${JSON.stringify(tokens)}'::jsonb)`;
+    const legacyCall = (operation, job, item, payload, details) =>
+      `app_rls.printing_connector_event('${ids.registration}','printing-agent','printing-device',
+        '${randomUUID().replaceAll("-","")}',now()::timestamp,'${requestId()}','${operation}',
+        ${job},${item},'${ids.discoveredPrinter}',${payload},NULL,${details})`;
+    const claim = legacyCall("CLAIM",`'${stoppedRun}'`,"NULL","NULL",
+      `'${JSON.stringify({sessionId:sessionA,executionGeneration:"1",dispatchEvidenceVersion:1,receiptRecoveryVersion:1})}'::jsonb`);
+    const bind = legacyCall("BIND_RECOVERY_PAYLOAD","claimed->>'printJobId'","claimed->>'printItemId'",`'${approvedHash}'`,
+      `jsonb_build_object('sessionId','${sessionA}','attemptId',claimed->>'attemptId')`);
+    const intent = legacyCall("INTENT","claimed->>'printJobId'","claimed->>'printItemId'",`'${approvedHash}'`,
+      `jsonb_build_object('dispatchEvidenceVersion',1,'attemptId',claimed->>'attemptId','journalState','ATTEMPT_RESERVED')`);
+    psql(app,`BEGIN;
+      DO $continuation$ DECLARE reservation jsonb; claimed jsonb;
+      BEGIN
+        reservation:=${admitted};
+        IF reservation->>'preparedCount' IS DISTINCT FROM '18' THEN RAISE EXCEPTION 'Legacy reservation lost eligible inventory'; END IF;
+        claimed:=${claim};
+        IF claimed->>'available' IS DISTINCT FROM 'true' OR claimed->>'printJobId' IS DISTINCT FROM reservation#>>'{job,id}'
+          OR claimed->>'qrCodeId' IN ('${uncertainQr}','${knownPrintedQr}')
+        THEN RAISE EXCEPTION 'Legacy claim did not select independent inventory'; END IF;
+        IF (${bind})->>'bound' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Successor payload did not bind'; END IF;
+        IF (${intent})->>'authorized' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Successor intent denied'; END IF;
+      END $continuation$;
+      ROLLBACK;`);
+    console.log("PASS PostgreSQL legacy clearance frames, signed activation, retirement, and 18/20 continuation");
+  } finally {
+    delete process.env.PRINT_LEGACY_CLEARANCE_PROFILES;
+    rmSync(nativeFixtureRoot,{recursive:true,force:true});
+  }
+  psql(admin,`DELETE FROM public."SystemCheckpoint" WHERE key='${checkpointKey}';
+    DELETE FROM public."PrintItemEvent" WHERE id='${issuanceEvent}';
+    UPDATE public."PrinterAgentSession" SET "connectorVersion"='2026.11.19.1',metadata=metadata-'dispatchEvidenceVersion'
+      WHERE id='${sessionA}';
+    DELETE FROM public."SensitiveActionApproval" WHERE "entityId"='${uncertainItem}' AND "actionKey"='PRINT_QR_RETIREMENT';
+    UPDATE public."QRCode" SET status='ACTIVATED',"blockedAt"=NULL WHERE id='${uncertainQr}';
+    UPDATE public."PrintItem" SET "dispatchMetadata"='${JSON.stringify(JSON.parse(originalEvidence))}'::jsonb-'completionCorrelation'-'spoolIdentity',
+      "attemptCount"=0,"failureReason"=NULL WHERE id='${uncertainItem}';`);
   installCoverageRoutine("batch-accounting-printing-recovery");
   try {
     const oldChallenge = json(app, recoveryCall("QUIESCENCE_CHALLENGE"));

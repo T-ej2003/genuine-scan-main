@@ -7674,6 +7674,7 @@
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-print-run-projection:PrintItemEvent:SELECT",
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],
@@ -7721,6 +7722,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND ((current_setting('app.printing_operation',true)='printing-connector-upgrade-protect' AND \"printItemId\" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))) OR (current_setting('app.printing_operation',true) ='printing-connector-claim' AND \"printItemId\" IN (SELECT pi.id FROM public.\"PrintItem\" pi WHERE pi.\"printSessionId\"=current_setting('app.printing_session_row_id',true))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],

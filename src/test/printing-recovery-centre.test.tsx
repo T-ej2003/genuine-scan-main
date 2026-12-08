@@ -61,6 +61,18 @@ describe("Printing Recovery Centre", () => {
     expect(apiClient.listPrintJobs).toHaveBeenCalledWith(expect.objectContaining({ recovery: true, jobId: ids.job, limit: 1 }));
   });
 
+  it("shows durable clearance pending activation and keeps the original identity protected", async () => {
+    vi.mocked(apiClient.listPrintJobs).mockResolvedValue({ success: true, data: [{
+      ...runFixture, status: "STOPPED", legacyClearanceConfigured: true,
+      runSummary: { ...runFixture.runSummary, executionSafety: "ACTIVATION_PENDING", allowedActions: [] },
+    }] });
+    renderCentre();
+    expect(await screen.findByText(/waiting for the connector to activate/i)).toBeInTheDocument();
+    expect(screen.getByText("Affected identities: 1")).toBeInTheDocument();
+    expect(screen.getByText(/a qualified profile is configured/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
+  });
+
   it("uses the existing Stop mutation only after a reason and refreshes the scoped run", async () => {
     vi.mocked(apiClient.stopPrintJob).mockResolvedValue({ success: true });
     renderCentre();

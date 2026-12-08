@@ -22,6 +22,7 @@ export function ManufacturerPrintRunFacts({ job }: { job: PrintJobRow }) {
       {job.status === "STOPPED" && !summary?.allowedActions.includes("requestReissue") ? <p>Reissue eligibility has not been established for this run.</p> : null}
       {summary?.recoveryReason ? <p>{summary.recoveryReason}</p> : null}
       {summary?.executionSafety === "VERIFIED" ? <p>Printer recovery verified. Other eligible labels can be printed.</p> : null}
+      {summary?.executionSafety === "ACTIVATION_PENDING" ? <p>Printer clearance recorded. Waiting for the connector to activate it before dispatch.</p> : null}
       {summary?.executionSafety === "VERIFICATION_PENDING" ? <p>Waiting for the connector to verify printer recovery.</p> : null}
       {!summary?.complete ? <p>Some print-run details could not be verified.</p> : null}
     </div>

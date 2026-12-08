@@ -4483,6 +4483,8 @@
       "table": "PrintItemEvent",
       "command": "SELECT",
       "columns": [
+        "id",
+        "createdAt",
         "eventType",
         "previousState",
         "nextState",

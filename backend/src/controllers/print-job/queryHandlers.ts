@@ -1,3 +1,4 @@
+import { configuredLegacyClearance } from "../../services/legacyPrintClearanceService";
 import { configuredZebraRecoveryDevice } from "../../services/printReceiptRecoveryService";
 import { Response } from "express";
 import { UserRole } from "@prisma/client";
@@ -69,7 +70,9 @@ export const listManufacturerPrintJobs = async (req: AuthRequest, res: Response)
         const qualification = (purpose: "receipt" | "quiescence") =>
           safe.printMode === "LOCAL_AGENT" && recoveryRegistrationId && recoveryPrinterId &&
           configuredZebraRecoveryDevice(binding, purpose) ? "UNKNOWN" : "INELIGIBLE";
-        return { ...safe, receiptRecoveryQualification: qualification("receipt"), recoveryQualification: qualification("quiescence") };
+        return { ...safe, receiptRecoveryQualification: qualification("receipt"), recoveryQualification: qualification("quiescence"),
+          legacyClearanceConfigured: safe.printMode === "LOCAL_AGENT" && Boolean(recoveryRegistrationId && recoveryPrinterId) &&
+            configuredLegacyClearance(binding) };
       }) });
     }
 

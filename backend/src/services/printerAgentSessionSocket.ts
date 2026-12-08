@@ -1,3 +1,5 @@
+import { publishPrintJobViewEvent } from "./printJobRealtimeService";
+import { handleLegacyClearanceFrame, isLegacyClearanceFrame } from "./legacyPrintClearanceService";
 import { createHash } from "crypto";
 import type { IncomingMessage, Server } from "http";
 import type { Duplex } from "stream";
@@ -26,6 +28,7 @@ import {
 type SessionSocketState = {
   trusted: TrustedPrinterAgentSession | null;
   dispatching: boolean;
+  legacyRecoveryJobId?: string;
   closed: boolean;
 };
 
@@ -296,6 +299,28 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         }
 
         const recoveryType = payload && typeof payload === "object" && "type" in payload ? payload.type : null;
+        if (isLegacyClearanceFrame(recoveryType)) {
+          try {
+            const result = await handleLegacyClearanceFrame(state.trusted, payload);
+            if (result.type === "print_legacy_clearance_activated") {
+              state.trusted.legacyExecutionGeneration = result.activation[3];
+            } else if (result.type === "print_legacy_clearance_release") {
+              state.legacyRecoveryJobId = result.release[2][7];
+            } else if (result.type === "print_legacy_clearance_challenge") {
+              state.legacyRecoveryJobId = result.challenge[3][7];
+            }
+            sendJson(ws, result);
+            if (state.legacyRecoveryJobId && result.type !== "print_legacy_clearance_capability_accepted") {
+              void publishPrintJobViewEvent({ printJobId: state.legacyRecoveryJobId,
+                manufacturerId: state.trusted.manufacturerId, type: "execution_safety_changed", reason: result.type })
+                .catch(() => undefined);
+            }
+          } catch {
+            sendJson(ws, { type: "error", errorCode: "print_legacy_clearance_denied",
+              error: "Printer execution clearance is unavailable." });
+          }
+          return;
+        }
         if (recoveryType === "request_print_quiescence" || recoveryType === "print_quiescence_proof") {
           try {
             const result = recoveryType === "request_print_quiescence"

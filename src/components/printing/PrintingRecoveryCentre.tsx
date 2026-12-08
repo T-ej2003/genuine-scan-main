@@ -200,13 +200,16 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
       {typeof run.protectedCount === "number" && <p>Affected identities: {run.protectedCount}</p>}
       {missingReference > 0 ? <p role="status">
         A required device reference is missing for {missingReference} unresolved label(s).
-        Printer clearance cannot be requested through this workflow. Keep the original connector
-        journal and contact support with this run reference.
+        {run.runSummary?.executionSafety === "VERIFIED"
+          ? " Printer execution has been cleared. The original labels remain protected."
+          : run.legacyClearanceConfigured
+            ? " A qualified profile is configured. Keep the original connector journal. Clearance requires an eligible stopped run and the qualified connector."
+            : " Keep the original connector journal and contact support with this run reference."}
       </p> : <p className="text-sm">
         Unknown physical output remains protected. A qualified connector can recover a retained original receipt.
         Signed printer clearance requires an eligible stopped run, a qualified device and no competing printer work.
       </p>}
-      {run.recoveryQualification === "INELIGIBLE" && <p className="text-sm">Signed printer recovery is unavailable for this printer registration. Contact support with this run reference.</p>}
+      {!(missingReference > 0 && run.legacyClearanceConfigured) && run.recoveryQualification === "INELIGIBLE" && <p className="text-sm">Signed printer recovery is unavailable for this printer registration. Contact support with this run reference.</p>}
       {run.receiptRecoveryQualification === "INELIGIBLE" && <p className="text-sm">Receipt recovery has no qualified profile for this run.</p>}
       <PrintRetirementPanel jobId={jobId} onChanged={() => { void job.refetch(); onChanged(); }} />
     </>}

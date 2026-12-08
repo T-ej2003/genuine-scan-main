@@ -201,7 +201,7 @@ export const printRunSummarySchema = z.object({
   printer: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
   operator: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
   operationalStatus: z.string(),
-  executionSafety: z.enum(["VERIFIED", "VERIFICATION_PENDING"]).nullable().optional(),
+  executionSafety: z.enum(["VERIFIED", "VERIFICATION_PENDING", "ACTIVATION_PENDING"]).nullable().optional(),
   recoveryReason: z.string().nullable(),
   allowedActions: z.array(z.enum(["pause", "resume", "stop", "abandon", "requestReissue"])),
   complete: z.boolean(),
@@ -260,6 +260,7 @@ export const printJobSchema = z
     receiptRecoveryQualification: z.enum(["ELIGIBLE", "INELIGIBLE", "UNKNOWN"]).optional(),
     recoveryRequests: z.array(z.object({ id: z.string(), status: z.string(), targetApproverRole: z.string().nullable() })).optional(),
     protectedCount: z.number().nullable().optional(),
+    legacyClearanceConfigured: z.boolean().optional(),
     missingExecutionReferenceCount: z.number().nullable().optional(),
     reissueReasonCode: z.enum(["BATCH_NOT_ELIGIBLE", "EXECUTION_UNRESOLVED", "ORIGINAL_IDENTITIES_NOT_PROVEN_REUSABLE", "REQUEST_ALREADY_EXISTS"]).nullable().optional(),
   })

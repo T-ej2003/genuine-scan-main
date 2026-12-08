@@ -359,8 +359,48 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const recoveryFingerprint = (objects) => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRecovery = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
         `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified printing recovery successor");
+      const legacyRoutineNames = ["printing_connector_event", "printing_run_projection", "printing_retirement", "printing_test_label_job"];
+      const legacyDefinitions = legacyRoutineNames.map(name => psql(greenUrl, ["-q", "-t", "-A", "-c",
+        `SELECT pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+           WHERE n.nspname='app_rls' AND p.proname='${name}'`], `read installed ${name}`));
+      const legacyPrivileges = (forward) => [
+        "SET LOCAL ROLE mscqr_prd_rls_phase2_owner;",
+        forward ? 'GRANT SELECT (id, "createdAt") ON TABLE public."PrintItemEvent" TO mscqr_prd_rls_phase2_auth_owner;'
+          : 'REVOKE SELECT (id, "createdAt") ON TABLE public."PrintItemEvent" FROM mscqr_prd_rls_phase2_auth_owner;',
+        "RESET ROLE;",
+      ];
+      const recoveryCentreBase = "e3bf6a1fb659f5a92e7df97c6236a82c110b4775";
+      const centreRetirement = run("git", ["show",
+        `${recoveryCentreBase}:backend/src/rls-waves/session-c/c02/printingRetirement.sql`]);
+      const centreDefinitions = recoveryForward.statements.filter(statement =>
+        legacyRoutineNames.some(name => statement.includes(`CREATE OR REPLACE FUNCTION app_rls.${name}(`)));
+      assert.equal(centreDefinitions.length, 2);
+      const centreTestLabel = readSuccessorPackage("forward", root, "operator-diagnostic").statements
+        .find(statement => statement.includes("CREATE OR REPLACE FUNCTION app_rls.printing_test_label_job("));
+      assert.ok(centreTestLabel);
+      assert.ok(legacyDefinitions.every(definition => definition.startsWith("CREATE OR REPLACE FUNCTION")));
+      const legacyDelta = (forward) => ({ statements: [
+        ...legacyPrivileges(forward),
+        ...recoveryForward.statements.slice(0, 4),
+        ...(forward ? legacyDefinitions.map(definition => definition + ";") : [...centreDefinitions, centreRetirement, centreTestLabel]),
+        "RESET ROLE;", ...recoveryForward.statements.slice(-3, -1), "RESET ROLE;",
+      ] });
+      const integratedCatalogue = await readRecoveryCatalogue();
+      applyRecovery(legacyDelta(false));
       const successorObjects = await readRecoveryCatalogue();
       assert.deepEqual(recoveryFingerprint(successorObjects), recoveryForward.manifest.after);
+      assert.throws(() => applyRecovery(legacyDelta(true), "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), successorObjects);
+      applyRecovery(legacyDelta(true));
+      assert.deepEqual(await readRecoveryCatalogue(), integratedCatalogue);
+      applyRecovery(legacyDelta(true));
+      assert.deepEqual(await readRecoveryCatalogue(), integratedCatalogue);
+      applyRecovery(legacyDelta(false));
+      assert.deepEqual(await readRecoveryCatalogue(), successorObjects);
+      t.diagnostic(JSON.stringify({ legacyClearanceDelta: {
+        before: recoveryFingerprint(successorObjects), after: recoveryFingerprint(integratedCatalogue),
+        forward: true, inverse: true, repeatedForward: true, injectedRollback: true,
+      } }));
       applyRecovery(recoveryRollback);
       const recoveryPredecessor = await readRecoveryCatalogue();
       assert.deepEqual(recoveryFingerprint(recoveryPredecessor), recoveryForward.manifest.before);
@@ -1168,6 +1208,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         const row = (diff) => diff.differences.find(({ collection, identity }) => collection === "bindings" && identity === "subscription:rebaseline_disabled_subscription");
         assert.notEqual(row(after)?.afterSha256, row(before)?.afterSha256, "the real restricted collector-to-diff path detects changed connection binding");
       } finally {
+        // Remove the synthetic table-sync state before dropping the disconnected subscription.
+        await maintenanceClient.$executeRawUnsafe(`DELETE FROM pg_catalog.pg_subscription_rel WHERE srsubid=(
+          SELECT oid FROM pg_catalog.pg_subscription WHERE subname='rebaseline_disabled_subscription'
+          AND subdbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()))`);
         await maintenanceClient.$executeRawUnsafe("ALTER SUBSCRIPTION rebaseline_disabled_subscription SET (slot_name=NONE)");
         await maintenanceClient.$executeRawUnsafe("DROP SUBSCRIPTION IF EXISTS rebaseline_disabled_subscription");
         await maintenanceClient.$executeRawUnsafe("DROP TABLE IF EXISTS public.rebaseline_subscription_target");

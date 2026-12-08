@@ -1,3 +1,4 @@
+import { addPrintingLegacyClearance, addPrintingLegacyDiagnosticFence } from "./lib/printing-legacy-clearance-source.mjs";
 import { ROTATION_INVENTORY_TABLES, rotationInventoryFunctionSql, rotationInventoryPolicySql, rotationInventoryPolicyName } from "./lib/rotation-inventory-contract.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -364,7 +365,8 @@ const printingAcceptanceRepair = fs.readFileSync(path.join(repoRoot, "scripts/rl
   .split("\n").slice(3, -3).join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
-const printingOperatorDiagnostic = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/operator-diagnostic/forward.sql"), "utf8")
+const printingOperatorDiagnostic = addPrintingLegacyDiagnosticFence(
+  fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/operator-diagnostic/forward.sql"), "utf8"))
   .split("\n").slice(3, -3).join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
@@ -374,7 +376,8 @@ const printingPriorRecovery = fs.readFileSync(path.join(repoRoot, "scripts/rls/p
   .join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
-const printingRecoveryCentre = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery-centre/forward.sql"), "utf8")
+const printingRecoveryCentre = addPrintingLegacyClearance(
+  fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery-centre/forward.sql"), "utf8"), repoRoot)
   .split("\n").filter((line) =>
     !/^(SET LOCAL ROLE |RESET ROLE;|(?:GRANT|REVOKE) CREATE ON SCHEMA |ALTER POLICY )/.test(line))
   .join("\n")

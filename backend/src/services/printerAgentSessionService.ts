@@ -125,6 +125,7 @@ export type TrustedPrinterAgentSession = {
   dispatchEvidenceVersion?: 1 | null;
   receiptRecoveryVersion?: 1;
   executionGeneration?: string;
+  legacyExecutionGeneration?: string;
   publicKeyPem: string;
   publicKeyFingerprint: string;
   manufacturerId: string;
