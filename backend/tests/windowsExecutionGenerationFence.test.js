@@ -34,10 +34,16 @@ test('a stopped generation blocks a competing Windows child and remains blocked 
     const stop = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(fencePath)}).persistWindowsExecutionStop('old-generation')`],
       { encoding: 'utf8', env: process.env });
     assert.equal(stop.status, 0, stop.stderr);
-    assert.match(submit().stderr, /Another Windows print submission is in progress/);
+    const competing = submit();
+    assert.notEqual(competing.status, 0);
+    assert.doesNotMatch(competing.stdout, /SUBMITTED/);
+    assert.match(competing.stderr, /Another Windows print submission is in progress|A Windows submission is still active/);
     inFlight.kill();
     await closed;
-    const restarted = submit();
+    const afterTermination = submit();
+    assert.notEqual(afterTermination.status, 0);
+    assert.doesNotMatch(afterTermination.stdout, /SUBMITTED/);
+    const restarted = /AbandonedMutexException|abandoned/i.test(afterTermination.stderr) ? submit() : afterTermination;
     assert.notEqual(restarted.status, 0);
     assert.doesNotMatch(restarted.stdout, /SUBMITTED/);
     assert.match(restarted.stderr, /execution generation is stopped/);

@@ -1833,6 +1833,11 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             } catch {
               return;
             }
+            if (typeof payload?.type === "string" && payload.type.startsWith("print_legacy_clearance_") &&
+                (Buffer.byteLength(String(raw), "utf8") > 64 * 1024 || String(raw) !== JSON.stringify(payload))) {
+              ws.close();
+              return;
+            }
             if (payload?.type === "session_ready") {
               if (session) { ws.close(); return; }
               session = {

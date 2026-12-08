@@ -6,6 +6,7 @@ import { createReceiptRecoverySession, hasPendingPrintReceipt, reconcileWindowsQ
 import type { ZebraUsbRuntime } from "./zebraWindowsUsb";
 import { runUnfencedWork } from "./maintenanceFence";
 import { windowsSpoolWork } from "../services/printRecoveryWire";
+import { createLegacyClearanceSocket } from "./legacyClearanceSocket";
 
 const uuid = z.string().uuid();
 const challenge = z.object({ currentAgentSessionId: uuid, challengeId: uuid, nonce: z.string().length(43),
@@ -25,9 +26,24 @@ export const readWindowsRecoveryConfig = (queue: string) => {
 export const createWindowsRecoverySocket = (input: {
   backendUrl: string; binding: RecoveryBinding; sessionId: string; privateKeyPem: string; runtime: ZebraUsbRuntime;
   send: (message: Record<string, unknown>) => void; sendHeartbeat: () => Promise<void>;
+  legacyAuthorization?: Omit<Parameters<typeof createLegacyClearanceSocket>[0], "current" | "sessionId" | "privateKeyPem" | "send">;
 }) => {
   type Ack = { challengeId: string; committedReceiptDigest: string };
   let open = true;
+  const legacyAuthorization = input.legacyAuthorization;
+  if (legacyAuthorization) {
+    const scope = legacyAuthorization.scope;
+    const device = legacyAuthorization.profile[5];
+    if (scope[2] !== input.binding[0] || scope[3] !== input.binding[1] || scope[4] !== input.binding[2] ||
+        scope[5] !== input.binding[3] || scope[6] !== input.runtime.printerId || device[0] !== input.runtime.serial ||
+        device[2] !== input.runtime.portName || device[3] !== input.runtime.firmware || device[4] !== input.runtime.driverVersion) {
+      throw new Error("LEGACY_CLEARANCE_DEVICE_BINDING");
+    }
+  }
+  const legacy = legacyAuthorization && createLegacyClearanceSocket({
+    ...legacyAuthorization, sessionId: input.sessionId, privateKeyPem: input.privateKeyPem,
+    current: () => open, send: input.send,
+  });
   let receiptRequested = false;
   let requestedStop: string | undefined;
   let ack: { challengeId: string; resolve: (response: Ack) => void; reject: (error: Error) => void } | undefined;
@@ -42,11 +58,19 @@ export const createWindowsRecoverySocket = (input: {
     }) });
 
   const heartbeatFields = () => {
+    if (legacy) {
+      const generation = legacy.activatedGeneration();
+      return generation ? { executionGeneration: generation, executionDeviceSerial: input.runtime.serial } : {};
+    }
     const execution = readWindowsExecutionState();
     if (!execution?.generation || execution.registrationId !== input.binding[0] || execution.printerId !== input.binding[3]) return {};
     return { executionGeneration: execution.generation, executionDeviceSerial: input.runtime.serial };
   };
   const assertChunkGeneration = (generation?: string | null) => {
+    if (legacy) {
+      if (!generation || generation !== legacy.activatedGeneration()) throw new Error("LEGACY_GENERATION_NOT_ACTIVATED");
+      return;
+    }
     const execution = readWindowsExecutionState();
     const released = heartbeatFields().executionGeneration;
     if (execution?.fenced || (generation ?? undefined) !== released || (execution && !released)) {
@@ -60,8 +84,13 @@ export const createWindowsRecoverySocket = (input: {
     }
   };
   const requestQuiescence = () => {
+    if (!open) return;
+    if (legacy) {
+      legacy.advertise();
+      return;
+    }
     const execution = readWindowsExecutionState();
-    if (!open || !execution?.fenced || !execution.stoppedJobId || requestedStop) return;
+    if (!execution?.fenced || !execution.stoppedJobId || requestedStop) return;
     requestedStop = execution.stoppedJobId;
     input.send({ type: "request_print_quiescence", printJobId: requestedStop });
   };
@@ -79,6 +108,13 @@ export const createWindowsRecoverySocket = (input: {
     },
     handle: async (frame: Record<string, unknown>) => {
       if (!open) return false;
+      if (typeof frame.type === "string" && frame.type.startsWith("print_legacy_clearance_")) {
+        if (!legacy || !await legacy.handle(frame)) throw new Error("LEGACY_CLEARANCE_NOT_AUTHORIZED");
+        return true;
+      }
+      if (legacy && (frame.type === "print_quiescence_challenge" || frame.type === "print_generation_release")) {
+        throw new Error("LEGACY_CLEARANCE_CANNOT_USE_EXACT_REFERENCE_RECOVERY");
+      }
       switch (frame.type) {
         case "receipt_recovery_challenge": {
           if (!receiptRequested) throw new Error("Unsolicited receipt challenge.");

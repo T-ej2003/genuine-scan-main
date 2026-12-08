@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { withWindowsSubmissionMutex } from "./windowsMaintenanceDrain";
 import { matchGenerationRelease, quiescenceStatement } from "../services/printRecoveryWire";
+import { createLegacyClearanceCheckpoints, legacyBarrierBinding } from "./legacyClearanceCheckpoints";
 
 const stateDirectory = () => path.dirname(path.resolve(process.env.PRINT_AGENT_STATE_FILE ||
   path.join(os.homedir(), ".mscqr", "local-print-agent-state.json")));
@@ -11,7 +12,7 @@ const stopFile = () => path.join(stateDirectory(), "windows-execution-stop.json"
 
 type Proof = ReturnType<typeof quiescenceStatement.parse>;
 type Release = ReturnType<typeof matchGenerationRelease>;
-type Stop = { version: 1; generation: string; proof?: Proof; proofSession?: string; release?: Release;
+type Stop = { version: 1; generation: string; legacyBinding?: string; proof?: Proof; proofSession?: string; release?: Release;
   stoppedJobId?: string; challengeId?: string; challengeExpiry?: string; usedChallenges?: string[] };
 const readStop = (): Stop => {
   const current = JSON.parse(fs.readFileSync(stopFile(), "utf8"));
@@ -24,7 +25,10 @@ export const readWindowsExecutionState = () => {
     return { fenced: !stop.release, stoppedJobId: stop.stoppedJobId, generation: stop.release?.[8],
       registrationId: stop.release?.[1], printerId: stop.release?.[4] };
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw new Error("LEGACY_STOP_MISSING");
+      return null;
+    }
     throw error;
   }
 };
@@ -44,6 +48,27 @@ const replaceStop = (value: Stop) => {
   } finally { if (fs.existsSync(staged)) fs.unlinkSync(staged); }
 };
 
+
+export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceCheckpoints(
+  path.join(stateDirectory(), "windows-legacy-clearance-v1"),
+  () => {
+    const stop = readStop();
+    if (stop.generation !== "legacy-v1" || stop.release || !stop.legacyBinding) throw new Error("LEGACY_STOP_MISSING");
+    return stop.legacyBinding;
+  },
+  challenge => {
+    const stop = readStop();
+    const binding = legacyBarrierBinding(challenge);
+    if (stop.generation === "legacy-v1") throw new Error("LEGACY_BARRIER_REQUIRES_RECONCILIATION");
+    if (stop.release || stop.stoppedJobId !== challenge[3][7] ||
+        (stop.generation !== "pending" && stop.generation !== challenge[4])) {
+      throw new Error("LEGACY_STOP_BINDING");
+    }
+    // No v1 stoppedJobId or generation is advertised from this marker. An
+    // older runtime sees a closed stop and cannot request a v1 release for it.
+    replaceStop({ version: 1, generation: "legacy-v1", legacyBinding: binding });
+  },
+);
 // Only an authenticated, current server session may initiate Stop or record a release.
 export const persistWindowsExecutionStop = (generation: string) => {
   if (!generation || generation.length > 256) throw new Error("Invalid stopped execution generation.");
@@ -122,10 +147,34 @@ export const persistAuthenticatedWindowsRelease = (candidate: unknown, currentSe
 export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?: string, submissionGeneration?: string) => {
   const file = stopFile();
   const mutexId = createHash("sha256").update(file.toLowerCase()).digest("hex");
+  const legacyDirectory = path.join(stateDirectory(), "windows-legacy-clearance-v1");
+  const legacyMarker = submissionGeneration !== undefined && fs.existsSync(file) && readStop().generation === "legacy-v1";
+  const legacyGuard = (() => {
+    if (!legacyMarker) return null;
+    const { barrier, started, proof, release, activated } = windowsLegacyClearanceCheckpoints().verify();
+    if (!started || !proof || !release || !activated || release.value[1][4] !== submissionGeneration) {
+      throw new Error("LEGACY_GENERATION_NOT_ACTIVATED");
+    }
+    const bytes = fs.readFileSync(file);
+    const marker = JSON.parse(bytes.toString("utf8"));
+    if (marker.version !== 1 || marker.generation !== "legacy-v1" || marker.release ||
+        marker.legacyBinding !== legacyBarrierBinding(barrier.value[0])) throw new Error("LEGACY_STOP_MISSING");
+    const markerDigest = createHash("sha256").update(bytes).digest("hex");
+    // Verify the exact checkpoint chain again under the submission locks.
+    return [
+      "  $legacyHash = [Security.Cryptography.SHA256]::Create()",
+      "  try {",
+      ...[{ filename: file, digest: markerDigest }, barrier, started, proof, release, activated].flatMap(record => [
+        `    $legacyBytes = [IO.File]::ReadAllBytes('${record.filename.replace(/'/g, "''")}')`,
+        `    if ([BitConverter]::ToString($legacyHash.ComputeHash($legacyBytes)).Replace('-', '') -ine '${record.digest}') { throw 'Legacy execution checkpoint changed.' }`,
+      ]),
+      "  } finally { $legacyHash.Dispose() }",
+    ];
+  })();
   const guard = stoppedGeneration !== undefined ? [
     "  $stop = Get-Content -LiteralPath $stopFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop",
     `  if ($stop.version -ne 1 -or $stop.release -or $stop.generation -cne '${stoppedGeneration.replace(/'/g, "''")}') { throw 'The exact execution generation is not stopped.' }`,
-  ] : submissionGeneration !== undefined ? [
+  ] : legacyGuard || (submissionGeneration !== undefined ? [
     "  $stop = Get-Content -LiteralPath $stopFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop",
     `  if ($stop.version -ne 1 -or !$stop.release -or $stop.release[8] -cne '${submissionGeneration.replace(/'/g, "''")}') { throw 'The Windows print execution generation is stopped or superseded.' }`,
   ] : [
@@ -133,7 +182,8 @@ export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?:
     "    [void][IO.File]::GetAttributes($stopFile)",
     "    throw 'The Windows print execution generation is stopped.'",
     "  } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }",
-  ];
+    `  if (Test-Path -LiteralPath '${legacyDirectory.replace(/'/g, "''")}') { throw 'Legacy execution checkpoint requires reconciliation.' }`,
+  ]);
   // Hold the bridge mutex before the generation mutex for every device operation.
   return withWindowsSubmissionMutex([
     `$submissionMutex = [Threading.Mutex]::new($false, 'Global\\MSCQR-Submission-${mutexId}')`,
