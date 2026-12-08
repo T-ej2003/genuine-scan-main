@@ -371,7 +371,8 @@ export default function PrinterSetupPage() {
   };
 
   const localInventory = runtime?.snapshot.localInventory;
-  const inventory = useMemo(() => normalizePrinterInventoryRows(localInventory || []), [localInventory]);
+  const selectedNativeId = runtime?.snapshot.localBinding?.printerId;
+  const inventory = useMemo(() => normalizePrinterInventoryRows(localInventory || [], selectedNativeId), [localInventory, selectedNativeId]);
   const registeredPrinters = (runtime?.snapshot.registeredPrinters || []) as RegisteredPrinterDTO[];
   const remoteStatus = runtime?.snapshot.remoteStatus || null;
   const currentPrinters = registeredPrinters.filter((printer) =>

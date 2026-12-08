@@ -49,9 +49,13 @@ export function normalizeLocalPrinterRows(rows: unknown): LocalPrinterDTO[] {
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
 
-    const printerId = String((row as { printerId?: unknown; id?: unknown }).printerId || (row as { id?: unknown }).id || "").trim();
-    const printerName = String((row as { printerName?: unknown; name?: unknown }).printerName || (row as { name?: unknown }).name || "").trim();
-    if (!printerId || !printerName) continue;
+    const candidate = row as { printerId?: unknown; id?: unknown; printerName?: unknown; name?: unknown; online?: unknown };
+    const id = candidate.printerId ?? candidate.id;
+    const name = candidate.printerName ?? candidate.name;
+    if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()
+      || (candidate.online !== undefined && typeof candidate.online !== "boolean")) continue;
+    const printerId = id.trim();
+    const printerName = name.trim();
 
     result.push({
       printerId,
@@ -66,10 +70,17 @@ export function normalizeLocalPrinterRows(rows: unknown): LocalPrinterDTO[] {
       dpi: Number.isFinite(Number((row as { dpi?: unknown }).dpi)) ? Number((row as { dpi?: unknown }).dpi) : null,
     });
 
-    if (result.length >= 40) break;
   }
 
   return result;
+}
+
+function displayPrinterRows(rows: LocalPrinterDTO[], selectedId?: string | null) {
+  const limit = 40;
+  const selectedIndex = rows.findIndex(row => row.printerId === selectedId);
+  return selectedIndex >= limit
+    ? [...rows.slice(0, limit - 1), rows[selectedIndex]]
+    : rows.slice(0, limit);
 }
 
 function buildFallbackPrinterStatus(printers: LocalPrinterDTO[], error?: string | null, previous?: PrinterConnectionStatusDTO): PrinterConnectionStatusDTO {
@@ -186,28 +197,22 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
     stale: retainInventory && Boolean(previousInventory?.lastSuccessfulAt),
     binding,
   };
+  const localSelectedId = local?.selectedPrinterId || local?.printerId || null;
+  const backendPrinters = normalizeLocalPrinterRows(backend?.printers);
   const remoteStatus =
     parsedRemoteStatus?.success && !authorizationRejected
       ? ({
           ...parsedRemoteStatus.data,
-          printers:
-            normalizeLocalPrinterRows(parsedRemoteStatus.data.printers || []).length > 0
-              ? normalizeLocalPrinterRows(parsedRemoteStatus.data.printers || [])
-              : localPrinters,
+          printers: backendPrinters.length
+            ? displayPrinterRows(backendPrinters, backend?.selectedPrinterId || backend?.printerId)
+            : displayPrinterRows(localPrinters, localSelectedId),
         } satisfies PrinterConnectionStatusDTO)
-      : buildFallbackPrinterStatus(authorizationRejected ? [] : localPrinters, "Printer verification unavailable", previous?.remoteStatus);
+      : buildFallbackPrinterStatus(authorizationRejected ? [] : displayPrinterRows(localPrinters, localSelectedId), "Printer verification unavailable", previous?.remoteStatus);
 
-  const detectedPrinters = retainInventory ? previous?.detectedPrinters || [] : localPrinters;
   const preferredPrinterId = retainInventory ? previous?.preferredPrinterId || null :
-    String(
-      chooseStablePrinterSelection(
-        detectedPrinters,
-        (localResponse.data as { selectedPrinterId?: string; printerId?: string } | undefined)?.selectedPrinterId ||
-          null,
-        remoteStatus.selectedPrinterId,
-        remoteStatus.printerId
-      )?.printerId || ""
-    ).trim() || null;
+    chooseStablePrinterSelection(localPrinters, localSelectedId, remoteStatus.selectedPrinterId, remoteStatus.printerId)?.printerId || null;
+  const detectedPrinters = retainInventory ? previous?.detectedPrinters || [] :
+    displayPrinterRows(localPrinters, localSelectedId || preferredPrinterId);
 
   return {
     localAgent: {

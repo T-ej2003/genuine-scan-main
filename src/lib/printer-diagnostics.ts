@@ -305,15 +305,17 @@ const pickSupportedNetworkLanguage = (printer: PrinterInventoryRow) => {
   );
 };
 
-export const normalizePrinterInventoryRows = (rows: unknown): PrinterInventoryRow[] => {
+export const normalizePrinterInventoryRows = (rows: unknown, selectedPrinterId?: string | null): PrinterInventoryRow[] => {
   if (!Array.isArray(rows)) return [];
   const result: PrinterInventoryRow[] = [];
+  const limit = 40;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const printerId = String((row as any).printerId || (row as any).id || "").trim();
     const printerName = String((row as any).printerName || (row as any).name || "").trim();
     if (!printerId || !printerName) continue;
-    result.push({
+    if (result.length === limit && printerId !== selectedPrinterId) continue;
+    const printer = {
       printerId,
       printerName,
       model: String((row as any).model || "").trim() || null,
@@ -334,8 +336,10 @@ export const normalizePrinterInventoryRows = (rows: unknown): PrinterInventoryRo
       stuckJobCount: Number.isFinite(Number((row as any).stuckJobCount)) ? Number((row as any).stuckJobCount) : 0,
       retainedJobCount: Number.isFinite(Number((row as any).retainedJobCount)) ? Number((row as any).retainedJobCount) : 0,
       usbAvailable: Boolean((row as any).usbAvailable),
-    });
-    if (result.length >= 40) break;
+    };
+    if (result.length === limit) result[limit - 1] = printer;
+    else result.push(printer);
+    if (result.length === limit && (!selectedPrinterId || result.some(row => row.printerId === selectedPrinterId))) break;
   }
   return result;
 };
