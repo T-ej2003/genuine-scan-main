@@ -19,7 +19,7 @@ async function submitProof(printerId: string, operation: Operation, ticket: { at
 }
 
 export function PrinterMaintenanceHold({ printers, selectedPrinterId }: {
-  printers: RegisteredPrinterRow[]; selectedPrinterId: string;
+  printers: Pick<RegisteredPrinterRow, "id" | "isActive" | "connectionType" | "nativePrinterId">[]; selectedPrinterId: string;
 }) {
   if (!selectedPrinterId) return null;
   const matches = printers.filter(printer => printer.isActive && printer.connectionType === "LOCAL_AGENT"
@@ -32,7 +32,7 @@ function MaintenanceActions({ printerId }: { printerId: string }) {
   const [message, setMessage] = useState("");
 
   async function change(release: boolean) {
-    if (busy) return;
+    if (busy || (release && !window.confirm("Have you completed maintenance and inspected the queue? Request connector verification before ending the hold."))) return;
     setBusy(true);
     setMessage("");
     try {

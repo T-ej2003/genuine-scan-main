@@ -1,7 +1,7 @@
 {
   "schemaVersion": 5,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338",
+  "sourceContractSha256": "1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8",
   "deploymentId": "cert",
   "greenDatabasePattern": "^mscqr_full_rls_cert_[a-z0-9_]+$",
   "roles": [
@@ -9,55 +9,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338"
+      "marker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8"
     }
   ],
   "preflight": {

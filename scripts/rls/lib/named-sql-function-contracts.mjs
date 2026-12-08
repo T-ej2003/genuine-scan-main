@@ -1745,7 +1745,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
     definitionLocation:printingRetirementSource,definitionKind:"checked-in-production-package",definitionStatus:"production-reviewed",
     security:{...printingLifecycleSecurity,functionSource:printingRetirementSource,ownerPolicies:[],ownerPrivileges:[]},
     tableCommands:[["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],
-      ["Batch","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],["PrintItem","SELECT"],["PrintItem","UPDATE"],
+      ["Batch","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintAuditEvent","SELECT"],["PrintAuditEvent","INSERT"],
       ["QRCode","SELECT"],["QRCode","UPDATE"],["SensitiveActionApproval","SELECT"],["SensitiveActionApproval","INSERT"],
       ["SensitiveActionApproval","UPDATE"],["Notification","INSERT"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
     context:"Stores independent licensee decisions for one proven original attempt and retains the old device fence.",

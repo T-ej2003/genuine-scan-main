@@ -79,6 +79,15 @@ export type TraceEventRow = {
   userId?: string | null;
 };
 
+export const printObservationLabels = {
+  PRINTED_READABLE: "Printed completely and readable",
+  PARTIAL_OR_DAMAGED: "Printed partially or damaged",
+  NOT_PRINTED: "Did not physically print",
+  UNKNOWN: "Cannot determine the physical outcome",
+} as const;
+
+export type PrintObservationOutcome = keyof typeof printObservationLabels;
+
 export type PrintRetirementRow = {
   itemId: string;
   serial: string | null;
@@ -86,6 +95,9 @@ export type PrintRetirementRow = {
   canRequest: boolean;
   canApprove: boolean;
   canReject: boolean;
+  attemptId?: string | null;
+  canVerifyQr?: boolean;
+  observation?: { outcome: PrintObservationOutcome; observedAt: string } | null;
   requestReason: string | null;
 };
 

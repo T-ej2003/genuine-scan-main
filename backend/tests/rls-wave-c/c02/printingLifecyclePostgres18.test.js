@@ -304,6 +304,34 @@ async function main() {
   assert.deepEqual(json(app, mutateRetirement(caps.checker, "LIST")), []);
   boundaryDenied(app, mutateRetirement(caps.outsider, "LIST"));
   boundaryDenied(app, mutateRetirement(caps.checker, "REQUEST", retirementItems[0].item));
+  const inspected = retirementItems[0];
+  const scanHash = hash("synthetic-original-signed-scan");
+  psql(admin, `UPDATE public."QRCode" SET "tokenHash"='${scanHash}' WHERE id='${inspected.qr}'`);
+  const inspectionId = randomUUID();
+  const observe = (cap, item, input = {}) => `SELECT app_rls.printing_retirement('${cap}','${requestId()}','OBSERVE',
+    '${retirementJob}','${item}','${JSON.stringify({ observationId: inspectionId, attemptId: inspected.attempt,
+      outcome: "PRINTED_READABLE", tokenHash: scanHash, evidence: "Original label inspected on the bench", ...input })}')`;
+  boundaryDenied(app, observe(caps.checker, inspected.item));
+  boundaryDenied(app, observe(caps.outsider, inspected.item));
+  denied(app, observe(caps.maker, inspected.item, { tokenHash: hash("wrong-original-label") }), /PRINT_OBSERVATION_QR_MISMATCH/);
+  denied(app, observe(caps.maker, inspected.item, { attemptId: randomUUID() }), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  denied(app, observe(caps.maker, retirementItems[1].item), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  const repeatedInspection = await Promise.all([psqlAsync(app, observe(caps.maker, inspected.item)),
+    psqlAsync(app, observe(caps.maker, inspected.item))]);
+  assert.deepEqual(repeatedInspection.map(row => row.status), [0, 0]);
+  const observations = repeatedInspection.map(row => JSON.parse(row.output));
+  assert.equal(observations[0].id, observations[1].id);
+  assert.equal(observations.filter(row => row.idempotent).length, 1);
+  assert.equal(json(app, mutateRetirement(caps.maker, "LIST")).find(row => row.itemId===inspected.item).observation.outcome, "PRINTED_READABLE");
+  denied(app, observe(caps.maker, inspected.item, { evidence: "Different inspection details" }), /INVALID_STATE_TRANSITION/);
+  for (const outcome of ["PARTIAL_OR_DAMAGED","NOT_PRINTED","UNKNOWN"]) {
+    assert.equal(json(app, observe(caps.maker, inspected.item, { observationId: randomUUID(), outcome, tokenHash: null })).status, "OBSERVED");
+  }
+  assert.equal(psql(admin, `SELECT q.status||':'||(q."customerVerifiableAt" IS NULL)||':'||(i."printConfirmedAt" IS NULL)
+    FROM public."QRCode" q JOIN public."PrintItem" i ON i."qrCodeId"=q.id WHERE i.id='${inspected.item}'`), "ACTIVATED:true:true");
+  assert.equal(psql(admin, `SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${retirementJob}'
+    AND "actorId"='${ids.maker}' AND "eventType"='PRINT_OUTCOME_OBSERVED' AND NOT (metadata ? 'tokenHash')`), "4");
+  console.log("PASS PostgreSQL scoped print observations, exact QR binding, replay and activation separation");
   const duplicated = await Promise.all(retirementItems.slice(0, 1).flatMap(({ item }) =>
     [psqlAsync(app, mutateRetirement(caps.maker, "REQUEST", item)), psqlAsync(app, mutateRetirement(caps.maker, "REQUEST", item))]));
   assert.deepEqual(duplicated.map(row => row.status), [0, 0]);
@@ -316,6 +344,8 @@ async function main() {
   assert.equal(json(app, mutateRetirement(caps.checker, "APPROVE", retirementItems[0].item)).status, "EXECUTED");
   assert.equal(json(app, mutateRetirement(caps.checker, "APPROVE", retirementItems[0].item)).idempotent, true);
   assert.equal(psql(admin, `SELECT status FROM public."QRCode" WHERE id='${retirementItems[0].qr}'`), "BLOCKED");
+  denied(app, observe(caps.maker, inspected.item, { observationId: randomUUID(), outcome: "NOT_PRINTED", tokenHash: null }),
+    /PHYSICAL_OUTCOME_UNCONFIRMED/);
   assert.equal(psql(admin, `SELECT "pipelineState" FROM public."PrintJob" WHERE id='${retirementJob}'`), "NEEDS_OPERATOR_ACTION");
   assert.equal(psql(admin, `SELECT count(*) FROM public."Notification" WHERE "userId"='${retirementSuperAdmin}'
     AND type='print_qr_retired' AND data->>'approvalId'='${firstRequest.id}'`), "1");
@@ -329,10 +359,15 @@ async function main() {
     '${ids.registration}','printing-agent','printing-device','retirement_race_${requestId()}',now()::timestamp,
     '${requestId()}','CONFIRM','${retirementJob}','${competing.item}','${ids.discoveredPrinter}','${hash(competing.qr)}',
     'retirement-race-spool','{"attemptId":"${competing.attempt}"}'::jsonb)`;
-  const [confirmedFirst, retiredFirst] = await Promise.all([
+  const [confirmedFirst, retiredFirst, observedBeforeDecision] = await Promise.all([
     psqlAsync(app, confirmOriginal),
     psqlAsync(app, mutateRetirement(caps.checker, "APPROVE", competing.item)),
+    psqlAsync(app, observe(caps.maker, competing.item, {
+      attemptId: competing.attempt, observationId: randomUUID(), outcome: "UNKNOWN", tokenHash: null,
+    })),
   ]);
+  if (observedBeforeDecision.status === 0) assert.equal(JSON.parse(observedBeforeDecision.output).status, "OBSERVED");
+  else assert.match(observedBeforeDecision.output, /PHYSICAL_OUTCOME_UNCONFIRMED/);
   assert.equal(Number(confirmedFirst.status === 0) + Number(retiredFirst.status === 0), 1,
     JSON.stringify([confirmedFirst, retiredFirst]));
   if (confirmedFirst.status === 0) assert.match(retiredFirst.output, /PHYSICAL_OUTCOME_UNCONFIRMED/);
@@ -653,8 +688,8 @@ async function main() {
     assert.equal(initialLegacy.obligations[3][0][8], null);
     denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
     assert.equal(json(app, `SELECT ${legacyRetirement(caps.maker,"REQUEST")}`).status, "PENDING");
-    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).status, "EXECUTED");
-    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).idempotent, true);
+    // A change to attempt evidence invalidates the challenge without waiting for retirement.
+    psql(admin, `UPDATE public."PrintItem" SET "failureReason"='fixture evidence changed' WHERE id='${uncertainItem}'`);
     const legacyProof = ({challenge, obligations}, incomplete = false) => {
       const attempts = obligations[3];
       const rows = attempts.map(([item, attempt, , , , issuedAt]) => [item,attempt,
@@ -729,7 +764,7 @@ async function main() {
       AND "eventType" IN ('CONNECTOR_LEGACY_EXECUTION_RELEASED','CONNECTOR_LEGACY_EXECUTION_ACTIVATED')`),"2");
     assert.deepEqual(json(app,`SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
       'PRINTABLE_ITEMS','${recoveryBatch}','{"limit":20}'::jsonb)`).printableItems.map(qr=>qr.id).sort(),[...availableQrs].sort());
-    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"BLOCKED");
+    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"ACTIVATED");
     const tokens = availableQrs.map(qrCodeId => ({ qrCodeId, tokenNonce: hash(qrCodeId),
       tokenHash: hash("legacy-continuation:"+qrCodeId), tokenIssuedAt: new Date(Date.now()-2000).toISOString(),
       tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() }));
@@ -758,7 +793,10 @@ async function main() {
         IF (${intent})->>'authorized' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Successor intent denied'; END IF;
       END $continuation$;
       ROLLBACK;`);
-    console.log("PASS PostgreSQL legacy clearance frames, signed activation, retirement, and 18/20 continuation");
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).status, "EXECUTED");
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).idempotent, true);
+    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"BLOCKED");
+    console.log("PASS PostgreSQL legacy clearance and 18/20 continuation before retirement approval");
   } finally {
     delete process.env.PRINT_LEGACY_CLEARANCE_PROFILES;
     rmSync(nativeFixtureRoot,{recursive:true,force:true});

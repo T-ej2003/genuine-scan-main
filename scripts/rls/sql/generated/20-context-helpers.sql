@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338'
+    AND source_contract_sha256='1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -12923,12 +12923,13 @@ DECLARE
   actor record; job_row record; item_row record; approval record;
   device_id text; registration_id text; attempt_id text; proof jsonb; approval_id text;
   legacy_evidence_sha text;
+  observation jsonb; prior_observation record; observation_metadata jsonb;
   now_at timestamp:=transaction_timestamp();
 BEGIN
-  IF p_operation NOT IN ('LIST','REQUEST','APPROVE','REJECT')
+  IF p_operation NOT IN ('LIST','REQUEST','APPROVE','REJECT','OBSERVE')
     OR p_job_id IS NULL OR p_job_id !~* '^[0-9a-f-]{36}$'
     OR (p_operation<>'LIST' AND (p_item_id IS NULL OR p_item_id !~* '^[0-9a-f-]{36}$'
-      OR length(coalesce(btrim(p_reason),'')) NOT BETWEEN 8 AND 500))
+      OR length(coalesce(btrim(p_reason),'')) NOT BETWEEN 8 AND CASE WHEN p_operation='OBSERVE' THEN 3200 ELSE 500 END))
   THEN RAISE EXCEPTION 'PRINTING_INVALID_INPUT'; END IF;
 
   SELECT * INTO STRICT actor FROM app_rls.printing_bind_actor(p_capability,'printing-job-control',p_request_id,NULL);
@@ -12938,7 +12939,7 @@ BEGIN
   SELECT * INTO STRICT actor FROM app_rls.printing_bind_actor(p_capability,'printing-job-control',p_request_id,job_row."batchId");
   IF actor.role NOT IN ('MANUFACTURER_ADMIN','LICENSEE_ADMIN')
     OR (actor.role='MANUFACTURER_ADMIN' AND job_row."manufacturerId"<>actor."userId")
-    OR (p_operation='REQUEST' AND actor.role<>'MANUFACTURER_ADMIN')
+    OR (p_operation IN ('REQUEST','OBSERVE') AND actor.role<>'MANUFACTURER_ADMIN')
     OR (p_operation IN ('APPROVE','REJECT') AND actor.role<>'LICENSEE_ADMIN')
   THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
 
@@ -12967,7 +12968,10 @@ BEGIN
     RETURN (SELECT coalesce(jsonb_agg(entry ORDER BY entry->>'itemId'),'[]'::jsonb)
       FROM (
         SELECT jsonb_build_object('itemId',pi.id,'serial',q."displayCode",'status',coalesce(a.status,'UNREQUESTED'),
-          'requestReason',a.reason,'canRequest',a.id IS NULL AND actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed,
+          'requestReason',a.reason,
+          'attemptId',CASE WHEN actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed THEN pi."dispatchMetadata"->>'attemptId' END,
+          'canVerifyQr',actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed AND coalesce(q."tokenHash" ~ '^[a-f0-9]{64}$',false),
+          'observation',observed.summary,'canRequest',a.id IS NULL AND actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed,
           'canReject',coalesce(a.status='PENDING' AND actor.role='LICENSEE_ADMIN' AND a."requestedByUserId"<>actor."userId",false),
           'canApprove',coalesce(a.status='PENDING' AND actor.role='LICENSEE_ADMIN'
             AND a."requestedByUserId"<>actor."userId" AND eligibility.allowed
@@ -12984,6 +12988,14 @@ BEGIN
             AND (sa.status IN ('REJECTED','EXECUTED') OR sa."expiresAt">now_at)
           ORDER BY sa."createdAt" DESC,sa.id DESC LIMIT 1
         ) a ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT jsonb_build_object('outcome',a.metadata->>'outcome','observedAt',a."createdAt") AS summary
+            FROM public."PrintAuditEvent" a WHERE a."batchId"=job_row."batchId"
+              AND a."printJobId"=p_job_id AND a."qrCodeId"=q.id AND a."eventType"='PRINT_OUTCOME_OBSERVED'
+              AND a.metadata->'binding'->>'itemId'=pi.id
+              AND a.metadata->'binding'->>'attemptId'=pi."dispatchMetadata"->>'attemptId'
+            ORDER BY a."createdAt" DESC,a.id DESC LIMIT 1
+        ) observed ON TRUE
         CROSS JOIN LATERAL (SELECT CASE WHEN pi.state='CANCELLED'
           AND pi."pipelineState"='NEEDS_OPERATOR_ACTION' AND pi."deviceJobRef" IS NULL
           AND pi."issuedAt"<=pi."dispatchedAt" AND pi."dispatchedAt"<=pi."agentAckedAt"
@@ -13002,7 +13014,7 @@ BEGIN
           AND pi."dispatchMetadata"->>'payloadHash' ~ '^[a-f0-9]{64}$',false) AS allowed) eligibility
         WHERE pi."printSessionId"=approval.id AND (p_item_id IS NULL OR pi.id>p_item_id)
           AND q."printJobId"=p_job_id AND q."batchId"=job_row."batchId" AND q."licenseeId"=actor."batchLicenseeId"
-          AND (a.id IS NOT NULL OR (actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed))
+          AND (a.id IS NOT NULL OR (actor.role='MANUFACTURER_ADMIN' AND (eligibility.allowed OR observed.summary IS NOT NULL)))
         ORDER BY pi.id LIMIT 50
       ) candidates);
   END IF;
@@ -13017,7 +13029,7 @@ BEGIN
           AND pi."dispatchMetadata"->>'attemptId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
         THEN encode(sha256(convert_to(jsonb_build_array('legacy-cancelled-retirement-v1',
           pi."issuedAt",pi."dispatchedAt",pi."agentAckedAt",pi."dispatchMetadata")::text,'UTF8')),'hex') END AS legacy_evidence_sha,
-    q.status AS qr_status,q."printedAt",q."customerVerifiableAt"
+    q.status AS qr_status,q."printedAt",q."customerVerifiableAt",q."tokenHash"
     INTO item_row FROM public."PrintItem" pi JOIN public."QRCode" q ON q.id=pi."qrCodeId"
     WHERE pi.id=p_item_id AND pi."printSessionId"=approval.id
       AND q."printJobId"=p_job_id AND q."batchId"=job_row."batchId" AND q."licenseeId"=actor."batchLicenseeId"
@@ -13027,6 +13039,50 @@ BEGIN
   attempt_id:=item_row."dispatchMetadata"->>'attemptId';
   proof:=jsonb_build_object('jobId',p_job_id,'sessionId',approval.id,'qrId',item_row."qrCodeId",
      'printerId',device_id,'registrationId',registration_id,'attemptId',attempt_id,'payloadHash',item_row."dispatchMetadata"->>'payloadHash');
+  IF p_operation='OBSERVE' THEN
+    observation:=p_reason::jsonb;
+    IF NOT coalesce(jsonb_typeof(observation)='object'
+      AND observation->>'outcome' IN ('PRINTED_READABLE','PARTIAL_OR_DAMAGED','NOT_PRINTED','UNKNOWN')
+      AND observation->>'observationId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      AND length(btrim(observation->>'evidence')) BETWEEN 8 AND 500
+      AND nullif(attempt_id,'')=observation->>'attemptId'
+      AND item_row."dispatchMetadata"->>'dispatchEvidenceVersion'='1'
+      AND item_row."dispatchMetadata"->>'payloadHash' ~ '^[0-9a-f]{64}$',false)
+    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
+    IF observation->>'outcome'='PRINTED_READABLE' THEN
+      IF NOT coalesce(observation->>'tokenHash' ~ '^[0-9a-f]{64}$'
+        AND observation->>'tokenHash'=item_row."tokenHash",false)
+      THEN RAISE EXCEPTION 'PRINT_OBSERVATION_QR_MISMATCH'; END IF;
+    ELSIF observation->>'tokenHash' IS NOT NULL THEN
+      RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED';
+    END IF;
+
+    observation_metadata:=jsonb_build_object('binding',proof||jsonb_build_object('itemId',p_item_id),
+      'observationId',observation->>'observationId','outcome',observation->>'outcome',
+      'evidence',btrim(observation->>'evidence'),'originalQrMatched',observation->>'outcome'='PRINTED_READABLE');
+    SELECT id,metadata INTO prior_observation FROM public."PrintAuditEvent"
+      WHERE "batchId"=job_row."batchId" AND "printJobId"=p_job_id AND "qrCodeId"=item_row."qrCodeId"
+        AND "eventType"='PRINT_OUTCOME_OBSERVED' AND "actorId"=actor."userId"
+        AND metadata->>'observationId'=observation->>'observationId'
+      ORDER BY "createdAt" DESC,id DESC LIMIT 1;
+    IF FOUND THEN
+      IF prior_observation.metadata IS DISTINCT FROM observation_metadata
+      THEN RAISE EXCEPTION 'INVALID_STATE_TRANSITION'; END IF;
+      RETURN jsonb_build_object('id',prior_observation.id,'status','OBSERVED','idempotent',true);
+    END IF;
+    IF NOT coalesce(job_row.status IN ('PAUSED','STOPPED') AND job_row."pipelineState"='NEEDS_OPERATOR_ACTION'
+      AND job_row."printMode"='LOCAL_AGENT'
+      AND (item_row.state IN ('ISSUED','AGENT_ACKED','FROZEN') OR legacy_evidence_sha IS NOT NULL)
+      AND item_row."dispatchedAt" IS NOT NULL AND item_row."printConfirmedAt" IS NULL
+      AND coalesce(item_row."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
+      AND item_row.qr_status='ACTIVATED' AND item_row."printedAt" IS NULL AND item_row."customerVerifiableAt" IS NULL,false)
+    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
+
+    approval_id:=gen_random_uuid()::text;
+    INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","qrCodeId","eventType","actorId",metadata,"createdAt")
+      VALUES (approval_id,job_row."batchId",p_job_id,item_row."qrCodeId",'PRINT_OUTCOME_OBSERVED',actor."userId",observation_metadata,now_at);
+    RETURN jsonb_build_object('id',approval_id,'status','OBSERVED','idempotent',false);
+  END IF;
   SELECT sa.id,sa.status,sa."requestedByUserId",sa.payload INTO approval
     FROM public."SensitiveActionApproval" sa WHERE sa."actionKey"='PRINT_QR_RETIREMENT'
       AND sa."entityType"='PrintItem' AND sa."entityId"=p_item_id AND sa."licenseeId"=actor."batchLicenseeId"

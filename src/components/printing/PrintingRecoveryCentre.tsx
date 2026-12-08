@@ -11,9 +11,13 @@ import { useManufacturerPrinterRuntime } from "@/features/printing/manufacturer-
 import apiClient from "@/lib/api-client";
 import { unwrapParsedApiResponse } from "@/lib/api/query-utils";
 import { sanitizePrinterUiError } from "@/lib/printer-user-facing";
+import { useBatchAllocationMap } from "@/features/batches/hooks";
+import { PrinterMaintenanceHold } from "@/features/connector/PrinterMaintenanceHold";
 import { buildSecurePrintReadiness } from "@/lib/secure-printer-readiness";
 import { printJobArraySchema, type PrintJobDTO } from "../../../shared/contracts/runtime/printing";
+import { batchSchema } from "../../../shared/contracts/runtime/batches";
 import { PrinterDiagnosticRecovery } from "./PrinterDiagnosticRecovery";
+import { PrinterReplacementActions } from "./PrinterReplacementActions";
 
 const pageSize = 20;
 const isUuid = (value: string | null): value is string =>
@@ -100,6 +104,19 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
       {status.lastHeartbeatAt ? <p>Last trusted status timestamp: {status.lastHeartbeatAt}</p> : null}
       <Button variant="outline" onClick={() => void refresh({ force: true })} disabled={runtime.checking}>Refresh printer status</Button>
     </section>
+    <details className="space-y-2 rounded-md border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Recover an interrupted printer</summary>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>Find the interrupted run below and stop it when Stop is available. Keep any labels already produced.</li>
+        <li>Inspect the physical labels and the printer queue. Record uncertain results on the run.</li>
+        <li>Prepare a maintenance hold and wait for the connector to verify the drain. Follow the printer’s supported procedure for clearing jams or changing media or ribbon.</li>
+        <li>Release the hold after maintenance. Reconnect and refresh printer status. A separate unresolved print run can still block printing.</li>
+      </ol>
+      {activePrinter && printer?.id === activePrinter.id && status.connected && !status.stale &&
+        <PrinterMaintenanceHold printers={[activePrinter]} selectedPrinterId={status.selectedPrinterId || ""} />}
+      {printer?.connectionType === "LOCAL_AGENT" && printer.printerRegistrationId &&
+        <PrinterReplacementActions key={printer.id} printer={printer} onRetired={() => { void refresh({ force: true }); }} />}
+    </details>
     {printers.filter(row => row.diagnosticRecovery || ["WAITING_FOR_ACK", "AWAITING_OPERATOR", "ATTEMPTS_EXHAUSTED", "EXPIRED", "RECOVERY_REQUIRED", "RECOVERY_REQUESTED"].includes(row.diagnosticVerification?.status || ""))
       .map(row => <p className="text-sm" key={row.id}>{row.name} has a diagnostic to review. Reconnect its registered connector if it is offline.</p>)}
     <PrinterDiagnosticRecovery status={status} currentPrinters={printers} refresh={() => refresh({ force: true })} />
@@ -206,8 +223,8 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
             ? " A qualified profile is configured. Keep the original connector journal. Clearance requires an eligible stopped run and the qualified connector."
             : " Keep the original connector journal and contact support with this run reference."}
       </p> : <p className="text-sm">
-        Unknown physical output remains protected. A qualified connector can recover a retained original receipt.
-        Signed printer clearance requires an eligible stopped run, a qualified device and no competing printer work.
+        Unknown physical output remains protected. Reconnect the original connector to recover any retained confirmation.
+        Printer clearance requires an eligible stopped run, a supported printer and an idle queue.
       </p>}
       {!(missingReference > 0 && run.legacyClearanceConfigured) && run.recoveryQualification === "INELIGIBLE" && <p className="text-sm">Signed printer recovery is unavailable for this printer registration. Contact support with this run reference.</p>}
       {run.receiptRecoveryQualification === "INELIGIBLE" && <p className="text-sm">Receipt recovery has no qualified profile for this run.</p>}
@@ -223,6 +240,8 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
         onClick={() => void act(action)}>{actions[action]}</Button>)}
     </div>
     {message && <p role="status">{message}</p>}
+    {run.batch?.id && run.batch.licenseeId &&
+      <RecoveryBatchAccounting batchId={run.batch.id} licenseeId={run.batch.licenseeId} />}
     <h4 className="font-medium">Reissue approvals</h4>
     {run.recoveryRequests?.length ? <ul>{run.recoveryRequests.map(request => <li key={request.id}>
         {request.status === "PENDING" ? (request.targetApproverRole === "SUPER_ADMIN" ? "Awaiting Super Admin approval" : "Awaiting Licensee Admin review") : request.status}
@@ -232,5 +251,29 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
     {showHistory && (!run.batch?.licenseeId ? <p>Scoped batch history is unavailable for this run.</p>
       : history.isPending ? <p>Loading history…</p> : history.isError ? <p>History unavailable.</p>
       : <ul className="text-sm">{history.data?.events.map(event => <li key={event.id}>{event.createdAt} · {(event.action || event.eventType || "Event").replace(/_/g, " ")} · {event.actorLabel || "System"}</li>)}</ul>)}
+  </section>;
+}
+
+function RecoveryBatchAccounting({ batchId, licenseeId }: { batchId: string; licenseeId: string }) {
+  const [show, setShow] = useState(false);
+  const allocation = useBatchAllocationMap(batchId, show, licenseeId);
+  const selected = batchSchema.pick({ id: true, printAccounting: true }).safeParse(allocation.data?.selectedBatch);
+  const counts = !allocation.isError && selected.success && selected.data.id === batchId
+    ? selected.data.printAccounting : undefined;
+  return <section aria-label="Batch label accounting" className="space-y-2">
+    <Button variant="outline" onClick={() => setShow(value => !value)}>
+      {show ? "Hide batch label accounting" : "Check independently available labels"}
+    </Button>
+    {show && (allocation.isFetching ? <p role="status">Checking label counts…</p> :
+      counts ? <>
+        {!counts.complete && <p role="status">These counts need reconciliation. Check the batch before continuing.</p>}
+        <dl className="grid grid-cols-2 gap-x-4 text-sm">
+        <dt>Independently available</dt><dd>{counts.available}</dd>
+        <dt>Confirmed printed</dt><dd>{counts.confirmedPrinted}</dd>
+        <dt>Awaiting recovery</dt><dd>{counts.awaitingRecovery}</dd>
+        <dt>Retired or blocked</dt><dd>{counts.retiredBlocked}</dd>
+        <dt>Reserved or in progress</dt><dd>{counts.reservedInProgress}</dd>
+        <dt>Needs reconciliation</dt><dd>{counts.needsReconciliation}</dd>
+      </dl></> : <p role="status">Label counts are unavailable. Check the batch before continuing.</p>)}
   </section>;
 }

@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338",
+  "sourceContractSha256": "1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -100,7 +100,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
-      "sha256": "b2f125039e87b1452e254b9cc64c91dd77744ef687d7811a2757bc99fb1a84d3"
+      "sha256": "37e94996c92c080996d58d306be0cb26d479919250513916d844e5fa412e51c3"
     },
     {
       "path": "scripts/rls/lib/rotation-inventory-contract.mjs",
@@ -144,7 +144,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "3019f640b0b1da6918e535f456eb72ed53c0b233bf0716ed384ee51614b8656f"
+      "sha256": "6d442bee38de0301ad09d2513a44a8b1c90400c15473a252f4acfb6f33d4d912"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -472,7 +472,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:77b8c45791b6e9af4db19fc3f3676128e93e8ad043eeaab41e06c60b5e3fc338",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:1eefdaea242f85984615f82360d097606d7f5c195e9d93f64f26fae778d354e8",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

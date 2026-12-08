@@ -59,7 +59,7 @@ export const operatePrintingRetirement = (input: {
   capability: string;
   requestId: string;
   jobId: string;
-  operation: "LIST" | "REQUEST" | "APPROVE" | "REJECT";
+  operation: "LIST" | "REQUEST" | "APPROVE" | "REJECT" | "OBSERVE";
   itemId?: string;
   reason?: string;
 }) => oneJson(prisma, Prisma.sql`
