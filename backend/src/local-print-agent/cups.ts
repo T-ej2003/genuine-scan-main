@@ -38,6 +38,8 @@ export type LocalAgentPrinterDiscoveryCommandDiagnostics = {
   command: "powershell-get-printer" | "cim" | "printer-ports";
   commandPath: string;
   exitCode: number | null;
+  durationMs?: number;
+  timedOut: boolean;
   stdoutLength: number;
   stderr: string | null;
   rawStdoutSample: string | null;
@@ -142,6 +144,7 @@ export type WindowsPrinterDiscoveryCommandOutput = {
   stderr?: string | Buffer | null;
   exitCode?: number | null;
   timedOut?: boolean;
+  durationMs?: number;
 };
 
 export type WindowsPrinterDiscoveryDependencies = {
@@ -153,6 +156,8 @@ export type WindowsPrinterDiscoveryDependencies = {
 };
 
 const COMMAND_TIMEOUT_MS = 1500;
+// Windows discovery probes reached 1,804 ms on the qualification workstation.
+const WINDOWS_DISCOVERY_COMMAND_TIMEOUT_MS = 2000;
 const MAX_BUFFER = 1024 * 1024 * 2;
 const WINDOWS_PORT_PROBE_TIMEOUT_MS = Math.max(
   150,
@@ -281,11 +286,12 @@ const byteLengthForCommandOutput = (value: string | Buffer | null | undefined) =
 
 const execFileDetailed = (file: string, args: string[]) =>
   new Promise<WindowsPrinterDiscoveryCommandOutput>((resolve) => {
+    const started = performance.now();
     execFile(
       file,
       args,
       {
-        timeout: COMMAND_TIMEOUT_MS,
+        timeout: WINDOWS_DISCOVERY_COMMAND_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
         encoding: "buffer",
         windowsHide: true,
@@ -306,6 +312,7 @@ const execFileDetailed = (file: string, args: string[]) =>
           stderr: stderr || error?.message || "",
           exitCode,
           timedOut: error?.killed === true && error?.signal === "SIGTERM",
+          durationMs: Math.round(performance.now() - started),
         });
       }
     );
@@ -515,13 +522,6 @@ export const parseWindowsPrinters = (stdout: string): ParsedWindowsPrinter[] => 
   return parseWindowsPrinterRows(raw);
 };
 
-const normalizeJsonRows = (raw: unknown): unknown[] => {
-  if (Array.isArray(raw)) return raw;
-  if (Array.isArray((raw as any)?.printers)) return (raw as any).printers;
-  if (raw && typeof raw === "object") return [raw];
-  return [];
-};
-
 const parseWindowsCommandJsonRows = (
   stdout: string,
   options: {
@@ -530,13 +530,20 @@ const parseWindowsCommandJsonRows = (
     source: Exclude<LocalAgentPrinterDiscoverySource, "none">;
   }
 ) => {
-  const raw = JSON.parse(String(stdout || "[]"));
-  const rows = normalizeJsonRows(raw).map((row) => {
-    if (!row || typeof row !== "object") return row;
-    const name = toCleanString((row as any).Name || (row as any).name);
-    if (!name || (row as any).Default !== undefined || !options.defaultsByName?.has(name)) return row;
+  const raw: unknown = JSON.parse(stdout);
+  if (!raw || typeof raw !== "object") throw new Error("Windows printer inventory must be a JSON object or array.");
+  const seenNames = new Set<string>();
+  const rows = (Array.isArray(raw) ? raw : [raw]).map((row) => {
+    const entry = row as { Name?: unknown; name?: unknown; Default?: unknown } | null;
+    const nameValue = entry?.Name ?? entry?.name;
+    const name = typeof nameValue === "string" ? toCleanString(nameValue) : "";
+    if (!name || seenNames.has(name.toLowerCase())) {
+      throw new Error("Windows printer inventory is partial or malformed.");
+    }
+    seenNames.add(name.toLowerCase());
+    if (entry?.Default !== undefined || !options.defaultsByName?.has(name)) return row;
     return {
-      ...(row as any),
+      ...entry,
       Default: options.defaultsByName.get(name),
     };
   });
@@ -557,6 +564,8 @@ const buildCommandDiagnostics = (
     command,
     commandPath: toCleanString(output.commandPath || "powershell.exe", 500) || "powershell.exe",
     exitCode: output.exitCode ?? null,
+    durationMs: output.durationMs,
+    timedOut: output.timedOut === true,
     stdoutLength: byteLengthForCommandOutput(output.stdout),
     stderr: truncateDiagnosticText(stderr, 1200),
     rawStdoutSample: truncateDiagnosticText(stdout, 1600),
@@ -565,6 +574,7 @@ const buildCommandDiagnostics = (
 };
 
 const commandErrorMessage = (diagnostics: LocalAgentPrinterDiscoveryCommandDiagnostics) => {
+  if (diagnostics.timedOut) return "Windows printer discovery timed out.";
   if (diagnostics.parseError) return diagnostics.parseError;
   if (diagnostics.stderr) return diagnostics.stderr;
   if (diagnostics.exitCode !== 0 && diagnostics.exitCode !== null) {
@@ -871,11 +881,11 @@ export const buildSetupVerification = (params: {
 };
 
 const WINDOWS_GET_PRINTER_COMMAND =
-  "$ErrorActionPreference='Stop'; Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
+  "$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Shared,Published) -Depth 4 -Compress";
 const WINDOWS_CIM_PRINTER_COMMAND =
-  "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Default,Network,Local,Shared,Published | ConvertTo-Json -Depth 4 -Compress";
+  "$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-CimInstance Win32_Printer | Select-Object Name,DriverName,PortName,PrinterStatus,WorkOffline,Default,Network,Local,Shared,Published) -Depth 4 -Compress";
 const WINDOWS_PRINTER_PORT_COMMAND =
-  "Get-PrinterPort | Select-Object Name,PrinterHostAddress,PortNumber | ConvertTo-Json -Depth 4 -Compress";
+  "$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-PrinterPort | Select-Object Name,PrinterHostAddress,PortNumber) -Depth 4 -Compress";
 
 export const listWindowsLocalPrinters = async (
   dependencies: WindowsPrinterDiscoveryDependencies = {}
@@ -884,6 +894,7 @@ export const listWindowsLocalPrinters = async (
   error: string | null;
   diagnostics: LocalAgentPrinterDiscoveryDiagnostics;
   discoveryState: PrinterDiscoveryState;
+  observedAt: string;
 }> => {
   const execPowerShellJsonCommand = dependencies.execPowerShellJsonCommand || runWindowsPowerShellJsonCommand;
   const portProbe = dependencies.portProbe || isWindowsNetworkPortReachable;
@@ -893,57 +904,44 @@ export const listWindowsLocalPrinters = async (
     execPowerShellJsonCommand("cim", WINDOWS_CIM_PRINTER_COMMAND),
     execPowerShellJsonCommand("printer-ports", WINDOWS_PRINTER_PORT_COMMAND),
   ]);
-
+  let ports: unknown[] = [];
+  let portsParseError: string | null = null;
+  if (portsOutput.exitCode === 0 && !portsOutput.timedOut) {
+    try {
+      const raw = JSON.parse(decodeCommandOutput(portsOutput.stdout));
+      if (!Array.isArray(raw)) throw new Error("Windows printer ports must be a JSON array.");
+      ports = raw;
+    } catch (error) {
+      portsParseError = error instanceof Error ? error.message : "Could not parse Windows printer ports.";
+    }
+  }
   let primaryParseError: string | null = null;
   let fallbackParseError: string | null = null;
-  let portsParseError: string | null = null;
-  let ports: unknown[] = [];
-  try {
-    ports = normalizeJsonRows(JSON.parse(decodeCommandOutput(portsOutput.stdout) || "[]"));
-  } catch (error: any) {
-    if (decodeCommandOutput(portsOutput.stdout).trim()) portsParseError = error?.message || "Could not parse printer ports JSON.";
-    ports = [];
-  }
-
-  let fallbackRows: ParsedWindowsPrinter[] = [];
-  try {
-    fallbackRows = parseWindowsCommandJsonRows(decodeCommandOutput(fallbackOutput.stdout), {
-      ports,
-      source: "cim",
-    });
-  } catch (error: any) {
-    if (decodeCommandOutput(fallbackOutput.stdout).trim()) fallbackParseError = error?.message || "Could not parse CIM printer JSON.";
-    fallbackRows = [];
-  }
-
-  const fallbackDefaultsByName = new Map<string, boolean>();
-  for (const printer of fallbackRows) {
-    fallbackDefaultsByName.set(printer.name, printer.isDefault);
-  }
-
-  let primaryRows: ParsedWindowsPrinter[] = [];
-  try {
-    primaryRows = parseWindowsCommandJsonRows(decodeCommandOutput(primaryOutput.stdout), {
-      ports,
-      defaultsByName: fallbackDefaultsByName,
-      source: "powershell-get-printer",
-    });
-  } catch (error: any) {
-    if (decodeCommandOutput(primaryOutput.stdout).trim()) {
-      primaryParseError = error?.message || "Could not parse Get-Printer JSON.";
+  const parsedRows = (
+    output: WindowsPrinterDiscoveryCommandOutput,
+    source: "cim" | "powershell-get-printer",
+    defaultsByName?: Map<string, boolean>
+  ) => {
+    if (output.exitCode !== 0 || output.timedOut) return [];
+    try {
+      return parseWindowsCommandJsonRows(decodeCommandOutput(output.stdout), { source, defaultsByName, ports });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not parse Windows printer inventory.";
+      if (source === "cim") fallbackParseError = message;
+      else primaryParseError = message;
+      return [];
     }
-    primaryRows = [];
-  }
+  };
 
-  const primaryOk = primaryOutput.exitCode === 0 && !primaryOutput.timedOut && !primaryParseError;
-  const fallbackOk = fallbackOutput.exitCode === 0 && !fallbackOutput.timedOut && !fallbackParseError;
-  const selectedSource: LocalAgentPrinterDiscoverySource =
-    primaryOk && primaryRows.length > 0 ? "powershell-get-printer" : fallbackOk && fallbackRows.length > 0 ? "cim" : "none";
-  const selectedRows =
-    selectedSource === "powershell-get-printer" ? primaryRows : selectedSource === "cim" ? fallbackRows : [];
+  const fallbackRows = parsedRows(fallbackOutput, "cim");
+  const defaultsByName = new Map(fallbackRows.map(printer => [printer.name, printer.isDefault]));
+  const primaryRows = parsedRows(primaryOutput, "powershell-get-printer", defaultsByName);
+  const selectedSource = primaryRows.length ? "powershell-get-printer" : fallbackRows.length ? "cim" : "none";
+  const selectedRows = selectedSource === "powershell-get-printer" ? primaryRows : fallbackRows;
   const primaryCommandDiagnostics = buildCommandDiagnostics("powershell-get-printer", primaryOutput, primaryParseError);
   const fallbackCommandDiagnostics = buildCommandDiagnostics("cim", fallbackOutput, fallbackParseError);
   const portCommandDiagnostics = buildCommandDiagnostics("printer-ports", portsOutput, portsParseError);
+  const portDiscoveryFailed = Boolean(commandErrorMessage(portCommandDiagnostics));
 
   const printers = (
     await Promise.all(
@@ -962,7 +960,8 @@ export const listWindowsLocalPrinters = async (
               queueHasErrors = true;
               queueStatus = uniqueStrings([queueStatus, "TCP port unreachable"], 4).join("; ") || "TCP port unreachable";
             }
-          } else if (String(row.portName || "").includes("9100")) {
+          } else if (String(row.portName || "").includes("9100") ||
+              portDiscoveryFailed) {
             online = false;
             queueHasErrors = true;
             queueStatus = uniqueStrings([queueStatus, "TCP port unverified"], 4).join("; ") || "TCP port unverified";
@@ -1035,11 +1034,16 @@ export const listWindowsLocalPrinters = async (
     })),
   });
 
-  if (printers.length > 0) return { printers, error: null, diagnostics, discoveryState: "AVAILABLE" };
-  if (primaryOk || fallbackOk) return { printers, error: null, diagnostics, discoveryState: "EMPTY" };
+  const observedAt = new Date().toISOString();
+  if (printers.length > 0) return { printers, error: null, diagnostics, discoveryState: "AVAILABLE", observedAt };
+  if ([primaryOutput, fallbackOutput].every(output => output.exitCode === 0 && !output.timedOut)
+      && !primaryParseError && !fallbackParseError) {
+    return { printers, error: null, diagnostics, discoveryState: "EMPTY", observedAt };
+  }
 
   return {
     printers: [],
+    observedAt,
     discoveryState: primaryOutput.timedOut || fallbackOutput.timedOut ? "TIMED_OUT" : "FAILED",
     error:
       diagnostics.primaryError ||
@@ -1050,14 +1054,22 @@ export const listWindowsLocalPrinters = async (
   };
 };
 
+export const createWindowsPrinterDiscovery = (dependencies?: WindowsPrinterDiscoveryDependencies) => {
+  let inFlight: ReturnType<typeof listWindowsLocalPrinters> | undefined;
+  return () => inFlight ??= listWindowsLocalPrinters(dependencies).finally(() => { inFlight = undefined; });
+};
+
+const discoverWindowsPrinters = createWindowsPrinterDiscovery();
+
 export const listLocalPrinters = async (): Promise<{
   printers: LocalAgentPrinter[];
   error: string | null;
   diagnostics?: LocalAgentPrinterDiscoveryDiagnostics;
   discoveryState?: PrinterDiscoveryState;
+  observedAt?: string;
 }> => {
   if (process.platform === "win32") {
-    return listWindowsLocalPrinters();
+    return discoverWindowsPrinters();
   }
 
   const [lpstatPrintersRes, lpstatUrisRes, profilerRes] = await Promise.all([

@@ -432,7 +432,7 @@ const buildSnapshot = async (forceRefresh = false): Promise<{ state: AgentState;
     printerName: selectedPrinter?.printerName || null,
     printerId: selectedPrinter?.printerId || null,
     selectedPrinterId: state.selectedPrinterId,
-    inventoryObservedAt: new Date().toISOString(),
+    inventoryObservedAt: inventory.observedAt ?? new Date().toISOString(),
     selectedPrinterName: selectedPrinter?.printerName || null,
     deviceName: resolveDeviceName(),
     agentVersion: AGENT_VERSION,

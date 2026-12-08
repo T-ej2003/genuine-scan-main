@@ -481,7 +481,7 @@ export const resolveSessionUrl = (backendUrl: string) => {
 export const buildSelectedPrinterHealth = (
   selectedPrinterId: string,
   persistedSelectedPrinterId: string | null,
-  inventory: Awaited<ReturnType<typeof listLocalPrinters>> & { observedAt?: string },
+  inventory: Awaited<ReturnType<typeof listLocalPrinters>>,
   now = () => new Date(),
 ): Record<string, unknown> => {
   const selected = inventory.printers.find((printer) => printer.printerId === selectedPrinterId);
@@ -491,8 +491,7 @@ export const buildSelectedPrinterHealth = (
   return {
     healthVersion: 1,
     selectedPrinterId,
-    // Discovery executes uncached platform commands. A future cache must carry
-    // its own observation time; never restamp an older source observation.
+    // Concurrent Windows callers share the original observation timestamp.
     observedAt: inventory.observedAt ?? now().toISOString(),
     discovered: Boolean(selected && persistedSelectedPrinterId === selectedPrinterId),
     queueAvailable: Boolean(!maintenanceFenced() && selected && !inventory.error && (!command || command.exitCode === 0) && !selected.queueHasErrors
