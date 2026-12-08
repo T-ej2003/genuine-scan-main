@@ -1,3 +1,4 @@
+import { PrintingRecoveryLink } from "@/components/printing/PrintingRecoveryLink";
 import React from "react";
 import { AlertTriangle, CircleCheckBig, Loader2, Printer } from "lucide-react";
 
@@ -210,6 +211,7 @@ export function PrintProgressDialog(props: PrintProgressDialogProps) {
             </div>
           ) : null}
         </div>
+        <PrintingRecoveryLink jobId={props.printJobId || activeJob?.id || confirmedJob?.id} onOpen={() => props.onOpenChange?.(false)} />
       </DialogContent>
     </Dialog>
   );

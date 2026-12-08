@@ -1,3 +1,4 @@
+import { printingRecoveryPath } from "@/components/printing/PrintingRecoveryLink";
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { motion, useReducedMotion } from "framer-motion";
@@ -297,6 +298,14 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
               onMarkAllNotificationsRead={notificationCenter.markAllNotificationsRead}
               onNotificationOpen={async (notification) => {
                 await notificationCenter.markNotificationRead(notification.id);
+                const data = notification.data as { jobId?: unknown; printJobId?: unknown } | null;
+                const jobId = data?.printJobId || data?.jobId;
+                if (printerConnection.isManufacturer && typeof jobId === "string" &&
+                    (notification.type === "print_qr_retired" ||
+                      (data && "entityType" in data && data.entityType === "print_run"))) {
+                  navigate(printingRecoveryPath({ jobId }));
+                  return;
+                }
                 navigate(resolveNotificationTarget(notification));
               }}
               onClearNotifications={notificationCenter.clearNotifications}

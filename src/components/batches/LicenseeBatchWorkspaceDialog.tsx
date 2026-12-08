@@ -1,3 +1,4 @@
+import { PrintingRecoveryLink } from "@/components/printing/PrintingRecoveryLink";
 import { PrintRetirementPanel } from "./PrintRetirementPanel";
 import type { TraceEventRow, TraceEventType } from "@/features/batches/types";
 import { ManufacturerPrintRunFacts } from "./ManufacturerPrintRunFacts";
@@ -217,7 +218,7 @@ const getRecoveryInstruction = (job: PrintJobRow) => {
         ? "The printer can start a new run with other eligible labels. Keep any printed labels from the stopped run separate."
         : job.runSummary.executionSafety === "VERIFICATION_PENDING"
           ? "Waiting for the connector to verify the printer. Keep any printed labels from the stopped run separate."
-          : "Stop the run and follow the connector's printer recovery steps. Keep any printed labels separate.",
+          : "Open the Printing Recovery Centre to check what can be recovered. Keep any printed labels separate.",
     };
   }
   const recoveryRange = job.session?.recoveryRange;
@@ -228,12 +229,12 @@ const getRecoveryInstruction = (job: PrintJobRow) => {
   if (start && range) {
     return {
       firstLine: `Continue from label ${start}.`,
-      secondLine: `Recover unconfirmed label range ${range}. Do not start a later range until this recovery is resolved.`,
+      secondLine: `Review recovery for unconfirmed label range ${range} before reusing any of those labels.`,
     };
   }
   return {
     firstLine: "Continue from the first unconfirmed label.",
-    secondLine: "Recover the unconfirmed remaining labels before starting a later range.",
+    secondLine: "Review the unconfirmed labels before reusing any of those identities.",
   };
 };
 
@@ -448,15 +449,14 @@ export function LicenseeBatchWorkspaceDialog({
     () =>
       new Set(
         reissueRequests
+          .filter((request) => request.status === "PENDING" || request.status === "APPROVED")
           .map((request) => String(request.originalPrintJobId || request.printJobId || request.printJob?.id || "").trim())
           .filter(Boolean)
       ),
     [reissueRequests]
   );
   const hasExistingReissue = (job: PrintJobRow) => existingReissueJobIds.has(job.id);
-  const manufacturerNextLabel = blockingRecoveryJob
-    ? "Recovery required before next range"
-    : manufacturerOps?.nextPrintableLabelCode || null;
+  const manufacturerNextLabel = manufacturerOps?.nextPrintableLabelCode || null;
   const manufacturerRemainingRange =
     manufacturerOps?.remainingPrintableRangeStart && manufacturerOps.remainingPrintableRangeEnd
       ? formatCodeRange({
@@ -533,9 +533,7 @@ export function LicenseeBatchWorkspaceDialog({
                         <div className="text-xs font-medium uppercase text-muted-foreground">Available to print</div>
                         <div className="mt-3 text-3xl font-semibold">{printRunCount(printAccounting?.available)}</div>
                         <div className="mt-2 text-xs text-muted-foreground font-mono break-all">
-                          {blockingRecoveryJob
-                            ? getRecoveryInstruction(blockingRecoveryJob).secondLine
-                            : manufacturerRemainingRange || "No printable range remains."}
+                          {manufacturerRemainingRange || "No printable range remains."}
                         </div>
                       </div>
                       <div className="rounded-lg border bg-muted/20 p-4">
@@ -554,6 +552,9 @@ export function LicenseeBatchWorkspaceDialog({
 
                     <div className="rounded-lg border p-4">
                       <div className="font-semibold">Label ranges</div>
+                      {blockingRecoveryJob && <p className="mt-2 text-xs text-muted-foreground">
+                        A previous run needs review. Availability describes inventory. The selected printer is checked at admission.
+                      </p>}
                       <div className="mt-3 grid gap-3 text-sm md:grid-cols-2">
                         <div>
                           <div className="text-xs font-medium text-muted-foreground">Original assigned range</div>
@@ -567,9 +568,7 @@ export function LicenseeBatchWorkspaceDialog({
                         <div>
                           <div className="text-xs font-medium text-muted-foreground">Remaining available range</div>
                           <div className="font-mono text-xs break-all">
-                            {blockingRecoveryJob
-                              ? "Recovery required before next range"
-                              : manufacturerRemainingRange || "No printable range remains"}
+                            {manufacturerRemainingRange || "No printable range remains"}
                           </div>
                         </div>
                       </div>
@@ -658,7 +657,7 @@ export function LicenseeBatchWorkspaceDialog({
                             </div>
                             <div className="text-xs text-muted-foreground">
                               {manufacturerOperationSection === "stopped"
-                                ? "Resolve the earliest unconfirmed range before starting a later range."
+                                ? "Review stopped work independently of labels that are still eligible to print."
                                 : "Select a card to review the print job or request details."}
                             </div>
                           </div>
@@ -707,6 +706,7 @@ export function LicenseeBatchWorkspaceDialog({
                                         {job.reprintOfJobId ? <Badge variant="outline">Replacement</Badge> : null}
                                       </div>
                                       <ManufacturerPrintRunFacts job={job} />
+                                      <PrintingRecoveryLink jobId={job.id} onOpen={() => onOpenChange(false)} />
                                     </div>
                                     <div className="flex flex-wrap justify-end gap-2">
                                       <Button size="sm" variant="outline" onClick={() => setSelectedPrintJobDetail(job)}>View details</Button>
@@ -715,7 +715,7 @@ export function LicenseeBatchWorkspaceDialog({
                                           size="sm"
                                           variant="outline"
                                           disabled={!reissueReason.trim() || reissuingJobId === job.id || hasExistingReissue(job)}
-                                          title={hasExistingReissue(job) ? "A replacement request already exists for this print run." : undefined}
+                                          title={hasExistingReissue(job) ? "A replacement request already exists for this print run." : !reissueReason.trim() ? "Enter a reissue request reason first." : undefined}
                                           onClick={() => onRequestReissue(job.id)}
                                         >
                                           {hasExistingReissue(job) ? "Reissue requested" : reissuingJobId === job.id ? "Submitting..." : "Request re-issue"}
@@ -1580,6 +1580,10 @@ export function LicenseeBatchWorkspaceDialog({
                 <div>{manufacturerRunStatus(selectedPrintJobDetail)}</div>
                 <div className="text-xs text-muted-foreground">Print job ID {selectedPrintJobDetail.id}</div>
                 <ManufacturerPrintRunFacts job={selectedPrintJobDetail} />
+                <PrintingRecoveryLink jobId={selectedPrintJobDetail.id} onOpen={() => {
+                  setSelectedPrintJobDetail(null);
+                  onOpenChange(false);
+                }} />
               </>
             ) : (
               <>

@@ -106,18 +106,45 @@ describe("shared manufacturer printer readiness", () => {
     }
   });
 
-  it("keeps saved profiles visible while clearing failed workstation discovery", async () => {
+  it("preserves matching last-known inventory for display after a discovery timeout", async () => {
     const { result } = mount();
     await flush();
     expect(result.current.runtime.snapshot.detectedPrinters).toHaveLength(1);
     const initialStatus = await apiClient.getLocalPrintAgentStatus();
     vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValueOnce({ success: true, data: {
-      ...initialStatus.data!, connected: false, printers: [], error: "Windows printer discovery failed.",
+      ...initialStatus.data!, connected: false, printers: [], discoveryState: "ENUMERATION_TIMED_OUT",
+      inventoryObservedAt: new Date().toISOString(), error: "Windows printer discovery timed out.",
     } });
     await act(async () => { await result.current.runtime.refresh({ force: true }); });
-    expect(result.current.runtime.snapshot.detectedPrinters).toEqual([]);
+    expect(result.current.runtime.snapshot.detectedPrinters.map(row => row.printerId)).toEqual(["queue-1"]);
+    expect(result.current.runtime.snapshot.localInventory).toEqual([]);
+    expect(result.current.runtime.snapshot.inventoryDisplay?.state).toBe("timeout");
     expect(result.current.runtime.snapshot.registeredPrinters).toHaveLength(1);
     expect(result.current.runtime.snapshot.remoteStatus.eligibleForPrinting).toBe(false);
+  });
+
+  it("keeps newer inventory when an older empty response arrives and clears on a real later empty result", async () => {
+    const local = await apiClient.getLocalPrintAgentStatus();
+    vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValue({
+      success: true, data: { ...local.data!, inventoryObservedAt: "2026-12-08T11:20:09Z", websocket: { connected: true } },
+    });
+    const { result } = mount();
+    await flush();
+    expect(result.current.runtime.snapshot.detectedPrinters.map(row => row.printerId)).toEqual(["queue-1"]);
+
+    const reportEmpty = async (inventoryObservedAt: string) => {
+      vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValueOnce({
+        success: true, data: { ...local.data!, inventoryObservedAt, connected: false, printers: [], discoveryState: "NO_PRINTERS" },
+      });
+      await act(async () => { await result.current.runtime.refresh({ force: true }); });
+    };
+    await reportEmpty("2026-12-08T11:20:08Z");
+    expect(result.current.runtime.snapshot.detectedPrinters).toHaveLength(1);
+    expect(result.current.runtime.snapshot.inventoryDisplay).toMatchObject({ stale: true });
+    expect(result.current.header.effectivePrinterReady).toBe(false);
+    await reportEmpty("2026-12-08T11:20:10Z");
+    expect(result.current.runtime.snapshot.detectedPrinters).toEqual([]);
+    expect(result.current.runtime.snapshot.inventoryDisplay).toMatchObject({ state: "empty", stale: false });
   });
 
   it("blocks production readiness during a connector disconnect and recovers when it reconnects", async () => {

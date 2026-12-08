@@ -210,7 +210,8 @@ export function useManufacturerPrinterConnection({
       ? "Refresh printer helper before starting a print run."
       : effectivePrinterDiagnostics.nextSteps[0] || "Refresh printer status before starting a print run.";
   const selectedPrinterIsActive = Boolean(selectedPrinter && selectedPrinter.printerId === activePrinterId);
-  const printerDiscoveryCountLabel =
+  const printerDiscoveryCountLabel = runtime?.snapshot.inventoryDisplay?.stale
+    ? `${detectedPrinters.length} last-known printers · discovery ${runtime.snapshot.inventoryDisplay.state}` :
     detectedPrinters.length === 1 ? "1 printer detected" : `${detectedPrinters.length} printers detected`;
 
   const openPrinterConnectionDialog = () => {

@@ -267,12 +267,17 @@ export const createPrintingApi = (core: ApiClientCore) => ({
     return core.request(`/manufacturer/printers/${encodeURIComponent(printerId)}`, { method: "DELETE" });
   },
 
-  async listPrintJobs(options?: { batchId?: string; limit?: number }) {
+  async listPrintJobs(options?: { batchId?: string; limit?: number; recovery?: boolean; jobId?: string; printerId?: string; beforeAt?: string; beforeId?: string; force?: boolean }) {
     const params = new URLSearchParams();
     if (options?.batchId) params.append("batchId", options.batchId);
+    if (options?.recovery) params.set("recovery", "true");
+    if (options?.jobId) params.set("jobId", options.jobId);
+    if (options?.printerId) params.set("printerId", options.printerId);
+    if (options?.beforeAt) params.set("beforeAt", options.beforeAt);
+    if (options?.beforeId) params.set("beforeId", options.beforeId);
     if (options?.limit) params.append("limit", String(options.limit));
     const query = params.toString() ? `?${params.toString()}` : "";
-    return controlledPrinterGet<any[]>(`manufacturer-print-jobs:${query}`, 30_000, () => core.request<any[]>(`/manufacturer/print-jobs${query}`));
+    return controlledPrinterGet<any[]>(`manufacturer-print-jobs:${query}`, 30_000, () => core.request<any[]>(`/manufacturer/print-jobs${query}`), { force: options?.force });
   },
 
   async getPrintJobStatus(jobId: string, options?: ControlledPrinterGetOptions) {
@@ -290,12 +295,13 @@ export const createPrintingApi = (core: ApiClientCore) => ({
   streamPrintJobStatus(
     jobId: string,
     onMessage: (payload: any) => void,
-    options: { onError?: () => void; onOpen?: () => void } = {}
+    options: { onError?: () => void; onOpen?: () => void; recovery?: boolean } = {}
   ) {
     const encoded = encodeURIComponent(jobId);
+    const mode = options.recovery ? "?recovery=true" : "";
     return subscribeManagedEventSource(
-      `manufacturer-print-job:${encoded}:events`,
-      `${BASE_URL}/manufacturer/print-jobs/${encoded}/events`,
+      `manufacturer-print-job:${encoded}:events${mode}`,
+      `${BASE_URL}/manufacturer/print-jobs/${encoded}/events${mode}`,
       (event) => {
         try {
           onMessage(JSON.parse(event.data));

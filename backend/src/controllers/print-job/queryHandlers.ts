@@ -1,3 +1,4 @@
+import { configuredZebraRecoveryDevice } from "../../services/printReceiptRecoveryService";
 import { Response } from "express";
 import { UserRole } from "@prisma/client";
 
@@ -49,6 +50,27 @@ export const listManufacturerPrintJobs = async (req: AuthRequest, res: Response)
     const parsed = listPrintJobsQuerySchema.safeParse(req.query || {});
     if (!parsed.success) {
       return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid query" });
+    }
+
+    if (parsed.data.recovery) {
+      if (user.role !== UserRole.MANUFACTURER_ADMIN) {
+        return res.status(403).json({ success: false, error: "Access denied" });
+      }
+      const rows = await readPrintingProjection({
+        ...printBoundary(req), operation: "JOB_LIST", subjectId: null,
+        options: { ...parsed.data, recovery: true, limit: parsed.data.jobId ? 1 : Math.min(parsed.data.limit || 21, 21) },
+      });
+      if (!Array.isArray(rows) || rows.some(row => row.recoveryProjectionVersion !== 1)) {
+        return res.status(503).json({ success: false, error: "Recovery information is temporarily unavailable." });
+      }
+      return res.json({ success: true, data: rows.map(row => {
+        const { recoveryRegistrationId, recoveryPrinterId, ...safe } = row;
+        const binding = { registrationId: recoveryRegistrationId, printerId: recoveryPrinterId };
+        const qualification = (purpose: "receipt" | "quiescence") =>
+          safe.printMode === "LOCAL_AGENT" && recoveryRegistrationId && recoveryPrinterId &&
+          configuredZebraRecoveryDevice(binding, purpose) ? "UNKNOWN" : "INELIGIBLE";
+        return { ...safe, receiptRecoveryQualification: qualification("receipt"), recoveryQualification: qualification("quiescence") };
+      }) });
     }
 
     const rows = await getOrComputeVersionedCache(

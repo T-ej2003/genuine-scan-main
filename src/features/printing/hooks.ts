@@ -23,6 +23,13 @@ export type ManufacturerPrinterRuntime = {
   registeredPrinters: RegisteredPrinterDTO[];
   preferredPrinterId: string | null;
   localInventory: unknown[];
+  inventoryDisplay?: {
+    state: "available" | "empty" | "timeout" | "failed" | "unavailable";
+    observedAt: string | null;
+    lastSuccessfulAt: string | null;
+    stale: boolean;
+    binding: string | null;
+  };
   localBinding: { printerId: string | null; agentId: string | null; deviceFingerprint: string | null; persistentSessionConnected?: boolean } | null;
   authorizationRejected?: boolean;
   deviceVerified?: boolean;
@@ -32,7 +39,7 @@ export type ManufacturerPrinterRuntime = {
 
 type PrinterRuntimeLoadOptions = {
   force?: boolean;
-  previous?: Pick<ManufacturerPrinterRuntime, "remoteStatus" | "registeredPrinters" | "localAgent" | "detectedPrinters" | "preferredPrinterId">;
+  previous?: Pick<ManufacturerPrinterRuntime, "remoteStatus" | "registeredPrinters" | "localAgent" | "detectedPrinters" | "preferredPrinterId" | "inventoryDisplay">;
 };
 
 export function normalizeLocalPrinterRows(rows: unknown): LocalPrinterDTO[] {
@@ -133,8 +140,17 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
   ]);
 
   const local = localResponse.success ? localResponse.data : undefined;
-  const localInventory = local?.printers || [];
-  const localPrinters = normalizeLocalPrinterRows(localInventory);
+  const incomingRows = local?.printers || [];
+  const discoveryState = local?.discoveryState;
+  const reportedAt = local?.inventoryObservedAt;
+  const normalized = normalizeLocalPrinterRows(incomingRows);
+  const inventoryState: NonNullable<ManufacturerPrinterRuntime["inventoryDisplay"]>["state"] = !local ? "unavailable"
+    : discoveryState === "ENUMERATION_TIMED_OUT" ? "timeout"
+    : discoveryState === "ENUMERATION_FAILED" ? "failed"
+    : discoveryState === "INVENTORY_PENDING" || local.inventoryReported === false ? "unavailable"
+    : normalized.length && normalized.length === incomingRows.length ? "available"
+    : incomingRows.length === 0 && discoveryState === "NO_PRINTERS" ? "empty"
+    : "unavailable";
   const verificationUnavailable = Boolean(
     remoteResponse.degraded ||
     String(remoteResponse.code || remoteResponse.errorCode || "").toUpperCase() === "RATE_LIMITED" ||
@@ -148,6 +164,28 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
   const roster = registeredPrinterResponse.success
     ? registeredPrinterArraySchema.safeParse(registeredPrinterResponse.data) : null;
   const previous = authorizationRejected ? undefined : options.previous;
+  const backend = parsedRemoteStatus?.success ? parsedRemoteStatus.data : null;
+  const binding = !authorizationRejected && backend?.registrationId && local?.agentId && local.deviceFingerprint
+    && backend.agentId === local.agentId && backend.deviceFingerprint === local.deviceFingerprint
+    ? JSON.stringify([backend.registrationId, local.agentId, local.deviceFingerprint])
+    : null;
+  const previousInventory = previous?.inventoryDisplay;
+  const sameBinding = Boolean(binding && binding === previousInventory?.binding);
+  const observedMs = Date.parse(reportedAt || "");
+  const lastObservedMs = Date.parse(previousInventory?.observedAt || "");
+  const outOfOrder = sameBinding && Number.isFinite(lastObservedMs) &&
+    (!Number.isFinite(observedMs) || observedMs < lastObservedMs);
+  const freshInventory = !outOfOrder && (inventoryState === "available" || inventoryState === "empty");
+  const retainInventory = !freshInventory && sameBinding;
+  const localInventory = freshInventory ? incomingRows : [];
+  const localPrinters = freshInventory ? normalized : [];
+  const inventoryDisplay = authorizationRejected ? undefined : {
+    state: outOfOrder ? "unavailable" as const : inventoryState,
+    observedAt: (outOfOrder ? previousInventory?.observedAt : reportedAt) || null,
+    lastSuccessfulAt: (freshInventory ? reportedAt : retainInventory ? previousInventory?.lastSuccessfulAt : null) || null,
+    stale: retainInventory && Boolean(previousInventory?.lastSuccessfulAt),
+    binding,
+  };
   const remoteStatus =
     parsedRemoteStatus?.success && !authorizationRejected
       ? ({
@@ -159,8 +197,8 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
         } satisfies PrinterConnectionStatusDTO)
       : buildFallbackPrinterStatus(authorizationRejected ? [] : localPrinters, "Printer verification unavailable", previous?.remoteStatus);
 
-  const detectedPrinters = localPrinters;
-  const preferredPrinterId =
+  const detectedPrinters = retainInventory ? previous?.detectedPrinters || [] : localPrinters;
+  const preferredPrinterId = retainInventory ? previous?.preferredPrinterId || null :
     String(
       chooseStablePrinterSelection(
         detectedPrinters,
@@ -174,7 +212,7 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
   return {
     localAgent: {
       reachable: Boolean(localResponse.success),
-      connected: Boolean((localResponse.data as { connected?: boolean } | undefined)?.connected),
+      connected: Boolean(local?.connected) && discoveryState !== "ENUMERATION_TIMED_OUT" && discoveryState !== "ENUMERATION_FAILED",
       error: localResponse.success
         ? String((localResponse.data as { error?: string } | undefined)?.error || "").trim() || null
         : String(localResponse.error || "Local print agent is unavailable"),
@@ -186,6 +224,7 @@ export async function loadManufacturerPrinterRuntimeSnapshot(
     rosterUnavailable: !roster?.success || authorizationRejected,
     preferredPrinterId: authorizationRejected ? null : preferredPrinterId,
     localInventory: authorizationRejected ? [] : localInventory,
+    inventoryDisplay,
     localBinding: !authorizationRejected && local ? {
       printerId: local.selectedPrinterId || local.printerId || null,
       agentId: local.agentId || null, deviceFingerprint: local.deviceFingerprint || null,

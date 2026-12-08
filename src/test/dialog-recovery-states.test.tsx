@@ -501,7 +501,7 @@ describe("dialog recovery states", () => {
     );
 
     expect(screen.getByText("Continue from label QR-000006.")).toBeInTheDocument();
-    expect(screen.getByText("Recover unconfirmed label range QR-000006 to QR-000010. Do not start a later range until this recovery is resolved.")).toBeInTheDocument();
+    expect(screen.getByText("Review recovery for unconfirmed label range QR-000006 to QR-000010 before reusing any of those labels.")).toBeInTheDocument();
     expect(screen.getByText("Pending/unconfirmed 5")).toBeInTheDocument();
     expect(screen.getByText("Operator: Priya Operator")).toBeInTheDocument();
   });
