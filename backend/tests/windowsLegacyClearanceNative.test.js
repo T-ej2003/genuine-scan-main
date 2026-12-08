@@ -339,3 +339,23 @@ for (const [name, change, error] of [
     assert.equal(f.checkpoints.allows(scope[2],scope[5],vectors.release[4]),false);
   });
 }
+
+test("an authenticated legacy challenge can fence historical work that predates stop notices", t => {
+  const {root} = fixture(t);
+  const prior = process.env.PRINT_AGENT_STATE_FILE;
+  process.env.PRINT_AGENT_STATE_FILE = path.join(root,"agent-state.json");
+  t.after(() => {
+    if (prior === undefined) delete process.env.PRINT_AGENT_STATE_FILE;
+    else process.env.PRINT_AGENT_STATE_FILE = prior;
+  });
+  const {readWindowsExecutionState, windowsLegacyClearanceCheckpoints} =
+    require("../dist/local-print-agent/executionGenerationFence");
+  assert.equal(readWindowsExecutionState(),null);
+  const ledger = windowsLegacyClearanceCheckpoints();
+  ledger.establish(challenge,at);
+  assert.equal(readWindowsExecutionState().fenced,true);
+  assert.equal(ledger.allows(scope[2],scope[5],vectors.release[4]),false);
+  assert.equal(ledger.verify().barrier.value[1],legacyBarrierBinding(challenge));
+  rmSync(path.join(root,"windows-execution-stop.json"));
+  assert.throws(() => ledger.establish(challenge,at), /ENOENT/);
+});

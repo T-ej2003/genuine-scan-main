@@ -33,14 +33,15 @@ export const readWindowsExecutionState = () => {
   }
 };
 
-const replaceStop = (value: Stop) => {
+const replaceStop = (value: Stop, mustBeAbsent = false) => {
   const file = stopFile();
   const staged = `${file}.${randomUUID()}.part`;
   const fd = fs.openSync(staged, "wx", 0o600);
   try {
     try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
-    fs.renameSync(staged, file);
+    if (mustBeAbsent) fs.linkSync(staged, file);
+    else fs.renameSync(staged, file);
     if (process.platform !== "win32") {
       const directory = fs.openSync(path.dirname(file), "r");
       try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
@@ -57,8 +58,18 @@ export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceChec
     return stop.legacyBinding;
   },
   challenge => {
-    const stop = readStop();
     const binding = legacyBarrierBinding(challenge);
+    const marker: Stop = { version: 1, generation: "legacy-v1", legacyBinding: binding };
+    let stop: Stop;
+    try { stop = readStop(); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" ||
+          fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw error;
+      // Historical cancelled work can predate live stop notices. The fully
+      // validated authenticated challenge supplies the fence binding.
+      replaceStop(marker, true);
+      return;
+    }
     if (stop.generation === "legacy-v1") throw new Error("LEGACY_BARRIER_REQUIRES_RECONCILIATION");
     if (stop.release || stop.stoppedJobId !== challenge[3][7] ||
         (stop.generation !== "pending" && stop.generation !== challenge[4])) {
@@ -66,7 +77,7 @@ export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceChec
     }
     // No v1 stoppedJobId or generation is advertised from this marker. An
     // older runtime sees a closed stop and cannot request a v1 release for it.
-    replaceStop({ version: 1, generation: "legacy-v1", legacyBinding: binding });
+    replaceStop(marker);
   },
 );
 // Only an authenticated, current server session may initiate Stop or record a release.
