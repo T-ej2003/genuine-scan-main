@@ -23,3 +23,5 @@ export {
   resumeManufacturerPrintJob,
   stopManufacturerPrintJob,
 } from "./queryHandlers";
+
+export { operateLegacyPrinterRecovery } from "./operatorRecoveryHandler";

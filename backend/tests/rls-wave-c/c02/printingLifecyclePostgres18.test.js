@@ -203,6 +203,17 @@ async function verifyDrainHeartbeat(admin, app) {
     }
     wss.close();
     await new Promise(resolve => server.close(resolve));
+    if (sessionId) {
+      // Socket close schedules an asynchronous database transition. Leave the
+      // successor installed until the real session row reflects that transition.
+      const connectionState = () => psql(admin,
+        `SELECT "connectionState" FROM public."PrinterAgentSession" WHERE id='${sessionId}'`);
+      const deadline = Date.now() + 5000;
+      while (connectionState() === "CONNECTED" && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal(connectionState(), "DISCONNECTED", "persist socket close before catalogue rollback");
+    }
   }
 }
 
@@ -755,7 +766,7 @@ async function main() {
     ROLLBACK;`);
   console.log("PASS PostgreSQL evidence-bound legacy retirement, independent approval and retained printer fence");
 
-  const { handleLegacyClearanceFrame } = require("../../../dist/services/legacyPrintClearanceService");
+  const { actOnLegacyOperatorWindow, handleLegacyClearanceFrame, registerLegacyOperatorSocket, unregisterLegacyOperatorSocket } = require("../../../dist/services/legacyPrintClearanceService");
   const { legacyClearanceDigest } = require("../../../dist/services/legacyPrintClearanceWire");
   const legacyConnector = { ...recoverySocket, connectorVersion: "fixture-legacy-v1", selectedPrinterId: "printing-native" };
   const source = "e".repeat(40);
@@ -794,6 +805,51 @@ async function main() {
     assert.equal((await handleLegacyClearanceFrame(legacyConnector,capFrame)).type,"print_legacy_clearance_capability_accepted");
     await assert.rejects(handleLegacyClearanceFrame(legacyConnector,capFrame));
     const requestLegacy = {type:"request_print_legacy_clearance",printJobId:stoppedRun};
+    const operatorFrames = [];
+    legacyConnector.manufacturerId = ids.maker;
+    registerLegacyOperatorSocket({session:legacyConnector, send:frame=>operatorFrames.push(frame), close:()=>undefined});
+    const operatorTarget = { manufacturerId:ids.maker, licenseeId:ids.licenseeA, jobId:stoppedRun,
+      registrationId:ids.registration, printerId:ids.discoveredPrinter };
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy), /LEGACY_CLEARANCE_DENIED/);
+    await assert.rejects(actOnLegacyOperatorWindow({...operatorTarget, manufacturerId:ids.outsider}), /LEGACY_CLEARANCE_DENIED/);
+    const [preparing, duplicatePreparing] = await Promise.all([
+      actOnLegacyOperatorWindow(operatorTarget), actOnLegacyOperatorWindow(operatorTarget),
+    ]);
+    assert.deepEqual(duplicatePreparing,preparing);
+    assert.equal(preparing.phase,"PREPARING");
+    assert.equal(operatorFrames[0].type,"print_legacy_clearance_operator_prepare");
+    assert.deepEqual(await actOnLegacyOperatorWindow(operatorTarget),preparing);
+    const relayClient = require("node:util").promisify(require("node:child_process").execFile);
+    const relayModule = require.resolve("../../../dist/services/legacyPrintClearanceService");
+    const redisModule = require.resolve("../../../dist/services/redisService");
+    const remotePrepare = await relayClient(process.execPath, ["-e", `
+      const { actOnLegacyOperatorWindow } = require(process.argv[1]);
+      const { closeRedisConnections } = require(process.argv[2]);
+      actOnLegacyOperatorWindow(JSON.parse(process.argv[3]))
+        .then(status => console.log(JSON.stringify(status)))
+        .catch(error => { console.error(error.message); process.exitCode = 1; })
+        .finally(closeRedisConnections);
+    `, relayModule, redisModule, JSON.stringify(operatorTarget)], { timeout: 7500 });
+    assert.deepEqual(JSON.parse(remotePrepare.stdout.trim().split("\n").at(-1)), preparing,
+      "a different backend process must route to the current connector owner");
+    await assert.rejects(actOnLegacyOperatorWindow(operatorTarget,preparing.requestId));
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy));
+    await handleLegacyClearanceFrame(legacyConnector,{type:"print_legacy_clearance_operator_prepared", requestId:preparing.requestId});
+    const acknowledgements = await Promise.all([
+      actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
+      actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
+    ]);
+    assert.ok(acknowledgements.every(result => result.phase === "VERIFYING"));
+    const executionKey = "connector-execution:" + ids.registration;
+    const operatorExpiry = psql(admin, `SELECT value#>>'{operatorWindow,expiresAt}'
+      FROM public."SystemCheckpoint" WHERE key='${executionKey}'`);
+    psql(admin, `UPDATE public."SystemCheckpoint" SET value=jsonb_set(value,'{operatorWindow,expiresAt}',
+      to_jsonb(clock_timestamp()-interval '1 second')) WHERE key='${executionKey}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy));
+    psql(admin, `UPDATE public."SystemCheckpoint" SET value=jsonb_set(value,'{operatorWindow,expiresAt}',
+      to_jsonb('${operatorExpiry}'::text)) WHERE key='${executionKey}'`);
+    assert.equal(operatorFrames.filter(frame=>frame.type==="print_legacy_clearance_operator_verify").length,1);
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
     const initialLegacy = await handleLegacyClearanceFrame(legacyConnector,requestLegacy);
     assert.equal(initialLegacy.obligations[3][0][1],originalAttempt);
     assert.equal(initialLegacy.obligations[3][0][4], null);
@@ -831,18 +887,25 @@ async function main() {
       () => readFileSync(anchor,"utf8"), value => writeFileSync(anchor,legacyBarrierBinding(value),{flag:"wx"}));
     const connectorFrames = [];
     let nativeObservations = 0;
+    const exclusiveSince = new Date().toISOString();
     const connectorLegacy = createLegacyClearanceSocket({scope:currentLegacy.obligations[1],profile:legacyProfile,
       sessionId:sessionA,admittedSourceSha:source,privateKeyPem:signingPrivateKey,checkpoints,journalRoot,
-      current:()=>true,send:frame=>connectorFrames.push(frame),native:async ({verifyJournal})=>{
+      current:()=>true,send:frame=>connectorFrames.push(frame),
+      operator:{protect:()=>undefined,acquire:async()=>({
+        verify:async()=>({ evidenceSha256:hash("fixture isolation"),exclusiveFrom:exclusiveSince }),close:async()=>undefined })},
+      native:async ({verifyJournal})=>{
         await verifyJournal();
         nativeObservations++;
         const stamp = new Date().toISOString();
         return {device:legacyProfile[5],drainedAt:stamp,isolationSha256:hash("fixture isolation"),
-          exclusiveFrom:stamp,startedAt:stamp,observedAt:stamp,spool:[],
-          before:[true,1,0,0],paused:[true,0,0,0],resumed:[false,0,0,0]};
+          exclusiveFrom:exclusiveSince,startedAt:stamp,observedAt:stamp,spool:[],
+          before:[true,0,0,0],paused:[true,0,0,0],resumed:[false,0,0,0]};
       }});
     connectorLegacy.advertise();
     await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+    await connectorLegacy.handle(operatorFrames[0]);
+    assert.equal(connectorFrames.shift().requestId,preparing.requestId);
+    await connectorLegacy.handle(operatorFrames[1]);
     await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
     const proofFrame = connectorFrames.shift();
     const releasedLegacy = await handleLegacyClearanceFrame(legacyConnector,proofFrame);
@@ -869,6 +932,7 @@ async function main() {
     assert.equal(readFileSync(path.join(journalRoot,journalName),"utf8"),journalBytes);
     await assert.rejects(handleLegacyClearanceFrame(legacyConnector,signedActivation));
     assert.equal((await handleLegacyClearanceFrame(legacyConnector,activateFrame())).activation[3],"1");
+    unregisterLegacyOperatorSocket(sessionA);
     assert.equal(printerStatus().priorJobRecoveryRequired,false);
     assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"0"}})).reconciliationRequired,true);
     await assert.rejects(handleLegacyClearanceFrame({ ...legacyConnector, connectorVersion: "obsolete" },activateFrame()));

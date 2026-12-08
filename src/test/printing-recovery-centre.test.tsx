@@ -15,7 +15,7 @@ const ids = {
 const observedAt = "2026-12-07T15:00:00.000Z";
 vi.mock("@/features/printing/manufacturer-printer-runtime", () => ({ useManufacturerPrinterRuntime: vi.fn() }));
 vi.mock("@/lib/api-client", () => ({ default: {
-  listPrintJobs: vi.fn(), streamPrintJobStatus: vi.fn(), stopPrintJob: vi.fn(),
+  listPrintJobs: vi.fn(), streamPrintJobStatus: vi.fn(), stopPrintJob: vi.fn(), operateLegacyPrinterRecovery: vi.fn(),
 } }));
 import { useManufacturerPrinterRuntime } from "@/features/printing/manufacturer-printer-runtime";
 
@@ -54,7 +54,7 @@ describe("Printing Recovery Centre", () => {
     renderCentre();
     expect(await screen.findByText("Affected identities: 1")).toBeInTheDocument();
     expect(screen.getByText(/required device reference is missing/i)).toHaveTextContent(/keep the original connector journal/i);
-    expect(screen.queryByText(/a qualified connector can recover/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recover this printer" })).not.toBeInTheDocument();
     expect(screen.getByText(/unavailable for this printer registration/i)).toBeInTheDocument();
     expect(screen.getByText(/Production readiness: Blocked/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
@@ -71,6 +71,41 @@ describe("Printing Recovery Centre", () => {
     expect(screen.getByText("Affected identities: 1")).toBeInTheDocument();
     expect(screen.getByText(/a qualified profile is configured/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
+  });
+
+  it("requires backend preparation before acknowledging maintenance and keeps readiness blocked while verifying", async () => {
+    const requestId = "d455af35-52a8-4b9f-af34-a9e6daab4b73";
+    let phase = "AVAILABLE";
+    vi.mocked(apiClient.listPrintJobs).mockImplementation(async () => ({ success: true, data: [{
+      ...runFixture, status: "STOPPED", legacyClearanceConfigured: true,
+      operatorRecovery: { phase, requestId, procedure: "ZEBRA_LINK_OS_USB_DRIVER" },
+    }] }));
+    vi.mocked(apiClient.operateLegacyPrinterRecovery).mockImplementation(async (_jobId, acknowledgement) => {
+      phase = acknowledgement ? "VERIFYING" : "PREPARING";
+      return { success: true };
+    });
+    renderCentre();
+    fireEvent.click(await screen.findByRole("button", { name: "Recover this printer" }));
+    expect(await screen.findByText("Preparing printer recovery.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "I finished printer maintenance" })).not.toBeInTheDocument();
+    phase = "AWAITING_OPERATOR";
+    vi.mocked(apiClient.streamPrintJobStatus).mock.calls[0][1]({ type: "execution_safety_changed" });
+    fireEvent.click(await screen.findByRole("button", { name: "I finished printer maintenance" }));
+    expect(await screen.findByText("Verifying printer clearance.")).toBeInTheDocument();
+    expect(apiClient.operateLegacyPrinterRecovery).toHaveBeenLastCalledWith(ids.job, requestId);
+    expect(screen.queryByText("Printer ready for eligible work.")).not.toBeInTheDocument();
+    expect(screen.getByText("Affected identities: 1")).toBeInTheDocument();
+  });
+
+  it("keeps an unknown physical recovery procedure separate from ordinary printer readiness", async () => {
+    vi.mocked(apiClient.listPrintJobs).mockResolvedValue({ success: true, data: [{
+      ...runFixture, status: "STOPPED",
+      operatorRecovery: { phase: "AWAITING_OPERATOR", procedure: "OTHER", requestId: ids.job },
+    }] });
+    renderCentre();
+    expect(await screen.findByText(/no approved maintenance instructions/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "I finished printer maintenance" })).toBeDisabled();
+    expect(screen.queryByText(/hold CANCEL/i)).not.toBeInTheDocument();
   });
 
   it("uses the existing Stop mutation only after a reason and refreshes the scoped run", async () => {

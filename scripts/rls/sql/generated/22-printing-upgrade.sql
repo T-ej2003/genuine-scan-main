@@ -9131,7 +9131,7 @@ DECLARE registration record; printer_row record; job_row record; session_row rec
 BEGIN
   IF p_operation NOT IN ('CLAIM','ACK','CONFIRM','FAIL','INTENT','ABORT','BIND_RECOVERY_PAYLOAD','RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT',
       'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT',
-      'LEGACY_CAPABILITY','LEGACY_CHALLENGE','LEGACY_CONTEXT','LEGACY_COMMIT','LEGACY_ACTIVATE')
+      'LEGACY_CAPABILITY','LEGACY_PREPARE','LEGACY_OPERATOR_ACK','LEGACY_CHALLENGE','LEGACY_CONTEXT','LEGACY_COMMIT','LEGACY_ACTIVATE')
      OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_registration_id !~* '^[0-9a-f-]{36}$'
      OR (p_operation<>'CLAIM' AND p_job_id !~* '^[0-9a-f-]{36}$')
      OR (p_item_id IS NOT NULL AND p_item_id !~* '^[0-9a-f-]{36}$')
@@ -9285,7 +9285,7 @@ BEGIN
         AND a.metadata->>'printerId'=printer_row.id AND a."expiresAt">legacy_now AND a."signatureValid" AND a."trustValid")
     THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
 
-    coverage_job_id:=CASE WHEN p_operation='LEGACY_CHALLENGE' THEN p_job_id ELSE execution_state->>'jobId' END;
+    coverage_job_id:=CASE WHEN p_operation IN ('LEGACY_PREPARE','LEGACY_OPERATOR_ACK','LEGACY_CHALLENGE') THEN p_job_id ELSE execution_state->>'jobId' END;
     legacy_release:=execution_state->'legacyRelease';
     IF coverage_job_id IS NULL OR (legacy_release IS NOT NULL AND execution_state->>'jobId'<>coverage_job_id)
       OR (legacy_release IS NULL AND execution_state->>'state'='FENCED')
@@ -9376,6 +9376,16 @@ BEGIN
     legacy_obligation_sha:=encode(sha256(convert_to(regexp_replace(( legacy_obligations )::text,$wire$("([^"\\]|\\.)*")|[[:space:]]+$wire$, '\1','g'),'UTF8')),'hex');
     legacy_challenge:=execution_state->'legacyChallenge';
 
+    IF p_operation<>'LEGACY_PREPARE' THEN
+      IF execution_state#>>'{operatorWindow,id}' IS DISTINCT FROM p_details->>'operatorRequestId'
+         OR execution_state#>>'{operatorWindow,sessionId}' IS DISTINCT FROM p_details->>'sessionId'
+         OR execution_state->>'jobId' IS DISTINCT FROM coverage_job_id
+         OR NOT coalesce((execution_state#>>'{operatorWindow,expiresAt}')::timestamptz>clock_timestamp(),false)
+      THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
+      IF p_operation<>'LEGACY_OPERATOR_ACK' AND execution_state#>'{operatorWindow,acknowledged}' IS DISTINCT FROM 'true'::jsonb
+      THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
+    END IF;
+
     IF legacy_release IS NOT NULL THEN
       IF legacy_release->>7 IS DISTINCT FROM legacy_obligation_sha OR legacy_release->2 IS DISTINCT FROM legacy_scope
          OR legacy_release->>4 IS DISTINCT FROM current_generation
@@ -9403,6 +9413,32 @@ BEGIN
         p_details->>'releaseHash',p_details->>'sessionId',current_generation));
     END IF;
 
+    IF p_operation='LEGACY_PREPARE' THEN
+      IF p_request_id !~ '^[a-f0-9-]{36}$'
+         OR NOT coalesce((p_details->>'operatorExpiresAt')::timestamptz > clock_timestamp()
+            AND (p_details->>'operatorExpiresAt')::timestamptz <= clock_timestamp()+interval '90 seconds',false)
+         OR coalesce((execution_state->'clearedJobs') ? coverage_job_id,false)
+         OR coalesce(jsonb_array_length(execution_state->'clearedJobs'),0)>=128
+         OR (execution_state->>'state'='LEGACY_FENCED' AND execution_state->>'jobId'<>coverage_job_id)
+      THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
+      INSERT INTO public."SystemCheckpoint"(key,value,"createdAt","updatedAt")
+      VALUES(execution_key,jsonb_build_object('state','LEGACY_FENCED','jobId',coverage_job_id,
+        'registrationId',p_registration_id,'printerId',printer_row.id,'generation',current_generation,
+        'legacyProfileHash',p_details->>'profileHash',
+        'operatorWindow',jsonb_build_object('id',p_request_id,'sessionId',p_details->>'sessionId',
+          'expiresAt',p_details->>'operatorExpiresAt','acknowledged',false),
+        'clearedJobs',CASE WHEN execution_state->>'coverageVersion'='1' OR execution_state ? 'legacyProfileHash'
+          THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END),legacy_now,legacy_now)
+      ON CONFLICT (key) DO UPDATE SET value=excluded.value,"updatedAt"=legacy_now;
+      RETURN jsonb_build_object('scope',legacy_scope,'generation',current_generation);
+    END IF;
+
+    IF p_operation='LEGACY_OPERATOR_ACK' THEN
+      UPDATE public."SystemCheckpoint" SET value=jsonb_set(value,'{operatorWindow,acknowledged}','true'::jsonb),
+        "updatedAt"=legacy_now WHERE key=execution_key;
+      RETURN jsonb_build_object('acknowledged',true);
+    END IF;
+
     IF p_operation='LEGACY_CHALLENGE' THEN
       IF coalesce((execution_state->'clearedJobs') ? coverage_job_id,false)
          OR coalesce(jsonb_array_length(execution_state->'clearedJobs'),0)>=128
@@ -9417,6 +9453,7 @@ BEGIN
         execution_state:=jsonb_build_object('state','LEGACY_FENCED','jobId',coverage_job_id,
           'registrationId',p_registration_id,'printerId',printer_row.id,'generation',current_generation,
           'legacyProfileHash',p_details->>'profileHash','legacyChallenge',legacy_challenge,
+          'operatorWindow',execution_state->'operatorWindow',
           'clearedJobs',CASE WHEN execution_state->>'coverageVersion'='1' OR execution_state ? 'legacyProfileHash'
             THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END);
         UPDATE public."SystemCheckpoint" SET value=execution_state,"updatedAt"=legacy_now WHERE key=execution_key;

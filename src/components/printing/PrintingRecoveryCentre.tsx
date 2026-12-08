@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { APP_PATHS } from "@/app/route-metadata";
 import { ManufacturerPrintRunFacts } from "@/components/batches/ManufacturerPrintRunFacts";
@@ -27,6 +27,9 @@ const reissueReasons = {
   EXECUTION_UNRESOLVED: "The original run still has an unresolved execution obligation.",
   ORIGINAL_IDENTITIES_NOT_PROVEN_REUSABLE: "All original identities must still be bound, valid and proven unissued.",
   REQUEST_ALREADY_EXISTS: "An open reissue request already exists.",
+};
+const recoveryInstructions = {
+  ZEBRA_LINK_OS_USB_DRIVER: "Inspect previously printed labels. On the Zebra ZT410, pause the printer, then hold CANCEL for two seconds to clear pending formats. Leave it paused for Connector verification.",
 };
 const actions = { pause: "Pause run", resume: "Resume run", stop: "Stop run", abandon: "Abandon unissued run", requestReissue: "Request full-run reissue" };
 
@@ -131,7 +134,8 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
       {cursor && <Button variant="ghost" onClick={() => setCursor(undefined)}>First page</Button>}
       {list.data && list.data.length > pageSize && <Button variant="ghost" onClick={() => setCursor(rows[rows.length - 1])}>Next runs</Button>}
     </section>
-    {jobId && <RecoveryRun key={jobId} jobId={jobId} scope={scope} onChanged={() => {
+    {jobId && <RecoveryRun key={jobId} jobId={jobId} scope={scope} printerReady={(printJob) =>
+      readiness.ready && (printJob.printer?.id === activePrinter?.id)} onChanged={() => {
       void list.refetch();
       void refresh({ force: true });
     }} />}
@@ -143,7 +147,10 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
   </>;
 }
 
-function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string; onChanged: () => void }) {
+function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
+  jobId: string; scope: string; onChanged: () => void; printerReady: (job: PrintJobDTO) => boolean;
+}) {
+  const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -169,6 +176,11 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
     if (!run?.id) return;
     return apiClient.streamPrintJobStatus(jobId, (event) => {
       if (event?.type !== "keepalive") void job.refetch({ cancelRefetch: false });
+      if (event?.type === "execution_safety_changed") {
+        onChanged();
+        void queryClient.invalidateQueries({ queryKey: ["batches"] });
+        void queryClient.invalidateQueries({ queryKey: ["printing-recovery", scope, "audit"] });
+      }
     }, { recovery: true });
     // Keep one subscription for the selected, authorized job.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,11 +213,28 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
     }
   }
 
+  async function requestRecovery(acknowledgement?: string) {
+    if (busy || job.isError) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await apiClient.operateLegacyPrinterRecovery(jobId, acknowledgement);
+      if (!result.success) setMessage(sanitizePrinterUiError(result.error, "The recovery request was declined."));
+    } catch {
+      setMessage("The recovery request could not be verified. Refresh this run before retrying.");
+    } finally {
+      await job.refetch();
+      setBusy(false);
+    }
+  }
+
   if (job.isPending) return <p role="status">Loading run details…</p>;
   if (!run) return <p role="alert">This print run could not be opened in your current scope.</p>;
   const allowed = job.isError ? [] : run.runSummary?.allowedActions || [];
   const needsRecovery = run.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION";
   const missingReference = run.missingExecutionReferenceCount || 0;
+  const procedure = run.operatorRecovery?.procedure;
+  const instructions = procedure === "ZEBRA_LINK_OS_USB_DRIVER" ? recoveryInstructions[procedure] : undefined;
   return <section className="space-y-3 rounded-md border p-3" aria-label="Selected print run">
     <h3 className="font-semibold">{run.jobNumber || "Print run"} · {run.status}</h3>
     {run.session?.status && <p className="text-sm">Session: {run.session.status}</p>}
@@ -213,6 +242,25 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
     <ManufacturerPrintRunFacts job={run} />
     {run.priorJobRecoveryRequired && <p>An earlier run on this printer needs recovery before this run can dispatch.</p>}
     {run.reissueReasonCode && <p className="text-sm">{reissueReasons[run.reissueReasonCode]}</p>}
+    {needsRecovery && missingReference > 0 && <section aria-label="Same-printer recovery" className="space-y-2">
+      {run.operatorRecovery?.phase === "AVAILABLE" ?
+        <Button disabled={busy || job.isError} onClick={() => void requestRecovery()}>Recover this printer</Button>
+      : run.operatorRecovery?.phase === "AWAITING_OPERATOR" ?
+        <>
+          <p>{instructions || "No approved maintenance instructions are available for this printer profile. Contact support before taking action."}</p>
+          <Button disabled={busy || job.isError || !instructions || !run.operatorRecovery.requestId}
+            onClick={() => void requestRecovery(run.operatorRecovery?.requestId)}>I finished printer maintenance</Button>
+        </>
+      : <p role="status">{
+        run.operatorRecovery?.phase === "PREPARING" ? "Preparing printer recovery." :
+        run.operatorRecovery?.phase === "VERIFYING" ? "Verifying printer clearance." :
+        run.operatorRecovery?.phase === "ACTIVATING" ? "Restoring printer readiness." :
+        run.operatorRecovery?.phase === "ACTIVATED" ?
+          (printerReady(run) ? "Printer ready for eligible work." : "Restoring printer readiness. Waiting for fresh status from this printer.") :
+        run.operatorRecovery?.phase === "FAILED" ? "Recovery verification failed. Reconnect the qualified Connector and refresh this run." :
+        "Same-printer recovery requires a connected Connector qualified for this printer and an eligible stopped run."
+      }</p>}
+    </section>}
     {needsRecovery && <>
       {typeof run.protectedCount === "number" && <p>Affected identities: {run.protectedCount}</p>}
       {missingReference > 0 ? <p role="status">

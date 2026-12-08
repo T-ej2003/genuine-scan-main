@@ -261,6 +261,11 @@ export const printJobSchema = z
     recoveryRequests: z.array(z.object({ id: z.string(), status: z.string(), targetApproverRole: z.string().nullable() })).optional(),
     protectedCount: z.number().nullable().optional(),
     legacyClearanceConfigured: z.boolean().optional(),
+    operatorRecovery: z.object({
+      procedure: z.string().optional(),
+      requestId: z.string().uuid().optional(),
+      phase: z.enum(["UNAVAILABLE", "AVAILABLE", "PREPARING", "AWAITING_OPERATOR", "VERIFYING", "ACTIVATING", "ACTIVATED", "FAILED"]),
+    }).optional(),
     missingExecutionReferenceCount: z.number().nullable().optional(),
     reissueReasonCode: z.enum(["BATCH_NOT_ELIGIBLE", "EXECUTION_UNRESOLVED", "ORIGINAL_IDENTITIES_NOT_PROVEN_REUSABLE", "REQUEST_ALREADY_EXISTS"]).nullable().optional(),
   })

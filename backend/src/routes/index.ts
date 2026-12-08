@@ -187,6 +187,7 @@ import {
   resolveDirectPrintToken,
   resumeManufacturerPrintJob,
   stopManufacturerPrintJob,
+  operateLegacyPrinterRecovery,
 } from "../controllers/printJobController";
 import { manufacturerPrintRetirement } from "../controllers/print-job/retirement";
 import { listManufacturerBatchHistory } from "../controllers/print-job/batchHistory";
@@ -2072,6 +2073,18 @@ protectedMutationRouter.post(
   printMutationActorLimiter,
   requireCsrf,
   stopManufacturerPrintJob
+);
+protectedMutationRouter.post(
+  "/manufacturer/print-jobs/:id/operator-recovery",
+  printMutationRouteLimiter,
+  printMutationIpLimiter,
+  authenticate,
+  requireOpsUser,
+  requireRecentSensitiveAuth,
+  enforceTenantIsolation,
+  printMutationActorLimiter,
+  requireCsrf,
+  operateLegacyPrinterRecovery
 );
 protectedMutationRouter.post(
   "/manufacturer/print-jobs/:id/retire-uncertain",

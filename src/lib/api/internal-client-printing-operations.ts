@@ -155,6 +155,14 @@ export const createPrintingOperationsApi = (core: ApiClientCore) => ({
     );
   },
 
+  operateLegacyPrinterRecovery(jobId: string, acknowledgement?: string) {
+    return core.request(`/manufacturer/print-jobs/${encodeURIComponent(jobId)}/operator-recovery`, {
+      method: "POST",
+      body: JSON.stringify({ acknowledgement }),
+      suppressMutationEvent: true,
+    });
+  },
+
   stopPrintJob(jobId: string, reason: string) {
     const actionKey = buildPrinterActionKey("print-job-stop", [jobId, stablePrinterPayloadSignature(reason)]);
     return controlledPrinterMutation(actionKey, () =>
