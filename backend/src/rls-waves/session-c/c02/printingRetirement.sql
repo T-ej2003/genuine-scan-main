@@ -7,6 +7,7 @@ AS $fn$
 DECLARE
   actor record; job_row record; item_row record; approval record;
   device_id text; registration_id text; attempt_id text; proof jsonb; approval_id text;
+  legacy_evidence_sha text;
   now_at timestamp:=transaction_timestamp();
 BEGIN
   IF p_operation NOT IN ('LIST','REQUEST','APPROVE','REJECT')
@@ -54,10 +55,12 @@ BEGIN
           'requestReason',a.reason,'canRequest',a.id IS NULL AND actor.role='MANUFACTURER_ADMIN' AND eligibility.allowed,
           'canReject',coalesce(a.status='PENDING' AND actor.role='LICENSEE_ADMIN' AND a."requestedByUserId"<>actor."userId",false),
           'canApprove',coalesce(a.status='PENDING' AND actor.role='LICENSEE_ADMIN'
-            AND a."requestedByUserId"<>actor."userId" AND eligibility.allowed,false)) AS entry
+            AND a."requestedByUserId"<>actor."userId" AND eligibility.allowed
+            AND a.legacy_evidence_sha IS NOT DISTINCT FROM legacy.evidence_sha,false)) AS entry
         FROM public."PrintItem" pi JOIN public."QRCode" q ON q.id=pi."qrCodeId"
         LEFT JOIN LATERAL (
-          SELECT sa.id,sa.status,sa."requestedByUserId",sa.payload->>'reason' AS reason
+          SELECT sa.id,sa.status,sa."requestedByUserId",sa.payload->>'reason' AS reason,
+            sa.payload->>'legacyEvidenceSha256' AS legacy_evidence_sha
           FROM public."SensitiveActionApproval" sa WHERE sa."actionKey"='PRINT_QR_RETIREMENT'
             AND sa."entityType"='PrintItem' AND sa."entityId"=pi.id AND sa."licenseeId"=actor."batchLicenseeId"
             AND sa.payload->'binding'=jsonb_build_object('jobId',p_job_id,'sessionId',approval.id,'qrId',q.id,
@@ -66,9 +69,16 @@ BEGIN
             AND (sa.status IN ('REJECTED','EXECUTED') OR sa."expiresAt">now_at)
           ORDER BY sa."createdAt" DESC,sa.id DESC LIMIT 1
         ) a ON TRUE
+        CROSS JOIN LATERAL (SELECT CASE WHEN pi.state='CANCELLED'
+          AND pi."pipelineState"='NEEDS_OPERATOR_ACTION' AND pi."deviceJobRef" IS NULL
+          AND pi."issuedAt"<=pi."dispatchedAt" AND pi."dispatchedAt"<=pi."agentAckedAt"
+          AND pi."dispatchMetadata"->>'attemptId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+        THEN encode(sha256(convert_to(jsonb_build_array('legacy-cancelled-retirement-v1',
+          pi."issuedAt",pi."dispatchedAt",pi."agentAckedAt",pi."dispatchMetadata")::text,'UTF8')),'hex') END AS evidence_sha) legacy
         CROSS JOIN LATERAL (SELECT coalesce(job_row.status IN ('PAUSED','STOPPED')
           AND job_row."pipelineState"='NEEDS_OPERATOR_ACTION' AND job_row."printMode"='LOCAL_AGENT'
-          AND pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') AND pi."dispatchedAt" IS NOT NULL
+          AND (pi.state IN ('ISSUED','AGENT_ACKED','FROZEN') OR legacy.evidence_sha IS NOT NULL)
+          AND pi."dispatchedAt" IS NOT NULL
           AND pi."printConfirmedAt" IS NULL AND q.status='ACTIVATED' AND q."printedAt" IS NULL
           AND q."customerVerifiableAt" IS NULL
           AND coalesce(pi."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
@@ -86,12 +96,19 @@ BEGIN
   PERFORM 1 FROM public."PrintSession" ps WHERE ps.id=approval.id FOR UPDATE;
   PERFORM set_config('app.printing_item_id',p_item_id,true);
   SELECT pi.id,pi.state,pi."qrCodeId",pi."dispatchedAt",pi."printConfirmedAt",pi."dispatchMetadata",pi."confirmationEvidence",
+    CASE WHEN pi.state='CANCELLED'
+          AND pi."pipelineState"='NEEDS_OPERATOR_ACTION' AND pi."deviceJobRef" IS NULL
+          AND pi."issuedAt"<=pi."dispatchedAt" AND pi."dispatchedAt"<=pi."agentAckedAt"
+          AND pi."dispatchMetadata"->>'attemptId' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+        THEN encode(sha256(convert_to(jsonb_build_array('legacy-cancelled-retirement-v1',
+          pi."issuedAt",pi."dispatchedAt",pi."agentAckedAt",pi."dispatchMetadata")::text,'UTF8')),'hex') END AS legacy_evidence_sha,
     q.status AS qr_status,q."printedAt",q."customerVerifiableAt"
     INTO item_row FROM public."PrintItem" pi JOIN public."QRCode" q ON q.id=pi."qrCodeId"
     WHERE pi.id=p_item_id AND pi."printSessionId"=approval.id
       AND q."printJobId"=p_job_id AND q."batchId"=job_row."batchId" AND q."licenseeId"=actor."batchLicenseeId"
     FOR UPDATE OF pi,q;
   IF NOT FOUND THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
+  legacy_evidence_sha:=item_row.legacy_evidence_sha;
   attempt_id:=item_row."dispatchMetadata"->>'attemptId';
   proof:=jsonb_build_object('jobId',p_job_id,'sessionId',approval.id,'qrId',item_row."qrCodeId",
      'printerId',device_id,'registrationId',registration_id,'attemptId',attempt_id,'payloadHash',item_row."dispatchMetadata"->>'payloadHash');
@@ -108,9 +125,12 @@ BEGIN
   THEN RETURN jsonb_build_object('id',approval.id,'status',approval.status,'idempotent',true); END IF;
   IF p_operation<>'REQUEST' AND (approval.id IS NULL OR approval.status<>'PENDING'
     OR approval."requestedByUserId"=actor."userId") THEN RAISE EXCEPTION 'INVALID_STATE_TRANSITION'; END IF;
+  IF p_operation='APPROVE' AND approval.payload->>'legacyEvidenceSha256' IS DISTINCT FROM legacy_evidence_sha
+  THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
   IF p_operation<>'REJECT' AND (
     job_row.status NOT IN ('PAUSED','STOPPED') OR job_row."pipelineState"<>'NEEDS_OPERATOR_ACTION'
-    OR job_row."printMode"<>'LOCAL_AGENT' OR item_row.state NOT IN ('ISSUED','AGENT_ACKED','FROZEN')
+    OR job_row."printMode"<>'LOCAL_AGENT'
+    OR (item_row.state NOT IN ('ISSUED','AGENT_ACKED','FROZEN') AND legacy_evidence_sha IS NULL)
     OR item_row."dispatchedAt" IS NULL OR item_row."printConfirmedAt" IS NOT NULL
     OR coalesce(item_row."confirmationEvidence",'null'::jsonb) NOT IN ('null'::jsonb,'{}'::jsonb)
     OR item_row.qr_status<>'ACTIVATED' OR item_row."printedAt" IS NOT NULL OR item_row."customerVerifiableAt" IS NOT NULL
@@ -125,7 +145,9 @@ BEGIN
     INSERT INTO public."SensitiveActionApproval"(
       id,"actionKey",status,"requestedByUserId","licenseeId","entityType","entityId",payload,"expiresAt","createdAt","updatedAt"
     ) VALUES (approval_id,'PRINT_QR_RETIREMENT','PENDING',actor."userId",actor."batchLicenseeId",'PrintItem',p_item_id,
-      jsonb_build_object('binding',proof,'attemptId',attempt_id,'reason',btrim(p_reason)),now_at+interval '7 days',now_at,now_at);
+      jsonb_build_object('binding',proof,'attemptId',attempt_id,'reason',btrim(p_reason))
+        || CASE WHEN legacy_evidence_sha IS NULL THEN '{}'::jsonb
+             ELSE jsonb_build_object('legacyEvidenceSha256',legacy_evidence_sha) END,now_at+interval '7 days',now_at,now_at);
   ELSE
     IF p_operation='APPROVE' THEN
       UPDATE public."QRCode" SET status='BLOCKED',"blockedAt"=now_at,"updatedAt"=now_at WHERE id=item_row."qrCodeId";
@@ -139,7 +161,9 @@ BEGIN
   END IF;
   PERFORM app_rls.printing_write_audit(actor."userId",actor.role,actor."organizationId",actor."batchLicenseeId",
     'PRINT_QR_RETIREMENT_'||p_operation,'PrintJob',p_job_id,
-    jsonb_build_object('approvalId',approval_id,'binding',proof,'historicalPhysicalOutcome','UNKNOWN','reason',btrim(p_reason)));
+    jsonb_build_object('approvalId',approval_id,'binding',proof,'historicalPhysicalOutcome','UNKNOWN','reason',btrim(p_reason))
+      || CASE WHEN legacy_evidence_sha IS NULL THEN '{}'::jsonb
+           ELSE jsonb_build_object('legacyEvidenceSha256',legacy_evidence_sha) END);
   IF p_operation='APPROVE' THEN
     INSERT INTO public."Notification"(id,"userId",audience,channel,type,title,body,data,"updatedAt")
       SELECT gen_random_uuid()::text,u.id,'SUPER_ADMIN','WEB','print_qr_retired',

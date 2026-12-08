@@ -559,8 +559,54 @@ async function main() {
   assert.doesNotMatch(JSON.stringify(protectedRun), new RegExp([uncertainItem, uncertainQr, originalAttempt, approvedHash, '"dispatchMetadata"', '"deviceJobRef"'].join("|")));
   assert.throws(() => safeRead(caps.outsider, { jobId: stoppedRun }), /PRINTING_BOUNDARY_DENIED/);
   assert.deepEqual(safeRead(caps.maker, { printerId: ids.foreignPrinter }), []);
-  denied(app, `SELECT app_rls.printing_retirement('${caps.maker}','${requestId()}','REQUEST',
-    '${stoppedRun}','${uncertainItem}','Historical uncertainty')`, /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  const legacyRetirement = (cap, action) => `app_rls.printing_retirement('${cap}','${requestId()}','${action}',
+    '${stoppedRun}','${uncertainItem}','Historical uncertainty')`;
+  // Exercise the guarded decision against real RLS without retiring the shared
+  // fixture before its independent clearance and late-evidence checks.
+  psql(admin, `BEGIN;
+    SAVEPOINT missing_ack;
+    UPDATE public."PrintItem" SET "agentAckedAt"=NULL WHERE id='${uncertainItem}';
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      PERFORM ${legacyRetirement(caps.maker, "REQUEST")};
+      RAISE EXCEPTION 'Legacy retirement accepted without original ACK';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'PHYSICAL_OUTCOME_UNCONFIRMED' THEN RAISE; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    ROLLBACK TO missing_ack;
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      IF (${legacyRetirement(caps.maker, "REQUEST")}->>'status') <> 'PENDING'
+      THEN RAISE EXCEPTION 'Legacy retirement request was not recorded'; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    SAVEPOINT changed_evidence;
+    UPDATE public."PrintItem" SET "dispatchMetadata"="dispatchMetadata"||'{"evidenceChanged":true}'::jsonb
+      WHERE id='${uncertainItem}';
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      PERFORM ${legacyRetirement(caps.checker, "APPROVE")};
+      RAISE EXCEPTION 'Legacy retirement accepted modified evidence';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'PHYSICAL_OUTCOME_UNCONFIRMED' THEN RAISE; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    ROLLBACK TO changed_evidence;
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      IF (${legacyRetirement(caps.checker, "APPROVE")}->>'status') <> 'EXECUTED'
+      THEN RAISE EXCEPTION 'Legacy retirement approval did not execute'; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    DO $proof$ BEGIN
+      IF (SELECT status FROM public."QRCode" WHERE id='${uncertainQr}') <> 'BLOCKED'
+        OR (SELECT "pipelineState" FROM public."PrintJob" WHERE id='${stoppedRun}') <> 'NEEDS_OPERATOR_ACTION'
+        OR EXISTS (SELECT 1 FROM public."SystemCheckpoint" WHERE key='${checkpointKey}' AND value ? 'activatedAt')
+      THEN RAISE EXCEPTION 'Legacy retirement changed the device fence or failed to protect the identity'; END IF;
+    END $proof$;
+    ROLLBACK;`);
+  console.log("PASS PostgreSQL evidence-bound legacy retirement, independent approval and retained printer fence");
 
   installCoverageRoutine("batch-accounting-printing-recovery");
   try {
