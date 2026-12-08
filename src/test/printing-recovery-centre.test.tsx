@@ -53,7 +53,8 @@ describe("Printing Recovery Centre", () => {
   it("opens scoped history while the connector is offline and explains unavailable signed recovery", async () => {
     renderCentre();
     expect(await screen.findByText("Affected identities: 1")).toBeInTheDocument();
-    expect(screen.getByText(/required device reference is missing/i)).toBeInTheDocument();
+    expect(screen.getByText(/required device reference is missing/i)).toHaveTextContent(/keep the original connector journal/i);
+    expect(screen.queryByText(/a qualified connector can recover/i)).not.toBeInTheDocument();
     expect(screen.getByText(/unavailable for this printer registration/i)).toBeInTheDocument();
     expect(screen.getByText(/Production readiness: Blocked/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();

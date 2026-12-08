@@ -188,6 +188,7 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
   if (!run) return <p role="alert">This print run could not be opened in your current scope.</p>;
   const allowed = job.isError ? [] : run.runSummary?.allowedActions || [];
   const needsRecovery = run.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION";
+  const missingReference = run.missingExecutionReferenceCount || 0;
   return <section className="space-y-3 rounded-md border p-3" aria-label="Selected print run">
     <h3 className="font-semibold">{run.jobNumber || "Print run"} · {run.status}</h3>
     {run.session?.status && <p className="text-sm">Session: {run.session.status}</p>}
@@ -197,8 +198,14 @@ function RecoveryRun({ jobId, scope, onChanged }: { jobId: string; scope: string
     {run.reissueReasonCode && <p className="text-sm">{reissueReasons[run.reissueReasonCode]}</p>}
     {needsRecovery && <>
       {typeof run.protectedCount === "number" && <p>Affected identities: {run.protectedCount}</p>}
-      {(run.missingExecutionReferenceCount || 0) > 0 && <p>Original confirmation is unavailable for {run.missingExecutionReferenceCount} unresolved label(s), and a required device reference is missing. Printer clearance requires additional qualified evidence.</p>}
-      <p className="text-sm">Unknown physical output remains protected. A qualified connector can recover a retained original receipt. Signed printer clearance requires an eligible stopped run, a qualified device and no competing printer work.</p>
+      {missingReference > 0 ? <p role="status">
+        A required device reference is missing for {missingReference} unresolved label(s).
+        Printer clearance cannot be requested through this workflow. Keep the original connector
+        journal and contact support with this run reference.
+      </p> : <p className="text-sm">
+        Unknown physical output remains protected. A qualified connector can recover a retained original receipt.
+        Signed printer clearance requires an eligible stopped run, a qualified device and no competing printer work.
+      </p>}
       {run.recoveryQualification === "INELIGIBLE" && <p className="text-sm">Signed printer recovery is unavailable for this printer registration. Contact support with this run reference.</p>}
       {run.receiptRecoveryQualification === "INELIGIBLE" && <p className="text-sm">Receipt recovery has no qualified profile for this run.</p>}
       <PrintRetirementPanel jobId={jobId} onChanged={() => { void job.refetch(); onChanged(); }} />
