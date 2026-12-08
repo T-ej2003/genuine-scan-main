@@ -352,6 +352,28 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const collectionDigests = Object.fromEntries(["routines", "tables", "policies", "schemas", "roles"]
         .map((collection) => [collection, crypto.createHash("sha256").update(JSON.stringify(canaryCatalogue[collection])).digest("hex")]));
       t.diagnostic(JSON.stringify({ principalInvariantCatalogue: { rawDifferences, collectionDigests } }));
+      const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const recoveryForward = readSuccessorPackage("forward", root, "printing-recovery-centre");
+      const recoveryRollback = readSuccessorPackage("rollback", root, "printing-recovery-centre");
+      const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
+      const recoveryFingerprint = (objects) => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
+      const applyRecovery = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
+        `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified printing recovery successor");
+      const successorObjects = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(successorObjects), recoveryForward.manifest.after);
+      applyRecovery(recoveryRollback);
+      const recoveryPredecessor = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(recoveryPredecessor), recoveryForward.manifest.before);
+      assert.throws(() => applyRecovery(recoveryForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), recoveryPredecessor);
+      applyRecovery(recoveryForward);
+      assert.deepEqual(await readRecoveryCatalogue(), successorObjects);
+      applyRecovery(recoveryForward);
+      assert.deepEqual(await readRecoveryCatalogue(), successorObjects);
+      applyRecovery(recoveryRollback);
+      assert.deepEqual(await readRecoveryCatalogue(), recoveryPredecessor);
+      assert.equal(scalar(migrationUrl, 'SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL', "printing successor ledger"), "57");
+      // The older certified transitions below each start from their original catalogue.
       const catalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const sourceSha = run("git", ["rev-parse", "HEAD"]);
       const context = { repositoryRoot: root, sourceSha,
@@ -371,6 +393,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.equal(deviceBinding?.sha256, "95b2a0253e2612b2fc99ca19ae7b2f7b1b709e203e3f6f21add7502d9e5a5f1d");
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
+      const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
         catalogue, repositoryRoot: root, packageChecksums });
       assert.equal(securityRebaselineCanonical.protectedMainSha, sourceSha);
@@ -1236,7 +1259,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const hostile = structuredClone(catalogue);
       hostile.routines[0].security_definer = !hostile.routines[0].security_definer;
       assert.equal(compareAppOnlyRequirements(hostile, requirements).RLS_FUNCTIONS, "INCOMPATIBLE");
-      appOnlyRequirements = requirements;
+      appOnlyRequirements = candidateRequirements;
 
       const b01Delta = canonicalB01Prerequisite();
       const currentB01PolicySource = fs.readFileSync(path.join(sqlRoot, "30-policies.sql"), "utf8");
@@ -1775,6 +1798,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(await repairCatalogue(), combinedPredecessorObjects);
       applyRepair(combinedForward);
       assert.deepEqual(hashProductionRlsCatalogue(await collectCatalogueRows(verifier)), requirements.objects);
+      applyRecovery(recoveryForward);
+      assert.deepEqual(await readRecoveryCatalogue(), successorObjects);
+      securityRebaselineCanonical = createSecurityRebaselineInventory({
+        kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
+        catalogue: candidateCatalogue, repositoryRoot: root, packageChecksums,
+      });
+      assert.equal(securityRebaselineCanonical.appOnlyRequirementsSha256, candidateRequirements.requirementsSha256);
       assert.equal(scalar(greenUrl, "SELECT has_schema_privilege('mscqr_prd_rls_phase2_auth_owner','app_rls','CREATE')", "printing upgrade privilege restoration"), "f");
     } finally { await Promise.all([maintenanceClient.$disconnect(), administratorClient.$disconnect(), verifier.$disconnect()]); }
     restoreDisposableMemberships();

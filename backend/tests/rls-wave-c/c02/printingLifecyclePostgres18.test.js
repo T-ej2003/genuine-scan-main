@@ -523,6 +523,86 @@ async function main() {
     '${queued.job.id}','ABANDON','Close this synthetic run before signed quiescence')`);
   assert.equal(psql(admin, `SELECT status FROM public."PrintJob" WHERE id='${queued.job.id}'`), "CANCELLED");
   assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "qrCodeId"='${queuedQr}' AND "issuedAt" IS NULL`), "CANCELLED");
+  // Preserve the production incident shape: a terminal CANCELLED row still holds issued and ACK evidence.
+  const checkpointKey = `connector-execution:${ids.registration}`;
+  const exactCoverageRoutine = (packageId) => {
+    const sql = readFileSync(path.join(__dirname,
+      "../../../../scripts/rls/production-successor", packageId, "forward.sql"), "utf8");
+    const start = sql.indexOf("CREATE OR REPLACE FUNCTION app_rls.printing_connector_event(");
+    const end = sql.indexOf("\n$function$;", start);
+    assert(start >= 0 && end > start);
+    return sql.slice(start, end + "\n$function$;".length).replaceAll("mscqr_prd_rls_phase2_app", "mscqr_rls_cert_app");
+  };
+  const installCoverageRoutine = (packageId) => psql(admin, `BEGIN;
+    SET LOCAL ROLE "mscqr_rls_cert_owner";
+    GRANT CREATE ON SCHEMA app_rls TO "mscqr_rls_cert_auth_owner";
+    RESET ROLE;
+    SET LOCAL ROLE "mscqr_rls_cert_auth_owner";
+    ${exactCoverageRoutine(packageId)}
+    RESET ROLE;
+    SET LOCAL ROLE "mscqr_rls_cert_owner";
+    REVOKE CREATE ON SCHEMA app_rls FROM "mscqr_rls_cert_auth_owner";
+    COMMIT;`);
+  const markHistoricalCancelled = (item) => psql(admin, `UPDATE public."PrintItem"
+    SET state='CANCELLED',"deviceJobRef"=NULL,"dispatchMetadata"="dispatchMetadata"-'completionCorrelation'-'spoolIdentity'
+    WHERE id='${item}'`);
+  const originalEvidence = psql(admin, `SELECT "dispatchMetadata"::text FROM public."PrintItem" WHERE id='${uncertainItem}'`);
+  markHistoricalCancelled(uncertainItem);
+  const safeRead = (capability, options) => json(app, `SELECT app_rls.printing_run_projection(
+    '${capability}','printing-readiness','${requestId()}','JOB_LIST',NULL,'${JSON.stringify({ recovery: true, ...options })}'::jsonb)`);
+  const [protectedRun] = safeRead(caps.maker, { jobId: stoppedRun });
+  assert.equal(protectedRun.recoveryProjectionVersion, 1);
+  assert.equal(protectedRun.protectedCount, 1);
+  assert.equal(protectedRun.missingExecutionReferenceCount, 1);
+  assert.equal(protectedRun.reissueReasonCode, "EXECUTION_UNRESOLVED");
+  assert.equal(protectedRun.runSummary.allowedActions.includes("requestReissue"), false);
+  assert.doesNotMatch(JSON.stringify(protectedRun), new RegExp([uncertainItem, uncertainQr, originalAttempt, approvedHash, '"dispatchMetadata"', '"deviceJobRef"'].join("|")));
+  assert.throws(() => safeRead(caps.outsider, { jobId: stoppedRun }), /PRINTING_BOUNDARY_DENIED/);
+  assert.deepEqual(safeRead(caps.maker, { printerId: ids.foreignPrinter }), []);
+  denied(app, `SELECT app_rls.printing_retirement('${caps.maker}','${requestId()}','REQUEST',
+    '${stoppedRun}','${uncertainItem}','Historical uncertainty')`, /PHYSICAL_OUTCOME_UNCONFIRMED/);
+
+  installCoverageRoutine("batch-accounting-printing-recovery");
+  try {
+    const oldChallenge = json(app, recoveryCall("QUIESCENCE_CHALLENGE"));
+    assert.deepEqual(oldChallenge.windowsJobs, [], "deployed predicate omits the CANCELLED obligation");
+    const oldRelease = json(app, recoveryCall("QUIESCENCE_COMMIT", { details: {
+      generation: "0", challengeId: oldChallenge.challengeId, nonce: oldChallenge.nonce,
+      windowsJobs: [], evidenceDigest: hash("synthetic incomplete work-set proof"),
+    } }));
+    assert.ok(oldRelease.release, "deployed routine can release an incomplete work set");
+  } finally {
+    installCoverageRoutine("printing-recovery-centre");
+  }
+  denied(app, recoveryCall("QUIESCENCE_CHALLENGE"), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  assert.equal(json(app, recoveryCall("CLAIM", { details: { executionGeneration: "1" } })).reconciliationRequired, true);
+  assert.equal(psql(admin, `SELECT value ? 'activatedAt' FROM public."SystemCheckpoint" WHERE key='${checkpointKey}'`), "f");
+  assert.equal(printerStatus().priorJobRecoveryRequired, true);
+  psql(admin, `DELETE FROM public."SystemCheckpoint" WHERE key='${checkpointKey}';
+    DELETE FROM public."PrintAuditEvent" WHERE "printJobId"='${stoppedRun}' AND "eventType"='CONNECTOR_EXECUTION_QUIESCENT';
+    UPDATE public."PrintItem" SET "deviceJobRef"='${spool.jobRef}',"dispatchMetadata"='${originalEvidence}'::jsonb
+      WHERE id='${uncertainItem}';`);
+  const staleChallenge = json(app, recoveryCall("QUIESCENCE_CHALLENGE"));
+  assert.deepEqual(staleChallenge.windowsJobs, [spool]);
+  const extraItem = randomUUID(), extraQr = randomUUID();
+  psql(admin, `INSERT INTO public."QRCode"(id,code,"batchId","licenseeId","printJobId",status,"updatedAt")
+    VALUES('${extraQr}','${extraQr}','${recoveryBatch}','${ids.licenseeA}','${stoppedRun}','ACTIVATED',now());
+    INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+    VALUES('${extraItem}','${stoppedSession}','${extraQr}','${extraQr}','CANCELLED','STOPPED',now());
+    UPDATE public."PrintSession" SET "totalItems"=3 WHERE id='${stoppedSession}';`);
+  assert.equal(json(app, recoveryCall("QUIESCENCE_CHALLENGE")).challengeId, staleChallenge.challengeId,
+    "a proven pre-dispatch cancellation should not add execution work");
+  psql(admin, `UPDATE public."PrintItem" SET "agentAckedAt"=now() WHERE id='${extraItem}';`);
+  denied(app, recoveryCall("QUIESCENCE_CONTEXT", { details: { challengeId: staleChallenge.challengeId } }), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  denied(app, recoveryCall("QUIESCENCE_COMMIT", { details: {
+    generation: "0", challengeId: staleChallenge.challengeId, nonce: staleChallenge.nonce,
+    windowsJobs: [spool], evidenceDigest: hash("stale proof"),
+  } }), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  psql(admin, `DELETE FROM public."SystemCheckpoint" WHERE key='${checkpointKey}';
+    DELETE FROM public."PrintItem" WHERE id='${extraItem}';
+    DELETE FROM public."QRCode" WHERE id='${extraQr}';
+    UPDATE public."PrintSession" SET "totalItems"=2 WHERE id='${stoppedSession}';
+    UPDATE public."PrintItem" SET state='AGENT_ACKED' WHERE id='${uncertainItem}';`);
   const executionChallenge = await issuePrintQuiescenceChallenge(recoverySocket, {
     type: "request_print_quiescence", printJobId: stoppedRun,
   });
@@ -576,6 +656,41 @@ async function main() {
   const successorClaim = json(app, recoveryCall("CLAIM", { details: { executionGeneration: "1" } }));
   assert.equal(successorClaim.printJobId, successor.job.id);
   assert.ok(availableQrs.includes(successorClaim.qrCodeId));
+  const stoppedFiveBatch = randomUUID(), stoppedFiveRun = randomUUID(), stoppedFiveSession = randomUUID();
+  const isolatedTen = Array.from({ length: 10 }, () => randomUUID());
+  psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
+    VALUES('${stoppedFiveBatch}','Five stopped and five available','${ids.licenseeA}','${ids.maker}','B-01','B-10',10,'CODES_GENERATED',now());
+    INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","completedAt","updatedAt")
+    VALUES('${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.discoveredPrinter}','STOPPED','LOCAL_AGENT','STOPPED',5,5,now(),now());
+    INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerRegistrationId","printerId",status,"totalItems","completedAt","updatedAt")
+    VALUES('${stoppedFiveSession}','${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.registration}','${ids.discoveredPrinter}','STOPPED',5,now(),now());
+    ${isolatedTen.map((id, index) => `INSERT INTO public."QRCode"(id,code,"displayCode","batchId","licenseeId","printJobId",status,
+      "tokenNonce","tokenIssuedAt","tokenExpiresAt","tokenHash","updatedAt")
+    VALUES('${id}','${id}','B-${String(index + 1).padStart(2, "0")}','${stoppedFiveBatch}','${ids.licenseeA}',
+      ${index < 5 ? "'"+stoppedFiveRun+"'" : "NULL"},'${index < 5 ? "ACTIVATED" : "ALLOCATED"}','${hash(id)}',now(),now()+interval '1 hour','${hash("stop:"+id)}',now());
+    ${index < 5 ? `INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+      VALUES('${randomUUID()}','${stoppedFiveSession}','${id}','${id}','CANCELLED','STOPPED',now());` : ""}`).join("\n")}`);
+  const stoppedFiveRequest = json(app, `SELECT app_rls.printing_reissue_request(
+    '${caps.maker}','printing-reissue','${requestId()}','CREATE',NULL,'${stoppedFiveRun}',
+    NULL,NULL,NULL,'Proven unissued fixture',NULL)`);
+  assert.equal(stoppedFiveRequest.status, "PENDING");
+  const independentFive = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness',
+    '${requestId()}','PRINTABLE_ITEMS','${stoppedFiveBatch}','{"limit":10}'::jsonb)`).printableItems;
+  assert.deepEqual(independentFive.map(row => row.id).sort(), isolatedTen.slice(5).sort());
+  const continuation = json(app, `SELECT app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}',
+    '${stoppedFiveBatch}','${ids.discoveredPrinter}',5,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,
+    '${JSON.stringify(independentFive.map(row => ({ qrCodeId: row.id, tokenNonce: hash(row.id), tokenHash: hash("continuation:"+row.id),
+      tokenIssuedAt: new Date(Date.now()-2000).toISOString(), tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() })))}'::jsonb)`);
+  assert.equal(continuation.preparedCount, 5);
+  assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}' AND "printJobId"='${stoppedFiveRun}'`), "5");
+  assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}'`), "10");
+  psql(admin, `DELETE FROM public."PrintReissueRequest" WHERE "originalPrintJobId"='${stoppedFiveRun}';
+    DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${stoppedFiveBatch}';
+    DELETE FROM public."PrintItem" WHERE "printSessionId" IN (SELECT id FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}');
+    DELETE FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}';
+    DELETE FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}';
+    DELETE FROM public."PrintJob" WHERE "batchId"='${stoppedFiveBatch}';
+    DELETE FROM public."Batch" WHERE id='${stoppedFiveBatch}';`);
   const receiptArgs = { itemId: uncertainItem, payloadHash: approvedHash, deviceRef: `zebra-hv:${correlation}`,
     details: { attemptId: originalAttempt, originalSessionId: stoppedSession, qrIdentity: uncertainQr } };
   assert.equal(json(app, recoveryCall("RECEIPT_CONTEXT", receiptArgs)).expectedTokenHash,
