@@ -620,6 +620,7 @@ const sendSessionMessage = async (
     session,
     selectedPrinterId,
   });
+  if (params.type === "heartbeat" && ordinaryConnectorStopping()) return;
   ws.send(JSON.stringify(body));
 };
 
@@ -1818,7 +1819,9 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 selectedPrinterName: selection.selectedPrinterName,
                 printers: selection.inventory.printers.length,
             },
-          }).then((hello) => ws.send(JSON.stringify(hello))).catch((error) => {
+          }).then((hello) => {
+            if (!ordinaryConnectorStopping()) ws.send(JSON.stringify(hello));
+          }).catch((error) => {
             console.error("persistent printer session hello failed", { error: errorInfo(error).message || error });
             updatePersistentSessionStatus({ lastError: errorInfo(error).message || "Persistent session hello failed." });
             ws.close();
@@ -1877,7 +1880,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                   return processing;
                 })
                   .then(async (sent) => {
-                    if (!sent) return;
+                    if (!sent || ordinaryConnectorStopping()) return;
                     updatePersistentSessionStatus({ lastHeartbeatAt: new Date().toISOString(), lastError: null });
                     if (!processing) recovery?.requestQuiescence();
                     await recovery?.requestReceipt();

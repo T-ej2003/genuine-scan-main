@@ -470,10 +470,12 @@ export const runGatewayCycle = async (connectionType: GatewayConnectionType) => 
   if (!testJob && (maintenanceFenced() || ordinaryConnectorStopping())) return;
   const job = testJob || await claimNextJob(connectionType);
   if (!job) return;
-  if (maintenanceFenced() || ordinaryConnectorStopping()) {
+  const fenced = maintenanceFenced();
+  if (fenced || ordinaryConnectorStopping()) {
     // The claim may have committed before the fence. Persist and report a
     // confirmed pre-dispatch failure instead of abandoning its backend lease.
-    await executeGatewayAttempt(context, job, async () => { throw new Error("Connector stopped acquiring work before dispatch."); }, reportPreDispatchFailure);
+    const reason = fenced ? "Connector maintenance began before dispatch." : "Connector stopped acquiring work before dispatch.";
+    await executeGatewayAttempt(context, job, async () => { throw new Error(reason); }, reportPreDispatchFailure);
     return;
   }
   await executeGatewayAttempt(context, job, async reserve => {
