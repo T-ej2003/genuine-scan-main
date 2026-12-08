@@ -22,7 +22,7 @@ export type WindowsWork = { jobRef: string; documentName?: string; submittedAt?:
 type HostReadback = { paused: number; formats: number; partial: number; remaining: number };
 
 const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, payload: Buffer,
-  stoppedGeneration?: string, submissionGeneration?: string) => {
+  stoppedGeneration?: string, submissionGeneration?: string, operatorCleared = false) => {
   if (process.platform !== "win32" || !printerId || printerId !== runtime.printerId ||
       runtime.portName !== "USB001" || !/^[A-Z0-9]+$/i.test(runtime.serial) || !runtime.firmware || !runtime.driverVersion ||
       ![runtime.powershell, runtime.zebraLibraryDirectory, runtime.windowsRuntimeDirectory].every(value => path.isAbsolute(value))) {
@@ -72,27 +72,33 @@ const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, p
         ] : [
           "  if ($before.paused -ne 1) { throw 'An operator must pause the Zebra before clearing the fenced buffer.' }",
           "  $work = @(Get-Content -LiteralPath $Payload -Raw | ConvertFrom-Json)",
-          "  $jobs = @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop)",
-          "  foreach ($job in $jobs) {",
-          "    $ref = 'winspool-id:' + $PrinterId + ':' + $job.ID",
-          "    $expected = @($work | Where-Object { $_.jobRef -ceq $ref })",
-          "    $submitted = $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')",
-          "    if ($expected.Count -ne 1 -or $job.DocumentName -cne $expected[0].documentName -or $submitted -cne $expected[0].submittedAt) { throw 'Windows spool work is outside the authenticated reconciliation set.' }",
-          "  }",
-          "  $dispositions = @(foreach ($entry in $work) {",
-          "    $job = @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop) | Where-Object { ('winspool-id:' + $PrinterId + ':' + $_.ID) -ceq $entry.jobRef }",
-          "    if ($job) {",
-          "      if ($job.DocumentName -cne $entry.documentName -or $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -cne $entry.submittedAt) { throw 'The identity of a Windows spool job changed.' }",
-          "      Remove-PrintJob -PrinterName $PrinterId -ID $job.ID -ErrorAction Stop",
-          "      ,@($entry.jobRef,'cancelled')",
-          "    }",
-          "    else { ,@($entry.jobRef,'already-terminal') }",
-          "  })",
-          "  $deadline = [DateTime]::UtcNow.AddSeconds(8)",
-          "  while (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { if ([DateTime]::UtcNow -ge $deadline) { throw 'Windows spooler work did not drain.' }; Start-Sleep -Milliseconds 150 }",
-          "  $before = Read-ZebraHostStatus",
-          "  if ($before.paused -ne 1) { throw 'The Zebra is no longer paused.' }",
-          "  $connection.Write([Text.Encoding]::ASCII.GetBytes('~JA'))",
+          ...(operatorCleared ? [
+            "  if (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { throw 'The Zebra Windows queue still has work.' }",
+            "  if ($before.formats -ne 0 -or $before.partial -ne 0 -or $before.remaining -ne 0) { throw 'The operator-cleared Zebra still has pending formats or labels.' }",
+            "  $dispositions = @(foreach ($entry in $work) { ,@($entry.jobRef,'already-terminal') })",
+          ] : [
+            "  $jobs = @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop)",
+            "  foreach ($job in $jobs) {",
+            "    $ref = 'winspool-id:' + $PrinterId + ':' + $job.ID",
+            "    $expected = @($work | Where-Object { $_.jobRef -ceq $ref })",
+            "    $submitted = $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')",
+            "    if ($expected.Count -ne 1 -or $job.DocumentName -cne $expected[0].documentName -or $submitted -cne $expected[0].submittedAt) { throw 'Windows spool work is outside the authenticated reconciliation set.' }",
+            "  }",
+            "  $dispositions = @(foreach ($entry in $work) {",
+            "    $job = @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop) | Where-Object { ('winspool-id:' + $PrinterId + ':' + $_.ID) -ceq $entry.jobRef }",
+            "    if ($job) {",
+            "      if ($job.DocumentName -cne $entry.documentName -or $job.SubmittedTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -cne $entry.submittedAt) { throw 'The identity of a Windows spool job changed.' }",
+            "      Remove-PrintJob -PrinterName $PrinterId -ID $job.ID -ErrorAction Stop",
+            "      ,@($entry.jobRef,'cancelled')",
+            "    }",
+            "    else { ,@($entry.jobRef,'already-terminal') }",
+            "  })",
+            "  $deadline = [DateTime]::UtcNow.AddSeconds(8)",
+            "  while (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { if ([DateTime]::UtcNow -ge $deadline) { throw 'Windows spooler work did not drain.' }; Start-Sleep -Milliseconds 150 }",
+            "  $before = Read-ZebraHostStatus",
+            "  if ($before.paused -ne 1) { throw 'The Zebra is no longer paused.' }",
+            "  $connection.Write([Text.Encoding]::ASCII.GetBytes('~JA'))",
+          ]),
           "  $after = Read-ZebraHostStatus",
           "  if ($after.paused -ne 1 -or $after.formats -ne 0 -or $after.partial -ne 0 -or $after.remaining -ne 0) { throw 'The stopped Zebra did not demonstrate an empty buffer.' }",
           "  if (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { throw 'Windows queue changed during device clearance.' }",
@@ -126,7 +132,7 @@ export const createWindowsZebraUsbExchange = (runtime: ZebraUsbRuntime, generati
 };
 
 export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, stoppedGeneration: string,
-  work: readonly WindowsWork[]) => {
+  work: readonly WindowsWork[], mode: "operator-cleared" | "automatic" = "automatic") => {
   const prefix = `winspool-id:${runtime.printerId}:`;
   if (!stoppedGeneration || work.length > 128 || new Set(work.map(item => item.jobRef)).size !== work.length ||
       work.some(item => !item.jobRef.startsWith(prefix) || !/^[1-9][0-9]{0,9}$/.test(item.jobRef.slice(prefix.length)) ||
@@ -136,7 +142,8 @@ export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, s
   }
   const reply: { before: HostReadback; after: HostReadback; resumed: HostReadback;
     windowsJobs: [string, "cancelled" | "already-terminal"][] } =
-    JSON.parse(await runWindowsZebraUsb(runtime, runtime.printerId, Buffer.from(JSON.stringify(work)), stoppedGeneration));
+    JSON.parse(await runWindowsZebraUsb(runtime, runtime.printerId, Buffer.from(JSON.stringify(work)),
+      stoppedGeneration, undefined, mode === "operator-cleared"));
   const tuple = (value: HostReadback) => {
     if (![0, 1].includes(value.paused) || ![value.formats, value.partial, value.remaining].every(n => Number.isSafeInteger(n) && n >= 0)) {
       throw new Error("Invalid Windows Zebra readback.");

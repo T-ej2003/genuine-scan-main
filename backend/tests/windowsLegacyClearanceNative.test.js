@@ -319,7 +319,10 @@ for (const [name, change, error] of [
     evidence.spool.push([obligations[3][0][0], obligations[3][0][1],
       "winspool-id:" + scope[6] + ":999", "unexpected", vectors.now, "CANCELLED"]);
   }, /SPOOL_COVERAGE/],
-  ["residual device buffer after clearance", evidence => { evidence.paused[1] = 1; }, /DEVICE_STATUS/],
+  ["pending formats after clearance", evidence => { evidence.paused[1] = 1; }, /DEVICE_STATUS/],
+  ["partial format after clearance", evidence => { evidence.paused[2] = 1; }, /DEVICE_STATUS/],
+  ["labels remaining after clearance", evidence => { evidence.paused[3] = 1; }, /DEVICE_STATUS/],
+  ["different physical printer", evidence => { evidence.device = [...evidence.device]; evidence.device[0] = "OTHER"; }, /DEVICE_BINDING/],
   ["residual device buffer after resume", evidence => { evidence.resumed[3] = 1; }, /DEVICE_STATUS/],
 ]) {
   test(`synthetic software boundary rejects ${name} before sending proof`, async t => {

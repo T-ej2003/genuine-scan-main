@@ -54,7 +54,7 @@ export const createWindowsLegacyNativeProvider = (
     const pairs = input.obligations[3].flatMap(row => row[8] ? [{ item: row[0], attempt: row[1], ref: row[8] }] : []);
     const startedAt = new Date().toISOString();
     const readback = await clearStoppedWindowsZebraBuffer(runtime, stop,
-      pairs.map(({ ref }) => ({ jobRef: ref[0], documentName: ref[1], submittedAt: ref[2] })));
+      pairs.map(({ ref }) => ({ jobRef: ref[0], documentName: ref[1], submittedAt: ref[2] })), "operator-cleared");
     const observedAt = new Date().toISOString();
     const afterControl = await lease.verify();
     if (JSON.stringify(afterControl) !== JSON.stringify(isolation)) throw new Error("EXCLUSIVE_DEVICE_ISOLATION_CHANGED");
