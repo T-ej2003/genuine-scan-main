@@ -94,6 +94,118 @@ const psqlAsync = (raw, sql) => new Promise((resolve) => {
   child.on("close", (status) => resolve({ status, output: output.trim() }));
 });
 
+async function verifyDrainHeartbeat(admin, app) {
+  const { createServer } = require("node:http");
+  const { once } = require("node:events");
+  const { WebSocket } = require("ws");
+  const { attachPrinterAgentSessionWebSocket } = require("../../../dist/services/printerAgentSessionSocket");
+  const { buildPrinterAgentSessionPayload, signPrinterAgentPayload } = require("../../../dist/services/printerAgentSigningService");
+  const connectorVersion = require("../../../dist/local-print-agent/version").LOCAL_PRINT_AGENT_SOURCE_VERSION;
+  const [registrationId, printerId, batchId, jobId, printSessionId, diagnosticId] = Array.from({ length: 6 }, () => randomUUID());
+  const agentId = registrationId, deviceFingerprint = randomUUID(), selectedPrinterId = "drain-queue";
+  const { signQrPayload, hashToken } = require("../../../dist/services/qrTokenService");
+  const iat = Math.floor(Date.now() / 1000), exp = iat + 3600;
+  const codes = [1, 2].map(n => {
+    const id = randomUUID(), nonce = hash(id);
+    const tokenHash = hashToken(signQrPayload({
+      qr_id: id, batch_id: batchId, licensee_id: ids.licenseeA, manufacturer_id: ids.maker, iat, exp, nonce, epoch: 1,
+    }));
+    return `('${id}','synthetic-drain-${id}','DRAIN-${batchId.slice(0, 8)}-${n}','${ids.licenseeA}','${batchId}','${jobId}','ACTIVATED',
+      '${nonce}',to_timestamp(${iat}),to_timestamp(${exp}),'${tokenHash}','GOVERNED_PRINT',now())`;
+  });
+  psql(admin, `
+    INSERT INTO public."PrinterRegistration"(id,"userId","orgId","licenseeId","deviceFingerprint","agentId","publicKeyPem","trustStatus","approvedAt","updatedAt")
+      VALUES('${registrationId}','${ids.maker}','${ids.orgA}','${ids.licenseeA}','${deviceFingerprint}','${agentId}','${signingPublicKey}','TRUSTED',now(),now());
+    INSERT INTO public."Printer"(id,name,"connectionType","commandLanguage","nativePrinterId","agentId","deviceFingerprint","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","isActive","capabilitySummary","updatedAt")
+      VALUES('${printerId}','ZDesigner ZT410-300dpi ZPL','LOCAL_AGENT','ZPL','${selectedPrinterId}','${agentId}','${deviceFingerprint}','${registrationId}','${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}',true,'{"languages":["ZPL"],"dpi":300}'::jsonb,now());
+    INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","sampleScanPolicy","updatedAt")
+      VALUES('${batchId}','Synthetic drain','${ids.licenseeA}','${ids.maker}','DRAIN-${batchId.slice(0, 8)}-1','DRAIN-${batchId.slice(0, 8)}-2',2,'CODES_GENERATED','{"mode":"ONE_PER_PRINT_JOB"}',now());
+    INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","updatedAt")
+      VALUES('${jobId}','${batchId}','${ids.maker}','${printerId}','PENDING','LOCAL_AGENT','QUEUED',2,2,now());
+    INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerRegistrationId","printerId",status,"totalItems","updatedAt")
+      VALUES('${printSessionId}','${jobId}','${batchId}','${ids.maker}','${registrationId}','${printerId}','ACTIVE',2,now());
+    WITH codes AS (
+      INSERT INTO public."QRCode"(id,code,"displayCode","licenseeId","batchId","printJobId",status,"tokenNonce","tokenIssuedAt","tokenExpiresAt","tokenHash","issuanceMode","updatedAt")
+      VALUES ${codes.join(",")} RETURNING id,code)
+    INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+      SELECT gen_random_uuid()::text,'${printSessionId}',id,code,'RESERVED','QUEUED',now() FROM codes;
+    INSERT INTO public."AuditLog"(id,"userId","orgId","licenseeId",action,"entityType","entityId",details)
+      VALUES(gen_random_uuid()::text,'${ids.maker}','${ids.orgA}','${ids.licenseeA}','PRINT_JOB_CREATED','PrintJob','${jobId}',
+        jsonb_build_object('batchId','${batchId}','printerId','${printerId}','quantity',2,'printSessionId','${printSessionId}'));`);
+  const server = createServer().listen(0, "127.0.0.1");
+  const wss = attachPrinterAgentSessionWebSocket(server);
+  await once(server, "listening");
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/api/printer-agent/session`);
+  const messages = [];
+  ws.on("message", raw => messages.push(JSON.parse(raw)));
+  const waitForFrame = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const frame = messages.find(predicate);
+      if (frame) return frame;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail(`Missing socket frame. Received ${JSON.stringify(messages.map(({ type, errorCode, error, messageSeq }) => ({ type, errorCode, error, messageSeq })))}`);
+  };
+  let sessionId;
+  let seq = 0;
+  const send = (type, fields = {}) => {
+    const msg = { type, nonce: randomUUID(), issuedAt: new Date().toISOString(), ...fields };
+    if (type === "hello") Object.assign(msg, { registrationId, agentId, deviceFingerprint, selectedPrinterId, connectorVersion });
+    else Object.assign(msg, { sessionId, messageSeq: ++seq });
+    msg.signature = signPrinterAgentPayload(signingPrivateKey, buildPrinterAgentSessionPayload({
+      ...msg, messageType: type, registrationId, agentId, deviceFingerprint, selectedPrinterId, connectorVersion,
+    }));
+    ws.send(JSON.stringify(msg));
+    return seq;
+  };
+  const ack = messageSeq => waitForFrame(frame => frame.type === "message_ack" && frame.messageSeq === messageSeq);
+  const health = () => ({ healthVersion: 1, selectedPrinterId, observedAt: new Date().toISOString(), discovered: true, queueAvailable: true, online: true });
+  const ageHeartbeat = (seconds) => psql(admin, `UPDATE public."PrinterAgentSession"
+    SET "lastSignedHeartbeatAt"=now()-interval '${seconds} seconds' WHERE id='${sessionId}'`);
+  try {
+    await once(ws, "open");
+    send("hello", { printerHealth: { capabilities: { supportsPersistentPrintSession: true } } });
+    const ready = await waitForFrame(frame => frame.type === "session_ready");
+    sessionId = ready.sessionId;
+    assert.equal(ready.heartbeatAdmission, 1);
+    await ack(send("heartbeat", { workAdmission: "ready", printerHealth: health() }));
+    const chunk = await waitForFrame(frame => frame.type === "print_chunk");
+    assert.equal(chunk.printJobId, jobId);
+    const printItemId = chunk.labels[0].printItemId;
+    const progress = { chunkId: chunk.chunkId, printJobId: jobId, printItemId, deviceJobRef: "synthetic-drain-spool" };
+    await ack(send("label_spooled", progress));
+    psql(admin, `UPDATE public."Printer" SET metadata=jsonb_build_object('pendingLocalAgentTestLabel',
+      jsonb_build_object('testJobId','${diagnosticId}','status','PENDING','expiresAt',now()+interval '90 seconds',
+        'payloadContent','^XA^FDMSCQR TEST^FS^XZ','payloadHash','${hash("^XA^FDMSCQR TEST^FS^XZ")}'))
+      WHERE id='${printerId}'`);
+    // Simulate a 40-second drain without altering application clocks or the production threshold.
+    for (let step = 0; step < 2; step++) {
+      ageHeartbeat(20);
+      await ack(send("heartbeat", { workAdmission: "draining", printerHealth: health() }));
+    }
+    await ack(send("label_confirmed", progress));
+    await ack(send("chunk_confirmed", { chunkId: chunk.chunkId, printJobId: jobId }));
+    // Even a later, valid ready message cannot reopen a draining socket.
+    await ack(send("heartbeat", { workAdmission: "ready", printerHealth: health() }));
+    await ack(send("heartbeat", { workAdmission: "busy", printerHealth: health() }));
+    assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE id='${printItemId}'`), "PRINT_CONFIRMED");
+    assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "printSessionId"='${printSessionId}' AND id<>'${printItemId}'`), "RESERVED");
+    assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status' FROM public."Printer" WHERE id='${printerId}'`), "PENDING");
+    assert.deepEqual(messages.filter(frame => ["print_chunk", "test_label", "error"].includes(frame.type)).map(frame => frame.type), ["print_chunk"]);
+    assert.equal(ws.readyState, WebSocket.OPEN, "accept completion before the connector closes");
+    console.log("PASS PostgreSQL signed drain heartbeat, completion beyond 35s, and no successor or diagnostic acquisition");
+  } finally {
+    if (ws.readyState !== WebSocket.CLOSED) {
+      const closed = once(ws, "close");
+      ws.close();
+      await closed;
+    }
+    wss.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
 async function main() {
   if (!enabled) return console.log("Release Fix 5 PostgreSQL 18 proof skipped");
   assert(confirmed, "Release Fix 5 PostgreSQL 18 proof confirmation is required");
@@ -3984,6 +4096,8 @@ COMMIT;`);
   } finally {
     await new Promise(resolve => operatorServer.close(resolve));
   }
+
+  await verifyDrainHeartbeat(admin, app);
 
   const priorRecoveryInverse = readFileSync(path.resolve(__dirname,
     "../../../../scripts/rls/production-successor/printing-recovery/rollback.sql"), "utf8")

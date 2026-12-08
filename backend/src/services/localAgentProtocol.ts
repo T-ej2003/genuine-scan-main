@@ -1,3 +1,4 @@
+export const LOCAL_AGENT_HEARTBEAT_ADMISSION_MIN_BUILD = "2026.12.8.1";
 export const LOCAL_AGENT_DIRECT_PROTOCOL_VERSION = "local-agent-direct-v2";
 export const LOCAL_AGENT_REST_FALLBACK_MIN_BUILD_VERSION = "2026.6.16";
 // A fresh-install-only release must not raise the minimum for existing sessions.

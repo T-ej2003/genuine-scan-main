@@ -5,7 +5,7 @@ import type { IncomingMessage } from "http";
 
 import { listLocalPrinters, resolveDiscoveredPrinter, waitForLocalPrintJobCompletion } from "./cups";
 import { fenceDiagnosticDispatch, reserveAutomaticDispatch } from "./dispatchJournal";
-import { maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork, trackConnectorWork } from "./maintenanceFence";
+import { assertOrdinarySubmissionOpen, maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork, trackConnectorWork } from "./maintenanceFence";
 import { printLabel, validateZplPayloadForRawPrint } from "./render";
 import type { ZebraCompletionObservation, ZebraExchange } from "./zebraHostVerification";
 import { loadAgentState } from "./state";
@@ -23,6 +23,8 @@ import { createWindowsZebraUsbExchange } from "./zebraWindowsUsb";
 import { persistSignedPrintCompletion, type RecoveryBinding } from "./printRecoveryClient";
 
 interface ConnectorWorkPayload {
+  heartbeatAdmission?: number;
+  messageSeq?: number;
   type?: string | null;
   chunkId?: string | null;
   printJobId?: string | null;
@@ -431,6 +433,7 @@ type SessionContext = {
   connectorVersion: string;
   messageSeq: number;
   attemptedChunkIds?: Set<string>;
+  pendingProgress?: Set<number>;
 };
 
 type PersistentPrintSessionStatus = {
@@ -529,6 +532,8 @@ export const buildSignedSessionMessage = async (params: {
   error?: string | null;
   printerHealth?: Record<string, unknown> | null;
   receiptRecoveryVersion?: 1;
+  workAdmission?: () => "ready" | "busy" | "draining";
+  transmit?: (frame: { messageSeq: number | null }) => void;
   executionGeneration?: string;
   executionDeviceSerial?: string;
 }) => {
@@ -539,12 +544,15 @@ export const buildSignedSessionMessage = async (params: {
       ...await observeSelectedPrinterHealth(params.selectedPrinterId, state.selectedPrinterId),
     };
   }
+  // Discovery can finish after STOP. Decide acquisition at signing time.
+  const workAdmission = params.type === "heartbeat" ? params.workAdmission?.() : undefined;
   const issuedAt = new Date().toISOString();
   const nonce = randomOpaqueToken(12);
   const messageSeq = params.type === "hello" ? null : (params.session!.messageSeq += 1);
   const connectorVersion = AGENT_BUILD_VERSION || AGENT_VERSION;
   const signedPayload = buildPrinterAgentSessionPayload({
     messageType: params.type,
+    workAdmission,
     printerHealth: params.printerHealth,
     registrationId: params.session?.registrationId || null,
     agentId: state.agentId,
@@ -586,7 +594,7 @@ export const buildSignedSessionMessage = async (params: {
       ...(params.receiptRecoveryVersion ? { receiptRecoveryVersion: params.receiptRecoveryVersion } : {}),
     };
   }
-  return {
+  const frame = {
     ...common,
     sessionId: params.session!.sessionId,
     chunkId: params.chunkId || null,
@@ -594,6 +602,7 @@ export const buildSignedSessionMessage = async (params: {
     printItemId: params.printItemId || null,
     testJobId: params.testJobId || null,
     messageSeq,
+    ...(workAdmission ? { workAdmission } : {}),
     ...(params.deviceJobRef ? { deviceJobRef: params.deviceJobRef } : {}),
     ...(params.spoolIdentity ? { spoolIdentity: params.spoolIdentity } : {}),
     ...(params.payloadHash ? { payloadHash: params.payloadHash } : {}),
@@ -606,6 +615,8 @@ export const buildSignedSessionMessage = async (params: {
     ...(params.executionGeneration !== undefined ? { executionGeneration: params.executionGeneration,
       executionDeviceSerial: params.executionDeviceSerial } : {}),
   };
+  params.transmit?.(frame);
+  return frame;
 };
 
 const sendSessionMessage = async (
@@ -615,13 +626,17 @@ const sendSessionMessage = async (
   params: Omit<Parameters<typeof buildSignedSessionMessage>[0], "session" | "selectedPrinterId">
 ) => {
   if (ws.readyState !== WebSocket.OPEN) throw new Error("Printer session is not connected.");
-  const body = await buildSignedSessionMessage({
+  await buildSignedSessionMessage({
     ...params,
     session,
     selectedPrinterId,
+    transmit: frame => {
+      if (ws.readyState !== WebSocket.OPEN) throw new Error("Printer session is not connected.");
+      if (params.type === "heartbeat" && !params.workAdmission && ordinaryConnectorStopping()) return;
+      if (params.type !== "heartbeat" && frame.messageSeq != null) session.pendingProgress?.add(frame.messageSeq);
+      ws.send(JSON.stringify(frame));
+    },
   });
-  if (params.type === "heartbeat" && ordinaryConnectorStopping()) return;
-  ws.send(JSON.stringify(body));
 };
 
 const optionalString = (value: unknown) => {
@@ -1082,6 +1097,7 @@ export const runPersistentDiagnosticTestJob = async (
     if (expiresAt <= Date.now()) {
       throw Object.assign(new Error("Diagnostic authorization expired before submission."), { errorCode: "diagnostic_expired" });
     }
+    assertOrdinarySubmissionOpen();
     const result = await print({
       printerId: selectedPrinterId,
       printerName: String(payload.printer?.name || payload.selectedPrinterName || selectedPrinterId).trim(),
@@ -1217,11 +1233,13 @@ export const runPersistentPrintChunk = async (
     }
     let intentCommitted = false;
     try {
+      assertOrdinarySubmissionOpen();
       await evidence({ action: "dispatch_intent", printerId: selectedPrinterId,
         registrationId: session.registrationId, printJobId, printItemId, attemptId,
         payloadHash, journalState: "ATTEMPT_RESERVED" });
       intentCommitted = true;
       await send(ws, session, selectedPrinterId, { type: "chunk_ack", chunkId, printJobId });
+      assertOrdinarySubmissionOpen();
       const result = await print({
         printerId: selectedPrinterId,
         printerName,
@@ -1329,7 +1347,7 @@ export const runPersistentPrintChunk = async (
     labels: labels.length,
   });
   } catch (error) {
-    ws.close();
+    if (!ordinaryConnectorStopping()) ws.close();
     throw error;
   }
 };
@@ -1629,6 +1647,8 @@ let activeDirectPrintWorkerStop: (() => void) | null = null;
 let activeDirectPrintWorkerWake: ((reason?: string) => void) | null = null;
 let activeMaintenanceClose: (() => Promise<void>) | null = null;
 let maintenanceCloseRequested = false;
+let canDrainPersistentWork = () => true;
+export const canDrainOrdinaryConnectorWork = () => canDrainPersistentWork();
 
 export const stopDirectPrintAcquisition = () => {
   maintenanceCloseRequested = true;
@@ -1744,6 +1764,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       let heartbeatTimer: NodeJS.Timeout | null = null;
       let session: SessionContext | null = null;
       let processing = false;
+      let heartbeatAdmission = false;
+      let sendHeartbeat: (() => void | Promise<void>) | undefined;
       let selectionReconnect = false;
       const recoveryConfig = readWindowsRecoveryConfig(selection.selectedPrinterId);
       let recovery: ReturnType<typeof createWindowsRecoverySocket> | undefined;
@@ -1763,7 +1785,15 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       const ws = createPersistentSessionSocket(sessionUrl);
       activeSocket = ws;
       const socketClosed = new Promise<void>(resolve => ws.once("close", () => resolve()));
-      activeMaintenanceClose = () => {
+      canDrainPersistentWork = () => !processing || heartbeatAdmission;
+      activeMaintenanceClose = async () => {
+        if (ordinaryConnectorStopping() && heartbeatAdmission) {
+          const deadline = Date.now() + 10_000;
+          while (session?.pendingProgress?.size && ws.readyState === WebSocket.OPEN && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+          if (session?.pendingProgress?.size) console.error("Connector stopped without all progress acknowledgements; journal retained.");
+        }
         if (!processing) {
           if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
           else ws.close();
@@ -1780,6 +1810,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
         if (activeSocket === ws) {
           activeSocket = null;
           activeMaintenanceClose = null;
+          canDrainPersistentWork = () => true;
         }
         updatePersistentSessionStatus({
           connected: false,
@@ -1844,25 +1875,29 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
             if (payload?.type === "session_ready") {
               if (ordinaryConnectorStopping()) return;
               if (session) { ws.close(); return; }
+              heartbeatAdmission = payload.heartbeatAdmission === 1;
               session = {
                 sessionId: String(payload.sessionId || "").trim(),
                 registrationId: String(payload.registrationId || "").trim(),
                 selectedPrinterId: selection.selectedPrinterId,
                 connectorVersion: AGENT_BUILD_VERSION || AGENT_VERSION,
                 messageSeq: 0,
+                pendingProgress: heartbeatAdmission ? new Set() : undefined,
               };
               if (!session.sessionId || !session.registrationId) {
                 ws.close();
                 return;
               }
               reconnectAttempt = 0;
-              const sendHeartbeat = () => {
-                if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.() || ordinaryConnectorStopping()) return;
+              sendHeartbeat = () => {
+                if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.()) return;
                 const activeSession = session;
                 return runPersistentSelectionHeartbeat(selection.selectedPrinterId,
                   async () => (await loadAgentState()).selectedPrinterId || null,
                   () => sendSessionMessage(ws, activeSession, selection.selectedPrinterId, {
                   type: "heartbeat",
+                  ...(heartbeatAdmission ? { workAdmission: () => ordinaryConnectorStopping()
+                    ? "draining" : processing || activeSession.pendingProgress?.size || maintenanceFenced() ? "busy" : "ready" } : {}),
                   ...recovery?.heartbeatFields(),
                   printerHealth: {
                     deviceName: os.hostname(),
@@ -1875,6 +1910,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                     selectedPrinterName: selection.selectedPrinterName,
                   },
                 }), () => {
+                  if (ordinaryConnectorStopping()) return true;
                   selectionReconnect = true;
                   if (!processing) ws.close();
                   return processing;
@@ -1894,7 +1930,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                   send: message => {
                     if (ws !== activeSocket || ws.readyState !== WebSocket.OPEN) throw new Error("Recovery session disconnected.");
                     ws.send(JSON.stringify(message));
-                  }, sendHeartbeat: async () => { await sendHeartbeat(); } });
+                  }, sendHeartbeat: async () => { await sendHeartbeat?.(); } });
                 void sendHeartbeat();
               }
               heartbeatTimer = startPersistentHeartbeatLoop(sendHeartbeat, PRINT_AGENT_SESSION_HEARTBEAT_MS);
@@ -1921,6 +1957,12 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 lastError: String(payload.error || payload.errorCode || "Persistent session error").slice(0, 500),
                 lastRejectReasonCode: reasonCode,
               });
+              return;
+            }
+            if (payload?.type === "message_ack") {
+              const pendingProgress = session?.pendingProgress;
+              if (pendingProgress?.delete(Number(payload.messageSeq)) && !pendingProgress.size &&
+                  !processing && !ordinaryConnectorStopping()) void sendHeartbeat?.();
               return;
             }
             // During drain, accept only settlement of evidence already sent and
@@ -1964,7 +2006,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 updatePersistentSessionStatus({ lastError: "Could not safely close the original diagnostic." });
               } finally {
                 processing = false;
-                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
+                if ((!ordinaryConnectorStopping() && selectionReconnect) || maintenanceCloseRequested || maintenanceFenced()) ws.close();
               }
               return;
             }
@@ -1978,7 +2020,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 console.error("persistent printer session test failed", { error: errorInfo(error).message || error });
               } finally {
                 processing = false;
-                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
+                if ((!ordinaryConnectorStopping() && selectionReconnect) || maintenanceCloseRequested || maintenanceFenced()) ws.close();
+                else if (heartbeatAdmission && !ordinaryConnectorStopping()) void sendHeartbeat?.();
               }
               return;
             }
@@ -2007,7 +2050,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                         qrIdentity, attemptId, payloadHash, observation.deviceJobRef], selectedQueue: selection.selectedPrinterId,
                         device: { ...recoveryConfig.runtime, port: recoveryConfig.runtime.portName }, returnedTokenSha256: observation.responseHash,
                         observedAt: new Date().toISOString(), privateKeyPem: selection.state.privateKeyPem });
-                      await recovery?.requestReceipt();
+                      if (!ordinaryConnectorStopping()) await recovery?.requestReceipt();
                     },
                   };
                 }
@@ -2022,7 +2065,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               } finally {
                 processing = false;
                 if (!maintenanceFenced() && !ordinaryConnectorStopping()) recovery?.requestQuiescence();
-                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
+                if ((!ordinaryConnectorStopping() && selectionReconnect) || maintenanceCloseRequested || maintenanceFenced()) ws.close();
+                else if (heartbeatAdmission && !ordinaryConnectorStopping()) void sendHeartbeat?.();
               }
             }
           })();

@@ -56,6 +56,7 @@ export const sendRawPayloadToNetworkPrinter = async (params: {
   ipAddress: string;
   port: number;
   payload: string | Buffer;
+  beforeWrite?: () => void;
 }) => {
   const bytes = Buffer.isBuffer(params.payload) ? params.payload : Buffer.from(String(params.payload || ""), "utf8");
   return new Promise<{ ok: true; bytesWritten: number }>((resolve, reject) => {
@@ -82,6 +83,8 @@ export const sendRawPayloadToNetworkPrinter = async (params: {
     socket.setTimeout(WRITE_TIMEOUT_MS);
 
     socket.once("connect", () => {
+      try { params.beforeWrite?.(); }
+      catch (error) { fail(error instanceof Error ? error : new Error("Printer submission refused.")); return; }
       socket.write(bytes, (error) => {
         if (error) {
           fail(error);

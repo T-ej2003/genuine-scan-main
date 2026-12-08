@@ -31,7 +31,7 @@ import {
 } from "./state";
 import { buildDiagnosticTestZplPayload } from "./render";
 import { startGatewayWorker } from "./gateway";
-import { directPrintSocketClosed, getPersistentPrintSessionStatus, requestDirectPrintWake, startDirectPrintWorker, stopDirectPrintAcquisition } from "./directPrintWorker";
+import { canDrainOrdinaryConnectorWork, directPrintSocketClosed, getPersistentPrintSessionStatus, requestDirectPrintWake, startDirectPrintWorker, stopDirectPrintAcquisition } from "./directPrintWorker";
 import { buildPrinterAgentHeartbeatPayload, signPrinterAgentPayload } from "../services/printerAgentSigningService";
 import {
   LOCAL_AGENT_CAPABILITIES,
@@ -340,7 +340,7 @@ let bridgeOperations = 0;
 let bridgeStartup = true;
 
 const beginOrdinaryStop = () => {
-  if (ordinaryConnectorStopping() || bridgeRestartScheduled || bridgeOperations || bridgeStartup) return false;
+  if (ordinaryConnectorStopping() || bridgeRestartScheduled || bridgeOperations || bridgeStartup || !canDrainOrdinaryConnectorWork()) return false;
   closeOrdinaryConnectorAdmission();
   stopGateway?.();
   return true;

@@ -92,6 +92,7 @@ export const sessionClientMessageSchema = z.object({
   printJobId: z.string().trim().uuid().optional().nullable(),
   printItemId: z.string().trim().uuid().optional().nullable(),
   testJobId: z.string().trim().max(160).optional().nullable(),
+  workAdmission: z.enum(["ready", "busy", "draining"]).optional(),
   messageSeq: z.coerce.number().int().min(1).max(2_000_000_000),
   nonce: z.string().trim().min(8).max(180),
   issuedAt: z.string().trim().min(10).max(80),

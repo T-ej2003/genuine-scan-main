@@ -134,6 +134,7 @@ const verifyMessage = (
   const payload = buildPrinterAgentSessionPayload({
     messageType: message.type,
     printerHealth: message.printerHealth,
+    workAdmission: message.type === "heartbeat" ? message.workAdmission : undefined,
     registrationId: message.type === "hello" ? message.registrationId || null : session.registrationId,
     agentId: session.agentId,
     deviceFingerprint: session.deviceFingerprint,

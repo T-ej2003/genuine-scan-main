@@ -1,3 +1,4 @@
+import { isLocalAgentBuildAtLeast, LOCAL_AGENT_HEARTBEAT_ADMISSION_MIN_BUILD } from "./localAgentProtocol";
 import { publishPrintJobViewEvent } from "./printJobRealtimeService";
 import { handleLegacyClearanceFrame, isLegacyClearanceFrame } from "./legacyPrintClearanceService";
 import { createHash } from "crypto";
@@ -28,6 +29,8 @@ import {
 type SessionSocketState = {
   trusted: TrustedPrinterAgentSession | null;
   dispatching: boolean;
+  heartbeatAdmission: boolean;
+  draining: boolean;
   legacyRecoveryJobId?: string;
   closed: boolean;
 };
@@ -122,7 +125,8 @@ const errorPayload = (error: any) => ({
   serverTime: new Date().toISOString(),
 });
 
-const dispatchNextChunk = async (ws: WebSocket, state: SessionSocketState) => {
+const dispatchNextChunk = async (ws: WebSocket, state: SessionSocketState, signedReady = false) => {
+  if (state.draining || (state.heartbeatAdmission && !signedReady)) return;
   if (!state.trusted || state.dispatching || state.closed || ws.readyState !== WebSocket.OPEN) return;
   state.dispatching = true;
   try {
@@ -183,6 +187,8 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
     const state: SessionSocketState = {
       trusted: null,
       dispatching: false,
+      heartbeatAdmission: false,
+      draining: false,
       closed: false,
     };
 
@@ -253,6 +259,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
               } as any),
             });
             state.trusted = trusted;
+            state.heartbeatAdmission = isLocalAgentBuildAtLeast(trusted.connectorVersion, LOCAL_AGENT_HEARTBEAT_ADMISSION_MIN_BUILD);
             console.info("printer_session_socket_ready", {
               sessionId: trusted.id,
               registrationIdHashOrShortId: trusted.registrationId ? trusted.registrationId.slice(0, 8) : null,
@@ -263,6 +270,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
               type: "session_ready",
               sessionId: trusted.id,
               connectionId: trusted.connectionId,
+              ...(state.heartbeatAdmission ? { heartbeatAdmission: 1 } : {}),
               registrationId: trusted.registrationId,
               selectedPrinterId: trusted.selectedPrinterId,
               serverTime: new Date().toISOString(),
@@ -366,6 +374,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         try {
           if (parsed.data.type === "heartbeat") {
             await recordTrustedSessionHeartbeat(state.trusted, parsed.data);
+            if (parsed.data.workAdmission === "draining") state.draining = true;
             if (state.trusted.receiptRecoveryVersion === 1 && Date.now() >= nextStopCheck) {
               nextStopCheck = Date.now() + 15_000;
               try {
@@ -388,7 +397,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
             messageSeq: parsed.data.messageSeq,
             serverTime: new Date().toISOString(),
           });
-          void dispatchNextChunk(ws, state);
+          void dispatchNextChunk(ws, state, parsed.data.type === "heartbeat" && parsed.data.workAdmission === "ready");
         } catch (error: any) {
           sendJson(ws, errorPayload(error));
           if (Number(error?.statusCode || 0) === 401) closeWithReason(ws, 4003, error?.errorCode || "session_not_trusted");

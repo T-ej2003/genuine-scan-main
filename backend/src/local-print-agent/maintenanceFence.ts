@@ -12,6 +12,9 @@ let stopping = false;
 export const ordinaryConnectorStopping = () => stopping;
 export const closeOrdinaryConnectorAdmission = () => { stopping = true; };
 export const connectorWorkIdle = () => active === 0;
+export const assertOrdinarySubmissionOpen = () => {
+  if (stopping) throw Object.assign(new Error("Connector stopped acquiring work before submission."), { errorCode: "connector_stopping" });
+};
 
 export const maintenanceFenced = () => {
   if (fenced) return true;

@@ -33,11 +33,19 @@ if (process.argv[2] === "fixture") {
   childProcess.execFile = hardwareForbidden;
   childProcess.spawn = hardwareForbidden;
   const cups = require(agent + "cups");
-  cups.listLocalPrinters = async () => ({
-    printers: [{ printerId: mockQueue, printerName: mockQueue, online: true, queueStatus: "Normal", model: "Synthetic ZPL",
-      languages: ["ZPL"], connection: "usb", protocols: ["USB"], mediaSizes: [], dpi: 300 }],
-    discoveryState: "AVAILABLE",
-  });
+  const fixtureRoot = path.dirname(process.env.PRINT_AGENT_STATE_FILE);
+  cups.listLocalPrinters = async () => {
+    const hold = path.join(fixtureRoot, "hold-heartbeat-discovery");
+    if (fs.existsSync(hold)) {
+      fs.writeFileSync(path.join(fixtureRoot, "heartbeat-discovery-started"), "");
+      await waitFor(() => !fs.existsSync(hold));
+    }
+    return {
+      printers: [{ printerId: mockQueue, printerName: mockQueue, online: true, queueStatus: "Normal", model: "Synthetic ZPL",
+        languages: ["ZPL"], connection: "usb", protocols: ["USB"], mediaSizes: [], dpi: 300 }],
+      discoveryState: "AVAILABLE",
+    };
+  };
   if (!process.argv.some(arg => arg.startsWith("--lifecycle-"))) {
     const root = path.dirname(process.env.PRINT_AGENT_STATE_FILE);
     require(agent + "render").printLabel = async () => {
@@ -99,17 +107,20 @@ if (process.argv[2] === "fixture") {
                 messageType: frame.type, printerHealth: frame.printerHealth,
                 registrationId: hello ? null : registrationId, agentId, deviceFingerprint,
                 selectedPrinterId: mockQueue, connectorVersion: version,
-                dispatchEvidenceVersion: hello ? 1 : null, nonce: frame.nonce, issuedAt: frame.issuedAt,
+                dispatchEvidenceVersion: hello ? 1 : null, workAdmission: frame.workAdmission, nonce: frame.nonce, issuedAt: frame.issuedAt,
                 sessionId: hello ? null : session.id, messageSeq: hello ? null : frame.messageSeq,
               }),
               signature: frame.signature,
             }), true);
             if (hello) {
               sessions.push(session);
-              ws.send(JSON.stringify({ type: "session_ready", sessionId: session.id, registrationId }));
+              ws.send(JSON.stringify({ type: "session_ready", sessionId: session.id, registrationId, heartbeatAdmission: 1 }));
             }
           }
           session.frames.push(frame);
+          if (frame.messageSeq && frame.type !== "test_completion_unavailable") {
+            ws.send(JSON.stringify({ type: "message_ack", messageSeq: frame.messageSeq }));
+          }
         } catch (error) { backendErrors.push(error); ws.close(); }
       });
     });
@@ -124,7 +135,7 @@ if (process.argv[2] === "fixture") {
       /^(SystemRoot|WINDIR|ComSpec|Path|PATHEXT|TEMP|TMP|ProgramFiles|ProgramData|OS|NUMBER_OF_PROCESSORS)$/i.test(key)));
     Object.assign(env, {
       LOCALAPPDATA: root, APPDATA: root, USERPROFILE: root,
-      PRINT_AGENT_HOST: "127.0.0.1", PRINT_AGENT_PORT: String(port),
+      PRINT_AGENT_HOST: "127.0.0.1", PRINT_AGENT_PORT: String(port), PRINT_AGENT_SESSION_HEARTBEAT_MS: "10000",
       PRINT_AGENT_VERSION: "2026.12.6.1", PRINT_AGENT_BUILD_VERSION: "2026.12.6.1", TEST_VERSION: version, PRINT_AGENT_LOCK_DIR: path.join(root, "lock"),
       PRINT_AGENT_STATE_FILE: identity, PRINT_AGENT_DISPATCH_JOURNAL_DIR: journal,
       TEST_INSTALLER: installer, TEST_ROOT: root, TEST_NODE: process.execPath, TEST_SCRIPT: __filename,
@@ -189,13 +200,21 @@ if (process.argv[2] === "fixture") {
       assert.equal(JSON.parse(fs.readFileSync(reservation)).state, "ATTEMPT_RESERVED");
       const files = [identity, reservation, outbox];
       const expected = files.map(file => digest(fs.readFileSync(file)));
+      const heldDiscovery = path.join(root, "hold-heartbeat-discovery");
+      fs.writeFileSync(heldDiscovery, "");
+      await waitFor(() => fs.existsSync(path.join(root, "heartbeat-discovery-started")));
       const pendingStop = invoke("stop");
       pendingStop.catch(() => undefined);
       await waitFor(async () => (await fetch(local + "/lifecycle/status").then(res => res.json())).phase === "stopping");
       assert.equal(sessions[1].closed, false);
+      fs.unlinkSync(heldDiscovery);
+      await waitFor(() => sessions[1].frames.some(frame => frame.type === "heartbeat" && frame.workAdmission === "draining"));
       assert.equal((await fetch(local + "/wake", { method: "POST" })).status, 409);
       sessions[1].ws.send(JSON.stringify({ ...job, testJobId: randomUUID() }));
       fs.writeFileSync(release, "");
+      const terminal = await waitFor(() => sessions[1].frames.find(frame => frame.type === "test_completion_unavailable"));
+      assert.equal(sessions[1].closed, false, "Stop must wait for server acceptance of outstanding progress");
+      sessions[1].ws.send(JSON.stringify({ type: "message_ack", messageSeq: terminal.messageSeq }));
       assert.equal((await pendingStop).phase, "stopped");
       await waitFor(() => sessions[1].closed);
       assert.ok(sessions[1].frames.some(frame => frame.type === "test_completion_unavailable"));
@@ -207,22 +226,46 @@ if (process.argv[2] === "fixture") {
       await waitFor(() => fs.readFileSync(log, "utf8").includes("Diagnostic attempt requires reconciliation; replay refused."));
       assert.equal(fs.readFileSync(path.join(root, "mock-submissions"), "utf8"), "1\n");
 
+      fs.unlinkSync(release);
+      const interrupted = { ...job, testJobId: randomUUID() };
+      sessions[2].ws.send(JSON.stringify(interrupted));
+      await waitFor(() => sessions[2].frames.some(frame => frame.type === "test_ack" && frame.testJobId === interrupted.testJobId));
+      const journalBeforeDisconnect = fs.readdirSync(journal).sort().map(name => {
+        const file = path.join(journal, name);
+        return [file, digest(fs.readFileSync(file))];
+      });
+      const disconnectedStop = invoke("stop");
+      disconnectedStop.catch(() => undefined);
+      await waitFor(async () => (await fetch(local + "/lifecycle/status").then(res => res.json())).phase === "stopping");
+      sessions[2].ws.terminate();
+      fs.writeFileSync(release, "");
+      assert.equal((await disconnectedStop).phase, "stopped");
+      assert.equal(sessions.length, 3, "shutdown must not reconnect after the drain connection drops");
+      assert.deepEqual(journalBeforeDisconnect.map(([file]) => [file, digest(fs.readFileSync(file))]), journalBeforeDisconnect);
+      await invoke("start");
+      await waitFor(() => sessions[3]?.frames.some(frame => frame.type === "heartbeat"));
+      sessions[3].ws.send(JSON.stringify(interrupted));
+      await waitFor(() => fs.readFileSync(log, "utf8").split("Diagnostic attempt requires reconciliation; replay refused.").length >= 3);
+      assert.equal(fs.readFileSync(path.join(root, "mock-submissions"), "utf8"), "1\n1\n",
+        "a disconnected drain must not resubmit either accepted job");
+
       fs.writeFileSync(executionStop, JSON.stringify({ version: 1, generation: "7", stoppedJobId: randomUUID() }));
       fs.writeFileSync(maintenance, JSON.stringify({ version: 1, state: "FENCED" }));
       const all = [...files, executionStop, maintenance];
       const retained = all.map(file => digest(fs.readFileSync(file)));
       assert.equal((await invoke("restart")).phase, "running");
-      await waitFor(() => sessions[3]?.frames.some(frame => frame.type === "heartbeat"));
+      await waitFor(() => sessions[4]?.frames.some(frame => frame.type === "heartbeat"));
       assert.equal(await fetch(local + "/maintenance/checkpoint").then(res => res.json()).then(data => data.fenced), true);
       assert.equal((await invoke("stop")).phase, "stopped");
       assert.deepEqual(all.map(file => digest(fs.readFileSync(file))), retained);
       assert.deepEqual(backendErrors, []);
-      console.log("PASS: signed start/restart and heartbeats, idle stop, synthetic active drain, unresolved reservation, retained outbox and fences, one mock submission, unauthorized/replayed/browser stop denial.");
+      console.log("PASS: signed start/restart and heartbeats, idle stop, synthetic active drain, unresolved reservation, retained outbox and fences, no duplicate mock submission after disconnect, unauthorized/replayed/browser stop denial.");
     } catch (error) {
       if (backendErrors.length) throw new AggregateError([error, ...backendErrors], "Synthetic backend assertions failed.");
       if (fs.existsSync(log)) error.message += "\nSynthetic connector log:\n" + fs.readFileSync(log, "utf8").slice(-3000);
       throw error;
     } finally {
+      fs.rmSync(path.join(root, "hold-heartbeat-discovery"), { force: true });
       fs.writeFileSync(release, "");
       try { if (fs.existsSync(cmd)) await invoke("stop"); }
       finally {

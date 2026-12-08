@@ -51,6 +51,12 @@ After guarded Stop, the server can send `print_execution_stopped` with `printJob
 
 After applying the release durably, send `executionGeneration` and `executionDeviceSerial` in the next heartbeat. The signing builder appends `execution-generation-v1`, the generation, and the device serial to the existing payload. The server can only issue successor work after that signed heartbeat. The connector must refuse work whose `executionGeneration` differs from its persisted release. Old stopped work remains fenced across reload and rollback.
 
+## Ordinary Windows shutdown
+
+For builds starting at 2026.12.8.1, the compatible server advertises `heartbeatAdmission: 1` in `session_ready`. The connector signs `workAdmission` using the shared builder and the `work-admission-v1` domain. Only an accepted `ready` heartbeat may acquire work. `busy` and `draining` retain session freshness without acquiring work. The first accepted `draining` heartbeat closes acquisition for that socket until disconnect. Progress and receipt acknowledgements retain their existing authority, and the server can still report an authoritative execution stop.
+
+The connector decides admission after asynchronous discovery, immediately before signing and sending the heartbeat. On ordinary STOP it rejects new submission and waits for outstanding progress acknowledgements before closing. Lost acknowledgements leave the original evidence available for reconciliation. Older connectors keep their existing wire contract. A new connector connected to an older server refuses ordinary STOP while work needs a negotiated drain.
+
 ## Isolated acceptance
 
 Use a disposable application database, Redis, separate `PRINT_AGENT_STATE_FILE` and `PRINT_AGENT_DISPATCH_JOURNAL_DIR`, new registration keys, and synthetic labels. Run the connector outbox and execution fence tests against a backend build, then use the dedicated ZT410. Exercise lost acknowledgement and restart, duplicate and conflicting receipts, altered signatures and evidence, partial output and missing ejection, stale challenge, stale generation release, interrupted drain, and submissions racing with release. Verify the 20 allocated, 1 confirmed, 1 uncertain, 18 available case. Retain attempt IDs and sanitized UTC device and backend evidence.

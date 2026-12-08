@@ -1,3 +1,4 @@
+import { assertOrdinarySubmissionOpen } from "./maintenanceFence";
 import { createHash } from "crypto";
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
@@ -158,6 +159,7 @@ const spoolWithLp = async (printerId: string, filePath: string, copies: number, 
     args.push("-o", "raw");
   }
   args.push(filePath);
+  assertOrdinarySubmissionOpen();
   return execFileAsync("/usr/bin/lp", args, {
     timeout: PDF_TIMEOUT_MS,
     maxBuffer: 1024 * 1024,
@@ -288,6 +290,7 @@ const printRawWithWindowsSpooler = async (params: {
   );
 
   try {
+    assertOrdinarySubmissionOpen();
     const result = await execFileAsync(
       "powershell.exe",
       [
@@ -401,6 +404,7 @@ const printWithWindowsSpooler = async (params: {
   );
 
   try {
+    assertOrdinarySubmissionOpen();
     const result = await execFileAsync(
       "powershell.exe",
       [

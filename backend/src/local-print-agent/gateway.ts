@@ -1,7 +1,7 @@
 import os from "os";
 import { executeGatewayAttempt, flushGatewayPreDispatchFailures } from "./gatewayAttempt";
 import { reserveAutomaticDispatch } from "./dispatchJournal";
-import { maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork } from "./maintenanceFence";
+import { assertOrdinarySubmissionOpen, maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork } from "./maintenanceFence";
 import { createHash } from "crypto";
 
 import { renderPdfLabelBuffer } from "../printing/pdfLabel";
@@ -201,6 +201,7 @@ const runIppJob = async (claimed: any, reserve: typeof reserveGatewayAttempt) =>
   const payloadHash = sha256Hex(pdf);
 
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const result = await submitPdfToIppPrinter({
     profile: {
       host: claimed.printer?.host,
@@ -276,7 +277,9 @@ const runDirectJob = async (claimed: any, reserve: typeof reserveGatewayAttempt)
     port: printerPort,
   });
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const socketResult = await sendRawPayloadToNetworkPrinter({
+    beforeWrite: assertOrdinarySubmissionOpen,
     ipAddress: printerIpAddress,
     port: printerPort,
     payload: payloadContent,
@@ -336,6 +339,7 @@ const runIppTestJob = async (claimed: any, reserve: typeof reserveGatewayAttempt
   const payloadHash = sha256Hex(pdf);
 
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const result = await submitPdfToIppPrinter({
     profile: {
       host: claimed.printer?.host,
@@ -409,7 +413,9 @@ const runDirectTestJob = async (claimed: any, reserve: typeof reserveGatewayAtte
     port: printerPort,
   });
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const socketResult = await sendRawPayloadToNetworkPrinter({
+    beforeWrite: assertOrdinarySubmissionOpen,
     ipAddress: printerIpAddress,
     port: printerPort,
     payload: payloadContent,

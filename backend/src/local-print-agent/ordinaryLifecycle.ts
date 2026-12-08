@@ -56,7 +56,7 @@ export const registerOrdinaryLifecycle = (app: Express, options: {
       return res.status(403).json({ error: "An authorized local shutdown proof is required." });
     }
     if (!options.beginStop()) {
-      return res.status(409).json({ error: "Ordinary shutdown is already in progress or a maintenance transition is active." });
+      return res.status(409).json({ error: "Ordinary shutdown is unavailable while another stop, maintenance transition, or incompatible print drain is active." });
     }
     res.status(202).json({ phase: "stopping" });
     options.drain();

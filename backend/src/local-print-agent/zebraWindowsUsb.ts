@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { promisify } from "util";
 import { guardWindowsSubmissionScript } from "./executionGenerationFence";
+import { assertOrdinarySubmissionOpen } from "./maintenanceFence";
 import type { ZebraExchange } from "./zebraHostVerification";
 
 export type ZebraUsbRuntime = {
@@ -103,6 +104,7 @@ const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, p
         "} finally { $connection.Close() }",
       ], stoppedGeneration, submissionGeneration),
     ].join(os.EOL), { flag: "wx", mode: 0o600 });
+    if (stoppedGeneration === undefined) assertOrdinarySubmissionOpen();
     const { stdout } = await promisify(execFile)(runtime.powershell, ["-NoProfile", "-NonInteractive", "-File", scriptPath,
       printerId, runtime.portName, runtime.windowsRuntimeDirectory, runtime.zebraLibraryDirectory, payloadPath,
       runtime.serial, runtime.firmware, runtime.driverVersion],
