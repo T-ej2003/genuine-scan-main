@@ -232,6 +232,37 @@ function Get-MscqrPayloadDigest([string]$Payload) {
   $sha=[Security.Cryptography.SHA256]::Create()
   try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines)))).Replace('-','').ToLowerInvariant() } finally {$sha.Dispose()}
 }
+function Stage-MscqrUpgradeWrapper($Journal, [string]$StageDirectory) {
+  # Extract only the renderer from the already hash-verified signed setup payload.
+  $setup = Join-Path $StageDirectory 'install-startup-task.ps1'
+  $parseErrors = $null
+  $tree = [System.Management.Automation.Language.Parser]::ParseFile($setup,[ref]$null,[ref]$parseErrors)
+  $renderer = @($tree.FindAll({param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-WrapperBody'
+  },$false))
+  if ($parseErrors.Count -or $renderer.Count -ne 1) { throw 'Target startup wrapper renderer is missing or invalid.' }
+  . ([scriptblock]::Create($renderer[0].Extent.Text))
+  $bin = [IO.Path]::GetDirectoryName($Journal.runtime)
+  $logDir = Join-Path ([IO.Path]::GetDirectoryName($bin)) 'logs'
+  # Escape literal percent characters in Windows paths for batch expansion.
+  $content = Get-WrapperBody -ExecutableCommand ('"' + $Journal.runtime.Replace('%','%%') + '"') `
+    -WorkingDirectory $bin.Replace('%','%%') -AgentVersion $Journal.expectedVersion -PinVersion `
+    -EnvironmentPath $Journal.environmentFile.Replace('%','%%') -LauncherPath $Journal.startup.Replace('%','%%') `
+    -AgentLogDirectory $logDir.Replace('%','%%') -AppOrigin '__MSCQR_WINDOWS_WRAPPER_UI_ORIGIN__'
+  $staged = Join-Path $StageDirectory 'start-local-print-agent.cmd'
+  Assert-MscqrPlainPath $staged
+  [IO.File]::WriteAllText($staged, $content + "`r`n", [Text.Encoding]::ASCII)
+  $Journal.targetWrapperSha256 = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash
+}
+
+function Assert-MscqrTargetWrapper($Journal, [string]$Path) {
+  Assert-MscqrPlainPath $Path
+  if ($Journal.targetWrapperSha256 -notmatch '^[a-fA-F0-9]{64}$' -or
+      (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Journal.targetWrapperSha256) {
+    throw 'Target startup wrapper hash mismatch.'
+  }
+}
+
 function Assert-MscqrBackupBindings($Journal) {
   $stateSource=@($Journal.stateDiscovery.candidates | Where-Object {$_.path -ieq $Journal.stateFile})
   if($stateSource.Count -ne 1 -or $stateSource[0].ownerSid -notin @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18') -or
@@ -616,7 +647,7 @@ function Invoke-MscqrUpgradeTransaction {
         if($journal.phase -notin @('COMMITTED','COMMITTED_FENCED','RESTORATION_VERIFIED','ABORTED')) {throw 'Interrupted upgrade requires reviewed recovery before a new attempt.'}
         $archive=Join-Path $root ('archive-'+[guid]::NewGuid().ToString('N'))
         Protect-MscqrDirectory $archive
-        $names=@('transaction.json','transaction.json.previous','backup','stage','displaced.exe')+@((Get-MscqrSetupFiles).Values | ForEach-Object {"$_.displaced"})
+        $names=@('transaction.json','transaction.json.previous','backup','stage','displaced.exe','displaced-launcher.cmd')+@((Get-MscqrSetupFiles).Values | ForEach-Object {"$_.displaced"})
         foreach($name in $names) {
           $sourcePath=[IO.Path]::GetFullPath((Join-Path $root $name));$targetPath=[IO.Path]::GetFullPath((Join-Path $archive $name))
           if(-not $sourcePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase) -or -not $targetPath.StartsWith($archive+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Invalid recovery archive path.'}
@@ -706,7 +737,7 @@ function Invoke-MscqrUpgradeTransaction {
           (Get-FileHash -LiteralPath (Join-Path $live 'unins000.exe')).Hash -ine $binding.uninstallerSha256 -or
           (Get-FileHash -LiteralPath (Join-Path $live 'unins000.dat')).Hash -ine $binding.uninstallDataSha256) {throw 'Previous uninstaller ownership binding mismatch.'}
       Invoke-MscqrMaintenance $auth 'consume' $binding
-      $journal = [pscustomobject]@{ phase='AUTHORIZED'; updatedAt=''; binding=$binding; runtime=$runtime; environmentFile=$environmentFile; stateFile=$StateFile; stateDiscovery=$StateDiscovery; startup=$StartupFile; startupHash=$startupHash; wrapper=$wrapper; wrapperHash=(Get-FileHash -LiteralPath $wrapper -Algorithm SHA256).Hash; expectedVersion=$Version; records=@(); dispatchJournal=$null; staged=''; protocol=$protocol; uninstall=$uninstall; localReleaseStarted=$false }
+      $journal = [pscustomobject]@{ phase='AUTHORIZED'; updatedAt=''; binding=$binding; runtime=$runtime; environmentFile=$environmentFile; stateFile=$StateFile; stateDiscovery=$StateDiscovery; startup=$StartupFile; startupHash=$startupHash; wrapper=$wrapper; wrapperHash=(Get-FileHash -LiteralPath $wrapper -Algorithm SHA256).Hash; expectedVersion=$Version; records=@(); dispatchJournal=$null; staged=''; targetWrapperSha256=''; protocol=$protocol; uninstall=$uninstall; localReleaseStarted=$false }
       Write-MscqrTransaction $journalPath $journal 'AUTHORIZED'
       $stage = Join-Path $root 'stage'
       Protect-MscqrDirectory $stage
@@ -714,6 +745,7 @@ function Invoke-MscqrUpgradeTransaction {
       $journal.staged = New-MscqrUpgradeStage -SourceFile $source -StageDirectory $stage -LiveDirectory $live -ExpectedSha256 $binding.targetSha256 -ExpectedSignerSubject $subject
       foreach($name in (Get-MscqrSetupFiles).Values) {[IO.File]::Copy((Join-Path $Payload $name),(Join-Path $stage $name),$false)}
       if((Get-MscqrPayloadDigest $stage) -cne $binding.payloadSha256) {throw 'Staged helper payload changed.'}
+      Stage-MscqrUpgradeWrapper $journal $stage
       Write-MscqrTransaction $journalPath $journal 'STAGED'
       $extras = [ordered]@{ wrapper=$wrapper; uninstaller=(Join-Path $live 'unins000.exe'); uninstallData=(Join-Path $live 'unins000.dat') }
       foreach($name in (Get-MscqrSetupFiles).Keys) {$extras[$name]=Join-Path $live (Get-MscqrSetupFiles)[$name]}
@@ -741,6 +773,8 @@ function Invoke-MscqrUpgradeTransaction {
             (Get-FileHash -LiteralPath $record.backup -Algorithm SHA256).Hash -ine $record.sha256) { throw 'Live state or backup changed; refusing shutdown.' }
       }
       if ((Get-FileHash -LiteralPath $journal.wrapper -Algorithm SHA256).Hash -ine $journal.wrapperHash) { throw 'Startup wrapper changed.' }
+      $stagedWrapper = Join-Path $root 'stage\start-local-print-agent.cmd'
+      Assert-MscqrTargetWrapper $journal $stagedWrapper
       Write-MscqrTransaction $journalPath $journal 'STOPPING'
       try {
         Stop-MscqrVerifiedRuntime $journal.runtime $journal.binding.sourceSha256
@@ -755,10 +789,14 @@ function Invoke-MscqrUpgradeTransaction {
           [IO.File]::Replace((Join-Path $root "stage\$name"),(Join-Path $live $name),(Join-Path $root "$name.displaced"))
         }
         Assert-MscqrSignedFile $journal.runtime $journal.binding.targetSha256
+        Assert-MscqrTargetWrapper $journal $stagedWrapper
+        [IO.File]::Replace($stagedWrapper,$journal.wrapper,(Join-Path $root 'displaced-launcher.cmd'))
+        Assert-MscqrTargetWrapper $journal $journal.wrapper
         Start-MscqrVerifiedRuntime $journal.wrapper
         $status = Wait-MscqrRuntime $journal
+        Assert-MscqrTargetWrapper $journal $journal.wrapper
         if ($status.protocolVersion -cne $journal.protocol) { throw 'Replacement protocol mismatch.' }
-        foreach ($record in $journal.records | Where-Object { $_.name -in @('state','environment','startup','wrapper') }) {
+        foreach ($record in $journal.records | Where-Object { $_.name -in @('state','environment','startup') }) {
           if ((Get-FileHash -LiteralPath $record.original -Algorithm SHA256).Hash -ine $record.sha256) { throw 'Persistent state changed during startup.' }
         }
         try {Invoke-MscqrMaintenance $auth 'verify' $journal.binding}
@@ -786,6 +824,7 @@ function Invoke-MscqrUpgradeTransaction {
       if ($journal.phase -notin @('VERIFIED','COMMITTED_FENCED')) { throw 'Unverified upgrade cannot commit.' }
       Assert-MscqrJournalBinding $journal $journalPath
       Assert-MscqrDispatchJournalLive $journal.dispatchJournal
+      Assert-MscqrTargetWrapper $journal $journal.wrapper
       $marker=Join-Path ([IO.Path]::GetDirectoryName($journal.stateFile)) 'maintenance-fence.json'
       $pending="$marker.release-pending"
       if (Test-Path -LiteralPath $pending) {

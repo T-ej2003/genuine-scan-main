@@ -10,6 +10,7 @@ on:
       - 'backend/scripts/create-connector-runtime-assets.mjs'
       - 'backend/src/services/connectorReleaseService.ts'
       - 'backend/tests/windowsConnector*test.ps1'
+      - 'backend/tests/windowsOrdinaryLifecycle.test.js'
       - 'backend/src/local-print-agent/**'
       - 'backend/tests/connectorDispatchJournal.test.js'
       - 'backend/tests/localPrintAgentWindows.test.js'
@@ -67,6 +68,8 @@ jobs:
           node backend/tests/localPrintAgentWindows.test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node backend/tests/connectorDispatchJournal.test.js
+      - name: Test Windows launcher lifecycle
+        run: node --test backend/tests/windowsOrdinaryLifecycle.test.js
       - name: Test dispatch journal preservation
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1

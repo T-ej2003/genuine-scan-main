@@ -390,13 +390,23 @@ function Get-WrapperBody {
   param(
     [string]$ExecutableCommand,
     [string]$WorkingDirectory,
-    [string]$AgentVersion
+    [string]$AgentVersion,
+    [string]$EnvironmentPath = $EnvFile,
+    [string]$LauncherPath = $StartupLauncher,
+    [string]$AgentLogDirectory = $LogDir,
+    [string]$AppOrigin = $WebAppOrigin,
+    [switch]$PinVersion
   )
 
+  $versionCommands = if ($PinVersion) {
+    "set `"PRINT_AGENT_VERSION=$AgentVersion`"`r`nset `"PRINT_AGENT_BUILD_VERSION=$AgentVersion`""
+  } else {
+    "if `"%PRINT_AGENT_VERSION%`"==`"`" set PRINT_AGENT_VERSION=$AgentVersion"
+  }
   return @"
 @echo off
-setlocal EnableExtensions
-set "ENV_FILE=$EnvFile"
+setlocal EnableExtensions DisableDelayedExpansion
+set "ENV_FILE=$EnvironmentPath"
 if exist "%ENV_FILE%" (
   for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%ENV_FILE%") do (
     if not "%%~A"=="" set "%%~A=%%~B"
@@ -404,9 +414,9 @@ if exist "%ENV_FILE%" (
 )
 if "%PRINT_AGENT_HOST%"=="" set PRINT_AGENT_HOST=127.0.0.1
 if "%PRINT_AGENT_PORT%"=="" set PRINT_AGENT_PORT=17866
-if "%PRINT_AGENT_VERSION%"=="" set PRINT_AGENT_VERSION=$AgentVersion
+$versionCommands
 if "%PRINT_AGENT_SESSION_MODE%"=="" set PRINT_AGENT_SESSION_MODE=websocket
-set "PRINT_AGENT_WEB_APP_ORIGIN=$WebAppOrigin"
+set "PRINT_AGENT_WEB_APP_ORIGIN=$AppOrigin"
 cd /d "$WorkingDirectory" || exit /b 1
 if "%~1"=="" goto run
 if /i "%~1"=="start" goto start
@@ -417,7 +427,7 @@ echo Usage: start-local-print-agent.cmd [start^|stop^|restart^|status] 1>&2
 exit /b 2
 
 :run
-$ExecutableCommand >> "$LogDir\agent.log" 2>&1
+$ExecutableCommand >> "$AgentLogDirectory\agent.log" 2>&1
 exit /b %errorlevel%
 
 :restart
@@ -425,7 +435,7 @@ $ExecutableCommand --lifecycle-stop >nul
 if errorlevel 1 exit /b %errorlevel%
 
 :start
-"%SystemRoot%\System32\wscript.exe" "$StartupLauncher"
+"%SystemRoot%\System32\wscript.exe" "$LauncherPath"
 if errorlevel 1 exit /b %errorlevel%
 $ExecutableCommand --lifecycle-wait
 exit /b %errorlevel%
@@ -501,7 +511,7 @@ function Install-PackagedAgentFiles {
   }
 
   $ExecutableCommand = """$TargetExe"""
-  $WrapperBody = Get-WrapperBody -ExecutableCommand $ExecutableCommand -WorkingDirectory $BinDir -AgentVersion $ResolvedVersion
+  $WrapperBody = Get-WrapperBody -ExecutableCommand $ExecutableCommand -WorkingDirectory $BinDir -AgentVersion $ResolvedVersion -PinVersion
   Set-Content -Path $Wrapper -Value $WrapperBody -Encoding ASCII
 }
 

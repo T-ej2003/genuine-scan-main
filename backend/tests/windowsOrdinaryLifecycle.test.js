@@ -74,6 +74,7 @@ if (process.argv[2] === "fixture") {
     const registrationId = randomUUID();
     const { buildPrinterAgentSessionPayload, verifyPrinterAgentPayloadSignature, signPrinterAgentPayload } =
       require("../dist/services/printerAgentSigningService");
+    const { LOCAL_PRINT_AGENT_SOURCE_VERSION: version } = require("../dist/local-print-agent/version");
     const sessions = [];
     const backend = http.createServer();
     const wss = new WebSocketServer({ server: backend });
@@ -97,7 +98,7 @@ if (process.argv[2] === "fixture") {
               payload: buildPrinterAgentSessionPayload({
                 messageType: frame.type, printerHealth: frame.printerHealth,
                 registrationId: hello ? null : registrationId, agentId, deviceFingerprint,
-                selectedPrinterId: mockQueue, connectorVersion: "2026.12.6.1",
+                selectedPrinterId: mockQueue, connectorVersion: version,
                 dispatchEvidenceVersion: hello ? 1 : null, nonce: frame.nonce, issuedAt: frame.issuedAt,
                 sessionId: hello ? null : session.id, messageSeq: hello ? null : frame.messageSeq,
               }),
@@ -124,7 +125,7 @@ if (process.argv[2] === "fixture") {
     Object.assign(env, {
       LOCALAPPDATA: root, APPDATA: root, USERPROFILE: root,
       PRINT_AGENT_HOST: "127.0.0.1", PRINT_AGENT_PORT: String(port),
-      PRINT_AGENT_VERSION: "2026.12.6.1", PRINT_AGENT_LOCK_DIR: path.join(root, "lock"),
+      PRINT_AGENT_VERSION: "2026.12.6.1", PRINT_AGENT_BUILD_VERSION: "2026.12.6.1", TEST_VERSION: version, PRINT_AGENT_LOCK_DIR: path.join(root, "lock"),
       PRINT_AGENT_STATE_FILE: identity, PRINT_AGENT_DISPATCH_JOURNAL_DIR: journal,
       TEST_INSTALLER: installer, TEST_ROOT: root, TEST_NODE: process.execPath, TEST_SCRIPT: __filename,
     });
@@ -152,14 +153,14 @@ if (process.argv[2] === "fixture") {
         "function Write-UpgradeLog {}",
         "foreach($name in @('Get-WrapperBody','Register-StartupLauncher')) { $node=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true); . ([scriptblock]::Create($node.Extent.Text)) }",
         "$cmd='\"{0}\" \"{1}\" fixture' -f $env:TEST_NODE,$env:TEST_SCRIPT",
-        "Get-WrapperBody $cmd $env:TEST_ROOT '2026.12.6.1' | Set-Content -LiteralPath $Wrapper -Encoding ASCII",
+        "Get-WrapperBody $cmd $env:TEST_ROOT $env:TEST_VERSION -PinVersion | Set-Content -LiteralPath $Wrapper -Encoding ASCII",
         "Register-StartupLauncher",
       ].join("; ")], { env, windowsHide: true });
       assert.equal((await invoke("status")).phase, "stopped");
       const starts = await Promise.all([invoke("start"), invoke("start")]);
       assert.deepEqual(starts.map(result => result.phase), ["running", "running"]);
       await waitFor(() => sessions[0]?.frames.some(frame => frame.type === "heartbeat"));
-      assert.equal((await invoke("status")).connected, true);
+      assert.deepEqual(await invoke("status"), { phase: "running", version, connected: true });
       const runtime = await fetch(local + "/lifecycle/status").then(res => res.json());
       const stop = (body, headers = {}) => fetch(local + "/lifecycle/stop", {
         method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),

@@ -172,6 +172,7 @@ const readWindowsAssetTemplate = (assetName) => {
   return fs
     .readFileSync(templatePath, "utf8")
     .replace(/__MSCQR_WEB_APP_BASE_URL__/g, webAppBaseUrl)
+    .replace(/__MSCQR_WINDOWS_WRAPPER_UI_ORIGIN__/g, new URL(webAppBaseUrl).origin)
     .replace(/__MSCQR_MAINTENANCE_API_ORIGIN__/g, buildMode.maintenanceOrigin)
     .replace(/__MSCQR_CONNECTOR_VERSION__/g, version);
 };

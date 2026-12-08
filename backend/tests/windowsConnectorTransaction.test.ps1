@@ -139,7 +139,7 @@ function Start-MscqrVerifiedRuntime {
 }
 function Wait-MscqrRuntime {
   param($Journal)
-  if ($script:injection -in @('verify','restore-verify','legacy-rollback','partial-unverified') -and $Journal.expectedVersion -ne '2026.6.26') { throw 'fixture replacement health failure (partial initialization is not verification)' }
+  if ($script:injection -in @('verify','restore-verify','legacy-rollback','partial-unverified') -and $Journal.expectedVersion -ne $script:sourceVersion) { throw 'fixture replacement health failure (partial initialization is not verification)' }
   if ($script:injection -eq 'restore-verify') { throw 'fixture restoration health failure' }
   if ($script:processes -ne 1) { throw 'fixture cardinality failure' }
   return [pscustomobject]@{protocolVersion='1'}
@@ -154,11 +154,15 @@ function Wait-MscqrBackendRelease {param($Auth,$Binding,$Attempts=12) return $sc
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mscqr-transaction-test-'+[guid]::NewGuid().ToString('N'))
 Protect-MscqrDirectory $fixture
 try {
-  foreach ($scenario in @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','legacy-rollback','legacy-interrupted','offline-success','offline-interrupted','offline-missing-startup','authorization','stage','backup-flush','extra-startup','stop','start','locked','locked-helper','journal-full','verify','partial-unverified','restore-verify','interrupted','interrupted-activated','corrupt','tampered-manifest','duplicate-record','changed-identity','concurrent')) {
+  foreach ($scenario in @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','legacy-rollback','legacy-interrupted','offline-success','offline-interrupted','offline-missing-startup','authorization','stage','backup-flush','extra-startup','stop','start','locked','locked-helper','journal-full','verify','partial-unverified','restore-verify','interrupted','interrupted-activated','corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher','concurrent')) {
     $offline=$scenario -like 'offline-*'
     $script:injection=$scenario; $script:consumed=$false; $script:processes=$(if($offline){0}else{1}); $script:backendReleased=$false; $script:failCommitStarts=0
     $script:sourceVersion=$(if($offline){'2026.11.6.2'}else{'2026.6.26'})
     $script:targetVersion=$(if($offline){'2026.11.19.1'}else{'2026.10.29.1'})
+    if ($scenario -in @('success','verify')) {
+      $script:sourceVersion='2026.12.6.1'
+      $script:targetVersion='2026.12.8.1'
+    }
     $case=Join-Path $fixture $scenario
     $live=Join-Path $case 'live'; $payload=Join-Path $case 'payload'
     New-Item -ItemType Directory -Path "$live\bin","$payload\bin" -Force | Out-Null
@@ -174,6 +178,7 @@ try {
       [IO.File]::WriteAllText((Join-Path $live $name),'old setup fixture')
       [IO.File]::WriteAllText((Join-Path $payload $name),'new setup fixture')
     }
+    Copy-Item -LiteralPath "$PSScriptRoot\..\local-print-agent\install\windows\install-startup-task.ps1" -Destination (Join-Path $payload 'install-startup-task.ps1') -Force
     [IO.File]::WriteAllText("$live\agent.env",'synthetic credentials')
     [IO.File]::WriteAllText("$live\bin\start-local-print-agent.cmd",'fixture startup wrapper')
     [IO.File]::WriteAllText($startup,"$live\bin\start-local-print-agent.cmd")
@@ -240,9 +245,10 @@ try {
       Write-MscqrTransaction $journal $record 'STOPPED'; $script:processes=0
       if($scenario -eq 'interrupted-activated') {[IO.File]::Replace("$case\connector-upgrade\stage\mscqr-local-print-agent.exe",$runtime,"$case\connector-upgrade\crash-displaced.exe")}
       Invoke-MscqrUpgradeTransaction -Phase Recover @args
-    } elseif($scenario -in @('corrupt','tampered-manifest','duplicate-record','changed-identity')) {
+    } elseif($scenario -in @('corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher')) {
       if($scenario -eq 'changed-identity') {[IO.File]::WriteAllText($state,'changed identity evidence')}
-      if($scenario -ne 'duplicate-record') {[IO.File]::WriteAllText("$case\connector-upgrade\backup\state.bak",'corrupt')}
+      if($scenario -eq 'tampered-launcher') {[IO.File]::AppendAllText("$case\connector-upgrade\stage\start-local-print-agent.cmd", 'tampered launcher')}
+      if($scenario -notin @('duplicate-record','tampered-launcher')) {[IO.File]::WriteAllText("$case\connector-upgrade\backup\state.bak",'corrupt')}
       if($scenario -eq 'duplicate-record') {
         $record=Get-Content $journal -Raw|ConvertFrom-Json
         $injected=($record.records | Where-Object name -eq 'runtime') | ConvertTo-Json | ConvertFrom-Json
@@ -311,6 +317,18 @@ try {
       } elseif(-not $failed) {throw 'verification failure did not fail upgrade'}
     }
     if($scenario -notin @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','offline-success') -and ((Get-Content $journal -Raw|ConvertFrom-Json).phase -ne 'RESTORATION_VERIFIED' -or (Get-FileHash $runtime).Hash -ne $binding.sourceSha256)) {throw 'operational restoration was not verified'}
+    $installedWrapper = Join-Path $live 'bin\start-local-print-agent.cmd'
+    $record = Get-Content $journal -Raw | ConvertFrom-Json
+    if ($record.phase -in @('COMMITTED','COMMITTED_FENCED')) {
+      if ((Get-FileHash -LiteralPath $installedWrapper).Hash -ine $record.targetWrapperSha256) {throw 'Upgraded wrapper differs from staged bytes'}
+      $wrapperText = [IO.File]::ReadAllText($installedWrapper)
+      foreach ($command in @('start','stop','restart','status')) {
+        if (!$wrapperText.Contains("goto $command")) {throw "Missing upgraded launcher operation $command"}
+      }
+      if (!$wrapperText.Contains("PRINT_AGENT_BUILD_VERSION=$script:targetVersion")) {throw 'Upgraded wrapper does not pin the target version'}
+    } elseif ((Get-FileHash -LiteralPath $installedWrapper).Hash -ine $binding.wrapperSha256) {
+      throw 'Rollback did not restore the original launcher'
+    }
     if($scenario -like 'legacy-*' -and (Test-Path -LiteralPath "$case\.mscqr\local-print-agent-state.json")){throw 'Legacy identity was silently migrated'}
     if($script:processes -ne $(if($scenario -eq 'offline-interrupted'){0}else{1}) -or (Get-FileHash $state).Hash -ne $binding.stateSha256 -or [IO.File]::ReadAllText("$live\unknown-pending.json") -ne 'preserve uncertain evidence' -or [IO.File]::ReadAllText("$journal.next") -ne 'unrelated recovery evidence') {throw 'identity, pending evidence or cardinality lost'}
     Write-Host "PASS transaction $scenario (external boundaries simulated)"

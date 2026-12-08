@@ -35,8 +35,8 @@ Printer Setup URL:
 __MSCQR_WEB_APP_BASE_URL__/printer-setup
 
 Ordinary Windows lifecycle (from the signed-in Windows account that installed the Connector):
-These commands require the launcher provided by this build. An existing-install
-upgrade keeps the previous launcher, which may not understand these arguments.
+A successful certified upgrade installs this launcher while retaining the existing
+Windows Startup registration.
 - STATUS: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" status
 - STOP: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" stop
 - START: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" start
