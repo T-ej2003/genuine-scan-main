@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { createHash, generateKeyPairSync } = require("node:crypto");
+const { createHash, generateKeyPairSync, randomUUID } = require("node:crypto");
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { tmpdir } = require("node:os");
@@ -235,6 +235,162 @@ test("no exact-reference fallback for an authorised legacy scope", async t => {
     binding:scope.slice(2,6),runtime:{...runtime,serial:"another printer"},send:()=>undefined,sendHeartbeat:async()=>undefined,
     legacyAuthorization:{scope,profile,admittedSourceSha:profile[6],checkpoints:buildCheckpoints(root),journalRoot:dir,native} }),/DEVICE_BINDING/);
 });
+
+
+const operatorFrame = (phase, approved, bound = scope, generation = challenge[4], requestId = randomUUID()) => ({
+  type: "print_legacy_clearance_operator_" + phase, requestId, scope: bound, generation,
+  profileSha256: legacyClearanceDigest(approved),
+});
+
+test("assisted Windows socket keeps a native submission barrier and holds isolation through durable activation",
+  { skip: process.platform !== "win32" }, async t => {
+    const {root, dir, files} = fixture(t);
+    const original = files.map(name => readFileSync(name));
+    const saved = Object.fromEntries(["PRINT_AGENT_STATE_FILE", "PRINT_AGENT_DISPATCH_JOURNAL_DIR"]
+      .map(name => [name, process.env[name]]));
+    process.env.PRINT_AGENT_STATE_FILE = path.join(root, "state.json");
+    process.env.PRINT_AGENT_DISPATCH_JOURNAL_DIR = dir;
+    t.after(() => {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      }
+    });
+    const guard = require("../dist/local-print-agent/executionGenerationFence");
+    const zebra = require("../dist/local-print-agent/zebraWindowsUsb");
+    const priorReadback = zebra.clearStoppedWindowsZebraBuffer;
+    const calls = [];
+    zebra.clearStoppedWindowsZebraBuffer = async (runtime, generation, jobs, mode) => {
+      calls.push({ runtime, generation, jobs, mode });
+      return { windowsJobs: jobs.map(({jobRef}) => [jobRef, "already-terminal"]),
+        beforeClear: [true,0,0,0], pausedAfterClear: [true,0,0,0], afterResume: [false,0,0,0] };
+    };
+    t.after(() => { zebra.clearStoppedWindowsZebraBuffer = priorReadback; });
+    const frames = [];
+    const iso = { evidenceSha256: "9".repeat(64), exclusiveFrom: new Date().toISOString() };
+    const approved = [...profile];
+    approved[8] = new Date(Date.now() - 60_000).toISOString();
+    approved[9] = new Date(Date.now() + 120_000).toISOString();
+    let closeCount = 0;
+    let refreshCount = 0;
+    const runtime = {
+      printerId: scope[6], serial: approved[5][0], portName: approved[5][2], firmware: approved[5][3],
+      driverVersion: approved[5][4], powershell: path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    };
+    const connect = sessionId => createWindowsRecoverySocket({
+      backendUrl: "http://127.0.0.1", sessionId, privateKeyPem, binding: scope.slice(2, 6),
+      runtime, send: frame => frames.push(frame), sendHeartbeat: async () => { refreshCount += 1; },
+      qualification: { scope, profile: approved, admittedSourceSha: approved[6], acquire: async () => {
+        assert.equal(guard.readWindowsExecutionState().fenced, true);
+        return { verify: async () => iso, close: async () => {
+          if (calls.length) assert.ok(guard.windowsLegacyClearanceCheckpoints().verify().activated);
+          closeCount += 1;
+        } };
+      } },
+    });
+    const first = connect(challenge[2]);
+    first.requestQuiescence();
+    await first.handle({type: "print_legacy_clearance_capability_accepted", profile: approved});
+    assert.deepEqual(frames.map(frame => frame.type), ["print_legacy_clearance_capability"]);
+    const abandoned = operatorFrame("prepare", approved);
+    await first.handle(abandoned);
+    assert.equal(frames.at(-1).type, "print_legacy_clearance_operator_prepared");
+    assert.equal(guard.readWindowsExecutionState().fenced,true);
+    assert.equal(guard.readWindowsExecutionState().stoppedJobId,undefined);
+    assert.throws(() => first.assertChunkGeneration(vectors.release[4]), /NOT_ACTIVATED/);
+    assert.throws(() => guard.bindWindowsStoppedGeneration(scope[7],challenge[4]), /LEGACY_BARRIER/);
+    await first.close();
+    assert.equal(closeCount,1);
+    assert.equal(guard.readWindowsExecutionState().fenced,true);
+    assert.equal(calls.length,0);
+
+    const successorSession = randomUUID();
+    const socket = connect(successorSession);
+    socket.requestQuiescence();
+    await socket.handle({type: "print_legacy_clearance_capability_accepted", profile: approved});
+    await assert.rejects(socket.handle({...abandoned, type: "print_legacy_clearance_operator_verify"}), /OPERATOR_BINDING/);
+    const prepare = operatorFrame("prepare", approved);
+    await socket.handle(prepare);
+    // A challenge is only requested after the authenticated operator trigger.
+    await socket.handle({ ...prepare, type: "print_legacy_clearance_operator_verify" });
+    assert.equal(frames.at(-1).type, "request_print_legacy_clearance");
+    const issued = [...challenge];
+    issued[2] = successorSession;
+    issued[5] = legacyClearanceDigest(approved);
+    issued[8] = new Date().toISOString();
+    issued[9] = new Date(Date.now() + 90_000).toISOString();
+    await socket.handle({type:"print_legacy_clearance_challenge", challenge:issued, obligations});
+    const envelope = frames.at(-1).envelopeBase64url;
+    const verified = require("../dist/services/legacyPrintClearanceWire").verifyLegacyClearanceProof(envelope, {
+      profile: approved, obligations, challenge: issued, currentAgentSessionId: issued[2], publicKeyPem, now: new Date(),
+    });
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].mode,"operator-cleared");
+    assert.equal(calls[0].jobs.length,obligations[3].filter(row => row[8]).length);
+    const release = [...vectors.release];
+    release[5] = legacyClearanceDigest(issued);
+    release[6] = legacyClearanceDigest(approved);
+    release[8] = verified.envelopeSha256;
+    release[9] = new Date().toISOString();
+    await socket.handle({type:"print_legacy_clearance_release",release});
+    assert.equal(closeCount,1);
+    assert.equal(refreshCount,0);
+    assert.equal(socket.awaitingLegacyActivation(),true);
+    assert.throws(() => socket.assertChunkGeneration(release[4]), /NOT_ACTIVATED/);
+    await socket.handle({type:"print_legacy_clearance_activated",
+      activation: ["mscqr.print.legacy-clearance-activated.v1",legacyClearanceDigest(release),issued[2],release[4]]});
+    assert.equal(closeCount,2);
+    assert.equal(refreshCount,1);
+    assert.equal(socket.awaitingLegacyActivation(),false);
+    assert.doesNotThrow(() => socket.assertChunkGeneration(release[4]));
+    assert.deepEqual(files.map(name => readFileSync(name)),original);
+  });
+
+for (const scenario of ["pending format","partial format","remaining label","lost isolation","expired challenge"]) {
+  test("operator acknowledgement cannot clear " + scenario, async t => {
+    const {root,dir} = fixture(t);
+    const frames = [];
+    const iso = {evidenceSha256:"a".repeat(64),exclusiveFrom:challenge[8]};
+    const checkpoints = buildCheckpoints(root);
+    let now = at;
+    let closed = 0;
+    let invoked = 0;
+    let protectedBeforeIsolation = false;
+    const socket = createLegacyClearanceSocket({ scope, profile, sessionId:challenge[2], admittedSourceSha:profile[6],
+      privateKeyPem, checkpoints, journalRoot:dir, current:()=>true, now:()=>now, send:frame=>frames.push(frame),
+      operator: {
+        protect: () => { protectedBeforeIsolation = true; },
+        acquire: async () => {
+          assert.equal(protectedBeforeIsolation,true);
+          return { verify:async()=>iso, close:async()=>{closed += 1;} };
+        },
+      },
+      native: async () => {
+        invoked += 1;
+        const before = [true, 0, 0, 0];
+        before[["pending format","partial format","remaining label"].indexOf(scenario) + 1] = 1;
+        return {device:profile[5],before,spool:[],
+          isolationSha256:iso.evidenceSha256,exclusiveFrom:iso.exclusiveFrom};
+      },
+    });
+    socket.advertise();
+    await socket.handle({type:"print_legacy_clearance_capability_accepted",profile});
+    const prepare = operatorFrame("prepare",profile);
+    await socket.handle(prepare);
+    if (scenario === "lost isolation") iso.evidenceSha256 = "b".repeat(64);
+    const verify = () => socket.handle({...prepare,type:"print_legacy_clearance_operator_verify"});
+    if (scenario === "lost isolation") await assert.rejects(verify(),/ISOLATION_CHANGED/);
+    else {
+      await verify();
+      if (scenario === "expired challenge") now = new Date(challenge[9]);
+      await assert.rejects(socket.handle({type:"print_legacy_clearance_challenge",challenge,obligations}),
+        scenario === "expired challenge" ? /CHALLENGE_BINDING/ : /OPERATOR_READBACK/);
+    }
+    assert.equal(invoked, ["lost isolation","expired challenge"].includes(scenario) ? 0 : 1);
+    assert.equal(closed,1);
+    assert.ok(!frames.some(frame => frame.type === "print_legacy_clearance_proof"));
+    assert.equal(socket.activatedGeneration(),undefined);
+  });
+}
 
 test("the native submission child reopens the exact activated successor ledger", {skip:process.platform !== "win32"}, t => {
   const {root} = fixture(t);

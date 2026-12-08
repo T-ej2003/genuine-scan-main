@@ -14,8 +14,8 @@ const mockQueue = "Ordinary lifecycle synthetic queue";
 const agent = "../dist/local-print-agent/";
 const digest = value => createHash("sha256").update(value).digest("hex");
 
-async function waitFor(fn) {
-  const deadline = Date.now() + 12_000;
+async function waitFor(fn, timeout = 12_000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await fn();
     if (value) return value;
@@ -53,7 +53,7 @@ if (process.argv[2] === "fixture") {
       return { printPath: "USB_RAW", labelLanguage: "ZPL", jobRef: "synthetic-spool-job" };
     };
     cups.waitForLocalPrintJobCompletion = async () => {
-      await waitFor(() => fs.existsSync(path.join(root, "finish-synthetic-operation")));
+      await waitFor(() => fs.existsSync(path.join(root, "finish-synthetic-operation")), 55_000);
       return { confirmed: false, confirmationUnavailable: true };
     };
   }
@@ -203,6 +203,7 @@ if (process.argv[2] === "fixture") {
       const heldDiscovery = path.join(root, "hold-heartbeat-discovery");
       fs.writeFileSync(heldDiscovery, "");
       await waitFor(() => fs.existsSync(path.join(root, "heartbeat-discovery-started")));
+      const stopStarted = performance.now();
       const pendingStop = invoke("stop");
       pendingStop.catch(() => undefined);
       await waitFor(async () => (await fetch(local + "/lifecycle/status").then(res => res.json())).phase === "stopping");
@@ -211,6 +212,14 @@ if (process.argv[2] === "fixture") {
       await waitFor(() => sessions[1].frames.some(frame => frame.type === "heartbeat" && frame.workAdmission === "draining"));
       assert.equal((await fetch(local + "/wake", { method: "POST" })).status, 409);
       sessions[1].ws.send(JSON.stringify({ ...job, testJobId: randomUUID() }));
+      // Cross the 35-second backend freshness budget while the accepted work
+      // is still active. The real Windows worker must keep signing heartbeats.
+      await delay(Math.max(0, 36_000 - (performance.now() - stopStarted)));
+      const draining = sessions[1].frames.filter(frame => frame.type === "heartbeat" && frame.workAdmission === "draining");
+      assert.ok(draining.length >= 3);
+      assert.ok(Date.now() - Date.parse(draining.at(-1).issuedAt) < 15_000);
+      assert.equal(sessions[1].closed, false);
+      assert.equal(fs.readFileSync(path.join(root, "mock-submissions"), "utf8"), "1\n");
       fs.writeFileSync(release, "");
       const terminal = await waitFor(() => sessions[1].frames.find(frame => frame.type === "test_completion_unavailable"));
       assert.equal(sessions[1].closed, false, "Stop must wait for server acceptance of outstanding progress");

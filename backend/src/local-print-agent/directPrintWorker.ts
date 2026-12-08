@@ -18,7 +18,7 @@ import {
 import { buildPrintPayloadDiagnostics } from "../printing/printPayloadSafety";
 import { randomOpaqueToken } from "./crypto";
 import { resolveLocalPrintAgentBuildVersion, resolveLocalPrintAgentVersion } from "./version";
-import { createWindowsRecoverySocket, readWindowsRecoveryConfig } from "./windowsRecoverySocket";
+import { createWindowsRecoverySocket, readWindowsRecoveryConfig, type WindowsLegacyQualification } from "./windowsRecoverySocket";
 import { createWindowsZebraUsbExchange } from "./zebraWindowsUsb";
 import { persistSignedPrintCompletion, type RecoveryBinding } from "./printRecoveryClient";
 
@@ -1690,7 +1690,8 @@ export const requestDirectPrintWake = (reason = "user_print_job_created") => {
   };
 };
 
-const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
+const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
+  qualifyLegacyRecovery?: (binding: RecoveryBinding) => WindowsLegacyQualification | undefined) => {
   let stopped = false;
   let activeSocket: WebSocket | null = null;
   let reconnectAttempt = 0;
@@ -1784,7 +1785,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
       );
       const ws = createPersistentSessionSocket(sessionUrl);
       activeSocket = ws;
-      const socketClosed = new Promise<void>(resolve => ws.once("close", () => resolve()));
+      let completeSocketClose: () => void;
+      const socketClosed = new Promise<void>(resolve => { completeSocketClose = resolve; });
       canDrainPersistentWork = () => !processing || heartbeatAdmission;
       activeMaintenanceClose = async () => {
         if (ordinaryConnectorStopping() && heartbeatAdmission) {
@@ -1801,11 +1803,15 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
         return socketClosed;
       };
 
-      const closeSession = () => {
-        recovery?.close();
+      const closeSession = async () => {
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
+        }
+        try { await recovery?.close(); }
+        catch {
+          stopped = true;
+          updatePersistentSessionStatus({ lastError: "Windows recovery isolation restoration requires inspection." });
         }
         if (activeSocket === ws) {
           activeSocket = null;
@@ -1827,8 +1833,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
         const finish = () => {
           if (finished) return;
           finished = true;
-          closeSession();
-          resolve();
+          void closeSession().finally(() => { completeSocketClose(); resolve(); });
         };
 
         ws.on("open", () => {
@@ -1897,7 +1902,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                   () => sendSessionMessage(ws, activeSession, selection.selectedPrinterId, {
                   type: "heartbeat",
                   ...(heartbeatAdmission ? { workAdmission: () => ordinaryConnectorStopping()
-                    ? "draining" : processing || activeSession.pendingProgress?.size || maintenanceFenced() ? "busy" : "ready" } : {}),
+                    ? "draining" : processing || activeSession.pendingProgress?.size || maintenanceFenced() ||
+                      recovery?.awaitingLegacyActivation() ? "busy" : "ready" } : {}),
                   ...recovery?.heartbeatFields(),
                   printerHealth: {
                     deviceName: os.hostname(),
@@ -1925,12 +1931,19 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               };
               if (recoveryConfig) {
                 recoveryBinding = [session.registrationId, selection.state.agentId, selection.state.deviceFingerprint, recoveryConfig.printerId];
-                recovery = createWindowsRecoverySocket({ backendUrl, binding: recoveryBinding, sessionId: session.sessionId,
-                  privateKeyPem: selection.state.privateKeyPem, runtime: recoveryConfig.runtime,
-                  send: message => {
-                    if (ws !== activeSocket || ws.readyState !== WebSocket.OPEN) throw new Error("Recovery session disconnected.");
-                    ws.send(JSON.stringify(message));
-                  }, sendHeartbeat: async () => { await sendHeartbeat?.(); } });
+                try {
+                  recovery = createWindowsRecoverySocket({ backendUrl, binding: recoveryBinding, sessionId: session.sessionId,
+                    qualification: qualifyLegacyRecovery?.(recoveryBinding), privateKeyPem: selection.state.privateKeyPem,
+                    runtime: recoveryConfig.runtime,
+                    send: message => {
+                      if (ws !== activeSocket || ws.readyState !== WebSocket.OPEN) throw new Error("Recovery session disconnected.");
+                      ws.send(JSON.stringify(message));
+                    }, sendHeartbeat: async () => { await sendHeartbeat?.(); } });
+                } catch {
+                  updatePersistentSessionStatus({ lastError: "Windows recovery qualification does not match this session." });
+                  ws.close();
+                  return;
+                }
                 void sendHeartbeat();
               }
               heartbeatTimer = startPersistentHeartbeatLoop(sendHeartbeat, PRINT_AGENT_SESSION_HEARTBEAT_MS);
@@ -2142,10 +2155,11 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
   return activeDirectPrintWorkerStop;
 };
 
-export const startDirectPrintWorker = (deferHeartbeat?: () => boolean) => {
+export const startDirectPrintWorker = (deferHeartbeat?: () => boolean,
+  qualifyLegacyRecovery?: (binding: RecoveryBinding) => WindowsLegacyQualification | undefined) => {
   if (activeDirectPrintWorkerStop) return activeDirectPrintWorkerStop;
   if (PRINT_AGENT_SESSION_MODE === "rest" || PRINT_AGENT_SESSION_MODE === "polling") {
     console.warn("PRINT_AGENT_SESSION_MODE legacy value ignored; persistent WebSocket session is required.");
   }
-  return startPersistentPrintSessionWorker(deferHeartbeat);
+  return startPersistentPrintSessionWorker(deferHeartbeat, qualifyLegacyRecovery);
 };

@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { withWindowsSubmissionMutex } from "./windowsMaintenanceDrain";
+import { legacyClearanceDigest, legacyClearanceGeneration, legacyClearanceScope } from "../services/legacyPrintClearanceWire";
 import { matchGenerationRelease, quiescenceStatement } from "../services/printRecoveryWire";
 import { createLegacyClearanceCheckpoints, legacyBarrierBinding } from "./legacyClearanceCheckpoints";
 
@@ -50,6 +51,38 @@ const replaceStop = (value: Stop, mustBeAbsent = false) => {
 };
 
 
+// The pre-operator barrier has the same scope and generation binding as the
+// later challenge. It contains no challenge lifetime or device evidence.
+export const protectWindowsLegacyRecovery = (rawScope: unknown, rawGeneration: unknown) => {
+  const scope = legacyClearanceScope.parse(rawScope);
+  const generation = legacyClearanceGeneration.parse(rawGeneration);
+  const binding = legacyClearanceDigest([scope, generation]);
+  const persist = (mustBeAbsent: boolean) => {
+    replaceStop({ version: 1, generation: "legacy-v1", legacyBinding: binding }, mustBeAbsent);
+    const reopened = readStop();
+    if (reopened.generation !== "legacy-v1" || reopened.legacyBinding !== binding || reopened.release) {
+      throw new Error("BARRIER_REOPEN_FAILED");
+    }
+  };
+  let stop: Stop;
+  try { stop = readStop(); }
+  catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" ||
+        fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw error;
+    persist(true);
+    return;
+  }
+  if (stop.generation === "legacy-v1") {
+    if (stop.release || stop.legacyBinding !== binding) throw new Error("LEGACY_STOP_BINDING");
+    return;
+  }
+  if (stop.release || stop.stoppedJobId !== scope[7] ||
+      (stop.generation !== "pending" && stop.generation !== generation)) {
+    throw new Error("LEGACY_STOP_BINDING");
+  }
+  persist(false);
+};
+
 export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceCheckpoints(
   path.join(stateDirectory(), "windows-legacy-clearance-v1"),
   () => {
@@ -58,26 +91,10 @@ export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceChec
     return stop.legacyBinding;
   },
   challenge => {
-    const binding = legacyBarrierBinding(challenge);
-    const marker: Stop = { version: 1, generation: "legacy-v1", legacyBinding: binding };
-    let stop: Stop;
-    try { stop = readStop(); }
-    catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" ||
-          fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw error;
-      // Historical cancelled work can predate live stop notices. The fully
-      // validated authenticated challenge supplies the fence binding.
-      replaceStop(marker, true);
-      return;
+    protectWindowsLegacyRecovery(challenge[3], challenge[4]);
+    if (fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1", "barrier.json"))) {
+      throw new Error("LEGACY_BARRIER_REQUIRES_RECONCILIATION");
     }
-    if (stop.generation === "legacy-v1") throw new Error("LEGACY_BARRIER_REQUIRES_RECONCILIATION");
-    if (stop.release || stop.stoppedJobId !== challenge[3][7] ||
-        (stop.generation !== "pending" && stop.generation !== challenge[4])) {
-      throw new Error("LEGACY_STOP_BINDING");
-    }
-    // No v1 stoppedJobId or generation is advertised from this marker. An
-    // older runtime sees a closed stop and cannot request a v1 release for it.
-    replaceStop(marker);
   },
 );
 // Only an authenticated, current server session may initiate Stop or record a release.
@@ -112,6 +129,7 @@ export const persistAuthenticatedWindowsStopNotice = (printJobId: string) => {
 
 export const bindWindowsStoppedGeneration = (printJobId: string, generation: string) => {
   const stop = readStop();
+  if (stop.generation === "legacy-v1") throw new Error("LEGACY_BARRIER_REQUIRES_RECONCILIATION");
   if (stop.stoppedJobId !== printJobId || stop.release || !/^(0|[1-9][0-9]{0,17})$/.test(generation) ||
       (stop.generation !== "pending" && stop.generation !== generation)) throw new Error("The challenge does not match the stopped job.");
   if (stop.generation === "pending") replaceStop({ ...stop, generation });

@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { bindWindowsStoppedGeneration, persistAuthenticatedWindowsRelease, persistAuthenticatedWindowsStopNotice,
-  readWindowsExecutionState } from "./executionGenerationFence";
+  protectWindowsLegacyRecovery, readWindowsExecutionState, windowsLegacyClearanceCheckpoints } from "./executionGenerationFence";
 import { createReceiptRecoverySession, hasPendingPrintReceipt, reconcileWindowsQuiescenceChallenge,
   type RecoveryBinding } from "./printRecoveryClient";
 import type { ZebraUsbRuntime } from "./zebraWindowsUsb";
 import { runUnfencedWork } from "./maintenanceFence";
 import { windowsSpoolWork } from "../services/printRecoveryWire";
 import { createLegacyClearanceSocket } from "./legacyClearanceSocket";
+import { createWindowsLegacyNativeProvider, drainWindowsLegacySubmissions } from "./windowsLegacyNativeClearance";
+
+type LegacyInput = Parameters<typeof createLegacyClearanceSocket>[0];
+export type WindowsLegacyQualification = Pick<LegacyInput, "scope" | "profile" | "admittedSourceSha"> & {
+  acquire: NonNullable<LegacyInput["operator"]>["acquire"];
+};
 
 const uuid = z.string().uuid();
 const challenge = z.object({ currentAgentSessionId: uuid, challengeId: uuid, nonce: z.string().length(43),
@@ -26,11 +32,29 @@ export const readWindowsRecoveryConfig = (queue: string) => {
 export const createWindowsRecoverySocket = (input: {
   backendUrl: string; binding: RecoveryBinding; sessionId: string; privateKeyPem: string; runtime: ZebraUsbRuntime;
   send: (message: Record<string, unknown>) => void; sendHeartbeat: () => Promise<void>;
+  qualification?: WindowsLegacyQualification;
   legacyAuthorization?: Omit<Parameters<typeof createLegacyClearanceSocket>[0], "current" | "sessionId" | "privateKeyPem" | "send">;
 }) => {
   type Ack = { challengeId: string; committedReceiptDigest: string };
   let open = true;
-  const legacyAuthorization = input.legacyAuthorization;
+  const qualification = input.qualification;
+  const legacyAuthorization = qualification ? {
+    scope: qualification.scope, profile: qualification.profile, admittedSourceSha: qualification.admittedSourceSha,
+    checkpoints: windowsLegacyClearanceCheckpoints(), native: createWindowsLegacyNativeProvider(input.runtime),
+    operator: {
+      protect: protectWindowsLegacyRecovery,
+      acquire: async (profile: WindowsLegacyQualification["profile"]) => {
+        const lease = await qualification.acquire(profile);
+        try {
+          await drainWindowsLegacySubmissions(input.runtime.powershell);
+          return lease;
+        } catch (error) {
+          await lease.close();
+          throw error;
+        }
+      },
+    },
+  } : input.legacyAuthorization;
   if (legacyAuthorization) {
     const scope = legacyAuthorization.scope;
     const device = legacyAuthorization.profile[5];
@@ -97,7 +121,13 @@ export const createWindowsRecoverySocket = (input: {
 
   return {
     heartbeatFields, assertChunkGeneration, requestReceipt, requestQuiescence,
-    close: () => { open = false; ack?.reject(new Error("Receipt socket disconnected.")); ack = undefined; },
+    awaitingLegacyActivation: () => Boolean(qualification && legacy && !legacy.activatedGeneration()),
+    close: () => {
+      open = false;
+      ack?.reject(new Error("Receipt socket disconnected."));
+      ack = undefined;
+      return legacy?.close();
+    },
     onError: (code: string) => {
       if (code === "print_receipt_recovery_denied" || code === "print_receipt_conflict") {
         ack?.reject(new Error("The server declined receipt recovery."));
@@ -110,6 +140,7 @@ export const createWindowsRecoverySocket = (input: {
       if (!open) return false;
       if (typeof frame.type === "string" && frame.type.startsWith("print_legacy_clearance_")) {
         if (!legacy || !await legacy.handle(frame)) throw new Error("LEGACY_CLEARANCE_NOT_AUTHORIZED");
+        if (qualification && frame.type === "print_legacy_clearance_activated") await input.sendHeartbeat();
         return true;
       }
       if (legacy && (frame.type === "print_quiescence_challenge" || frame.type === "print_generation_release")) {

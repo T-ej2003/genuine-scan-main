@@ -9,7 +9,7 @@ const text = z.string().min(1).regex(/^[^\u0000-\u001f\u007f]+$/u)
   .refine(value => value.trim() === value && Buffer.byteLength(value) <= 240);
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const sourceSha = z.string().regex(/^[a-f0-9]{40}$/);
-const generation = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
+export const legacyClearanceGeneration = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
 const utc = z.string().datetime({ precision: 3 })
   .refine(value => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
 const base64url = (size: number) => z.string().regex(/^[A-Za-z0-9_-]+$/).refine(value => {
@@ -18,10 +18,10 @@ const base64url = (size: number) => z.string().regex(/^[A-Za-z0-9_-]+$/).refine(
 });
 const nonce = base64url(32);
 const signature = base64url(64);
-const scope = z.tuple([id, id, id, text, text, id, text, id, id]);
+export const legacyClearanceScope = z.tuple([id, id, id, text, text, id, text, id, id]);
 const device = z.tuple([text, z.literal("ZT410-300dpi"), z.literal("USB001"), text, text, z.literal("ZEBRA_LINK_OS_USB_DRIVER")]);
 const spoolIdentity = z.tuple([text, text, utc]);
-const attempt = z.tuple([id, id, id, sha, generation.nullable(), utc, utc, utc, spoolIdentity.nullable(), sha]);
+const attempt = z.tuple([id, id, id, sha, legacyClearanceGeneration.nullable(), utc, utc, utc, spoolIdentity.nullable(), sha]);
 const count = z.number().int().min(0).max(2147483647);
 const status = z.tuple([z.boolean(), count, count, count]);
 const journalRow = z.tuple([id, id, z.string().regex(/^[a-f0-9]{64}\.json$/), sha, utc]);
@@ -29,17 +29,17 @@ const spoolResult = z.tuple([id, id, text, text, utc, z.enum(["CANCELLED", "ALRE
 
 export const legacyClearanceProfile = z.tuple([domain("profile"), id, id, id, text, device, sourceSha, sha, utc, utc]);
 export const legacyClearanceCapability = z.tuple([domain("capability"), id, text, text, id, id, sha, sourceSha, nonce, utc]);
-export const legacyClearanceObligations = z.tuple([domain("obligations"), scope, generation, z.array(attempt).min(1).max(128)]);
-export const legacyClearanceChallenge = z.tuple([domain("challenge"), id, id, scope, generation, sha, sha, nonce, utc, utc]);
+export const legacyClearanceObligations = z.tuple([domain("obligations"), legacyClearanceScope, legacyClearanceGeneration, z.array(attempt).min(1).max(128)]);
+export const legacyClearanceChallenge = z.tuple([domain("challenge"), id, id, legacyClearanceScope, legacyClearanceGeneration, sha, sha, nonce, utc, utc]);
 const journal = z.tuple([domain("journal"), sha, z.array(journalRow).min(1).max(128)]);
-const native = z.tuple([domain("native"), sha, sha, sha, sha, device, generation, sha, utc, utc, sha, utc, utc, utc,
+const native = z.tuple([domain("native"), sha, sha, sha, sha, device, legacyClearanceGeneration, sha, utc, utc, sha, utc, utc, utc,
   z.array(spoolResult).max(128), status, status, status]);
 const proof = z.tuple([domain("proof"), sha, sha, sha, sha, utc]);
 const envelope = z.tuple([proof, journal, native, signature]);
-export const legacyClearanceRelease = z.tuple([domain("release"), id, scope, generation, generation, sha, sha, sha, sha, utc])
+export const legacyClearanceRelease = z.tuple([domain("release"), id, legacyClearanceScope, legacyClearanceGeneration, legacyClearanceGeneration, sha, sha, sha, sha, utc])
   .refine(release => BigInt(release[4]) === BigInt(release[3]) + 1n);
-export const legacyClearanceActivation = z.tuple([domain("activation"), sha, id, id, id, generation, sha, nonce, utc]);
-export const legacyClearanceActivated = z.tuple([domain("activated"), sha, id, generation]);
+export const legacyClearanceActivation = z.tuple([domain("activation"), sha, id, id, id, legacyClearanceGeneration, sha, nonce, utc]);
+export const legacyClearanceActivated = z.tuple([domain("activated"), sha, id, legacyClearanceGeneration]);
 
 export const legacyClearanceDigest = (value: readonly unknown[]) =>
   createHash("sha256").update(recoveryWireBytes(value)).digest("hex");

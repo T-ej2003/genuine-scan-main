@@ -11,6 +11,7 @@ type Release = ReturnType<typeof legacyClearanceRelease.parse>;
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const barrierSchema = z.tuple([legacyClearanceChallenge, digest]);
+const isolationSchema = z.tuple([digest, digest, z.string().datetime({ precision: 3 })]);
 const proofSchema = z.tuple([digest, digest]);
 const releaseSchema = z.tuple([digest, legacyClearanceRelease]);
 const activatedSchema = z.tuple([digest, legacyClearanceActivated]);
@@ -71,7 +72,7 @@ export const createLegacyClearanceCheckpoints = (
   const verify = () => {
     if (!fs.lstatSync(directory).isDirectory()) throw new Error("INVALID_CHECKPOINT_DIRECTORY");
     const names = fs.readdirSync(directory);
-    if (names.some(name => !["barrier.json","native-start.json","proof.json","release.json","activated.json"].includes(name))) {
+    if (names.some(name => !["barrier.json","native-start.json","proof.json","operator-isolation.json","release.json","activated.json"].includes(name))) {
       throw new Error("INTERRUPTED_OR_UNKNOWN_CHECKPOINT");
     }
     const barrier = read("barrier.json", barrierSchema);
@@ -80,16 +81,18 @@ export const createLegacyClearanceCheckpoints = (
     }
     const started = read("native-start.json", digest);
     const proof = read("proof.json", proofSchema);
+    const isolation = read("operator-isolation.json", isolationSchema);
     const release = read("release.json", releaseSchema);
     const activated = read("activated.json", activatedSchema);
     const challenge = barrier.value[0];
     if (started && started.value !== barrier.digest || proof && (!started || proof.value[0] !== started.digest) ||
+        isolation && (!proof || isolation.value[0] !== proof.digest) ||
         release && (!proof || release.value[0] !== proof.digest || !releaseMatches(release.value[1], challenge, proof.value[1])) ||
         activated && (!release || activated.value[0] !== release.digest ||
           activated.value[1][1] !== legacyClearanceDigest(release.value[1]) || activated.value[1][3] !== release.value[1][4])) {
       throw new Error("CHECKPOINT_CHAIN_MISMATCH");
     }
-    return { barrier, started, proof, release, activated };
+    return { barrier, started, proof, isolation, release, activated };
   };
 
   function releaseMatches(release: Release, challenge: Challenge, proofDigest: string) {
@@ -123,6 +126,11 @@ export const createLegacyClearanceCheckpoints = (
       if (!started) throw new Error("NATIVE_CLEARANCE_NOT_STARTED");
       publish("proof.json", proofSchema, [started.digest, proofDigest]);
       return verify();
+    },
+    recordOperatorIsolation: (evidenceSha256: string, exclusiveFrom: string) => {
+      const { proof } = verify();
+      if (!proof) throw new Error("LEGACY_OPERATOR_PROOF_REQUIRED");
+      publish("operator-isolation.json", isolationSchema, [proof.digest, evidenceSha256, exclusiveFrom]);
     },
     recordRelease: (value: unknown, now = new Date()) => {
       const { barrier, proof } = verify();

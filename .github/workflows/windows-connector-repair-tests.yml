@@ -11,6 +11,10 @@ on:
       - 'backend/src/services/connectorReleaseService.ts'
       - 'backend/tests/windowsConnector*test.ps1'
       - 'backend/tests/windowsOrdinaryLifecycle.test.js'
+      - 'backend/tests/windowsLegacyClearanceNative.test.js'
+      - 'backend/tests/windowsExecutionGenerationFence.test.js'
+      - 'backend/tests/legacyPrintClearanceWire.test.js'
+      - 'backend/src/services/legacyPrintClearanceWire.ts'
       - 'backend/src/local-print-agent/**'
       - 'backend/tests/connectorDispatchJournal.test.js'
       - 'backend/tests/localPrintAgentWindows.test.js'
@@ -70,6 +74,8 @@ jobs:
           node backend/tests/connectorDispatchJournal.test.js
       - name: Test Windows launcher lifecycle
         run: node --test backend/tests/windowsOrdinaryLifecycle.test.js
+      - name: Test Windows same-printer clearance and generation barriers
+        run: node --test backend/tests/windowsLegacyClearanceNative.test.js backend/tests/windowsExecutionGenerationFence.test.js backend/tests/legacyPrintClearanceWire.test.js backend/tests/windowsPrintRecoveryWire.test.js
       - name: Test dispatch journal preservation
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1
