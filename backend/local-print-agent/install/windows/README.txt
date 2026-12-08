@@ -34,6 +34,21 @@ an upgrade or release its maintenance fence.
 Printer Setup URL:
 __MSCQR_WEB_APP_BASE_URL__/printer-setup
 
+Ordinary Windows lifecycle (from the signed-in Windows account that installed the Connector):
+- STATUS: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" status
+- STOP: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" stop
+- START: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" start
+- RESTART: "%LOCALAPPDATA%\MSCQR\local-print-agent\bin\start-local-print-agent.cmd" restart
+
+Before a scheduled shutdown, close backend admission and verify the relevant
+work has drained. STOP closes local acquisition and waits for active connector
+work before disconnecting. If it times out, use STATUS and contact Support if
+the Connector stays in the stopping state. RESTART starts only
+after a successful stop. Automatic sign-in startup stays enabled.
+These operations preserve registration, journals, receipts and execution
+restrictions. Resolve uncertain physical output through the approved recovery
+procedure.
+
 Optional advanced configuration:
 - %LOCALAPPDATA%\MSCQR\local-print-agent\agent.env
 

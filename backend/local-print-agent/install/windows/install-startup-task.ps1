@@ -407,8 +407,36 @@ if "%PRINT_AGENT_PORT%"=="" set PRINT_AGENT_PORT=17866
 if "%PRINT_AGENT_VERSION%"=="" set PRINT_AGENT_VERSION=$AgentVersion
 if "%PRINT_AGENT_SESSION_MODE%"=="" set PRINT_AGENT_SESSION_MODE=websocket
 set "PRINT_AGENT_WEB_APP_ORIGIN=$WebAppOrigin"
-cd /d "$WorkingDirectory"
+cd /d "$WorkingDirectory" || exit /b 1
+if "%~1"=="" goto run
+if /i "%~1"=="start" goto start
+if /i "%~1"=="stop" goto stop
+if /i "%~1"=="restart" goto restart
+if /i "%~1"=="status" goto status
+echo Usage: start-local-print-agent.cmd [start^|stop^|restart^|status] 1>&2
+exit /b 2
+
+:run
 $ExecutableCommand >> "$LogDir\agent.log" 2>&1
+exit /b %errorlevel%
+
+:restart
+$ExecutableCommand --lifecycle-stop >nul
+if errorlevel 1 exit /b %errorlevel%
+
+:start
+"%SystemRoot%\System32\wscript.exe" "$StartupLauncher"
+if errorlevel 1 exit /b %errorlevel%
+$ExecutableCommand --lifecycle-wait
+exit /b %errorlevel%
+
+:stop
+$ExecutableCommand --lifecycle-stop
+exit /b %errorlevel%
+
+:status
+$ExecutableCommand --lifecycle-status
+exit /b %errorlevel%
 "@
 }
 

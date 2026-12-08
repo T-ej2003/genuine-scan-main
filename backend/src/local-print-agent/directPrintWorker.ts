@@ -5,7 +5,7 @@ import type { IncomingMessage } from "http";
 
 import { listLocalPrinters, resolveDiscoveredPrinter, waitForLocalPrintJobCompletion } from "./cups";
 import { fenceDiagnosticDispatch, reserveAutomaticDispatch } from "./dispatchJournal";
-import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
+import { maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork, trackConnectorWork } from "./maintenanceFence";
 import { printLabel, validateZplPayloadForRawPrint } from "./render";
 import type { ZebraCompletionObservation, ZebraExchange } from "./zebraHostVerification";
 import { loadAgentState } from "./state";
@@ -1711,12 +1711,12 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
 
   const loop = async () => {
     while (!stopped) {
-      if (maintenanceCloseRequested) break;
+      if (maintenanceCloseRequested || ordinaryConnectorStopping()) break;
       const backendUrl = await resolveBackendUrl();
       const selection = backendUrl
         ? await resolveSelection().catch(() => ({ ok: false, reason: "printer_state_unavailable", selectedPrinterId: null } as const))
         : null;
-      if (maintenanceCloseRequested) break;
+      if (maintenanceCloseRequested || ordinaryConnectorStopping()) break;
       if (!backendUrl || !selection?.ok) {
         const reason = (selection?.ok === false && selection.reason) || "backend_connection_unavailable";
         const errors: Record<string, string> = {
@@ -1839,6 +1839,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               return;
             }
             if (payload?.type === "session_ready") {
+              if (ordinaryConnectorStopping()) return;
               if (session) { ws.close(); return; }
               session = {
                 sessionId: String(payload.sessionId || "").trim(),
@@ -1853,7 +1854,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               }
               reconnectAttempt = 0;
               const sendHeartbeat = () => {
-                if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.()) return;
+                if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.() || ordinaryConnectorStopping()) return;
                 const activeSession = session;
                 return runPersistentSelectionHeartbeat(selection.selectedPrinterId,
                   async () => (await loadAgentState()).selectedPrinterId || null,
@@ -1919,10 +1920,15 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
               });
               return;
             }
+            // During drain, accept only settlement of evidence already sent and
+            // authoritative restrictions from the backend.
+            if (ordinaryConnectorStopping() && payload?.type !== "print_receipt_committed" &&
+                payload?.type !== "print_execution_stopped") return;
             if (session && recovery && ws === activeSocket && ws.readyState === WebSocket.OPEN && !maintenanceFenced()) {
               try {
-                if (await recovery.handle(payload as Record<string, unknown>)) {
-                  if (!processing) recovery.requestQuiescence();
+                const currentRecovery = recovery;
+                if (await trackConnectorWork(() => currentRecovery.handle(payload as Record<string, unknown>))) {
+                  if (!processing && !ordinaryConnectorStopping()) currentRecovery.requestQuiescence();
                   return;
                 }
               } catch (error: unknown) {
@@ -1931,7 +1937,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 return;
               }
             }
-            if (maintenanceFenced()) return;
+            if (maintenanceFenced() || ordinaryConnectorStopping()) return;
             if (!session || processing || ws.readyState !== WebSocket.OPEN) return;
             const workSession = session;
             if (payload?.type === "test_fence_unknown") {
@@ -1955,7 +1961,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 updatePersistentSessionStatus({ lastError: "Could not safely close the original diagnostic." });
               } finally {
                 processing = false;
-                if (selectionReconnect || maintenanceFenced()) ws.close();
+                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
               }
               return;
             }
@@ -1969,7 +1975,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 console.error("persistent printer session test failed", { error: errorInfo(error).message || error });
               } finally {
                 processing = false;
-                if (selectionReconnect || maintenanceFenced()) ws.close();
+                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
               }
               return;
             }
@@ -2012,8 +2018,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean) => {
                 });
               } finally {
                 processing = false;
-                if (!maintenanceFenced()) recovery?.requestQuiescence();
-                if (selectionReconnect || maintenanceFenced()) ws.close();
+                if (!maintenanceFenced() && !ordinaryConnectorStopping()) recovery?.requestQuiescence();
+                if (selectionReconnect || maintenanceCloseRequested || maintenanceFenced()) ws.close();
               }
             }
           })();

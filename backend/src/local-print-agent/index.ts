@@ -42,7 +42,9 @@ import { randomOpaqueToken } from "./crypto";
 import { postInstallStatementSchema, signMaintenanceCheckpoint, signUpgradeDeviceChallenge, upgradeChallengeSchema } from "../services/connectorUpgradeDeviceProof";
 import { createHash } from "crypto";
 import { spawn } from "node:child_process";
-import { blockMaintenanceWork, completeMaintenanceFenceRelease, enterMaintenanceFence, maintenanceCheckpoint, maintenanceHoldPendingPath } from "./maintenanceFence";
+import { setTimeout as delay } from "node:timers/promises";
+import { registerOrdinaryLifecycle, runOrdinaryLifecycleCommand } from "./ordinaryLifecycle";
+import { blockMaintenanceWork, closeOrdinaryConnectorAdmission, completeMaintenanceFenceRelease, connectorWorkIdle, enterMaintenanceFence, maintenanceCheckpoint, maintenanceHoldPendingPath, ordinaryConnectorStopping } from "./maintenanceFence";
 import { afterMaintenanceResponse, createMaintenanceHold, maintenanceHoldStatus, readMaintenanceHoldTicket } from "./maintenanceHold";
 import { maintenanceApiOrigin, maintenanceUiOrigin } from "./maintenanceOrigins";
 import { windowsMaintenanceDrain } from "./windowsMaintenanceDrain";
@@ -118,24 +120,20 @@ const acquireSingleInstanceLock = () => {
     return { lockPath, fd: tryAcquire() };
   } catch (error: any) {
     if (error?.code !== "EEXIST") throw error;
-    let stale = false;
+    let existing: string | undefined;
     try {
-      const current = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-      const pid = Number(current?.pid || 0);
-      if (!pid || pid === process.pid) stale = true;
-      else {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          stale = true;
-        }
+      existing = fs.readFileSync(lockPath, "utf8");
+      const { pid } = JSON.parse(existing);
+      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid) process.kill(pid, 0);
+    } catch (reason) {
+      const code = (reason as NodeJS.ErrnoException).code;
+      // An incomplete lock can belong to a concurrent startup. Reclaim only
+      // a readable lock whose owner is known to have exited.
+      if (code === "ENOENT") return { lockPath, fd: tryAcquire() };
+      if (code === "ESRCH" && existing === fs.readFileSync(lockPath, "utf8")) {
+        fs.rmSync(lockPath, { force: true });
+        return { lockPath, fd: tryAcquire() };
       }
-    } catch {
-      stale = true;
-    }
-    if (stale) {
-      fs.rmSync(lockPath, { force: true });
-      return { lockPath, fd: tryAcquire() };
     }
     throw Object.assign(new Error("Another MSCQR Connector instance is already running."), { lockPath });
   }
@@ -282,9 +280,30 @@ if (cliArgs.has("--self-test")) {
     });
 }
 
+const lifecycleCommand = [...cliArgs].find(arg => arg.startsWith("--lifecycle-"));
+if (lifecycleCommand) {
+  if (cliArgs.size !== 1 || !["--lifecycle-status", "--lifecycle-stop", "--lifecycle-wait"].includes(lifecycleCommand)) {
+    console.error("Specify one supported connector lifecycle command.");
+    process.exit(2);
+  }
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("Invalid connector lifecycle port.");
+  const baseUrl = new URL("http://127.0.0.1");
+  baseUrl.hostname = HOST === "::1" ? "[::1]" : HOST;
+  baseUrl.port = String(PORT);
+  const operation = lifecycleCommand === "--lifecycle-stop" ? "stop" : lifecycleCommand === "--lifecycle-wait" ? "wait" : "status";
+  runOrdinaryLifecycleCommand(operation, baseUrl.origin, resolveSingleInstanceLockPath())
+    .then(status => { console.log(JSON.stringify(status)); process.exit(0); })
+    .catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : "Connector lifecycle command failed.");
+      process.exit(1);
+    });
+}
+
 let singleInstanceLock: { lockPath: string; fd: number } | null = null;
 try {
-  if (!cliArgs.has("--validate-state") && !cliArgs.has("--sign-upgrade-challenge")) singleInstanceLock = acquireSingleInstanceLock();
+  if (!lifecycleCommand && !cliArgs.has("--validate-state") && !cliArgs.has("--sign-upgrade-challenge")) {
+    singleInstanceLock = acquireSingleInstanceLock();
+  }
 } catch (error: any) {
   console.error(
     JSON.stringify({
@@ -313,14 +332,39 @@ const releaseSingleInstanceLock = () => {
 };
 
 process.once("exit", releaseSingleInstanceLock);
-process.once("SIGINT", () => {
-  releaseSingleInstanceLock();
-  process.exit(0);
-});
-process.once("SIGTERM", () => {
-  releaseSingleInstanceLock();
-  process.exit(0);
-});
+
+let server: ReturnType<typeof app.listen> | undefined;
+let stopGateway: (() => void) | undefined;
+let bridgeRestartScheduled = false;
+let bridgeOperations = 0;
+let bridgeStartup = true;
+
+const beginOrdinaryStop = () => {
+  if (ordinaryConnectorStopping() || bridgeRestartScheduled || bridgeOperations || bridgeStartup) return false;
+  closeOrdinaryConnectorAdmission();
+  stopGateway?.();
+  return true;
+};
+
+const drainOrdinaryStop = async () => {
+  while (!connectorWorkIdle()) await delay(25);
+  await stopDirectPrintAcquisition();
+  if (!directPrintSocketClosed()) throw new Error("The connector socket did not close.");
+  if (!server) { process.exit(0); }
+  server.close(() => process.exit(0));
+  server.closeIdleConnections();
+};
+
+const continueOrdinaryStop = () => {
+  void drainOrdinaryStop().catch(() => console.error("Ordinary shutdown could not complete. Work acquisition remains closed."));
+};
+
+const stopOnSignal = () => {
+  if (offlineUpgrade) { process.exit(0); }
+  if (beginOrdinaryStop()) continueOrdinaryStop();
+};
+process.on("SIGINT", stopOnSignal);
+process.on("SIGTERM", stopOnSignal);
 
 if (cliArgs.has("--initialize-state")) {
   if (cliArgs.size !== 1) {
@@ -354,7 +398,17 @@ app.use(rateLimit({
   handler: (_req, res) => res.status(429).set("Retry-After", "60").json({ success: false, error: "Too many connector requests. Retry in one minute." }),
 }));
 app.use(express.json({ limit: "1mb" }));
+if (!offlineUpgrade) registerOrdinaryLifecycle(app, {
+  version: AGENT_BUILD_VERSION,
+  connected: () => getPersistentPrintSessionStatus().connected,
+  stopping: ordinaryConnectorStopping,
+  beginStop: beginOrdinaryStop,
+  drain: continueOrdinaryStop,
+});
 app.use((req, res, next) => {
+  if (req.method === "POST" && ordinaryConnectorStopping()) {
+    return res.status(409).json({ success: false, error: "Connector is shutting down." });
+  }
   if (req.method === "POST" && !isAuthorizedConnectorUiOrigin(req.get("origin"))) {
     return res.status(403).json({ success: false, error: "This site is not authorized to change connector settings." });
   }
@@ -566,13 +620,13 @@ app.get("/maintenance/checkpoint", (_req, res) => {
   return res.json({ ...maintenanceCheckpoint(), socketClosed: directPrintSocketClosed() });
 });
 
-let bridgeRestartScheduled = false;
 for (const [operation, handler] of [["hold-ticket", bridge.ticket], ["hold-proof", bridge.proof], ["hold-finish", bridge.finish]] as const) {
   app.post(`/maintenance/${operation}`, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (!installedBridge || req.get("origin") !== maintenanceUiOrigin) {
       return res.status(403).json({ success: false, error: "The maintenance bridge is unavailable for this origin." });
     }
+    bridgeOperations += 1;
     try {
       const result = await handler(req.body);
       if ("restart" in result && result.restart) {
@@ -595,7 +649,7 @@ for (const [operation, handler] of [["hold-ticket", bridge.ticket], ["hold-proof
       return res.json({ success: true, data: result });
     } catch {
       return res.status(409).json({ success: false, error: "The exact Windows maintenance hold could not be verified." });
-    }
+    } finally { bridgeOperations -= 1; }
   });
 }
 
@@ -842,7 +896,7 @@ app.post("/print", async (_req, res) => {
   });
 });
 
-if (!cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.has("--initialize-state") &&
+if (!lifecycleCommand && !cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.has("--initialize-state") &&
     !cliArgs.has("--sign-upgrade-challenge")) {
   loadAgentState({ initialize: false }).then(async () => {
     if (offlineUpgrade) {
@@ -854,10 +908,11 @@ if (!cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.
       try { holdStartup = await bridge.recoverAtStartup(); }
       catch { holdStartup = "blocked"; blockMaintenanceWork(); stopDirectPrintAcquisition(); }
     }
-    app.listen(PORT, HOST, () => {
+    bridgeStartup = holdStartup === "verify-restart";
+    server = app.listen(PORT, HOST, () => {
       console.log(`MSCQR local print agent listening on http://${HOST}:${PORT}`);
       if (!offlineUpgrade && holdStartup === "normal") {
-        startGatewayWorker();
+        stopGateway = startGatewayWorker();
         startDirectPrintWorker();
       }
       if (holdStartup === "retry-request") startDirectPrintWorker();
@@ -866,10 +921,11 @@ if (!cliArgs.has("--self-test") && !cliArgs.has("--validate-state") && !cliArgs.
         startDirectPrintWorker(() => !verified);
         const until = Date.now() + 20_000;
         const timer = setInterval(() => {
-          if (Date.now() >= until) { clearInterval(timer); stopDirectPrintAcquisition(); return; }
+          if (Date.now() >= until) { clearInterval(timer); bridgeStartup = false; stopDirectPrintAcquisition(); return; }
           if (!getPersistentPrintSessionStatus().connected) return;
           clearInterval(timer);
-          void bridge.verifyRestart().then(() => { verified = true; startGatewayWorker(); }).catch(() => stopDirectPrintAcquisition());
+          void bridge.verifyRestart().then(() => { verified = true; stopGateway = startGatewayWorker(); })
+            .catch(() => stopDirectPrintAcquisition()).finally(() => { bridgeStartup = false; });
         }, 250);
       }
     });

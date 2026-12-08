@@ -1,7 +1,7 @@
 import os from "os";
 import { executeGatewayAttempt, flushGatewayPreDispatchFailures } from "./gatewayAttempt";
 import { reserveAutomaticDispatch } from "./dispatchJournal";
-import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
+import { maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork } from "./maintenanceFence";
 import { createHash } from "crypto";
 
 import { renderPdfLabelBuffer } from "../printing/pdfLabel";
@@ -463,17 +463,17 @@ export const runGatewayCycle = async (connectionType: GatewayConnectionType) => 
   return runUnfencedWork(async () => {
   const context = { gatewayId: GATEWAY_ID, backendUrl: BACKEND_URL, connectionType };
   await flushGatewayPreDispatchFailures(context, reportPreDispatchFailure);
-  if (maintenanceFenced()) return;
+  if (maintenanceFenced() || ordinaryConnectorStopping()) return;
   // A queued diagnostic owns this printer's physical evidence lease. Claim it
   // before the normal route, which must reject automatic work during the lease.
   const testJob = await claimTestJob();
-  if (!testJob && maintenanceFenced()) return;
+  if (!testJob && (maintenanceFenced() || ordinaryConnectorStopping())) return;
   const job = testJob || await claimNextJob(connectionType);
   if (!job) return;
-  if (maintenanceFenced()) {
+  if (maintenanceFenced() || ordinaryConnectorStopping()) {
     // The claim may have committed before the fence. Persist and report a
     // confirmed pre-dispatch failure instead of abandoning its backend lease.
-    await executeGatewayAttempt(context, job, async () => { throw new Error("Connector maintenance began before dispatch."); }, reportPreDispatchFailure);
+    await executeGatewayAttempt(context, job, async () => { throw new Error("Connector stopped acquiring work before dispatch."); }, reportPreDispatchFailure);
     return;
   }
   await executeGatewayAttempt(context, job, async reserve => {
@@ -501,10 +501,11 @@ export const startGatewayWorker = () => {
         if (maintenanceFenced()) break;
         const heartbeatData = await heartbeat(null);
         connectionType = (heartbeatData?.connectionType as GatewayConnectionType | undefined) || connectionType;
-        if (connectionType) {
+        if (!stopped && connectionType) {
           await runGatewayCycle(connectionType);
         }
       } catch (error: any) {
+        if (stopped) break;
         console.error("gateway worker cycle failed:", error);
         try {
           await heartbeat(error?.message || "Gateway worker cycle failed.");
