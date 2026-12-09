@@ -3,16 +3,24 @@ import { bindWindowsStoppedGeneration, persistAuthenticatedWindowsRelease, persi
   protectWindowsLegacyRecovery, readWindowsExecutionState, windowsLegacyClearanceCheckpoints } from "./executionGenerationFence";
 import { createReceiptRecoverySession, hasPendingPrintReceipt, reconcileWindowsQuiescenceChallenge,
   type RecoveryBinding } from "./printRecoveryClient";
-import type { ZebraUsbRuntime } from "./zebraWindowsUsb";
-import { runUnfencedWork } from "./maintenanceFence";
+import { clearStoppedWindowsZebraBuffer, observeReadyStoppedWindowsZebra, type ZebraUsbRuntime } from "./zebraWindowsUsb";
+import { ordinaryConnectorStopping, runUnfencedWork } from "./maintenanceFence";
 import { windowsSpoolWork } from "../services/printRecoveryWire";
 import { createLegacyClearanceSocket } from "./legacyClearanceSocket";
-import { createWindowsLegacyNativeProvider, drainWindowsLegacySubmissions } from "./windowsLegacyNativeClearance";
+import { assertWindowsLegacyDeviceBinding, createWindowsLegacyNativeProvider, drainWindowsLegacySubmissions } from "./windowsLegacyNativeClearance";
+
+import { createBoundedClearanceSocket, type BoundedWindowsQualification } from "./boundedClearanceSocket";
+import { readBoundedHostDispositions } from "./boundedHostDisposition";
 
 type LegacyInput = Parameters<typeof createLegacyClearanceSocket>[0];
-export type WindowsLegacyQualification = Pick<LegacyInput, "scope" | "profile" | "admittedSourceSha"> & {
+type StrictWindowsQualification = Pick<LegacyInput, "scope" | "profile" | "admittedSourceSha"> & {
   acquire: NonNullable<LegacyInput["operator"]>["acquire"];
 };
+
+export type WindowsLegacyQualification = StrictWindowsQualification | (Omit<BoundedWindowsQualification, "hostDispositions"> & {
+  policy: "bounded-v1";
+  hostEvidence: { directory: string; collectorPublicKeyPem: string };
+});
 
 const uuid = z.string().uuid();
 const challenge = z.object({ currentAgentSessionId: uuid, challengeId: uuid, nonce: z.string().length(43),
@@ -37,13 +45,21 @@ export const createWindowsRecoverySocket = (input: {
 }) => {
   type Ack = { challengeId: string; committedReceiptDigest: string };
   let open = true;
-  const qualification = input.qualification;
+  const bounded = input.qualification && "policy" in input.qualification ? input.qualification : undefined;
+  const qualification = input.qualification && "acquire" in input.qualification ? input.qualification : undefined;
+  if (bounded) {
+    const scope = bounded.scope;
+    assertWindowsLegacyDeviceBinding(input.runtime, bounded.profile[1]);
+    if (JSON.stringify(scope.slice(2, 6)) !== JSON.stringify(input.binding) || scope[6] !== input.runtime.printerId) {
+      throw new Error("BOUNDED_DEVICE_BINDING");
+    }
+  }
   const legacyAuthorization = qualification ? {
     scope: qualification.scope, profile: qualification.profile, admittedSourceSha: qualification.admittedSourceSha,
     checkpoints: windowsLegacyClearanceCheckpoints(), native: createWindowsLegacyNativeProvider(input.runtime),
     operator: {
       protect: protectWindowsLegacyRecovery,
-      acquire: async (profile: WindowsLegacyQualification["profile"]) => {
+      acquire: async (profile: StrictWindowsQualification["profile"]) => {
         const lease = await qualification.acquire(profile);
         try {
           await drainWindowsLegacySubmissions(input.runtime.powershell);
@@ -64,7 +80,23 @@ export const createWindowsRecoverySocket = (input: {
       throw new Error("LEGACY_CLEARANCE_DEVICE_BINDING");
     }
   }
-  const legacy = legacyAuthorization && createLegacyClearanceSocket({
+  const legacy = bounded ? createBoundedClearanceSocket({
+    ...bounded, privateKeyPem: input.privateKeyPem, sessionId: input.sessionId,
+    current: () => open && !ordinaryConnectorStopping(), send: input.send,
+    drain: () => drainWindowsLegacySubmissions(input.runtime.powershell),
+    hostDispositions: obligations => readBoundedHostDispositions(bounded.hostEvidence.directory,
+      bounded.hostEvidence.collectorPublicKeyPem, obligations),
+    observeCleared: async () => {
+      const readback = await clearStoppedWindowsZebraBuffer(input.runtime, "legacy-v1", [], "bounded-operator-cleared");
+      if (JSON.stringify(readback.beforeClear) !== "[true,0,0,0]" ||
+          JSON.stringify(readback.pausedAfterClear) !== "[true,0,0,0]" ||
+          JSON.stringify(readback.afterResume) !== "[false,0,0,0]" || readback.windowsJobs.length) {
+        throw new Error("BOUNDED_ZEBRA_NOT_CLEARED");
+      }
+      return readback;
+    },
+    observeReady: () => observeReadyStoppedWindowsZebra(input.runtime, "legacy-v1"),
+  }) : legacyAuthorization && createLegacyClearanceSocket({
     ...legacyAuthorization, sessionId: input.sessionId, privateKeyPem: input.privateKeyPem,
     current: () => open, send: input.send,
   });
@@ -121,7 +153,7 @@ export const createWindowsRecoverySocket = (input: {
 
   return {
     heartbeatFields, assertChunkGeneration, requestReceipt, requestQuiescence,
-    awaitingLegacyActivation: () => Boolean(qualification && legacy && !legacy.activatedGeneration()),
+    awaitingLegacyActivation: () => Boolean((bounded || qualification) && legacy && !legacy.activatedGeneration()),
     close: () => {
       open = false;
       ack?.reject(new Error("Receipt socket disconnected."));
@@ -140,7 +172,7 @@ export const createWindowsRecoverySocket = (input: {
       if (!open) return false;
       if (typeof frame.type === "string" && frame.type.startsWith("print_legacy_clearance_")) {
         if (!legacy || !await legacy.handle(frame)) throw new Error("LEGACY_CLEARANCE_NOT_AUTHORIZED");
-        if (qualification && frame.type === "print_legacy_clearance_activated") await input.sendHeartbeat();
+        if ((bounded || qualification) && frame.type === "print_legacy_clearance_activated") await input.sendHeartbeat();
         return true;
       }
       if (legacy && (frame.type === "print_quiescence_challenge" || frame.type === "print_generation_release")) {

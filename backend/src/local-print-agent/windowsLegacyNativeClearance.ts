@@ -19,14 +19,18 @@ export const drainWindowsLegacySubmissions = async (powershell: string) => {
 };
 
 // The socket owns the lease from operator preparation through activation.
-export const createWindowsLegacyNativeProvider = (
-  runtime: ZebraUsbRuntime,
-): QualifiedLegacyNativeProvider => async input => {
-  if (process.platform !== "win32" || runtime.printerId !== input.profile[4] ||
-      runtime.serial !== input.profile[5][0] || runtime.portName !== input.profile[5][2] ||
-      runtime.firmware !== input.profile[5][3] || runtime.driverVersion !== input.profile[5][4]) {
+export const assertWindowsLegacyDeviceBinding = (
+  runtime: ZebraUsbRuntime, profile: Parameters<QualifiedLegacyNativeProvider>[0]["profile"],
+) => {
+  if (process.platform !== "win32" || runtime.printerId !== profile[4] ||
+      runtime.serial !== profile[5][0] || runtime.portName !== profile[5][2] ||
+      runtime.firmware !== profile[5][3] || runtime.driverVersion !== profile[5][4]) {
     throw new Error("LEGACY_CLEARANCE_DEVICE_BINDING");
   }
+};
+
+export const createWindowsLegacyNativeProvider = (runtime: ZebraUsbRuntime): QualifiedLegacyNativeProvider => async input => {
+  assertWindowsLegacyDeviceBinding(runtime, input.profile);
   const check = () => {
     if (!input.isSessionCurrent() || Date.now() >= Date.parse(input.challenge[9])) throw new Error("LEGACY_CLEARANCE_SESSION_CLOSED");
   };

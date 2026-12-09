@@ -6,26 +6,31 @@ import {
   legacyClearanceActivated, legacyClearanceChallenge, legacyClearanceDigest, legacyClearanceRelease,
 } from "../services/legacyPrintClearanceWire";
 
-type Challenge = ReturnType<typeof legacyClearanceChallenge.parse>;
-type Release = ReturnType<typeof legacyClearanceRelease.parse>;
+export type StrictChallenge = ReturnType<typeof legacyClearanceChallenge.parse>;
+type StrictRelease = ReturnType<typeof legacyClearanceRelease.parse>;
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const barrierSchema = z.tuple([legacyClearanceChallenge, digest]);
 const isolationSchema = z.tuple([digest, digest, z.string().datetime({ precision: 3 })]);
 const proofSchema = z.tuple([digest, digest]);
-const releaseSchema = z.tuple([digest, legacyClearanceRelease]);
-const activatedSchema = z.tuple([digest, legacyClearanceActivated]);
 const absent = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 
-export const legacyBarrierBinding = (challenge: Challenge) => legacyClearanceDigest([challenge[3], challenge[4]]);
+export const legacyBarrierBinding = (challenge: StrictChallenge) => legacyClearanceDigest([challenge[3], challenge[4]]);
 
 // The old stop marker stays fenced even after a legacy acknowledgement. It is
 // never converted into a v1 release or removed by this implementation.
-export const createLegacyClearanceCheckpoints = (
+export const createClearanceCheckpoints = <
+  C extends readonly [string, string, string, StrictChallenge[3], ...string[]],
+  R extends readonly [string, string, StrictRelease[2], ...string[]],
+  A extends readonly [string, string, string, string],
+>(
+  contracts: { challenge: z.ZodType<C>; release: z.ZodType<R>; activated: z.ZodType<A>; binding: (challenge: C) => string },
   directory: string,
   readStopBinding: () => string,
-  persistStopBinding: (challenge: Challenge) => void,
+  persistStopBinding: (challenge: C) => void,
 ) => {
+  const barrierSchema = z.tuple([contracts.challenge, digest]);
+  const releaseSchema = z.tuple([digest, contracts.release]);
+  const activatedSchema = z.tuple([digest, contracts.activated]);
   const read = <T>(name: string, schema: z.ZodType<T>) => {
     const filename = path.join(directory, name);
     let before: fs.Stats;
@@ -76,7 +81,7 @@ export const createLegacyClearanceCheckpoints = (
       throw new Error("INTERRUPTED_OR_UNKNOWN_CHECKPOINT");
     }
     const barrier = read("barrier.json", barrierSchema);
-    if (!barrier || barrier.value[1] !== legacyBarrierBinding(barrier.value[0]) || readStopBinding() !== barrier.value[1]) {
+    if (!barrier || barrier.value[1] !== contracts.binding(barrier.value[0]) || readStopBinding() !== barrier.value[1]) {
       throw new Error("MISSING_OR_CHANGED_BARRIER");
     }
     const started = read("native-start.json", digest);
@@ -95,7 +100,7 @@ export const createLegacyClearanceCheckpoints = (
     return { barrier, started, proof, isolation, release, activated };
   };
 
-  function releaseMatches(release: Release, challenge: Challenge, proofDigest: string) {
+  function releaseMatches(release: R, challenge: C, proofDigest: string) {
     return legacyClearanceDigest(release[2]) === legacyClearanceDigest(challenge[3]) &&
       release[3] === challenge[4] && release[5] === legacyClearanceDigest(challenge) &&
       release[6] === challenge[5] && release[7] === challenge[6] && release[8] === proofDigest &&
@@ -104,10 +109,10 @@ export const createLegacyClearanceCheckpoints = (
 
   return {
     verify,
-    establish: (challenge: Challenge, now = new Date()) => {
+    establish: (challenge: C, now = new Date()) => {
       if (!(Date.parse(challenge[8]) <= +now && +now < Date.parse(challenge[9]))) throw new Error("EXPIRED_CHALLENGE");
       persistStopBinding(challenge);
-      const binding = legacyBarrierBinding(challenge);
+      const binding = contracts.binding(challenge);
       if (readStopBinding() !== binding) throw new Error("BARRIER_REOPEN_FAILED");
       publish("barrier.json", barrierSchema, [challenge, binding]);
       const state = verify();
@@ -134,7 +139,7 @@ export const createLegacyClearanceCheckpoints = (
     },
     recordRelease: (value: unknown, now = new Date()) => {
       const { barrier, proof } = verify();
-      const release = legacyClearanceRelease.parse(value);
+      const release = contracts.release.parse(value);
       if (!proof || !releaseMatches(release, barrier.value[0], proof.value[1]) || Date.parse(release[9]) > +now) {
         throw new Error("RELEASE_BINDING");
       }
@@ -143,7 +148,7 @@ export const createLegacyClearanceCheckpoints = (
     },
     recordActivated: (value: unknown, session: string) => {
       const { release } = verify();
-      const ack = legacyClearanceActivated.parse(value);
+      const ack = contracts.activated.parse(value);
       if (!release || ack[1] !== legacyClearanceDigest(release.value[1]) || ack[2] !== session || ack[3] !== release.value[1][4]) {
         throw new Error("ACTIVATED_BINDING");
       }
@@ -157,3 +162,9 @@ export const createLegacyClearanceCheckpoints = (
     },
   };
 };
+
+
+export const createLegacyClearanceCheckpoints = (
+  directory: string, readStopBinding: () => string, persistStopBinding: (challenge: StrictChallenge) => void,
+) => createClearanceCheckpoints({ challenge: legacyClearanceChallenge, release: legacyClearanceRelease,
+  activated: legacyClearanceActivated, binding: legacyBarrierBinding }, directory, readStopBinding, persistStopBinding);

@@ -22,7 +22,7 @@ export type WindowsWork = { jobRef: string; documentName?: string; submittedAt?:
 type HostReadback = { paused: number; formats: number; partial: number; remaining: number };
 
 const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, payload: Buffer,
-  stoppedGeneration?: string, submissionGeneration?: string, operatorCleared = false) => {
+  stoppedGeneration?: string, submissionGeneration?: string, operatorCleared = false, observeReady = false, bounded = false) => {
   if (process.platform !== "win32" || !printerId || printerId !== runtime.printerId ||
       runtime.portName !== "USB001" || !/^[A-Z0-9]+$/i.test(runtime.serial) || !runtime.firmware || !runtime.driverVersion ||
       ![runtime.powershell, runtime.zebraLibraryDirectory, runtime.windowsRuntimeDirectory].every(value => path.isAbsolute(value))) {
@@ -38,6 +38,10 @@ const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, p
       ...guardWindowsSubmissionScript([
         "$queue = Get-Printer -Name $PrinterId -ErrorAction Stop",
         "if ($queue.Name -cne $PrinterId -or $queue.PortName -cne $PortName) { throw 'Zebra USB queue identity changed.' }",
+        ...(bounded ? [
+          "$aliases = @(Get-Printer -ErrorAction Stop | Where-Object { ($_.PortName -split ',\\s*') -contains $PortName })",
+          "if ($aliases.Count -ne 1 -or $aliases[0].Name -cne $PrinterId) { throw 'Competing Windows queue on the registered USB port.' }",
+        ] : []),
         "$version = [uint64](Get-PrinterDriver -Name $queue.DriverName -ErrorAction Stop).DriverVersion",
         "$versionText = (48,32,16,0 | ForEach-Object { ($version -shr $_) -band 65535 }) -join '.'",
         "if ($versionText -cne $DriverVersion) { throw 'The registered Zebra driver version changed.' }",
@@ -64,7 +68,10 @@ const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, p
         "    return @{ paused = [int]$one[2]; formats = [int]$one[4]; partial = [int]$one[7]; remaining = [int]$two[8] }",
         "  }",
         "  $before = Read-ZebraHostStatus",
-        ...(stoppedGeneration === undefined ? [
+        ...(observeReady ? [
+          "  $live = @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count",
+          "  @{ status = $before; queueWork = $live; observedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } | ConvertTo-Json -Depth 3 -Compress",
+        ] : stoppedGeneration === undefined ? [
           "  if (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { throw 'The Zebra Windows queue is not empty.' }",
           "  if ($before.paused -ne 0 -or $before.formats -ne 0 -or $before.partial -ne 0 -or $before.remaining -ne 0) { throw 'The Zebra device is not idle and ready for the qualified path.' }",
           "  $reply = $connection.SendAndWaitForResponse([IO.File]::ReadAllBytes($Payload), 8000, 500, $null)",
@@ -102,10 +109,11 @@ const runWindowsZebraUsb = async (runtime: ZebraUsbRuntime, printerId: string, p
           "  $after = Read-ZebraHostStatus",
           "  if ($after.paused -ne 1 -or $after.formats -ne 0 -or $after.partial -ne 0 -or $after.remaining -ne 0) { throw 'The stopped Zebra did not demonstrate an empty buffer.' }",
           "  if (@(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { throw 'Windows queue changed during device clearance.' }",
+          "  $pausedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')",
           "  $connection.Write([Text.Encoding]::ASCII.GetBytes('~PS'))",
           "  $resumed = Read-ZebraHostStatus",
           "  if ($resumed.paused -ne 0 -or $resumed.formats -ne 0 -or $resumed.partial -ne 0 -or $resumed.remaining -ne 0 -or @(Get-PrintJob -PrinterName $PrinterId -ErrorAction Stop).Count -ne 0) { throw 'The resumed Zebra or Windows queue has unresolved work.' }",
-          "  @{ before = $before; after = $after; resumed = $resumed; windowsJobs = $dispositions } | ConvertTo-Json -Depth 5 -Compress",
+          "  @{ before = $before; after = $after; resumed = $resumed; windowsJobs = $dispositions; pausedAt = $pausedAt; readyAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } | ConvertTo-Json -Depth 5 -Compress",
         ]),
         "} finally { $connection.Close() }",
       ], stoppedGeneration, submissionGeneration),
@@ -132,7 +140,7 @@ export const createWindowsZebraUsbExchange = (runtime: ZebraUsbRuntime, generati
 };
 
 export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, stoppedGeneration: string,
-  work: readonly WindowsWork[], mode: "operator-cleared" | "automatic" = "automatic") => {
+  work: readonly WindowsWork[], mode: "operator-cleared" | "bounded-operator-cleared" | "automatic" = "automatic") => {
   const prefix = `winspool-id:${runtime.printerId}:`;
   if (!stoppedGeneration || work.length > 128 || new Set(work.map(item => item.jobRef)).size !== work.length ||
       work.some(item => !item.jobRef.startsWith(prefix) || !/^[1-9][0-9]{0,9}$/.test(item.jobRef.slice(prefix.length)) ||
@@ -140,10 +148,10 @@ export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, s
           (!item.documentName || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(item.submittedAt ?? ""))))) {
     throw new Error("The exact stopped generation and Windows work set are required.");
   }
-  const reply: { before: HostReadback; after: HostReadback; resumed: HostReadback;
+  const reply: { before: HostReadback; after: HostReadback; resumed: HostReadback; pausedAt: string; readyAt: string;
     windowsJobs: [string, "cancelled" | "already-terminal"][] } =
     JSON.parse(await runWindowsZebraUsb(runtime, runtime.printerId, Buffer.from(JSON.stringify(work)),
-      stoppedGeneration, undefined, mode === "operator-cleared"));
+      stoppedGeneration, undefined, mode !== "automatic", false, mode === "bounded-operator-cleared"));
   const tuple = (value: HostReadback) => {
     if (![0, 1].includes(value.paused) || ![value.formats, value.partial, value.remaining].every(n => Number.isSafeInteger(n) && n >= 0)) {
       throw new Error("Invalid Windows Zebra readback.");
@@ -153,5 +161,15 @@ export const clearStoppedWindowsZebraBuffer = async (runtime: ZebraUsbRuntime, s
   if (reply.windowsJobs.length !== work.length || !work.every(item => reply.windowsJobs.some(([ref]) => ref === item.jobRef))) {
     throw new Error("The Windows spool reconciliation did not cover the work set.");
   }
-  return { windowsJobs: reply.windowsJobs, beforeClear: tuple(reply.before), pausedAfterClear: tuple(reply.after), afterResume: tuple(reply.resumed) };
+  return { windowsJobs: reply.windowsJobs, pausedAt: reply.pausedAt, readyAt: reply.readyAt, beforeClear: tuple(reply.before), pausedAfterClear: tuple(reply.after), afterResume: tuple(reply.resumed) };
+};
+
+export const observeReadyStoppedWindowsZebra = async (runtime: ZebraUsbRuntime, stoppedGeneration: string) => {
+  const result: { status: HostReadback; queueWork: number; observedAt: string } = JSON.parse(await runWindowsZebraUsb(runtime, runtime.printerId,
+    Buffer.alloc(0), stoppedGeneration, undefined, false, true, true));
+  const { status } = result;
+  if (result.queueWork !== 0 || status.paused !== 0 || status.formats !== 0 || status.partial !== 0 || status.remaining !== 0) {
+    throw new Error("BOUNDED_ZEBRA_NOT_READY");
+  }
+  return result.observedAt;
 };

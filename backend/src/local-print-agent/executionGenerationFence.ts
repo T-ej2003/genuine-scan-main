@@ -3,9 +3,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { withWindowsSubmissionMutex } from "./windowsMaintenanceDrain";
+import { boundedRecoveryActivated, boundedRecoveryChallenge, boundedRecoveryRelease } from "../services/boundedPrintRecoveryWire";
 import { legacyClearanceDigest, legacyClearanceGeneration, legacyClearanceScope } from "../services/legacyPrintClearanceWire";
 import { matchGenerationRelease, quiescenceStatement } from "../services/printRecoveryWire";
-import { createLegacyClearanceCheckpoints, legacyBarrierBinding } from "./legacyClearanceCheckpoints";
+import { createClearanceCheckpoints, createLegacyClearanceCheckpoints } from "./legacyClearanceCheckpoints";
 
 const stateDirectory = () => path.dirname(path.resolve(process.env.PRINT_AGENT_STATE_FILE ||
   path.join(os.homedir(), ".mscqr", "local-print-agent-state.json")));
@@ -13,7 +14,7 @@ const stopFile = () => path.join(stateDirectory(), "windows-execution-stop.json"
 
 type Proof = ReturnType<typeof quiescenceStatement.parse>;
 type Release = ReturnType<typeof matchGenerationRelease>;
-type Stop = { version: 1; generation: string; legacyBinding?: string; proof?: Proof; proofSession?: string; release?: Release;
+type Stop = { version: 1; generation: string; legacyBinding?: string; executionPolicy?: "bounded-v1"; proof?: Proof; proofSession?: string; release?: Release;
   stoppedJobId?: string; challengeId?: string; challengeExpiry?: string; usedChallenges?: string[] };
 const readStop = (): Stop => {
   const current = JSON.parse(fs.readFileSync(stopFile(), "utf8"));
@@ -27,7 +28,7 @@ export const readWindowsExecutionState = () => {
       registrationId: stop.release?.[1], printerId: stop.release?.[4] };
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      if (fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw new Error("LEGACY_STOP_MISSING");
+      if (fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1")) || fs.existsSync(boundedDirectory())) throw new Error("LEGACY_STOP_MISSING");
       return null;
     }
     throw error;
@@ -53,14 +54,18 @@ const replaceStop = (value: Stop, mustBeAbsent = false) => {
 
 // The pre-operator barrier has the same scope and generation binding as the
 // later challenge. It contains no challenge lifetime or device evidence.
-export const protectWindowsLegacyRecovery = (rawScope: unknown, rawGeneration: unknown) => {
+const boundedDirectory = () => path.join(stateDirectory(), "windows-legacy-clearance-v1", "bounded-v1");
+const boundedBinding = (scope: ReturnType<typeof legacyClearanceScope.parse>, generation: string) =>
+  legacyClearanceDigest(["mscqr.print.bounded-recovery-local-barrier.v1", scope, generation]);
+
+export const protectWindowsLegacyRecovery = (rawScope: unknown, rawGeneration: unknown, bounded = false) => {
   const scope = legacyClearanceScope.parse(rawScope);
   const generation = legacyClearanceGeneration.parse(rawGeneration);
-  const binding = legacyClearanceDigest([scope, generation]);
+  const binding = bounded ? boundedBinding(scope, generation) : legacyClearanceDigest([scope, generation]);
   const persist = (mustBeAbsent: boolean) => {
-    replaceStop({ version: 1, generation: "legacy-v1", legacyBinding: binding }, mustBeAbsent);
+    replaceStop({ version: 1, generation: "legacy-v1", legacyBinding: binding, ...(bounded ? { executionPolicy: "bounded-v1" } : {}) }, mustBeAbsent);
     const reopened = readStop();
-    if (reopened.generation !== "legacy-v1" || reopened.legacyBinding !== binding || reopened.release) {
+    if (reopened.generation !== "legacy-v1" || reopened.legacyBinding !== binding || reopened.release || (reopened.executionPolicy === "bounded-v1") !== bounded) {
       throw new Error("BARRIER_REOPEN_FAILED");
     }
   };
@@ -68,12 +73,12 @@ export const protectWindowsLegacyRecovery = (rawScope: unknown, rawGeneration: u
   try { stop = readStop(); }
   catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" ||
-        fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1"))) throw error;
+        fs.existsSync(path.join(stateDirectory(), "windows-legacy-clearance-v1")) || fs.existsSync(boundedDirectory())) throw error;
     persist(true);
     return;
   }
   if (stop.generation === "legacy-v1") {
-    if (stop.release || stop.legacyBinding !== binding) throw new Error("LEGACY_STOP_BINDING");
+    if (stop.release || stop.legacyBinding !== binding || (stop.executionPolicy === "bounded-v1") !== bounded) throw new Error("LEGACY_STOP_BINDING");
     return;
   }
   if (stop.release || stop.stoppedJobId !== scope[7] ||
@@ -87,7 +92,7 @@ export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceChec
   path.join(stateDirectory(), "windows-legacy-clearance-v1"),
   () => {
     const stop = readStop();
-    if (stop.generation !== "legacy-v1" || stop.release || !stop.legacyBinding) throw new Error("LEGACY_STOP_MISSING");
+    if (stop.generation !== "legacy-v1" || stop.release || !stop.legacyBinding || stop.executionPolicy) throw new Error("LEGACY_STOP_MISSING");
     return stop.legacyBinding;
   },
   challenge => {
@@ -97,6 +102,35 @@ export const windowsLegacyClearanceCheckpoints = () => createLegacyClearanceChec
     }
   },
 );
+export const windowsBoundedClearanceCheckpoints = (challengeDigest: string) => {
+  if (!/^[0-9a-f]{64}$/.test(challengeDigest)) throw new Error("BOUNDED_CHECKPOINT_ID");
+  return createClearanceCheckpoints({
+    challenge: boundedRecoveryChallenge, release: boundedRecoveryRelease, activated: boundedRecoveryActivated,
+    binding: challenge => boundedBinding(challenge[3], challenge[4]),
+  }, path.join(boundedDirectory(), challengeDigest), () => {
+    const stop = readStop();
+    if (stop.generation !== "legacy-v1" || stop.executionPolicy !== "bounded-v1" || stop.release || !stop.legacyBinding) {
+      throw new Error("BOUNDED_STOP_MISSING");
+    }
+    return stop.legacyBinding;
+  }, challenge => {
+    if (legacyClearanceDigest(challenge) !== challengeDigest) throw new Error("BOUNDED_CHECKPOINT_ID");
+    protectWindowsLegacyRecovery(challenge[3], challenge[4], true);
+  });
+};
+
+const activatedBoundedCheckpoint = (generation: string) => {
+  if (!fs.lstatSync(boundedDirectory()).isDirectory()) throw new Error("BOUNDED_CHECKPOINT_DIRECTORY");
+  const matches = fs.readdirSync(boundedDirectory()).flatMap(name => {
+    if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("BOUNDED_CHECKPOINT_ID");
+    const checkpoint = windowsBoundedClearanceCheckpoints(name).verify();
+    if (legacyClearanceDigest(checkpoint.barrier.value[0]) !== name) throw new Error("BOUNDED_CHECKPOINT_ID");
+    return checkpoint.activated && checkpoint.release?.value[1][4] === generation ? [checkpoint] : [];
+  });
+  if (matches.length !== 1) throw new Error("BOUNDED_GENERATION_NOT_ACTIVATED");
+  return matches[0];
+};
+
 // Only an authenticated, current server session may initiate Stop or record a release.
 export const persistWindowsExecutionStop = (generation: string) => {
   if (!generation || generation.length > 256) throw new Error("Invalid stopped execution generation.");
@@ -180,14 +214,16 @@ export const guardWindowsSubmissionScript = (body: string[], stoppedGeneration?:
   const legacyMarker = submissionGeneration !== undefined && fs.existsSync(file) && readStop().generation === "legacy-v1";
   const legacyGuard = (() => {
     if (!legacyMarker) return null;
-    const { barrier, started, proof, release, activated } = windowsLegacyClearanceCheckpoints().verify();
+    const bounded = readStop().executionPolicy === "bounded-v1";
+    const { barrier, started, proof, release, activated } = bounded
+      ? activatedBoundedCheckpoint(submissionGeneration!) : windowsLegacyClearanceCheckpoints().verify();
     if (!started || !proof || !release || !activated || release.value[1][4] !== submissionGeneration) {
       throw new Error("LEGACY_GENERATION_NOT_ACTIVATED");
     }
     const bytes = fs.readFileSync(file);
     const marker = JSON.parse(bytes.toString("utf8"));
     if (marker.version !== 1 || marker.generation !== "legacy-v1" || marker.release ||
-        marker.legacyBinding !== legacyBarrierBinding(barrier.value[0])) throw new Error("LEGACY_STOP_MISSING");
+        marker.legacyBinding !== barrier.value[1]) throw new Error("LEGACY_STOP_MISSING");
     const markerDigest = createHash("sha256").update(bytes).digest("hex");
     // Verify the exact checkpoint chain again under the submission locks.
     return [
