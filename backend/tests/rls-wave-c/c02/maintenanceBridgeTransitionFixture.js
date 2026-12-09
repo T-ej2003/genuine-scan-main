@@ -1,6 +1,5 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const repository = path.resolve(__dirname, "../../../..");
@@ -19,7 +18,6 @@ const catalogue = `SELECT jsonb_object_agg(p.proname, jsonb_build_object(
 const readBase = (sha, file) => execFileSync("git", ["show", `${sha}:${directory}/${file}`], {
   cwd: repository, encoding: "utf8",
 });
-const current = readFileSync(path.join(repository, directory, sourceFile), "utf8");
 
 const definitions = (file, gateFile) => signatures.map((signature, i) => {
   const name = signature.split("(")[0];
@@ -60,7 +58,9 @@ module.exports = function certifyMaintenanceBridge({ admin, psql, json, denied }
   const mergedBridge = "4f03dca98702d5ba6a61e9651c849ebce20120bd";
   const mergedDefinitions = readBase(mergedBridge, sourceFile);
   const bridgeSql = definitions(mergedDefinitions, mergedDefinitions);
-  assert.equal(definitions(current, current), bridgeSql, "the recovery successor must retain the exact bridge definitions");
+  const recoveryPredecessor = readBase("d921356f530d3011c7151a1b89e0f27d356397bb", sourceFile);
+  assert.equal(definitions(recoveryPredecessor, recoveryPredecessor), bridgeSql,
+    "the reviewed recovery predecessor must retain the exact bridge definitions");
   const snapshot = () => json(admin, catalogue);
   const checkpointSnapshot = () => json(admin, `SELECT jsonb_build_object(
     'table', c.oid, 'owner', c.relowner, 'acl', c.relacl,
@@ -69,6 +69,7 @@ module.exports = function certifyMaintenanceBridge({ admin, psql, json, denied }
     'checkpoints', (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(s) ORDER BY key)::text,''),'UTF8')),'hex')
       FROM public."SystemCheckpoint" s))
     FROM pg_class c WHERE c.oid='public."SystemCheckpoint"'::regclass`);
+  psql(admin, `BEGIN; ${installDefinitions(bridgeSql)} COMMIT;`);
   const bridge = snapshot();
   psql(admin, `BEGIN; ${installDefinitions(previousSql)} COMMIT;`);
   const predecessor = snapshot();

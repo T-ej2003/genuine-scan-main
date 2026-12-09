@@ -3856,7 +3856,9 @@
       "command": "SELECT",
       "columns": [
         "printJobId",
-        "printSessionId"
+        "printSessionId",
+        "registrationId",
+        "status"
       ],
       "grantee": "mscqr_rls_cert_auth_owner",
       "ownerIdentity": "identity-auth-function-owner"

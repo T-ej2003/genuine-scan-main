@@ -1130,7 +1130,7 @@ const printingOwnerPrivileges = [
   ["PrintItem","UPDATE",["printSessionId","state","pipelineState","issueSequence","attemptCount","deviceJobRef","dispatchMetadata","confirmationEvidence","issuedAt","dispatchedAt","agentAckedAt","confirmationDeadlineAt","printConfirmedAt","frozenAt","failedAt","failureReason","updatedAt"]],
   ["PrintItemEvent","SELECT",["printItemId"]],
   ["PrintItemEvent","INSERT",["id","printItemId","eventType","previousState","nextState","details","actorUserId","createdAt"]],
-  ["PrintJobChunk","SELECT",["printJobId","printSessionId"]],
+  ["PrintJobChunk","SELECT",["printJobId","printSessionId","registrationId","status"]],
   ["PrintAuditEvent","SELECT",["id","batchId","printJobId","qrCodeId","eventType","actorId","metadata","createdAt"]],
   ["PrintAuditEvent","INSERT",["id","batchId","printJobId","qrCodeId","eventType","actorId","metadata","createdAt"]],
   ["PrintReissueRequest","SELECT",["id","originalPrintJobId","replacementPrintJobId","requestedByUserId","approvedByUserId","licenseeId","manufacturerId","batchId","requestedByRole","targetApproverRole","quantity","affectedRangeStart","affectedRangeEnd","status","reason","decisionNote","approvalReferenceId","rejectionReason","approvedAt","rejectedAt","executedAt","createdAt","updatedAt"]],
@@ -1182,8 +1182,15 @@ const printingOwnerPolicies = [
   ["PrintItem","UPDATE",`(${printingSession} AND ${printingOperation}='printing-job-control' AND "printSessionId"=${printingSessionRowId}) OR (${printingRetirementRead} AND "printSessionId"=${printingSessionRowId} AND id=${printingItemId}) OR (${printingSession} AND ${printingOperation}='printing-reissue' AND "printSessionId" IN (current_setting('app.printing_original_session_id',true),${printingSessionRowId})) OR (${printingConnector} AND "printSessionId"=${printingSessionRowId}) OR ${printingWorker}`],
   ["PrintItemEvent","SELECT",`${printingSession} AND ${printingOperation}='printing-reissue' AND "printItemId" IN (SELECT pi.id FROM public."PrintItem" pi WHERE pi."printSessionId"=current_setting('app.printing_original_session_id',true))`],
   ["PrintItemEvent","INSERT",`(${printingConnector} OR (${printingWorker} AND ${printingOperation}='printing-worker-recover_unsubmitted')) AND "printItemId"=${printingItemId}`],
-  ["PrintJobChunk","SELECT",`${printingSession} AND ${printingOperation}='printing-reissue' AND ("printJobId"=${printingJobId} OR "printSessionId"=current_setting('app.printing_original_session_id',true))`],
-  ["PrintAuditEvent","SELECT",`${printingSession} AND "batchId"=${printingBatchId}`],
+  ["PrintJobChunk","SELECT",`${printingSession} AND ((${printingOperation}='printing-reissue' AND
+    ("printJobId"=${printingJobId} OR "printSessionId"=current_setting('app.printing_original_session_id',true)))
+    OR (${printingOperation}='printing-printer-admin-maintenance_inventory' AND "registrationId"=${printingRegistrationId}))`],
+  ["PrintAuditEvent","SELECT",`(${printingSession} AND "batchId"=${printingBatchId}) OR (
+    "eventType"='PRINT_TERMINAL_RECONCILED' AND (
+      (${printingSession} AND ${printingOperation} IN ('printing-create-job','printing-readiness')
+        AND "actorId"=current_setting('app.printing_user_id',true))
+      OR (${printingConnector} AND ${printingOperation}='printing-connector-claim'
+        AND metadata->>'printerId'=${printingPrinterId} AND metadata->>'registrationId'=${printingRegistrationId})))`],
   ["PrintAuditEvent","INSERT",`${printingSession} OR (${printingConnector} AND "printJobId"=${printingJobId}) OR (${printingWorker} AND "printJobId"=${printingJobId})`],
   ["PrintReissueRequest","SELECT",`${printingSession} AND (${printingOperation}='printing-readiness' OR id=${printingReissueId} OR "batchId"=${printingBatchId})`],
   ["PrintReissueRequest","INSERT",`${printingSession} AND ${printingOperation}='printing-reissue' AND id=${printingReissueId}`],

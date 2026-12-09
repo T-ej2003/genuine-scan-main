@@ -18,6 +18,14 @@ PR910 implements the [versioned legacy proof contract](legacy-print-execution-cl
 
 ## Release and recovery boundary
 
+### Terminal reconciliation in disposable environments
+
+An authenticated manufacturer administrator can use the existing maintenance hold for a stopped run with acknowledged historical work and a missing spool reference. After stopping the run, inspect and segregate earlier output and complete the supported printer maintenance. Confirm those steps and accept the risk of delayed output in the Recovery Centre. The same registration must sign fresh observations at both verification and release. The hold serializes release with new acquisition. An active helper, nonterminal spool chunk, competing work, changed inventory, or failed observation blocks release.
+
+The transaction records an audit decision for the original run and registration. It preserves the original job, item, QR binding, journal and both UNKNOWN outcomes. Under this policy, the prior-run scheduling check requires that decision before independently eligible work can continue. The existing strict and bounded proof paths retain their evidence requirements.
+
+The test path requires `MSCQR_TERMINAL_PRINT_RECONCILIATION=true` in a development or test backend and `VITE_TERMINAL_PRINT_RECONCILIATION=true` in the development frontend. The production route refuses the policy, and the existing production successor remains byte-identical. A separately approved and certified successor and same-printer acceptance are required before rollout.
+
 One application PR and one narrowly bound SQL successor. Existing backend and frontend rollout. Retain workers and connector artifacts. Before authorizing an inverse after new writes, verify that no pending or released generation would be interpreted under the predecessor's weaker coverage rule. Stop and retain containment if that cannot be established.
 
 No historical Stop or recovery was executed during implementation. Physical qualification, deployed device configuration and the exact stopped-run QR binding still need separately authorized readback or acceptance. Native discovery samples showed four of 18 commands exceeding the existing 1,500 ms deadline. The relationship to WebSocket closure remains unverified.

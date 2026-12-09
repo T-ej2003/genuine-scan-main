@@ -103,9 +103,10 @@ describe("Printing Recovery Centre", () => {
 
   it.each([
     { samePrinter: true, priorJobRecoveryRequired: false, status: "Ready to continue" },
+    { samePrinter: true, priorJobRecoveryRequired: false, status: "Ready to continue", terminal: true },
     { samePrinter: false, priorJobRecoveryRequired: false, status: "Waiting for verification" },
     { samePrinter: true, priorJobRecoveryRequired: true, status: "Blocked by earlier work" },
-  ])("shows $status for the activated run and current printer", async ({ samePrinter, priorJobRecoveryRequired, status }) => {
+  ])("shows $status for the reconciled run and current printer", async ({ samePrinter, priorJobRecoveryRequired, status, terminal }) => {
     vi.mocked(useManufacturerPrinterRuntime).mockReturnValue({
       scope: "manufacturer-scope",
       snapshot: {
@@ -120,11 +121,15 @@ describe("Printing Recovery Centre", () => {
     } as unknown as NonNullable<ReturnType<typeof useManufacturerPrinterRuntime>>);
     vi.mocked(apiClient.listPrintJobs).mockResolvedValue({ success: true, data: [{
       ...runFixture, status: "STOPPED", printer: samePrinter ? { id: ids.printer } : undefined, priorJobRecoveryRequired,
-      operatorRecovery: { phase: "ACTIVATED" },
-      runSummary: { ...runFixture.runSummary, executionSafety: "BOUNDED_ACTIVATED", allowedActions: [] },
+      operatorRecovery: terminal ? undefined : { phase: "ACTIVATED" },
+      runSummary: { ...runFixture.runSummary, executionSafety: terminal ? "TERMINAL_RECONCILED" : "BOUNDED_ACTIVATED", allowedActions: [] },
     }] });
     renderCentre();
     expect(await screen.findByText(status, { exact: true })).toBeInTheDocument();
+    if (terminal) {
+      expect(screen.getByText(/earlier label outcomes remain unknown/i)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Recover this printer" })).not.toBeInTheDocument();
+    }
   });
 
   it("keeps an unknown physical recovery procedure separate from ordinary printer readiness", async () => {

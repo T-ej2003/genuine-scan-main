@@ -134,8 +134,8 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
       {cursor && <Button variant="ghost" onClick={() => setCursor(undefined)}>First page</Button>}
       {list.data && list.data.length > pageSize && <Button variant="ghost" onClick={() => setCursor(rows[rows.length - 1])}>Next runs</Button>}
     </section>
-    {jobId && <RecoveryRun key={jobId} jobId={jobId} scope={scope} printerReady={(printJob) =>
-      readiness.ready && Boolean(activePrinter && printJob.printer?.id === activePrinter.id)} onChanged={() => {
+    {jobId && <RecoveryRun key={jobId} jobId={jobId} scope={scope} printers={printers} printerReady={(printJob) =>
+      readiness.ready && Boolean(activePrinter && (printJob.printer?.id ?? printJob.runSummary?.printer?.id) === activePrinter.id)} onChanged={() => {
       void list.refetch();
       void refresh({ force: true });
     }} />}
@@ -147,8 +147,9 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
   </>;
 }
 
-function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
+function RecoveryRun({ jobId, scope, onChanged, printerReady, printers }: {
   jobId: string; scope: string; onChanged: () => void; printerReady: (job: PrintJobDTO) => boolean;
+  printers: Parameters<typeof PrinterMaintenanceHold>[0]["printers"];
 }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
@@ -235,7 +236,8 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
   const missingReference = run.missingExecutionReferenceCount || 0;
   const phase = run.operatorRecovery?.phase;
   const executionSafety = run.runSummary?.executionSafety;
-  const activated = phase === "ACTIVATED" || executionSafety === "VERIFIED" || executionSafety === "BOUNDED_ACTIVATED";
+  const terminalReconciled = executionSafety === "TERMINAL_RECONCILED";
+  const activated = terminalReconciled || phase === "ACTIVATED" || executionSafety === "VERIFIED" || executionSafety === "BOUNDED_ACTIVATED";
   const recoveryStatus = run.priorJobRecoveryRequired || phase === "FAILED" ? "Blocked by earlier work"
     : activated && printerReady(run) ? "Ready to continue"
     : activated || phase === "PREPARING" || phase === "VERIFYING" || phase === "ACTIVATING" ||
@@ -244,16 +246,25 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
       : "Blocked by earlier work";
   const procedure = run.operatorRecovery?.procedure;
   const instructions = procedure === "ZEBRA_LINK_OS_USB_DRIVER" ? recoveryInstructions[procedure] : undefined;
+  const terminalPrinter = import.meta.env.DEV && import.meta.env.VITE_TERMINAL_PRINT_RECONCILIATION === "true" &&
+    !job.isError && run.status === "STOPPED" && needsRecovery && missingReference > 0 && !activated
+    ? printers.find(printer => printer.id === (run.printer?.id ?? run.runSummary?.printer?.id)) : undefined;
   return <section className="space-y-3 rounded-md border p-3" aria-label="Selected print run">
     <h3 className="font-semibold">{run.jobNumber || "Print run"} · {run.status}</h3>
     {run.session?.status && <p className="text-sm">Session: {run.session.status}</p>}
     {job.isError && <p role="alert">Current recovery status is unavailable. Previously loaded details may be out of date.</p>}
     <ManufacturerPrintRunFacts job={run} />
+    {terminalPrinter?.nativePrinterId && <PrinterMaintenanceHold printers={[terminalPrinter]}
+      selectedPrinterId={terminalPrinter.nativePrinterId} terminalJobId={run.id} onChanged={() => {
+        void job.refetch();
+        onChanged();
+      }} />}
     {!job.isError && (needsRecovery || run.priorJobRecoveryRequired || activated) &&
       <p role="status" className="font-semibold">{recoveryStatus}</p>}
     {run.priorJobRecoveryRequired && <p>An earlier run on this printer needs recovery before this run can dispatch.</p>}
     {run.reissueReasonCode && <p className="text-sm">{reissueReasons[run.reissueReasonCode]}</p>}
-    {needsRecovery && missingReference > 0 && <section aria-label="Same-printer recovery" className="space-y-2">
+    {terminalReconciled && <p>Reconciliation recorded. Earlier label outcomes remain unknown and those labels remain protected.</p>}
+    {!terminalReconciled && needsRecovery && missingReference > 0 && <section aria-label="Same-printer recovery" className="space-y-2">
       {run.operatorRecovery?.phase === "AVAILABLE" ?
         <Button disabled={busy || job.isError} onClick={() => void requestRecovery()}>Recover this printer</Button>
       : run.operatorRecovery?.phase === "AWAITING_OPERATOR" ?
@@ -278,7 +289,7 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
         Earlier work requires reconciliation. Protected labels with missing printer job records: {missingReference}.
         {run.runSummary?.executionSafety === "VERIFIED"
           ? " Printer execution has been cleared. The original labels remain protected."
-          : run.runSummary?.executionSafety === "BOUNDED_ACTIVATED"
+          : run.runSummary?.executionSafety === "BOUNDED_ACTIVATED" || terminalReconciled
             ? " New MSCQR work may continue when the printer is ready. The original labels remain protected."
             : run.legacyClearanceConfigured
             ? " A qualified profile is configured. Keep the original connector journal. Clearance requires an eligible stopped run and the qualified connector."

@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='995b96b8577e35078af9c19b28d3052b27204f5f80f3e74ffa5567ccb66784e5'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:995b96b8577e35078af9c19b28d3052b27204f5f80f3e74ffa5567ccb66784e5'
+    AND source_contract_sha256='9bdfa93490c35fe7328561a35958d534eab3d0d288e2a741c8b697c02461da91'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:9bdfa93490c35fe7328561a35958d534eab3d0d288e2a741c8b697c02461da91'
     AND administrator_role='certification-administrator'
 
     AND phase='runtime-grants-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:995b96b8577e35078af9c19b28d3052b27204f5f80f3e74ffa5567ccb66784e5')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:9bdfa93490c35fe7328561a35958d534eab3d0d288e2a741c8b697c02461da91')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -925,9 +925,16 @@ CREATE POLICY "printing_lifecycle_printitemevent_select" ON public."PrintItemEve
 COMMENT ON POLICY "printing_lifecycle_printitemevent_select" ON public."PrintItemEvent" IS '{"boundary":"release-fix-5-printing-lifecycle","ownerIdentity":"identity-auth-function-owner","scope":"verified session or exact connector/worker operation plus row-local printing selector"}';
 CREATE POLICY "printing_lifecycle_printitemevent_insert" ON public."PrintItemEvent" AS PERMISSIVE FOR INSERT TO "mscqr_rls_cert_auth_owner" WITH CHECK ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%' AND current_setting('app.printing_operation',true)='printing-worker-recover_unsubmitted')) AND "printItemId"=current_setting('app.printing_item_id',true));
 COMMENT ON POLICY "printing_lifecycle_printitemevent_insert" ON public."PrintItemEvent" IS '{"boundary":"release-fix-5-printing-lifecycle","ownerIdentity":"identity-auth-function-owner","scope":"verified session or exact connector/worker operation plus row-local printing selector"}';
-CREATE POLICY "printing_lifecycle_printjobchunk_select" ON public."PrintJobChunk" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true)='printing-reissue' AND ("printJobId"=current_setting('app.printing_job_id',true) OR "printSessionId"=current_setting('app.printing_original_session_id',true)));
+CREATE POLICY "printing_lifecycle_printjobchunk_select" ON public."PrintJobChunk" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND ((current_setting('app.printing_operation',true)='printing-reissue' AND
+    ("printJobId"=current_setting('app.printing_job_id',true) OR "printSessionId"=current_setting('app.printing_original_session_id',true)))
+    OR (current_setting('app.printing_operation',true)='printing-printer-admin-maintenance_inventory' AND "registrationId"=current_setting('app.printing_registration_id',true))));
 COMMENT ON POLICY "printing_lifecycle_printjobchunk_select" ON public."PrintJobChunk" IS '{"boundary":"release-fix-5-printing-lifecycle","ownerIdentity":"identity-auth-function-owner","scope":"verified session or exact connector/worker operation plus row-local printing selector"}';
-CREATE POLICY "printing_lifecycle_printauditevent_select" ON public."PrintAuditEvent" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND "batchId"=current_setting('app.printing_batch_id',true));
+CREATE POLICY "printing_lifecycle_printauditevent_select" ON public."PrintAuditEvent" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING ((current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND "batchId"=current_setting('app.printing_batch_id',true)) OR (
+    "eventType"='PRINT_TERMINAL_RECONCILED' AND (
+      (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' AND current_setting('app.printing_operation',true) IN ('printing-create-job','printing-readiness')
+        AND "actorId"=current_setting('app.printing_user_id',true))
+      OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND current_setting('app.printing_operation',true)='printing-connector-claim'
+        AND metadata->>'printerId'=current_setting('app.printing_printer_id',true) AND metadata->>'registrationId'=current_setting('app.printing_registration_id',true)))));
 COMMENT ON POLICY "printing_lifecycle_printauditevent_select" ON public."PrintAuditEvent" IS '{"boundary":"release-fix-5-printing-lifecycle","ownerIdentity":"identity-auth-function-owner","scope":"verified session or exact connector/worker operation plus row-local printing selector"}';
 CREATE POLICY "printing_lifecycle_printauditevent_insert" ON public."PrintAuditEvent" AS PERMISSIVE FOR INSERT TO "mscqr_rls_cert_auth_owner" WITH CHECK (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND "printJobId"=current_setting('app.printing_job_id',true)) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%' AND "printJobId"=current_setting('app.printing_job_id',true)));
 COMMENT ON POLICY "printing_lifecycle_printauditevent_insert" ON public."PrintAuditEvent" IS '{"boundary":"release-fix-5-printing-lifecycle","ownerIdentity":"identity-auth-function-owner","scope":"verified session or exact connector/worker operation plus row-local printing selector"}';

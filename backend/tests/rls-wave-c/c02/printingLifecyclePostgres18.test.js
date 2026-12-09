@@ -706,6 +706,105 @@ async function main() {
     WHERE id='${item}'`);
   const originalEvidence = psql(admin, `SELECT "dispatchMetadata"::text FROM public."PrintItem" WHERE id='${uncertainItem}'`);
   markHistoricalCancelled(uncertainItem);
+  {
+    const binding = { attemptId: requestId(), agentId: "printing-agent", deviceFingerprint: "printing-device",
+      manufacturerId: ids.maker, tenantId: ids.orgA, printerId: ids.discoveredPrinter,
+      registrationId: ids.registration, version: "2026.11.29.3",
+      runtimeSha256: hash("terminal runtime"), tokenHash: hash("terminal hold") };
+    const drain = { journalSha256: hash("terminal retained journal"), localWorkIdle: true, socketClosed: true, deviceIdle: true };
+    const terminalReconciliation = { jobId: stoppedRun, maintenanceCompleted: true,
+      earlierOutputSegregated: true, delayedOutputRiskAccepted: true };
+    const hold = (operation, windowsDrain = drain, decision = terminalReconciliation) =>
+      `app_rls.printing_printer_administration('${caps.maker}','printing-printer-admin','${requestId()}',
+        'MAINTENANCE_HOLD_${operation}','${ids.discoveredPrinter}','${JSON.stringify({
+          binding, windowsDrain, ...(operation === "REQUEST" ? {} : {
+            terminalReconciliation: decision, observationChallengeId: requestId(),
+          }),
+        })}'::jsonb)`;
+    const tokens = availableQrs.map(qrCodeId => ({qrCodeId, tokenNonce: hash(qrCodeId),
+      tokenHash: hash("terminal continuation:"+qrCodeId), tokenIssuedAt: new Date(Date.now()-2000).toISOString(),
+      tokenExpiresAt: new Date(Date.now()+3600000).toISOString()}));
+    const admit = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}','${recoveryBatch}',
+      '${ids.discoveredPrinter}',18,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,'${JSON.stringify(tokens)}'::jsonb)`;
+    const claim = recoveryCall("CLAIM").replace(/^SELECT /,"");
+    const five = fiveContinuationFixture();
+    const activeChunk = randomUUID();
+    psql(admin, `BEGIN;
+      ${five.seed}
+      INSERT INTO public."PrintJobChunk"(id,"printJobId","printSessionId","registrationId","printerId","idempotencyKey",
+        status,"startSequence","endSequence","itemCount","itemIds","updatedAt")
+      VALUES('${activeChunk}','${stoppedRun}','${stoppedSession}','${ids.registration}','${ids.discoveredPrinter}',
+        '${activeChunk}','SPOOLED',1,1,1,'["${uncertainItem}"]',now());
+      SET LOCAL ROLE "mscqr_rls_cert_owner";
+      GRANT CREATE ON SCHEMA app_rls TO "mscqr_rls_cert_auth_owner";
+      RESET ROLE;
+      SET LOCAL ROLE "mscqr_rls_cert_auth_owner";
+      ${definition("printingUpgradeNoReplayDefinitions.sql", "printing_printer_administration")}
+      RESET ROLE;
+      CREATE TEMP TABLE original_terminal_item AS SELECT * FROM public."PrintItem" WHERE id='${uncertainItem}';
+      SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+      DO $pending$ BEGIN
+        IF (${hold("REQUEST")})->>'dispatchFenced' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Missing hold'; END IF;
+        BEGIN
+          PERFORM ${hold("READY")};
+          RAISE EXCEPTION 'Accepted known spooled work';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' THEN RAISE; END IF;
+        END;
+      END $pending$;
+      RESET SESSION AUTHORIZATION;
+      DELETE FROM public."PrintJobChunk" WHERE id='${activeChunk}';
+      SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+      DO $terminal$ DECLARE next_job jsonb; next_item jsonb;
+      BEGIN
+        BEGIN
+          PERFORM ${hold("READY",{ ...drain, localWorkIdle: false })};
+          RAISE EXCEPTION 'Accepted active helper';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' THEN RAISE; END IF;
+        END;
+        BEGIN
+          PERFORM ${hold("READY",drain,{ ...terminalReconciliation, delayedOutputRiskAccepted: false })};
+          RAISE EXCEPTION 'Accepted missing decision';
+        EXCEPTION WHEN insufficient_privilege THEN
+          IF SQLERRM <> 'PRINT_TERMINAL_RECONCILIATION_DENIED' THEN RAISE; END IF;
+        END;
+        IF (${hold("READY")})->>'ready' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Current drain rejected'; END IF;
+        BEGIN
+          PERFORM ${recoveryCall("CLAIM").replace(/^SELECT /,"")};
+          RAISE EXCEPTION 'Claim passed while observation was held';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'CONNECTOR_MAINTENANCE_FENCED' THEN RAISE; END IF;
+        END;
+        IF (${hold("RELEASE")})->>'released' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Terminal reconciliation rejected'; END IF;
+        IF (${hold("RELEASE")})->>'idempotent' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Duplicate reconciliation'; END IF;
+        IF app_rls.printing_run_projection('${caps.maker}','printing-readiness','${requestId()}','JOB_LIST',NULL,
+            '{"recovery":true,"jobId":"${stoppedRun}"}'::jsonb)#>>'{0,runSummary,executionSafety}' IS DISTINCT FROM 'TERMINAL_RECONCILED'
+        THEN RAISE EXCEPTION 'Recovery projection did not distinguish terminal reconciliation'; END IF;
+        next_job:=${admit};
+        IF next_job->>'preparedCount' IS DISTINCT FROM '18' THEN RAISE EXCEPTION 'Independent admission failed'; END IF;
+        next_item:=${claim};
+        IF next_item->>'available' IS DISTINCT FROM 'true'
+          OR next_item->>'printJobId' IS DISTINCT FROM next_job#>>'{job,id}'
+          OR next_item->>'qrCodeId' IN ('${uncertainQr}','${knownPrintedQr}')
+        THEN RAISE EXCEPTION 'Independent claim failed'; END IF;
+        IF (${five.admit})->>'preparedCount' IS DISTINCT FROM '5' THEN RAISE EXCEPTION 'Independent 5/10 admission failed'; END IF;
+      END $terminal$;
+      RESET SESSION AUTHORIZATION;
+      DO $terminal$ BEGIN
+        IF EXISTS (SELECT * FROM public."PrintItem" WHERE id='${uncertainItem}' EXCEPT SELECT * FROM original_terminal_item)
+          OR NOT EXISTS (SELECT 1 FROM public."PrintItem" WHERE id='${uncertainItem}')
+          OR NOT EXISTS (SELECT 1 FROM public."QRCode" WHERE id='${uncertainQr}' AND "printJobId"='${stoppedRun}'
+            AND status='ACTIVATED' AND "printedAt" IS NULL AND "customerVerifiableAt" IS NULL)
+          OR (SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${stoppedRun}' AND "eventType"='PRINT_TERMINAL_RECONCILED'
+              AND metadata->>'historicalHostDisposition'='UNKNOWN' AND metadata->>'physicalOutcome'='UNKNOWN')<>1
+          OR EXISTS (SELECT 1 FROM public."SystemCheckpoint" WHERE key='${checkpointKey}' AND value ? 'clearedJobs')
+          OR (SELECT count(*) FROM public."QRCode" WHERE "batchId"='${five.stoppedFiveBatch}' AND "printJobId"='${five.stoppedFiveRun}')<>5
+        THEN RAISE EXCEPTION 'Historical evidence or protections changed'; END IF;
+      END $terminal$;
+      ROLLBACK; `);
+    console.log("PASS terminal reconciliation of acknowledged no-reference history, with no positive host evidence, and 18/20 and 5/10 continuation");
+  }
   const safeRead = (capability, options) => json(app, `SELECT app_rls.printing_run_projection(
     '${capability}','printing-readiness','${requestId()}','JOB_LIST',NULL,'${JSON.stringify({ recovery: true, ...options })}'::jsonb)`);
   const [protectedRun] = safeRead(caps.maker, { jobId: stoppedRun });
@@ -766,10 +865,10 @@ async function main() {
     ROLLBACK;`);
   console.log("PASS PostgreSQL evidence-bound legacy retirement, independent approval and retained printer fence");
 
-  function verifyFiveContinuation() {
+  function fiveContinuationFixture() {
     const stoppedFiveBatch = randomUUID(), stoppedFiveRun = randomUUID(), stoppedFiveSession = randomUUID();
     const isolatedTen = Array.from({ length: 10 }, () => randomUUID());
-    psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
+    const seed = `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
       VALUES('${stoppedFiveBatch}','Five stopped and five available','${ids.licenseeA}','${ids.maker}','B-01','B-10',10,'CODES_GENERATED',now());
       INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","completedAt","updatedAt")
       VALUES('${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.discoveredPrinter}','STOPPED','LOCAL_AGENT','STOPPED',5,5,now(),now());
@@ -780,7 +879,24 @@ async function main() {
       VALUES('${id}','${id}','B-${String(index + 1).padStart(2, "0")}','${stoppedFiveBatch}','${ids.licenseeA}',
         ${index < 5 ? "'"+stoppedFiveRun+"'" : "NULL"},'${index < 5 ? "ACTIVATED" : "ALLOCATED"}','${hash(id)}',now(),now()+interval '1 hour','${hash("stop:"+id)}',now());
       ${index < 5 ? `INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
-        VALUES('${randomUUID()}','${stoppedFiveSession}','${id}','${id}','CANCELLED','STOPPED',now());` : ""}`).join("\n")}`);
+        VALUES('${randomUUID()}','${stoppedFiveSession}','${id}','${id}','CANCELLED','STOPPED',now());` : ""}`).join("\n")}`;
+    const cleanup = `DELETE FROM public."PrintReissueRequest" WHERE "originalPrintJobId"='${stoppedFiveRun}';
+      DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintItem" WHERE "printSessionId" IN (SELECT id FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}');
+      DELETE FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintJob" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."Batch" WHERE id='${stoppedFiveBatch}';`;
+    const admit = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}',
+      '${stoppedFiveBatch}','${ids.discoveredPrinter}',5,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,
+      '${JSON.stringify(isolatedTen.slice(5).map(qrCodeId => ({ qrCodeId, tokenNonce: hash(qrCodeId), tokenHash: hash("continuation:"+qrCodeId),
+        tokenIssuedAt: new Date(Date.now()-2000).toISOString(), tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() })))}'::jsonb)`;
+    return { stoppedFiveBatch, stoppedFiveRun, isolatedTen, seed, cleanup, admit };
+  }
+
+  function verifyFiveContinuation() {
+    const { stoppedFiveBatch, stoppedFiveRun, isolatedTen, seed, cleanup, admit } = fiveContinuationFixture();
+    psql(admin, seed);
     const stoppedFiveRequest = json(app, `SELECT app_rls.printing_reissue_request(
       '${caps.maker}','printing-reissue','${requestId()}','CREATE',NULL,'${stoppedFiveRun}',
       NULL,NULL,NULL,'Proven unissued fixture',NULL)`);
@@ -788,20 +904,11 @@ async function main() {
     const independentFive = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness',
       '${requestId()}','PRINTABLE_ITEMS','${stoppedFiveBatch}','{"limit":10}'::jsonb)`).printableItems;
     assert.deepEqual(independentFive.map(row => row.id).sort(), isolatedTen.slice(5).sort());
-    const continuation = json(app, `SELECT app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}',
-      '${stoppedFiveBatch}','${ids.discoveredPrinter}',5,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,
-      '${JSON.stringify(independentFive.map(row => ({ qrCodeId: row.id, tokenNonce: hash(row.id), tokenHash: hash("continuation:"+row.id),
-        tokenIssuedAt: new Date(Date.now()-2000).toISOString(), tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() })))}'::jsonb)`);
+    const continuation = json(app, `SELECT ${admit}`);
     assert.equal(continuation.preparedCount, 5);
     assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}' AND "printJobId"='${stoppedFiveRun}'`), "5");
     assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}'`), "10");
-    psql(admin, `DELETE FROM public."PrintReissueRequest" WHERE "originalPrintJobId"='${stoppedFiveRun}';
-      DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${stoppedFiveBatch}';
-      DELETE FROM public."PrintItem" WHERE "printSessionId" IN (SELECT id FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}');
-      DELETE FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}';
-      DELETE FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}';
-      DELETE FROM public."PrintJob" WHERE "batchId"='${stoppedFiveBatch}';
-      DELETE FROM public."Batch" WHERE id='${stoppedFiveBatch}';`);
+    psql(admin, cleanup);
   }
 
   const { actOnLegacyOperatorWindow, handleLegacyClearanceFrame, registerLegacyOperatorSocket, unregisterLegacyOperatorSocket } = require("../../../dist/services/legacyPrintClearanceService");

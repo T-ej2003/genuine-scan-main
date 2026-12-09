@@ -360,6 +360,13 @@ const printingLifecycleFunctionSource = readContractSources([...printingLifecycl
 const printingLifecycleUpgradeSource = readContractSources(printingLifecycleUpgradeContracts, [
   ["{{APP_ROLE}}", lit(roleNames.app)], ["{{WORKER_ROLE}}", lit(roleNames.worker)],
 ]);
+const terminalPrinterAdministration = printingLifecycleUpgradeSource.match(
+  /CREATE OR REPLACE FUNCTION app_rls\.printing_printer_administration\([\s\S]*?\n\$fn\$;/,
+)?.[0];
+if (!terminalPrinterAdministration) throw new Error("Missing canonical printing printer administration");
+const printingTerminalReconciliation = fs.readFileSync(
+  path.join(repoRoot, "backend/src/rls-waves/session-c/c02/printingTerminalReconciliation.sql"), "utf8",
+);
 const printingLifecycleAppSignatures = [...printingLifecycleBaseContracts,...printingRunContracts].filter((contract) => contract.security.runtimeExecuteGrantees.includes("app")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingAcceptanceRepair = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/acceptance-repair/forward.sql"), "utf8")
   .split("\n").slice(3, -3).join("\n")
@@ -378,6 +385,13 @@ const printingPriorRecovery = fs.readFileSync(path.join(repoRoot, "scripts/rls/p
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
 const printingRecoveryCentre = addPrintingLegacyClearance(
   fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery-centre/forward.sql"), "utf8"), repoRoot)
+  .replace(") END AS execution_safety", `) END AS positive_execution_safety,
+        CASE WHEN j.status='STOPPED' AND EXISTS (
+          SELECT 1 FROM public."PrintAuditEvent" e WHERE e."printJobId"=j.id AND e."batchId"=j."batchId"
+            AND e."eventType"='PRINT_TERMINAL_RECONCILED' AND e.metadata->>'printerId'=j."printerId"
+            AND e.metadata->>'registrationId'=ps."printerRegistrationId"
+        ) THEN 'TERMINAL_RECONCILED' END AS terminal_execution_safety`)
+  .replace("'executionSafety',execution_safety", "'executionSafety',coalesce(positive_execution_safety,terminal_execution_safety)")
   .split("\n").filter((line) =>
     !/^(SET LOCAL ROLE |RESET ROLE;|(?:GRANT|REVOKE) CREATE ON SCHEMA |ALTER POLICY )/.test(line))
   .join("\n")
@@ -3062,6 +3076,8 @@ ${printingAcceptanceRepair}
 ${printingOperatorDiagnostic}
 ${printingPriorRecovery}
 ${printingRecoveryCentre}
+${targetEnvironment === "production" ? "" : terminalPrinterAdministration}
+${targetEnvironment === "production" ? "" : printingTerminalReconciliation}
 ${readContractSources(printingDeviceBindingContracts, [["{{APP_ROLE}}", roleNames.app]])}
 ${printingLifecycleUpgradeAppSignatures.map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${q(roleNames.app)};`).join("\n")}
 ${resetRole}
