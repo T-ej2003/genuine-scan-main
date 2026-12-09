@@ -9127,7 +9127,7 @@ DECLARE registration record; printer_row record; job_row record; session_row rec
   coverage_job_id text; coverage_sha text; incomplete_coverage boolean; activation_check boolean;
   release_replay boolean;
   legacy_scope jsonb; legacy_attempts jsonb; legacy_obligations jsonb; legacy_obligation_sha text;
-  legacy_challenge jsonb; legacy_release jsonb; legacy_now timestamp;
+  legacy_challenge jsonb; legacy_release jsonb; legacy_now timestamp; bounded_recovery boolean;
 BEGIN
   IF p_operation NOT IN ('CLAIM','ACK','CONFIRM','FAIL','INTENT','ABORT','BIND_RECOVERY_PAYLOAD','RECEIPT_CHALLENGE','RECEIPT_CONTEXT','RECOVER_RECEIPT',
       'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT',
@@ -9255,6 +9255,11 @@ BEGIN
   END IF;
   IF left(p_operation,7)='LEGACY_' THEN
     legacy_now:=clock_timestamp() AT TIME ZONE 'UTC';
+    bounded_recovery:=p_details->>'executionPolicy' IS NOT DISTINCT FROM 'bounded-v1';
+    IF (p_details ? 'executionPolicy' AND NOT bounded_recovery)
+       OR (execution_state ? 'legacyProfileHash' AND
+           execution_state->>'executionPolicy' IS DISTINCT FROM p_details->>'executionPolicy')
+    THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
     IF NOT coalesce(p_details->>'profileHash' ~ '^[a-f0-9]{64}$',false)
        OR NOT EXISTS (SELECT 1 FROM public."PrinterAgentSession" s WHERE s.id=p_details->>'sessionId'
             AND s.metadata->>'dispatchEvidenceVersion'='1')
@@ -9391,15 +9396,19 @@ BEGIN
          OR legacy_release->>4 IS DISTINCT FROM current_generation
       THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
       IF p_operation IN ('LEGACY_CHALLENGE','LEGACY_CONTEXT') THEN
-        RETURN jsonb_build_object('release',legacy_release);
+        RETURN jsonb_build_object('release',legacy_release)
+          || CASE WHEN bounded_recovery THEN jsonb_build_object('boundedFenceHash',execution_state->>'boundedFenceHash') ELSE '{}'::jsonb END;
       END IF;
       IF p_operation<>'LEGACY_ACTIVATE' OR p_details->>'releaseHash' IS DISTINCT FROM encode(sha256(convert_to(regexp_replace(( legacy_release )::text,$wire$("([^"\\]|\\.)*")|[[:space:]]+$wire$, '\1','g'),'UTF8')),'hex')
          OR NOT coalesce(p_details->>'checkpointHash' ~ '^[a-f0-9]{64}$',false)
+         OR (bounded_recovery AND (NOT coalesce(p_details->>'boundedFenceHash' ~ '^[a-f0-9]{64}$',false)
+           OR execution_state->>'boundedFenceHash' IS DISTINCT FROM p_details->>'boundedFenceHash'))
          OR (execution_state ? 'legacyCheckpointHash' AND execution_state->>'legacyCheckpointHash'<>p_details->>'checkpointHash')
       THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
       IF execution_state->>'activatedAt' IS NULL THEN
         INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","eventType","actorId",metadata,"createdAt")
-        VALUES(gen_random_uuid()::text,job_row."batchId",job_row.id,'CONNECTOR_LEGACY_EXECUTION_ACTIVATED',registration."userId",
+        VALUES(gen_random_uuid()::text,job_row."batchId",job_row.id,
+          CASE WHEN bounded_recovery THEN 'CONNECTOR_BOUNDED_EXECUTION_ACTIVATED' ELSE 'CONNECTOR_LEGACY_EXECUTION_ACTIVATED' END,registration."userId",
           jsonb_build_object('releaseId',legacy_release->>1,'generation',current_generation),legacy_now);
       END IF;
       UPDATE public."SystemCheckpoint"
@@ -9407,9 +9416,14 @@ BEGIN
         'activatedAt',coalesce(value->'activatedAt',to_jsonb(legacy_now)),
         'legacyActivatedSession',p_details->>'sessionId','legacyCheckpointHash',p_details->>'checkpointHash',
         'clearedJobs',(SELECT jsonb_agg(DISTINCT cleared.id)
-          FROM jsonb_array_elements_text(coalesce(value->'clearedJobs','[]'::jsonb)||jsonb_build_array(coverage_job_id)) cleared(id))),
+          FROM jsonb_array_elements_text(coalesce(value->'clearedJobs','[]'::jsonb)||jsonb_build_array(coverage_job_id)) cleared(id)))
+        || CASE WHEN bounded_recovery THEN jsonb_build_object('boundedRecoveredJobs',
+          (SELECT jsonb_agg(DISTINCT recovered.id)
+            FROM jsonb_array_elements_text(coalesce(value->'boundedRecoveredJobs','[]'::jsonb)||jsonb_build_array(coverage_job_id)) recovered(id)))
+          ELSE '{}'::jsonb END,
         "updatedAt"=legacy_now WHERE key=execution_key;
-      RETURN jsonb_build_object('activation',jsonb_build_array('mscqr.print.legacy-clearance-activated.v1',
+      RETURN jsonb_build_object('activation',jsonb_build_array(
+        CASE WHEN bounded_recovery THEN 'mscqr.print.bounded-recovery-activated.v1' ELSE 'mscqr.print.legacy-clearance-activated.v1' END,
         p_details->>'releaseHash',p_details->>'sessionId',current_generation));
     END IF;
 
@@ -9428,7 +9442,10 @@ BEGIN
         'operatorWindow',jsonb_build_object('id',p_request_id,'sessionId',p_details->>'sessionId',
           'expiresAt',p_details->>'operatorExpiresAt','acknowledged',false),
         'clearedJobs',CASE WHEN execution_state->>'coverageVersion'='1' OR execution_state ? 'legacyProfileHash'
-          THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END),legacy_now,legacy_now)
+          THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END)
+        || CASE WHEN bounded_recovery THEN jsonb_build_object('executionPolicy','bounded-v1',
+          'boundedRecoveredJobs',coalesce(execution_state->'boundedRecoveredJobs','[]'::jsonb)) ELSE '{}'::jsonb END,
+        legacy_now,legacy_now)
       ON CONFLICT (key) DO UPDATE SET value=excluded.value,"updatedAt"=legacy_now;
       RETURN jsonb_build_object('scope',legacy_scope,'generation',current_generation);
     END IF;
@@ -9446,16 +9463,23 @@ BEGIN
       IF legacy_challenge->>2 IS DISTINCT FROM p_details->>'sessionId'
          OR legacy_challenge->>6 IS DISTINCT FROM legacy_obligation_sha
          OR (legacy_challenge->>9)::timestamp<=legacy_now THEN
-        legacy_challenge:=jsonb_build_array('mscqr.print.legacy-clearance-challenge.v1',p_request_id,p_details->>'sessionId',
+        legacy_challenge:=jsonb_build_array(
+          CASE WHEN bounded_recovery THEN 'mscqr.print.bounded-recovery-challenge.v1' ELSE 'mscqr.print.legacy-clearance-challenge.v1' END,
+          p_request_id,p_details->>'sessionId',
           legacy_scope,current_generation,p_details->>'profileHash',legacy_obligation_sha,p_nonce,
           to_char(legacy_now,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           to_char(legacy_now+interval '120 seconds','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+        IF bounded_recovery THEN
+          legacy_challenge:=legacy_challenge||jsonb_build_array(execution_state#>>'{operatorWindow,id}');
+        END IF;
         execution_state:=jsonb_build_object('state','LEGACY_FENCED','jobId',coverage_job_id,
           'registrationId',p_registration_id,'printerId',printer_row.id,'generation',current_generation,
           'legacyProfileHash',p_details->>'profileHash','legacyChallenge',legacy_challenge,
           'operatorWindow',execution_state->'operatorWindow',
           'clearedJobs',CASE WHEN execution_state->>'coverageVersion'='1' OR execution_state ? 'legacyProfileHash'
-            THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END);
+            THEN coalesce(execution_state->'clearedJobs','[]'::jsonb) ELSE '[]'::jsonb END)
+          || CASE WHEN bounded_recovery THEN jsonb_build_object('executionPolicy','bounded-v1',
+            'boundedRecoveredJobs',coalesce(execution_state->'boundedRecoveredJobs','[]'::jsonb)) ELSE '{}'::jsonb END;
         UPDATE public."SystemCheckpoint" SET value=execution_state,"updatedAt"=legacy_now WHERE key=execution_key;
         IF NOT FOUND THEN
           INSERT INTO public."SystemCheckpoint"(key,value,"createdAt","updatedAt")
@@ -9474,16 +9498,21 @@ BEGIN
     END IF;
     IF p_operation<>'LEGACY_COMMIT' OR p_details->>'challengeHash' IS DISTINCT FROM encode(sha256(convert_to(regexp_replace(( legacy_challenge )::text,$wire$("([^"\\]|\\.)*")|[[:space:]]+$wire$, '\1','g'),'UTF8')),'hex')
        OR NOT coalesce(p_details->>'envelopeHash' ~ '^[a-f0-9]{64}$',false)
+       OR (bounded_recovery AND NOT coalesce(p_details->>'boundedFenceHash' ~ '^[a-f0-9]{64}$',false))
        OR current_generation::bigint>=999999999999999999
     THEN RAISE EXCEPTION 'PHYSICAL_OUTCOME_UNCONFIRMED'; END IF;
-    legacy_release:=jsonb_build_array('mscqr.print.legacy-clearance-release.v1',p_request_id,legacy_scope,current_generation,
+    legacy_release:=jsonb_build_array(
+      CASE WHEN bounded_recovery THEN 'mscqr.print.bounded-recovery-release.v1' ELSE 'mscqr.print.legacy-clearance-release.v1' END,
+      p_request_id,legacy_scope,current_generation,
       (current_generation::bigint+1)::text,p_details->>'challengeHash',p_details->>'profileHash',
       legacy_obligation_sha,p_details->>'envelopeHash',to_char(legacy_now,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
     UPDATE public."SystemCheckpoint" SET value=(value-'legacyChallenge')||
-      jsonb_build_object('state','LEGACY_RELEASED','generation',legacy_release->>4,'legacyRelease',legacy_release),
+      jsonb_build_object('state','LEGACY_RELEASED','generation',legacy_release->>4,'legacyRelease',legacy_release)
+      || CASE WHEN bounded_recovery THEN jsonb_build_object('boundedFenceHash',p_details->>'boundedFenceHash') ELSE '{}'::jsonb END,
       "updatedAt"=legacy_now WHERE key=execution_key;
     INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","eventType","actorId",metadata,"createdAt")
-    VALUES(gen_random_uuid()::text,job_row."batchId",job_row.id,'CONNECTOR_LEGACY_EXECUTION_RELEASED',registration."userId",
+    VALUES(gen_random_uuid()::text,job_row."batchId",job_row.id,
+      CASE WHEN bounded_recovery THEN 'CONNECTOR_BOUNDED_EXECUTION_RELEASED' ELSE 'CONNECTOR_LEGACY_EXECUTION_RELEASED' END,registration."userId",
       jsonb_build_object('releaseId',legacy_release->>1,'generation',legacy_release->>4,'obligationSha256',legacy_obligation_sha),legacy_now);
     RETURN jsonb_build_object('release',legacy_release);
   END IF;
@@ -10150,7 +10179,7 @@ BEGIN
         pr.name AS printer_name, creation.actor_id, actor_user.name AS actor_name,
         CASE WHEN j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION' THEN (
           SELECT CASE WHEN sc.value->>'state'='RELEASED' AND sc.value->>'coverageVersion'='1' AND sc.value->>'activatedAt' IS NOT NULL
-            AND (sc.value->'clearedJobs') ? j.id THEN 'VERIFIED'
+            AND (sc.value->'clearedJobs') ? j.id THEN CASE WHEN (sc.value->'boundedRecoveredJobs') ? j.id THEN 'BOUNDED_ACTIVATED' ELSE 'VERIFIED' END
             WHEN sc.value->>'jobId'=j.id AND sc.value->>'state'='LEGACY_RELEASED' THEN 'ACTIVATION_PENDING'
             WHEN sc.value->>'jobId'=j.id THEN 'VERIFICATION_PENDING' END
           FROM public."SystemCheckpoint" sc

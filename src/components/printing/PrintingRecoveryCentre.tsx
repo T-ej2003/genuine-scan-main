@@ -267,7 +267,9 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
         A required device reference is missing for {missingReference} unresolved label(s).
         {run.runSummary?.executionSafety === "VERIFIED"
           ? " Printer execution has been cleared. The original labels remain protected."
-          : run.legacyClearanceConfigured
+          : run.runSummary?.executionSafety === "BOUNDED_ACTIVATED"
+            ? " New MSCQR work may continue when the printer is ready. The original labels remain protected."
+            : run.legacyClearanceConfigured
             ? " A qualified profile is configured. Keep the original connector journal. Clearance requires an eligible stopped run and the qualified connector."
             : " Keep the original connector journal and contact support with this run reference."}
       </p> : <p className="text-sm">

@@ -13,7 +13,7 @@ export const addPrintingLegacyClearance = (centreSql, root) => {
     if (!event.includes(from)) throw new Error("PR909 connector event anchor changed: " + from);
     event = event.replace(from, () => to);
   };
-  replace("  release_replay boolean;", "  release_replay boolean;\n  legacy_scope jsonb; legacy_attempts jsonb; legacy_obligations jsonb; legacy_obligation_sha text;\n  legacy_challenge jsonb; legacy_release jsonb; legacy_now timestamp;");
+  replace("  release_replay boolean;", "  release_replay boolean;\n  legacy_scope jsonb; legacy_attempts jsonb; legacy_obligations jsonb; legacy_obligation_sha text;\n  legacy_challenge jsonb; legacy_release jsonb; legacy_now timestamp; bounded_recovery boolean;");
   replace("'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT')\n     OR", "'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT',\n      'LEGACY_CAPABILITY','LEGACY_PREPARE','LEGACY_OPERATOR_ACK','LEGACY_CHALLENGE','LEGACY_CONTEXT','LEGACY_COMMIT','LEGACY_ACTIVATE')\n     OR");
   replace("CASE WHEN p_operation LIKE 'QUIESCENCE_%'", "CASE WHEN left(p_operation,7)='LEGACY_' OR p_operation LIKE 'QUIESCENCE_%'");
   replace("'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT') THEN\n  INSERT", "'QUIESCENCE_DISCOVER','QUIESCENCE_CHALLENGE','QUIESCENCE_CONTEXT','QUIESCENCE_COMMIT') AND left(p_operation,7)<>'LEGACY_' THEN\n  INSERT");
@@ -37,6 +37,9 @@ export const addPrintingLegacyClearance = (centreSql, root) => {
       END IF;
       IF item_row.`);
   const projection = centreSql.slice(end).replace(
+    "AND (sc.value->'clearedJobs') ? j.id THEN 'VERIFIED'",
+    "AND (sc.value->'clearedJobs') ? j.id THEN CASE WHEN (sc.value->'boundedRecoveredJobs') ? j.id THEN 'BOUNDED_ACTIVATED' ELSE 'VERIFIED' END"
+  ).replace(
     "WHEN sc.value->>'jobId'=j.id THEN 'VERIFICATION_PENDING' END",
     "WHEN sc.value->>'jobId'=j.id AND sc.value->>'state'='LEGACY_RELEASED' THEN 'ACTIVATION_PENDING'\n" +
       "            WHEN sc.value->>'jobId'=j.id THEN 'VERIFICATION_PENDING' END");

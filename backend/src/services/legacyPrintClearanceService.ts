@@ -10,6 +10,11 @@ import {
   verifyLegacyClearanceCapability, verifyLegacyClearanceProof,
 } from "./legacyPrintClearanceWire";
 
+import {
+  boundedRecoveryActivated, boundedRecoveryChallenge, boundedRecoveryProfile, boundedRecoveryRelease,
+  verifyBoundedRecoveryActivation, verifyBoundedRecoveryCapability, verifyBoundedRecoveryProof,
+} from "./boundedPrintRecoveryWire";
+
 const signedFrame = z.object({ statement: z.unknown(), signature: z.string().max(86) });
 const frames = z.discriminatedUnion("type", [
   signedFrame.extend({ type: z.literal("print_legacy_clearance_capability") }).strict(),
@@ -30,7 +35,16 @@ export const isLegacyClearanceFrame = (type: unknown) => type === "print_legacy_
   type === "print_legacy_clearance_operator_prepared" || type === "request_print_legacy_clearance" || type === "print_legacy_clearance_proof" || type === "activate_print_legacy_clearance";
 
 const deny = () => new Error("LEGACY_CLEARANCE_DENIED");
-const configuredProfiles = () => qualification.parse(JSON.parse(process.env.PRINT_LEGACY_CLEARANCE_PROFILES || "[]"));
+const configuredProfiles = () => {
+  const strict = qualification.parse(JSON.parse(process.env.PRINT_LEGACY_CLEARANCE_PROFILES || "[]"))
+    .map(entry => ({ ...entry, bounded: undefined }));
+  // Windows integration and physical qualification must precede a production enablement path.
+  if (process.env.NODE_ENV !== "test") return strict;
+  const bounded = qualification.element.extend({ profile: boundedRecoveryProfile }).array().max(128)
+    .parse(JSON.parse(process.env.PRINT_BOUNDED_EXECUTION_RECOVERY_TEST_PROFILES || "[]"))
+    .map(entry => ({ ...entry, profile: entry.profile[1], bounded: entry.profile }));
+  return [...strict, ...bounded];
+};
 
 export const configuredLegacyClearance = (binding: { registrationId: string; printerId: string }) => {
   try {
@@ -109,8 +123,9 @@ const actOnLocalOperatorWindow = async (target: OperatorTarget, acknowledgement?
   if (candidates.length !== 1) throw deny();
   const socket = candidates[0];
   const { session } = socket;
-  const { profile, preGenerationEvidence } = admittedProfile(session, new Date());
-  const profileSha256 = legacyClearanceDigest(profile);
+  const { profile, preGenerationEvidence, bounded } = admittedProfile(session, new Date());
+  const profileSha256 = legacyClearanceDigest(bounded ?? profile);
+  const policyDetails = bounded ? { executionPolicy: "bounded-v1" } : {};
   const existing = socket.window;
   if (existing) {
     if (!sameTarget(existing, target) || existing.expiresAt <= Date.now() || existing.profileSha256 !== profileSha256) throw deny();
@@ -122,7 +137,7 @@ const actOnLocalOperatorWindow = async (target: OperatorTarget, acknowledgement?
             registrationId: session.registrationId, agentId: session.agentId, deviceFingerprint: session.deviceFingerprint,
             printerId: session.printerId, issuedAt: new Date(), jobId: target.jobId, requestId: randomUUID(),
             nonce: randomBytes(32).toString("base64url"), operation: "LEGACY_OPERATOR_ACK",
-            details: { sessionId: session.id, profileHash: profileSha256, profileExpiresAt: profile[9],
+            details: { ...policyDetails, sessionId: session.id, profileHash: profileSha256, profileExpiresAt: profile[9],
               nativeQueue: profile[4], preGenerationEvidence, operatorRequestId: existing.requestId },
           });
           if (result.acknowledged !== true || sockets.get(session.id) !== socket ||
@@ -145,7 +160,7 @@ const actOnLocalOperatorWindow = async (target: OperatorTarget, acknowledgement?
       registrationId: session.registrationId, agentId: session.agentId, deviceFingerprint: session.deviceFingerprint,
       printerId: session.printerId, issuedAt: new Date(), jobId: target.jobId, requestId: window.requestId,
       nonce: randomBytes(32).toString("base64url"), operation: "LEGACY_PREPARE",
-      details: { sessionId: session.id, profileHash: profileSha256, profileExpiresAt: profile[9],
+      details: { ...policyDetails, sessionId: session.id, profileHash: profileSha256, profileExpiresAt: profile[9],
         nativeQueue: profile[4], preGenerationEvidence, operatorExpiresAt: new Date(window.expiresAt).toISOString() },
     });
     window.scope = legacyClearanceScope.parse(result.scope);
@@ -237,7 +252,7 @@ export async function projectLegacyOperatorRecovery(row: {
 }, binding: { registrationId?: string; printerId?: string }, manufacturerId: string) {
   if (!binding.registrationId || !binding.printerId || !row.batch?.licenseeId ||
       row.status !== "STOPPED" || !(Number(row.missingExecutionReferenceCount) > 0)) return undefined;
-  if (row.runSummary?.executionSafety === "VERIFIED") return { phase: "ACTIVATED" as const };
+  if (row.runSummary?.executionSafety === "VERIFIED" || row.runSummary?.executionSafety === "BOUNDED_ACTIVATED") return { phase: "ACTIVATED" as const };
   const target = { manufacturerId, licenseeId: row.batch.licenseeId, jobId: row.id,
     registrationId: binding.registrationId, printerId: binding.printerId };
   const status = localOperatorStatus(target);
@@ -252,21 +267,30 @@ export async function projectLegacyOperatorRecovery(row: {
 export const handleLegacyClearanceFrame = async (session: TrustedPrinterAgentSession, input: unknown) => {
   const frame = frames.parse(input);
   const now = new Date();
-  const { profile, preGenerationEvidence } = admittedProfile(session, now);
-  const profileHash = legacyClearanceDigest(profile);
+  const { profile, preGenerationEvidence, bounded } = admittedProfile(session, now);
+  const profileHash = legacyClearanceDigest(bounded ?? profile);
+  const releaseContract = bounded ? boundedRecoveryRelease : legacyClearanceRelease;
+  const challengeContract = bounded ? boundedRecoveryChallenge : legacyClearanceChallenge;
+  const activationContract = bounded ? boundedRecoveryActivated : legacyClearanceActivated;
   const jobId = frame.type === "request_print_legacy_clearance" ? frame.printJobId : randomUUID();
   const request = {
     registrationId: session.registrationId, agentId: session.agentId, deviceFingerprint: session.deviceFingerprint,
     printerId: session.printerId, issuedAt: now, jobId, requestId: randomUUID(), nonce: randomBytes(32).toString("base64url"),
   };
-  const details = { sessionId: session.id, profileHash, profileExpiresAt: profile[9], nativeQueue: profile[4], preGenerationEvidence, operatorRequestId: sockets.get(session.id)?.window?.requestId };
+  const details = { ...(bounded ? { executionPolicy: "bounded-v1" } : {}), sessionId: session.id, profileHash, profileExpiresAt: profile[9], nativeQueue: profile[4], preGenerationEvidence, operatorRequestId: sockets.get(session.id)?.window?.requestId };
   if (frame.type === "print_legacy_clearance_capability") {
-    const statement = verifyLegacyClearanceCapability(frame.statement, frame.signature, {
+    const capabilityContext = {
+      agentId: session.agentId, deviceFingerprint: session.deviceFingerprint, currentAgentSessionId: session.id,
+      publicKeyPem: session.publicKeyPem, now,
+    };
+    const statement = bounded ? verifyBoundedRecoveryCapability(frame.statement, frame.signature, {
+      ...capabilityContext, profile: bounded,
+    }) : verifyLegacyClearanceCapability(frame.statement, frame.signature, {
       profile, agentId: session.agentId, deviceFingerprint: session.deviceFingerprint, currentAgentSessionId: session.id,
       admittedConnectorSourceSha: profile[6], publicKeyPem: session.publicKeyPem, now,
     });
     await recordConnectorEvent({ ...request, nonce: statement[8], issuedAt: statement[9], operation: "LEGACY_CAPABILITY", details });
-    return { type: "print_legacy_clearance_capability_accepted", profile } as const;
+    return { type: "print_legacy_clearance_capability_accepted", profile: bounded ?? profile } as const;
   }
   const window = activeWindow(session);
   if (window.profileSha256 !== profileHash) throw deny();
@@ -279,8 +303,8 @@ export const handleLegacyClearanceFrame = async (session: TrustedPrinterAgentSes
     if (frame.printJobId !== window.target.jobId || !["VERIFYING", "ACTIVATING"].includes(window.phase)) throw deny();
     return prisma.$transaction(async client => {
       const result = await recordConnectorEvent({ ...request, operation: "LEGACY_CHALLENGE", details, client });
-      if (result.release) return { type: "print_legacy_clearance_release", release: legacyClearanceRelease.parse(result.release) } as const;
-      const challenge = legacyClearanceChallenge.parse(result.challenge);
+      if (result.release) return { type: "print_legacy_clearance_release", release: releaseContract.parse(result.release) } as const;
+      const challenge = challengeContract.parse(result.challenge);
       if (!window.scope || challenge[4] !== window.generation ||
           legacyClearanceDigest(challenge[3]) !== legacyClearanceDigest(window.scope) ||
           window.expiresAt <= Date.now() || sockets.get(session.id)?.window !== window) throw deny();
@@ -296,32 +320,44 @@ export const handleLegacyClearanceFrame = async (session: TrustedPrinterAgentSes
       if (context.release) {
         // Only the original canonical signed bytes can retrieve a committed result.
         const bytes = Buffer.from(frame.envelopeBase64url, "base64url");
-        const release = legacyClearanceRelease.parse(context.release);
+        const release = releaseContract.parse(context.release);
         if (bytes.length > 64 * 1024 || bytes.toString("base64url") !== frame.envelopeBase64url ||
             legacyClearanceDigest(JSON.parse(bytes.toString("utf8"))) !== release[8] ||
             !Buffer.from(JSON.stringify(JSON.parse(bytes.toString("utf8")))).equals(bytes)) throw deny();
         return { type: "print_legacy_clearance_release", release } as const;
       }
-      const challenge = legacyClearanceChallenge.parse(context.challenge);
+      const challenge = challengeContract.parse(context.challenge);
       const obligations = legacyClearanceObligations.parse(context.obligations);
-      const verified = verifyLegacyClearanceProof(frame.envelopeBase64url, {
-        profile, challenge, obligations, currentAgentSessionId: session.id, publicKeyPem: session.publicKeyPem, now: new Date(),
+      const proofContext = { obligations, currentAgentSessionId: session.id, publicKeyPem: session.publicKeyPem, now: new Date() };
+      const boundedVerified = bounded ? verifyBoundedRecoveryProof(frame.envelopeBase64url, {
+        ...proofContext, profile: bounded, challenge: boundedRecoveryChallenge.parse(challenge), operatorRequestId: window.requestId,
+      }) : undefined;
+      const strictVerified = bounded ? undefined : verifyLegacyClearanceProof(frame.envelopeBase64url, {
+        ...proofContext, profile, challenge: legacyClearanceChallenge.parse(challenge),
       });
       for (const [index, attempt] of obligations[3].entries()) {
+        const journalHash = boundedVerified?.coverage[2][index][2] ?? strictVerified?.coverage[2][index][3];
         if (attempt[4] === null && !preGenerationEvidence.some(([item, id, payload, journal]) =>
-          item === attempt[0] && id === attempt[1] && payload === attempt[3] && journal === verified.coverage[2][index][3])) throw deny();
+          item === attempt[0] && id === attempt[1] && payload === attempt[3] && journal === journalHash)) throw deny();
       }
       const result = await recordConnectorEvent({ ...request, operation: "LEGACY_COMMIT", client,
-        details: { ...details, challengeHash: legacyClearanceDigest(challenge), envelopeHash: verified.envelopeSha256 } });
-      return { type: "print_legacy_clearance_release", release: legacyClearanceRelease.parse(result.release) } as const;
+        details: { ...details, challengeHash: legacyClearanceDigest(challenge),
+          envelopeHash: boundedVerified?.envelopeSha256 ?? strictVerified?.envelopeSha256,
+          ...(boundedVerified ? { boundedFenceHash: boundedVerified.evidence[7] } : {}) } });
+      return { type: "print_legacy_clearance_release", release: releaseContract.parse(result.release) } as const;
     }
-    const release = legacyClearanceRelease.parse(context.release);
-    const statement = verifyLegacyClearanceActivation(frame.statement, frame.signature, {
-      release, currentAgentSessionId: session.id, publicKeyPem: session.publicKeyPem, now: new Date(),
+    const release = releaseContract.parse(context.release);
+    const activationContext = { currentAgentSessionId: session.id, publicKeyPem: session.publicKeyPem, now: new Date() };
+    const statement = bounded ? verifyBoundedRecoveryActivation(frame.statement, frame.signature, {
+      ...activationContext, release: boundedRecoveryRelease.parse(release), fenceSha256: context.boundedFenceHash,
+      deviceSha256: legacyClearanceDigest(profile[5]),
+    }) : verifyLegacyClearanceActivation(frame.statement, frame.signature, {
+      ...activationContext, release: legacyClearanceRelease.parse(release),
     });
     const result = await recordConnectorEvent({ ...request, operation: "LEGACY_ACTIVATE", nonce: statement[7],
-      issuedAt: statement[8], client, details: { ...details, releaseHash: statement[1], checkpointHash: statement[6] } });
-    return { type: "print_legacy_clearance_activated", activation: legacyClearanceActivated.parse(result.activation) } as const;
+      issuedAt: statement[8], client, details: { ...details, releaseHash: statement[1], checkpointHash: statement[6],
+        ...(bounded ? { boundedFenceHash: context.boundedFenceHash } : {}) } });
+    return { type: "print_legacy_clearance_activated", activation: activationContract.parse(result.activation) } as const;
   });
   window.phase = response.type === "print_legacy_clearance_activated" ? "ACTIVATED" : "ACTIVATING";
   return response;
