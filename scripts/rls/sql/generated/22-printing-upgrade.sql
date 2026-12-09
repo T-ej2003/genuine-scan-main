@@ -10,6 +10,7 @@ GRANT SELECT ("id", "createdAt") ON TABLE public."AuditLog" TO "mscqr_rls_cert_a
 GRANT SELECT ("id", "createdAt", "batchId", "licenseeId", "qrCodeId", "eventType", "details") ON TABLE public."TraceEvent" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("isActive", "deletedAt") ON TABLE public."User" TO "mscqr_rls_cert_auth_owner";
 GRANT SELECT ("id", "createdAt", "eventType", "previousState", "nextState", "details") ON TABLE public."PrintItemEvent" TO "mscqr_rls_cert_auth_owner";
+GRANT SELECT ("registrationId", "status") ON TABLE public."PrintJobChunk" TO "mscqr_rls_cert_auth_owner";
 RESET ROLE;
 DO $$ BEGIN
   IF NOT pg_has_role(session_user,'mscqr_rls_cert_auth_owner','SET') THEN RAISE EXCEPTION 'administrative executor lacks SET authority for mscqr_rls_cert_auth_owner'; END IF;
