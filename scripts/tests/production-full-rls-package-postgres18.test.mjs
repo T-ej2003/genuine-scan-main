@@ -362,21 +362,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       // Prove the stopped-upgrade delta separately before reconstructing the
       // frozen printing catalogue transitions below.
       const bindingName = "printing_upgrade_device_binding";
-      const bindingSource = "backend/src/rls-waves/session-c/c02/connectorOfflineUpgradeDeviceBindingIncremental.sql";
-      const bindingPredecessor = "4aab6efb6a0eecffb0921146addcd6753c8eb9e7";
-      const bindingDelta = (source) => ({ statements: [
-        ...recoveryForward.statements.slice(0, 4),
-        printingRoutine(source.replaceAll("{{APP_ROLE}}", "mscqr_prd_rls_phase2_app"), bindingName),
-        "RESET ROLE;",
-        "SET LOCAL ROLE mscqr_prd_rls_phase2_owner;",
-        "REVOKE CREATE ON SCHEMA app_rls FROM mscqr_prd_rls_phase2_auth_owner;",
-        "RESET ROLE;",
-      ] });
-      const bindingForward = bindingDelta(fs.readFileSync(path.join(root, bindingSource), "utf8"));
-      const bindingInverse = bindingDelta(run("git", ["show", `${bindingPredecessor}:${bindingSource}`]));
+      const bindingForward = readSuccessorPackage("forward", root, "connector-stopped-upgrade-pr912");
+      const bindingInverse = readSuccessorPackage("rollback", root, "connector-stopped-upgrade-pr912");
       const bindingCandidateCatalogue = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(bindingCandidateCatalogue), bindingForward.manifest.after);
       applyRecovery(bindingInverse);
       const bindingPredecessorCatalogue = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(bindingPredecessorCatalogue), bindingForward.manifest.before);
       for (const collection of ["tables", "policies", "schemas", "roles"]) {
         assert.deepEqual(bindingCandidateCatalogue[collection], bindingPredecessorCatalogue[collection]);
       }
