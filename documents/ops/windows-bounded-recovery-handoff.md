@@ -2,7 +2,7 @@
 
 ## November 26 applicability
 
-The November 26 attempt for PJ-20261126-87A624B8 remains ineligible. The retained schema-3 file records ATTEMPT_RESERVED at 2026-11-26T14:49:51.879Z, binds the original attempt and payload digest, and contains no host disposition. The Windows Connector log matches the job and item under a different session ID from the retained backend readback. It records spool start, reconciliation required, receipt unavailable and queue_confirmation_unavailable. The associated log lines do not retain an exact device job reference or a positive end-of-transfer or cancelled-and-drained result. The retained PrintService Operational channel was disabled at inspection and neither consulted channel retained events in the incident window. Backend acknowledgement does not fill this gap.
+The November 26 historical execution fence for PJ-20261126-87A624B8 remains unresolved. The attempt remains ineligible for recovery. The retained schema-3 file records ATTEMPT_RESERVED at 2026-11-26T14:49:51.879Z, binds the original attempt and payload digest, and contains no host disposition. The Windows Connector log matches the job and item under a different session ID from the retained backend readback. It records spool start, reconciliation required, receipt unavailable and queue_confirmation_unavailable. The associated log lines do not retain an exact device job reference or a positive end-of-transfer or cancelled-and-drained result. The retained PrintService Operational channel was disabled at inspection and neither consulted channel retained events in the incident window. Backend acknowledgement does not fill this gap.
 
 ## Windows integration boundary
 

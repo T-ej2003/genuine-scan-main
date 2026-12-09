@@ -57,6 +57,7 @@ describe("Printing Recovery Centre", () => {
     expect(screen.queryByRole("button", { name: "Recover this printer" })).not.toBeInTheDocument();
     expect(screen.getByText(/unavailable for this printer registration/i)).toBeInTheDocument();
     expect(screen.getByText(/Production readiness: Blocked/i)).toBeInTheDocument();
+    expect(screen.getByText("Blocked by earlier work")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
     expect(apiClient.listPrintJobs).toHaveBeenCalledWith(expect.objectContaining({ recovery: true, jobId: ids.job, limit: 1 }));
   });
@@ -70,6 +71,7 @@ describe("Printing Recovery Centre", () => {
     expect(await screen.findByText(/waiting for the connector to activate/i)).toBeInTheDocument();
     expect(screen.getByText("Affected identities: 1")).toBeInTheDocument();
     expect(screen.getByText(/a qualified profile is configured/i)).toBeInTheDocument();
+    expect(screen.getByText("Waiting for verification")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
   });
 
@@ -93,8 +95,35 @@ describe("Printing Recovery Centre", () => {
     fireEvent.click(await screen.findByRole("button", { name: "I finished printer maintenance" }));
     expect(await screen.findByText("Verifying printer clearance.")).toBeInTheDocument();
     expect(apiClient.operateLegacyPrinterRecovery).toHaveBeenLastCalledWith(ids.job, requestId);
-    expect(screen.queryByText("Printer ready for eligible work.")).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for verification")).toBeInTheDocument();
+    expect(screen.queryByText("Ready to continue")).not.toBeInTheDocument();
     expect(screen.getByText("Affected identities: 1")).toBeInTheDocument();
+  });
+
+  it.each([
+    { samePrinter: true, priorJobRecoveryRequired: false, status: "Ready to continue" },
+    { samePrinter: false, priorJobRecoveryRequired: false, status: "Waiting for verification" },
+    { samePrinter: true, priorJobRecoveryRequired: true, status: "Blocked by earlier work" },
+  ])("shows $status for the activated run and current printer", async ({ samePrinter, priorJobRecoveryRequired, status }) => {
+    vi.mocked(useManufacturerPrinterRuntime).mockReturnValue({
+      scope: "manufacturer-scope",
+      snapshot: {
+        remoteStatus: { ...defaultPrinterStatus, connected: true, trusted: true, eligibleForPrinting: true, stale: false,
+          eligiblePrinter: true, securePrinterSession: true, freshHelperHeartbeat: true, helperConnection: true,
+          registrationId: "registered", selectedPrinterId: "native", connectionClass: "TRUSTED",
+          persistentSessionDisconnected: false },
+        registeredPrinters: [{ id: ids.printer, isActive: true, printerRegistrationId: "registered", nativePrinterId: "native" }],
+        detectedPrinters: [], preferredPrinterId: null,
+      },
+      refresh: vi.fn(),
+    } as unknown as NonNullable<ReturnType<typeof useManufacturerPrinterRuntime>>);
+    vi.mocked(apiClient.listPrintJobs).mockResolvedValue({ success: true, data: [{
+      ...runFixture, status: "STOPPED", printer: samePrinter ? { id: ids.printer } : undefined, priorJobRecoveryRequired,
+      operatorRecovery: { phase: "ACTIVATED" },
+      runSummary: { ...runFixture.runSummary, executionSafety: "BOUNDED_ACTIVATED", allowedActions: [] },
+    }] });
+    renderCentre();
+    expect(await screen.findByText(status, { exact: true })).toBeInTheDocument();
   });
 
   it("keeps an unknown physical recovery procedure separate from ordinary printer readiness", async () => {

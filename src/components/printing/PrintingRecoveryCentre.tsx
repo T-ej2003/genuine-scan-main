@@ -135,7 +135,7 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
       {list.data && list.data.length > pageSize && <Button variant="ghost" onClick={() => setCursor(rows[rows.length - 1])}>Next runs</Button>}
     </section>
     {jobId && <RecoveryRun key={jobId} jobId={jobId} scope={scope} printerReady={(printJob) =>
-      readiness.ready && (printJob.printer?.id === activePrinter?.id)} onChanged={() => {
+      readiness.ready && Boolean(activePrinter && printJob.printer?.id === activePrinter.id)} onChanged={() => {
       void list.refetch();
       void refresh({ force: true });
     }} />}
@@ -233,6 +233,15 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
   const allowed = job.isError ? [] : run.runSummary?.allowedActions || [];
   const needsRecovery = run.runSummary?.operationalStatus === "NEEDS_OPERATOR_ACTION";
   const missingReference = run.missingExecutionReferenceCount || 0;
+  const phase = run.operatorRecovery?.phase;
+  const executionSafety = run.runSummary?.executionSafety;
+  const activated = phase === "ACTIVATED" || executionSafety === "VERIFIED" || executionSafety === "BOUNDED_ACTIVATED";
+  const recoveryStatus = run.priorJobRecoveryRequired || phase === "FAILED" ? "Blocked by earlier work"
+    : activated && printerReady(run) ? "Ready to continue"
+    : activated || phase === "PREPARING" || phase === "VERIFYING" || phase === "ACTIVATING" ||
+        executionSafety === "VERIFICATION_PENDING" || executionSafety === "ACTIVATION_PENDING"
+      ? "Waiting for verification"
+      : "Blocked by earlier work";
   const procedure = run.operatorRecovery?.procedure;
   const instructions = procedure === "ZEBRA_LINK_OS_USB_DRIVER" ? recoveryInstructions[procedure] : undefined;
   return <section className="space-y-3 rounded-md border p-3" aria-label="Selected print run">
@@ -240,6 +249,8 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
     {run.session?.status && <p className="text-sm">Session: {run.session.status}</p>}
     {job.isError && <p role="alert">Current recovery status is unavailable. Previously loaded details may be out of date.</p>}
     <ManufacturerPrintRunFacts job={run} />
+    {!job.isError && (needsRecovery || run.priorJobRecoveryRequired || activated) &&
+      <p role="status" className="font-semibold">{recoveryStatus}</p>}
     {run.priorJobRecoveryRequired && <p>An earlier run on this printer needs recovery before this run can dispatch.</p>}
     {run.reissueReasonCode && <p className="text-sm">{reissueReasons[run.reissueReasonCode]}</p>}
     {needsRecovery && missingReference > 0 && <section aria-label="Same-printer recovery" className="space-y-2">
@@ -256,7 +267,7 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
         run.operatorRecovery?.phase === "VERIFYING" ? "Verifying printer clearance." :
         run.operatorRecovery?.phase === "ACTIVATING" ? "Restoring printer readiness." :
         run.operatorRecovery?.phase === "ACTIVATED" ?
-          (printerReady(run) ? "Printer ready for eligible work." : "Restoring printer readiness. Waiting for fresh status from this printer.") :
+          (recoveryStatus === "Ready to continue" ? "Continue with independently eligible labels from Batches." : "Waiting for fresh status from this printer.") :
         run.operatorRecovery?.phase === "FAILED" ? "Recovery verification failed. Reconnect the qualified Connector and refresh this run." :
         "Same-printer recovery requires a connected Connector qualified for this printer and an eligible stopped run."
       }</p>}
