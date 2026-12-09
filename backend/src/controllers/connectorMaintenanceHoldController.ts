@@ -14,15 +14,24 @@ const holdCapableVersions = new Set(["2026.11.29.3", LOCAL_PRINT_AGENT_SOURCE_BU
 const actions = { "hold-request": "MAINTENANCE_HOLD_REQUEST", "hold-ready": "MAINTENANCE_HOLD_READY",
   "hold-release": "MAINTENANCE_HOLD_RELEASE" } as const;
 const actionSchema = z.enum(["hold-request", "hold-ready", "hold-release"]);
+const terminalReconciliationSchema = z.object({
+  jobId: z.string().uuid(),
+  maintenanceCompleted: z.literal(true),
+  earlierOutputSegregated: z.literal(true),
+  delayedOutputRiskAccepted: z.literal(true),
+}).strict();
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("hold-challenge"), operation: actionSchema,
-    attemptId: z.string().uuid(), tokenHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+    attemptId: z.string().uuid(), tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+    terminalReconciliation: terminalReconciliationSchema.optional() }).strict(),
   ...(["hold-request", "hold-ready", "hold-release"] as const).map(action => z.object({
     action: z.literal(action), statement: z.string().max(4096),
     signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
   }).strict()),
 ]);
 const challengeKey = (id: string) => `connector-maintenance:hold-challenge:${id}`;
+const terminalEnabled = () => ["test", "development"].includes(process.env.NODE_ENV || "") &&
+  process.env.MSCQR_TERMINAL_PRINT_RECONCILIATION === "true";
 
 export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
@@ -36,6 +45,8 @@ export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Res
     if (!redis) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     if (request.action === "hold-challenge") {
       if (request.operation === "hold-request" && historicalSession) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
+      if (request.terminalReconciliation && !terminalEnabled())
+        throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
       const challenge = {
         purpose: "mscqr-connector-temporary-hold-v1", action: request.operation,
         binding: maintenanceHoldBindingSchema.parse({ ...binding, version: sourceVersion,
@@ -43,7 +54,9 @@ export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Res
         challengeId: randomUUID(), nonce: randomBytes(32).toString("base64url"),
         expiresAt: new Date(Date.now() + 120_000).toISOString(),
       } as const;
-      if (await redis.set(challengeKey(challenge.challengeId), JSON.stringify(challenge), "PX", 120_000, "NX") !== "OK")
+      if (await redis.set(challengeKey(challenge.challengeId), JSON.stringify({
+        challenge, terminalReconciliation: request.terminalReconciliation,
+      }), "PX", 120_000, "NX") !== "OK")
         throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
       return res.json({ success: true, data: { challenge } });
     }
@@ -62,14 +75,18 @@ export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Res
       'local v=redis.call("GET",KEYS[1]); if v then redis.call("DEL",KEYS[1]); end; return v',
       1, challengeKey(challenge.challengeId));
     // Validate the stored canonical challenge independently of the device.
-    if (typeof issued !== "string" ||
-        maintenanceHoldSigningBytes({ challenge: JSON.parse(issued), windowsDrain }) !== request.statement)
+    if (typeof issued !== "string") throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
+    const stored = JSON.parse(issued);
+    const terminal = terminalReconciliationSchema.optional().parse(stored.terminalReconciliation);
+    if (maintenanceHoldSigningBytes({ challenge: stored.challenge ?? stored, windowsDrain }) !== request.statement ||
+        (terminal && !terminalEnabled()))
       throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     const data = await administerPrintingPrinter({
       capability: String(req.databaseSessionCapability || ""),
       requestId: String((req as AuthRequest & { requestId?: string }).requestId || ""),
       operation: actions[request.action], printerId: binding.printerId,
-      payload: { binding: expected, windowsDrain },
+      payload: { binding: expected, windowsDrain,
+        ...(terminal ? { terminalReconciliation: terminal, observationChallengeId: challenge.challengeId } : {}) },
     });
     return res.json({ success: true, data });
   } catch {

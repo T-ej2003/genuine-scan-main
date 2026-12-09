@@ -1263,6 +1263,15 @@ const printingHistoryOwnerPolicies = [
       SELECT r.id FROM public."PrintReissueRequest" r WHERE r."originalPrintJobId" IN (${printingHistoryJobs})
     )))`],
 ];
+// These additions are a successor delta. Historical release packages keep the original grants and policies.
+export const printingTerminalReconciliationPolicies = [
+  ["PrintJobChunk", `${printingSession} AND ${printingOperation}='printing-printer-admin-maintenance_inventory' AND "registrationId"=${printingRegistrationId}`],
+  ["PrintAuditEvent", `"eventType"='PRINT_TERMINAL_RECONCILED' AND (
+      (${printingSession} AND ${printingOperation} IN ('printing-create-job','printing-readiness')
+        AND "actorId"=current_setting('app.printing_user_id',true))
+      OR (${printingConnector} AND ${printingOperation}='printing-connector-claim'
+        AND metadata->>'printerId'=${printingPrinterId} AND metadata->>'registrationId'=${printingRegistrationId}))`],
+];
 const printingLifecycleSecurity = Object.freeze({
   mode:"SECURITY DEFINER",ownerIdentity:"identity-auth-function-owner",ownerRole:"authOwner",
   searchPath:"pg_catalog,public",publicExecute:"revoked",runtimeExecuteGrantees:["app"],
@@ -1272,7 +1281,7 @@ const printingLifecycleSecurity = Object.freeze({
 });
 const printingUpgradeSecurity = Object.freeze({
   ...printingLifecycleSecurity,
-  ownerPrivileges:[...printingOwnerPrivileges,["PrintItemEvent","SELECT",["eventType","previousState","nextState","details"]]],
+  ownerPrivileges:[...printingOwnerPrivileges,["PrintItemEvent","SELECT",["id","createdAt","eventType","previousState","nextState","details"]]],
   ownerPolicies:[...printingOwnerPolicies,["PrintItemEvent","SELECT",`${printingConnector} AND ((${printingOperation}='printing-connector-upgrade-protect' AND "printItemId" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))) OR (${printingOperation} ='printing-connector-claim' AND "printItemId" IN (SELECT pi.id FROM public."PrintItem" pi WHERE pi."printSessionId"=${printingSessionRowId})))`]],
 });
 const publicOperation = `current_setting('app.public_verification_operation',true)`;
@@ -1690,7 +1699,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
       [["RefreshToken","SELECT"],["RefreshToken","UPDATE"],["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],["PrinterRegistration","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["SystemCheckpoint","SELECT"],["Printer","SELECT"],["Printer","UPDATE"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:mutatePrintingTestLabelJob"]],
     ["connector-event","printing_connector_event","text,text,text,text,timestamp without time zone,text,text,text,text,text,text,text,jsonb","p_registration_id text, p_agent_id text, p_device_fingerprint text, p_nonce text, p_issued_at timestamp without time zone, p_request_id text, p_operation text, p_job_id text, p_item_id text, p_printer_id text, p_payload_hash text, p_device_job_ref text, p_details jsonb","jsonb",
-      [["User","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Licensee","SELECT"],["Organization","SELECT"],["PrinterRegistration","SELECT"],["Printer","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["PrinterAttestation","INSERT"],["SystemCheckpoint","SELECT"],["SystemCheckpoint","INSERT"],["SystemCheckpoint","UPDATE"],["Batch","UPDATE"],["QRCode","SELECT"],["QRCode","UPDATE"],["PrintJob","SELECT"],["PrintJob","UPDATE"],["PrintSession","SELECT"],["PrintSession","UPDATE"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintItemEvent","INSERT"],["PrintAuditEvent","INSERT"]],
+      [["User","SELECT"],["ManufacturerLicenseeLink","SELECT"],["Licensee","SELECT"],["Organization","SELECT"],["PrinterRegistration","SELECT"],["Printer","SELECT"],["PrinterAgentSession","SELECT"],["PrinterAttestation","SELECT"],["PrinterAttestation","INSERT"],["SystemCheckpoint","SELECT"],["SystemCheckpoint","INSERT"],["SystemCheckpoint","UPDATE"],["Batch","UPDATE"],["QRCode","SELECT"],["QRCode","UPDATE"],["PrintJob","SELECT"],["PrintJob","UPDATE"],["PrintSession","SELECT"],["PrintSession","UPDATE"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintItemEvent","SELECT"],["PrintItemEvent","INSERT"],["PrintAuditEvent","INSERT"]],
       ["backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts:recordConnectorEvent"]],
     ["connector-identity","printing_connector_identity","text,text,text,text,text,text,text","p_kind text, p_agent_id text, p_device_fingerprint text, p_printer_selector text, p_gateway_id text, p_gateway_secret_hash text, p_operation text","jsonb",
       [["PrinterRegistration","SELECT"],["PrinterRegistration","UPDATE"],["Printer","SELECT"],["Printer","UPDATE"]],
@@ -1745,7 +1754,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
     definitionLocation:printingRetirementSource,definitionKind:"checked-in-production-package",definitionStatus:"production-reviewed",
     security:{...printingLifecycleSecurity,functionSource:printingRetirementSource,ownerPolicies:[],ownerPrivileges:[]},
     tableCommands:[["User","SELECT"],["Organization","SELECT"],["Licensee","SELECT"],["ManufacturerLicenseeLink","SELECT"],
-      ["Batch","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],["PrintItem","SELECT"],["PrintItem","UPDATE"],
+      ["Batch","SELECT"],["PrintJob","SELECT"],["PrintSession","SELECT"],["PrintItem","SELECT"],["PrintItem","UPDATE"],["PrintAuditEvent","SELECT"],["PrintAuditEvent","INSERT"],
       ["QRCode","SELECT"],["QRCode","UPDATE"],["SensitiveActionApproval","SELECT"],["SensitiveActionApproval","INSERT"],
       ["SensitiveActionApproval","UPDATE"],["Notification","INSERT"],["AuditLog","INSERT"],["SecurityEventOutbox","INSERT"]],
     context:"Stores independent licensee decisions for one proven original attempt and retains the old device fence.",

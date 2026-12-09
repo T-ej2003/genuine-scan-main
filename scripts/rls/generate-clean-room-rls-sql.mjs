@@ -1,3 +1,4 @@
+import { addPrintingLegacyClearance, addPrintingLegacyDiagnosticFence } from "./lib/printing-legacy-clearance-source.mjs";
 import { ROTATION_INVENTORY_TABLES, rotationInventoryFunctionSql, rotationInventoryPolicySql, rotationInventoryPolicyName } from "./lib/rotation-inventory-contract.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -9,7 +10,7 @@ import {
   BATCH_OPERATIONAL_READ_WORKFLOW_IDS,
   buildRegisteredCallPathEvidence,
 } from "./lib/application-path-certifications.mjs";
-import { NAMED_SQL_FUNCTION_CONTRACTS, validateNamedSqlFunctionContracts } from "./lib/named-sql-function-contracts.mjs";
+import { NAMED_SQL_FUNCTION_CONTRACTS, printingTerminalReconciliationPolicies, validateNamedSqlFunctionContracts } from "./lib/named-sql-function-contracts.mjs";
 import { validateRestrictedOwnerProjections } from "./lib/restricted-owner-projection-contract.mjs";
 import { TABLE_INVENTORY_BASELINE } from "./lib/table-inventory-baseline.mjs";
 import { validateProductionRlsApproval } from "../../backend/scripts/production-rls-approval.mjs";
@@ -359,12 +360,20 @@ const printingLifecycleFunctionSource = readContractSources([...printingLifecycl
 const printingLifecycleUpgradeSource = readContractSources(printingLifecycleUpgradeContracts, [
   ["{{APP_ROLE}}", lit(roleNames.app)], ["{{WORKER_ROLE}}", lit(roleNames.worker)],
 ]);
+const terminalPrinterAdministration = printingLifecycleUpgradeSource.match(
+  /CREATE OR REPLACE FUNCTION app_rls\.printing_printer_administration\([\s\S]*?\n\$fn\$;/,
+)?.[0];
+if (!terminalPrinterAdministration) throw new Error("Missing canonical printing printer administration");
+const printingTerminalReconciliation = fs.readFileSync(
+  path.join(repoRoot, "backend/src/rls-waves/session-c/c02/printingTerminalReconciliation.sql"), "utf8",
+);
 const printingLifecycleAppSignatures = [...printingLifecycleBaseContracts,...printingRunContracts].filter((contract) => contract.security.runtimeExecuteGrantees.includes("app")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingAcceptanceRepair = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/acceptance-repair/forward.sql"), "utf8")
   .split("\n").slice(3, -3).join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
-const printingOperatorDiagnostic = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/operator-diagnostic/forward.sql"), "utf8")
+const printingOperatorDiagnostic = addPrintingLegacyDiagnosticFence(
+  fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/operator-diagnostic/forward.sql"), "utf8"))
   .split("\n").slice(3, -3).join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
@@ -374,7 +383,18 @@ const printingPriorRecovery = fs.readFileSync(path.join(repoRoot, "scripts/rls/p
   .join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
-const printingRecoveryCentre = fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery-centre/forward.sql"), "utf8")
+const terminalColumns = ["registrationId", "status"];
+const terminalCertification = ["certification", "development"].includes(targetEnvironment);
+const recoveryCentre = addPrintingLegacyClearance(
+  fs.readFileSync(path.join(repoRoot, "scripts/rls/production-successor/printing-recovery-centre/forward.sql"), "utf8"), repoRoot);
+const printingRecoveryCentre = (terminalCertification ? recoveryCentre
+  .replace(") END AS execution_safety", `) END AS positive_execution_safety,
+        CASE WHEN j.status='STOPPED' AND EXISTS (
+          SELECT 1 FROM public."PrintAuditEvent" e WHERE e."printJobId"=j.id AND e."batchId"=j."batchId"
+            AND e."eventType"='PRINT_TERMINAL_RECONCILED' AND e.metadata->>'printerId'=j."printerId"
+            AND e.metadata->>'registrationId'=ps."printerRegistrationId"
+        ) THEN 'TERMINAL_RECONCILED' END AS terminal_execution_safety`)
+  .replace("'executionSafety',execution_safety", "'executionSafety',coalesce(positive_execution_safety,terminal_execution_safety)") : recoveryCentre)
   .split("\n").filter((line) =>
     !/^(SET LOCAL ROLE |RESET ROLE;|(?:GRANT|REVOKE) CREATE ON SCHEMA |ALTER POLICY )/.test(line))
   .join("\n")
@@ -551,6 +571,8 @@ const functionOwnerRows = [
   ...c03OwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: c03Contracts.map((contract) => contract.id) })),
   ...administrationOwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: administrationContracts.map((contract) => contract.id) })),
   ...qrSystemOwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: qrSystemContracts.map((contract) => contract.id) })),
+  ...(terminalCertification ? [{ table: "PrintJobChunk", command: "SELECT", columns: terminalColumns,
+    grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: ["terminal-reconciliation"] }] : []),
   ...printingLifecycleOwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: printingLifecycleContracts.map((contract) => contract.id) })),
   ...publicVerificationOwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: publicVerificationContracts.map((contract) => contract.id) })),
   ...scheduledOwnerPrivileges.map(([table, command, columns]) => ({ table, command, columns, grantee: roleNames.authOwner, ownerIdentity: "identity-auth-function-owner", contracts: scheduledContracts.map((contract) => contract.id) })),
@@ -2250,6 +2272,14 @@ for (const [table, command, rawPredicate] of printingLifecycleOwnerPolicies) {
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "release-fix-5-printing-lifecycle", ownerIdentity: "identity-auth-function-owner", scope: "verified session or exact connector/worker operation plus row-local printing selector" }))};`);
 }
+if (terminalCertification) {
+  for (const [table, extraPredicate] of printingTerminalReconciliationPolicies) {
+    const [, , basePredicate] = printingLifecycleOwnerPolicies.find(([name, command]) => name === table && command === "SELECT");
+    const predicate = `(${basePredicate}) OR (${extraPredicate})`
+      .replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
+    policyStatements.push(`ALTER POLICY ${q(shortName("printing_lifecycle", table, "SELECT"))} ON public.${q(table)} USING (${predicate});`);
+  }
+}
 for (const { contract, table, command, predicate: rawPredicate } of scopedPrintingPolicies) {
   const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
   const policyName = shortName(contract.name, table, command);
@@ -2356,6 +2386,7 @@ const expectedColumnAclSelect = expectedRowsSelect([
   ...c03OwnerPrivileges.flatMap(([table, command, columns]) => columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
   ...administrationOwnerPrivileges.flatMap(([table, command, columns]) => command === "DELETE" ? [] : columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
   ...qrSystemOwnerPrivileges.flatMap(([table, command, columns]) => command === "DELETE" ? [] : columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
+  ...(terminalCertification ? terminalColumns.map((column) => ["public", "PrintJobChunk", column, roleNames.authOwner, roleNames.owner, "SELECT", false]) : []),
   ...printingLifecycleOwnerPrivileges.flatMap(([table, command, columns]) => command === "DELETE" ? [] : columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
   ...publicVerificationOwnerPrivileges.flatMap(([table, command, columns]) => command === "DELETE" ? [] : columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
   ...scheduledOwnerPrivileges.flatMap(([table, command, columns]) => columns.map((column) => ["public", table, column, roleNames.authOwner, roleNames.owner, command, false])),
@@ -3052,6 +3083,7 @@ const files = new Map([
 ${setRole(roleNames.owner)}
 GRANT USAGE,CREATE ON SCHEMA app_rls TO ${q(roleNames.authOwner)};
 ${printingUpgradeOwnerGrantSql}
+${terminalCertification ? `GRANT SELECT (${terminalColumns.map(q).join(", ")}) ON TABLE public."PrintJobChunk" TO ${q(roleNames.authOwner)};` : ""}
 ${resetRole}
 ${setRole(roleNames.authOwner)}
 ${printingLifecycleUpgradeSource}
@@ -3059,6 +3091,8 @@ ${printingAcceptanceRepair}
 ${printingOperatorDiagnostic}
 ${printingPriorRecovery}
 ${printingRecoveryCentre}
+${terminalCertification ? terminalPrinterAdministration : ""}
+${terminalCertification ? printingTerminalReconciliation : ""}
 ${readContractSources(printingDeviceBindingContracts, [["{{APP_ROLE}}", roleNames.app]])}
 ${printingLifecycleUpgradeAppSignatures.map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${q(roleNames.app)};`).join("\n")}
 ${resetRole}

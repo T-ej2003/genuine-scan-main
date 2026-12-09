@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import apiClient from "@/lib/api-client";
-import type { PrintRetirementRow } from "@/features/batches/types";
+import { printObservationLabels, type PrintRetirementRow } from "@/features/batches/types";
+import { PrintOutcomeForm } from "./PrintOutcomeForm";
 
 type Action = "REQUEST" | "APPROVE" | "REJECT";
 
@@ -73,7 +74,13 @@ export function PrintRetirementPanel({ jobId, onChanged }: { jobId: string; onCh
           {rows.map((item) => (
             <div key={item.itemId} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2">
               <span>{item.serial || "Serial unavailable"} · {item.status === "PENDING" ? "Awaiting licensee decision"
-                : item.status === "EXECUTED" ? "Retired" : item.status === "REJECTED" ? "Rejected" : "Eligible to request"}</span>
+                : item.status === "EXECUTED" ? "Retired" : item.status === "REJECTED" ? "Rejected" : item.canRequest ? "Eligible to request" : "Inspection history"}</span>
+              {item.observation && <p className="basis-full">Latest inspection: {printObservationLabels[item.observation.outcome]}</p>}
+              {item.attemptId && <PrintOutcomeForm key={item.attemptId} jobId={jobId} itemId={item.itemId}
+                attemptId={item.attemptId} canVerifyQr={Boolean(item.canVerifyQr)} onRecorded={() => {
+                  setRevision(value => value + 1);
+                  onChanged?.();
+                }} />}
               {item.requestReason ? <p className="basis-full text-muted-foreground">{item.requestReason}</p> : null}
               {item.canRequest ? <Button size="sm" disabled={busy || reason.trim().length < 8}
                 onClick={() => void submit(item.itemId, "REQUEST")}>Request retirement</Button> : null}

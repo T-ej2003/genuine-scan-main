@@ -1,5 +1,5 @@
 import { type ApiClientCore } from "@/lib/api/internal-client-core";
-import type { PrintRetirementRow, TraceEventRow } from "@/features/batches/types";
+import type { PrintObservationOutcome, PrintRetirementRow, TraceEventRow } from "@/features/batches/types";
 import {
   controlledPrinterGet,
   controlledPrinterMutation,
@@ -44,6 +44,16 @@ export const createPrintingOperationsApi = (core: ApiClientCore) => ({
     return core.request(`/manufacturer/print-jobs/${encodeURIComponent(jobId)}/retirement`, {
       method: "POST",
       body: JSON.stringify(input),
+    });
+  },
+
+  recordPrintObservation(jobId: string, input: {
+    itemId: string; attemptId: string; observationId: string;
+    outcome: PrintObservationOutcome; evidence: string; qrScan?: string;
+  }) {
+    return core.request(`/manufacturer/print-jobs/${encodeURIComponent(jobId)}/retirement`, {
+      method: "POST",
+      body: JSON.stringify({ ...input, action: "OBSERVE" }),
     });
   },
 
@@ -143,6 +153,14 @@ export const createPrintingOperationsApi = (core: ApiClientCore) => ({
         suppressMutationEvent: true,
       })
     );
+  },
+
+  operateLegacyPrinterRecovery(jobId: string, acknowledgement?: string) {
+    return core.request(`/manufacturer/print-jobs/${encodeURIComponent(jobId)}/operator-recovery`, {
+      method: "POST",
+      body: JSON.stringify({ acknowledgement }),
+      suppressMutationEvent: true,
+    });
   },
 
   stopPrintJob(jobId: string, reason: string) {

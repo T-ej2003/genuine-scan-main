@@ -216,6 +216,11 @@ DECLARE
   maintenance_snapshot jsonb;
   maintenance_binding jsonb;
   maintenance_registration record;
+  terminal_job record;
+  terminal_decision jsonb:=p_payload->'terminalReconciliation';
+  terminal_session text;
+  terminal_work_digest text;
+  prior_execution jsonb;
   retirement_in_flight boolean;
 BEGIN
   IF p_purpose<>'printing-printer-admin'
@@ -322,6 +327,9 @@ BEGIN
       END IF;
     END IF;
     IF p_operation IN ('MAINTENANCE_INVENTORY','MAINTENANCE_AUTHORIZE','MAINTENANCE_CONSUME','MAINTENANCE_VERIFY','MAINTENANCE_RELEASE','MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+      IF terminal_decision IS NOT NULL AND p_operation IN ('MAINTENANCE_HOLD_READY','MAINTENANCE_HOLD_RELEASE') THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended('printing_printer_'||printer_row.id,0));
+      END IF;
       SELECT array_agg(p.id ORDER BY p.id) INTO maintenance_printers FROM public."Printer" p
         WHERE CASE WHEN printer_row."printerRegistrationId" IS NOT NULL THEN p."printerRegistrationId"=printer_row."printerRegistrationId"
           WHEN printer_row."gatewayId" IS NOT NULL THEN p."gatewayId"=printer_row."gatewayId"
@@ -375,19 +383,81 @@ BEGIN
            OR coalesce(p_payload->'windowsDrain'->>'journalSha256','') !~ '^[a-f0-9]{64}$'
            OR maintenance_inventory->'diagnostics'<>'{}'::jsonb
            OR maintenance_inventory->'localDiagnostics'<>'[]'::jsonb
-           OR EXISTS (SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
+           OR (terminal_decision IS NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
              WHERE NOT coalesce((item->>'state'='RESERVED' AND item->>'attemptCount'='0'
                  AND item->>'issuedAt' IS NULL AND item->>'dispatchedAt' IS NULL
                  AND item->>'agentAckedAt' IS NULL AND item->>'deviceJobRef' IS NULL)
                OR (item->>'state'='FROZEN' AND item->>'pipelineState'='NEEDS_OPERATOR_ACTION'
-                 AND item->'dispatchMetadata'->'upgradeNoReplay'->>'journalSha256'=p_payload->'windowsDrain'->>'journalSha256'),false))
+                 AND item->'dispatchMetadata'->'upgradeNoReplay'->>'journalSha256'=p_payload->'windowsDrain'->>'journalSha256'),false)))
         THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' USING ERRCODE='55000'; END IF;
+        IF terminal_decision IS NOT NULL THEN
+          IF NOT coalesce(terminal_decision @> '{"maintenanceCompleted":true,"earlierOutputSegregated":true,"delayedOutputRiskAccepted":true}'
+             AND terminal_decision->>'jobId' ~* '^[0-9a-f-]{36}$'
+             AND p_payload->>'observationChallengeId' ~* '^[0-9a-f-]{36}$',false)
+          THEN RAISE EXCEPTION 'PRINT_TERMINAL_RECONCILIATION_DENIED' USING ERRCODE='42501'; END IF;
+          SELECT j.id,j."batchId" INTO terminal_job FROM public."PrintJob" j
+            WHERE j.id=terminal_decision->>'jobId' AND j."printerId"=printer_row.id
+              AND j."manufacturerId"=actor."userId" AND j."printMode"='LOCAL_AGENT'
+              AND j.status='STOPPED' AND j."pipelineState"='NEEDS_OPERATOR_ACTION';
+          IF NOT FOUND THEN RAISE EXCEPTION 'PRINT_TERMINAL_RECONCILIATION_DENIED' USING ERRCODE='42501'; END IF;
+          SELECT s.id INTO terminal_session FROM public."PrintSession" s
+            WHERE s."printJobId"=terminal_job.id AND s."batchId"=terminal_job."batchId"
+              AND s."manufacturerId"=actor."userId" AND s."printerId"=printer_row.id
+              AND s."printerRegistrationId"=printer_row."printerRegistrationId" AND s.status='STOPPED';
+          PERFORM set_config('app.printing_registration_id',printer_row."printerRegistrationId",true),
+            set_config('app.printing_execution_key','connector-execution:'||printer_row."printerRegistrationId",true),
+            set_config('app.printing_operation','printing-readiness',true);
+          SELECT value INTO prior_execution FROM public."SystemCheckpoint"
+            WHERE key='connector-execution:'||printer_row."printerRegistrationId";
+          PERFORM set_config('app.printing_operation','printing-printer-admin-maintenance_inventory',true),
+            set_config('app.printing_batch_id',terminal_job."batchId",true);
+          IF terminal_session IS NULL OR (prior_execution IS NOT NULL AND
+             (prior_execution->>'state' IS DISTINCT FROM 'RELEASED' OR prior_execution->>'activatedAt' IS NULL))
+             OR EXISTS (SELECT 1 FROM public."PrintJob" j WHERE j."printerId"=ANY(maintenance_printers)
+                AND j.status IN ('PENDING','SENT','PAUSED'))
+             OR EXISTS (SELECT 1 FROM public."PrintSession" s WHERE s."printerId"=ANY(maintenance_printers)
+                AND s.status IN ('ACTIVE','PAUSED','RESUME_PENDING'))
+             OR EXISTS (SELECT 1 FROM public."PrintJobChunk" c
+                WHERE c."registrationId"=printer_row."printerRegistrationId"
+                  AND c.status NOT IN ('CONFIRMED','FAILED','CANCELLED'))
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
+                WHERE NOT coalesce((item->>'state'='CANCELLED' AND item->>'attemptCount'='0'
+                   AND item->>'issuedAt' IS NULL AND item->>'dispatchedAt' IS NULL AND item->>'agentAckedAt' IS NULL
+                   AND item->>'deviceJobRef' IS NULL AND item->>'printConfirmedAt' IS NULL
+                   AND coalesce(item->'confirmationEvidence','null'::jsonb) IN ('null'::jsonb,'{}'::jsonb))
+                 OR (item->>'printSessionId'=terminal_session AND item->>'state'='CANCELLED'
+                   AND item->>'pipelineState'='NEEDS_OPERATOR_ACTION' AND item->>'issuedAt' IS NOT NULL
+                   AND item->>'dispatchedAt' IS NOT NULL AND item->>'agentAckedAt' IS NOT NULL
+                   AND item->>'deviceJobRef' IS NULL AND item->>'printConfirmedAt' IS NULL
+                   AND coalesce(item->'confirmationEvidence','null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)),false))
+             OR NOT EXISTS (SELECT 1 FROM public."PrintItem" i WHERE i."printSessionId"=terminal_session
+                AND i.state='CANCELLED' AND i."agentAckedAt" IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM public."PrintItem" i WHERE i."printSessionId"=terminal_session
+                AND i.state='CANCELLED' AND i."agentAckedAt" IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM public."QRCode" q WHERE q.id=i."qrCodeId" AND q."batchId"=terminal_job."batchId"
+                    AND q."printJobId"=terminal_job.id AND q.status IN ('ACTIVATED','BLOCKED')
+                    AND q."printedAt" IS NULL AND q."customerVerifiableAt" IS NULL))
+          THEN RAISE EXCEPTION 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' USING ERRCODE='55000'; END IF;
+          terminal_work_digest:=encode(sha256(convert_to(jsonb_build_array(terminal_decision,maintenance_inventory)::text,'UTF8')),'hex');
+        END IF;
         maintenance_snapshot:=app_rls.printing_maintenance_gate(maintenance_scope,
           CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'HOLD_READY' ELSE 'HOLD_RELEASE' END,
           actor."userId",jsonb_build_object('binding',maintenance_binding,
             'journalSha256',p_payload->'windowsDrain'->>'journalSha256',
-            'workDigest',encode(sha256(convert_to(maintenance_inventory::text,'UTF8')),'hex')));
+            'workDigest',coalesce(terminal_work_digest,encode(sha256(convert_to(maintenance_inventory::text,'UTF8')),'hex'))));
         IF maintenance_snapshot->>'idempotent'='false' THEN
+          IF terminal_decision IS NOT NULL AND p_operation='MAINTENANCE_HOLD_RELEASE' THEN
+            IF EXISTS (SELECT 1 FROM public."PrintAuditEvent" e WHERE e."printJobId"=terminal_job.id
+                AND e."eventType"='PRINT_TERMINAL_RECONCILED' AND e.metadata->>'registrationId'=printer_row."printerRegistrationId")
+            THEN RAISE EXCEPTION 'PRINT_TERMINAL_RECONCILIATION_DENIED' USING ERRCODE='42501'; END IF;
+            INSERT INTO public."PrintAuditEvent"(id,"batchId","printJobId","eventType","actorId",metadata,"createdAt")
+              VALUES(gen_random_uuid()::text,terminal_job."batchId",terminal_job.id,'PRINT_TERMINAL_RECONCILED',
+                actor."userId",terminal_decision||jsonb_build_object('printerId',printer_row.id,
+                  'registrationId',printer_row."printerRegistrationId",'holdAttemptId',maintenance_binding->>'attemptId',
+                  'currentObservationChallengeId',p_payload->>'observationChallengeId',
+                  'workDigest',terminal_work_digest,'journalSha256',p_payload->'windowsDrain'->>'journalSha256',
+                  'historicalHostDisposition','UNKNOWN','physicalOutcome','UNKNOWN'),clock_timestamp());
+          END IF;
           PERFORM app_rls.printing_write_audit(actor."userId",actor.role,scope_org,scope_licensee,
             CASE p_operation WHEN 'MAINTENANCE_HOLD_READY' THEN 'CONNECTOR_MAINTENANCE_HOLD_READY'
               ELSE 'CONNECTOR_MAINTENANCE_HOLD_RELEASED' END,'Printer',printer_row.id,

@@ -6970,6 +6970,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND \"printJobId\"=current_setting('app.printing_job_id',true)) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%' AND \"printJobId\"=current_setting('app.printing_job_id',true))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:print-qr-retirement:PrintAuditEvent:INSERT",
         "contract:release-fix-5-connector-event:PrintAuditEvent:INSERT",
         "contract:release-fix-5-control-job:PrintAuditEvent:INSERT",
         "contract:release-fix-5-gateway-job:PrintAuditEvent:INSERT",
@@ -7004,6 +7005,7 @@
       "sourceCommandRuleIds": [
         "contract:manufacturer-batch-history:PrintAuditEvent:SELECT",
         "contract:manufacturer-print-run-projection:PrintAuditEvent:SELECT",
+        "contract:print-qr-retirement:PrintAuditEvent:SELECT",
         "contract:release-fix-5-control-job:PrintAuditEvent:SELECT",
         "contract:release-fix-5-readiness:PrintAuditEvent:SELECT",
         "contract:release-fix-5-record-sample:PrintAuditEvent:SELECT",
@@ -7674,6 +7676,7 @@
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-print-run-projection:PrintItemEvent:SELECT",
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],
@@ -7721,6 +7724,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND ((current_setting('app.printing_operation',true)='printing-connector-upgrade-protect' AND \"printItemId\" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))) OR (current_setting('app.printing_operation',true) ='printing-connector-claim' AND \"printItemId\" IN (SELECT pi.id FROM public.\"PrintItem\" pi WHERE pi.\"printSessionId\"=current_setting('app.printing_session_row_id',true))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],

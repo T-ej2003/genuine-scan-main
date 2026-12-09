@@ -1,3 +1,6 @@
+import { isLocalAgentBuildAtLeast, LOCAL_AGENT_HEARTBEAT_ADMISSION_MIN_BUILD } from "./localAgentProtocol";
+import { publishPrintJobViewEvent } from "./printJobRealtimeService";
+import { failLegacyOperatorWindow, handleLegacyClearanceFrame, isLegacyClearanceFrame, registerLegacyOperatorSocket, unregisterLegacyOperatorSocket } from "./legacyPrintClearanceService";
 import { createHash } from "crypto";
 import type { IncomingMessage, Server } from "http";
 import type { Duplex } from "stream";
@@ -26,6 +29,9 @@ import {
 type SessionSocketState = {
   trusted: TrustedPrinterAgentSession | null;
   dispatching: boolean;
+  heartbeatAdmission: boolean;
+  draining: boolean;
+  legacyRecoveryJobId?: string;
   closed: boolean;
 };
 
@@ -119,7 +125,8 @@ const errorPayload = (error: any) => ({
   serverTime: new Date().toISOString(),
 });
 
-const dispatchNextChunk = async (ws: WebSocket, state: SessionSocketState) => {
+const dispatchNextChunk = async (ws: WebSocket, state: SessionSocketState, signedReady = false) => {
+  if (state.draining || (state.heartbeatAdmission && !signedReady)) return;
   if (!state.trusted || state.dispatching || state.closed || ws.readyState !== WebSocket.OPEN) return;
   state.dispatching = true;
   try {
@@ -180,6 +187,8 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
     const state: SessionSocketState = {
       trusted: null,
       dispatching: false,
+      heartbeatAdmission: false,
+      draining: false,
       closed: false,
     };
 
@@ -250,6 +259,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
               } as any),
             });
             state.trusted = trusted;
+            state.heartbeatAdmission = isLocalAgentBuildAtLeast(trusted.connectorVersion, LOCAL_AGENT_HEARTBEAT_ADMISSION_MIN_BUILD);
             console.info("printer_session_socket_ready", {
               sessionId: trusted.id,
               registrationIdHashOrShortId: trusted.registrationId ? trusted.registrationId.slice(0, 8) : null,
@@ -260,6 +270,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
               type: "session_ready",
               sessionId: trusted.id,
               connectionId: trusted.connectionId,
+              ...(state.heartbeatAdmission ? { heartbeatAdmission: 1 } : {}),
               registrationId: trusted.registrationId,
               selectedPrinterId: trusted.selectedPrinterId,
               serverTime: new Date().toISOString(),
@@ -296,6 +307,41 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         }
 
         const recoveryType = payload && typeof payload === "object" && "type" in payload ? payload.type : null;
+        if (isLegacyClearanceFrame(recoveryType)) {
+          try {
+            const result = await handleLegacyClearanceFrame(state.trusted, payload);
+            if (result.type === "print_legacy_clearance_activated") {
+              state.trusted.legacyExecutionGeneration = result.activation[3];
+            } else if (result.type === "print_legacy_clearance_release") {
+              state.legacyRecoveryJobId = result.release[2][7];
+            } else if (result.type === "print_legacy_clearance_challenge") {
+              state.legacyRecoveryJobId = result.challenge[3][7];
+            }
+            if (result.type === "operator_progress") state.legacyRecoveryJobId = result.jobId;
+            else sendJson(ws, result);
+            if (result.type === "print_legacy_clearance_capability_accepted") {
+              registerLegacyOperatorSocket({ session: state.trusted, send: frame => {
+                if (frame.type === "print_legacy_clearance_operator_prepare" && Array.isArray(frame.scope)) {
+                  state.legacyRecoveryJobId = frame.scope[7];
+                }
+                sendJson(ws, frame);
+              }, close: () => closeWithReason(ws, 4009, "operator_window_expired") });
+            }
+            if (state.legacyRecoveryJobId && result.type !== "print_legacy_clearance_capability_accepted") {
+              void publishPrintJobViewEvent({ printJobId: state.legacyRecoveryJobId,
+                manufacturerId: state.trusted.manufacturerId, type: "execution_safety_changed", reason: result.type })
+                .catch(() => undefined);
+            }
+          } catch {
+            failLegacyOperatorWindow(state.trusted.id);
+            if (state.legacyRecoveryJobId) void publishPrintJobViewEvent({ printJobId: state.legacyRecoveryJobId,
+              manufacturerId: state.trusted.manufacturerId, type: "execution_safety_changed", reason: "legacy_clearance_failed" })
+              .catch(() => undefined);
+            sendJson(ws, { type: "error", errorCode: "print_legacy_clearance_denied",
+              error: "Printer execution clearance is unavailable." });
+          }
+          return;
+        }
         if (recoveryType === "request_print_quiescence" || recoveryType === "print_quiescence_proof") {
           try {
             const result = recoveryType === "request_print_quiescence"
@@ -341,6 +387,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         try {
           if (parsed.data.type === "heartbeat") {
             await recordTrustedSessionHeartbeat(state.trusted, parsed.data);
+            if (parsed.data.workAdmission === "draining") state.draining = true;
             if (state.trusted.receiptRecoveryVersion === 1 && Date.now() >= nextStopCheck) {
               nextStopCheck = Date.now() + 15_000;
               try {
@@ -363,7 +410,7 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
             messageSeq: parsed.data.messageSeq,
             serverTime: new Date().toISOString(),
           });
-          void dispatchNextChunk(ws, state);
+          void dispatchNextChunk(ws, state, parsed.data.type === "heartbeat" && parsed.data.workAdmission === "ready");
         } catch (error: any) {
           sendJson(ws, errorPayload(error));
           if (Number(error?.statusCode || 0) === 401) closeWithReason(ws, 4003, error?.errorCode || "session_not_trusted");
@@ -382,13 +429,22 @@ export const attachPrinterAgentSessionWebSocket = (server: Server) => {
         code,
         serverInitiated: serverInitiatedCloses.has(ws),
       });
-      if (state.trusted) void closeTrustedPrinterAgentSession(state.trusted.id, "websocket_closed").catch(() => undefined);
+      if (state.trusted) {
+        unregisterLegacyOperatorSocket(state.trusted.id);
+        if (state.legacyRecoveryJobId) void publishPrintJobViewEvent({ printJobId: state.legacyRecoveryJobId,
+          manufacturerId: state.trusted.manufacturerId, type: "execution_safety_changed", reason: "connector_disconnected" })
+          .catch(() => undefined);
+        void closeTrustedPrinterAgentSession(state.trusted.id, "websocket_closed").catch(() => undefined);
+      }
     });
 
     ws.on("error", () => {
       state.closed = true;
       clearInterval(keepAlive);
-      if (state.trusted) void closeTrustedPrinterAgentSession(state.trusted.id, "websocket_error").catch(() => undefined);
+      if (state.trusted) {
+        unregisterLegacyOperatorSocket(state.trusted.id);
+        void closeTrustedPrinterAgentSession(state.trusted.id, "websocket_error").catch(() => undefined);
+      }
     });
   });
 

@@ -2,6 +2,7 @@ const {
   buildSetupVerification,
   extractWindowsJobId,
   listWindowsLocalPrinters,
+  createWindowsPrinterDiscovery,
   resolveDiscoveredPrinter,
   parseWindowsPrinterDiscovery,
   parseWindowsPrinters,
@@ -234,6 +235,43 @@ const run = async () => {
     assert(result.discoveryState === expected, `Unexpected discovery classification ${result.discoveryState}`);
     assert(result.printers.length === 0, "Unavailable discovery must not return stale rows");
   }
+  const validUsbQueue = { Name: "ZDesigner ZT410-300dpi ZPL", DriverName: "ZDesigner", PortName: "USB001", PrinterStatus: 3 };
+  const commands = [];
+  let finishPrimary;
+  const heldPrimary = new Promise(resolve => { finishPrimary = resolve; });
+  const discover = createWindowsPrinterDiscovery({
+    execPowerShellJsonCommand: async (command) => {
+      commands.push(command);
+      if (commands.length === 1) await heldPrimary;
+      return { exitCode: 0, stdout: JSON.stringify([validUsbQueue]), durationMs: 1724 };
+    },
+  });
+  const firstDiscovery = discover();
+  assert(firstDiscovery === discover(), "Concurrent callers share one Windows discovery operation");
+  assert(commands.join(",") === "powershell-get-printer,cim,printer-ports", "Concurrent requests launch only one enumeration batch");
+  finishPrimary();
+  const freshUsb = await firstDiscovery;
+  assert(freshUsb.discoveryState === "AVAILABLE" && freshUsb.printers[0].printerId === validUsbQueue.Name);
+  assert(freshUsb.diagnostics.commands.primary.durationMs === 1724);
+  assert(Number.isFinite(Date.parse(freshUsb.observedAt)));
+  assert(discover() !== firstDiscovery, "A completed flight is not a cache");
+  assert((await discover()).discoveryState === "AVAILABLE");
+
+  const empty = { exitCode: 0, stdout: "[]" };
+  const timedOut = { exitCode: 1, timedOut: true, stdout: "" };
+  const mixed = (primary, fallback) => listWindowsLocalPrinters({
+    execPowerShellJsonCommand: async command => command === "powershell-get-printer" ? primary : fallback,
+  });
+  const emptyWithTimeout = await mixed(empty, timedOut);
+  assert(emptyWithTimeout.discoveryState === "TIMED_OUT" && emptyWithTimeout.diagnostics.commands.fallback.timedOut);
+  for (const stdout of ["", "null", "{}", '{"printers":[]}', JSON.stringify([validUsbQueue, {}])]) {
+    const partial = await mixed({ exitCode: 0, stdout }, empty);
+    assert(partial.discoveryState === "FAILED" && partial.printers.length === 0);
+    assert(partial.diagnostics.commands.primary.parseError);
+  }
+  const recovered = await mixed(timedOut, { exitCode: 0, stdout: JSON.stringify([validUsbQueue]) });
+  assert(recovered.discoveryState === "AVAILABLE" && recovered.diagnostics.selectedSource === "cim");
+
   assert(!resolveDiscoveredPrinter(fallbackLocalPrinters, "missing-original-queue").printerId, "Do not silently switch a missing selected printer");
   assert(!resolveDiscoveredPrinter([{ ...fallbackLocalPrinters[0], printerId: "Microsoft Print to PDF" }], null).printerId, "PDF queues cannot be selected for labels");
   const toUtf16LeWithBom = (value) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(value, "utf16le")]);

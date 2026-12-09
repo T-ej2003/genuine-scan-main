@@ -10,6 +10,12 @@ function Flush-MscqrUpgradeSnapshot([IO.FileStream]$Stream) {
 
 function Get-MscqrExecutionRecoveryInventory([string]$StateFile, [string]$DispatchDirectory) {
   $marker = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StateFile))) 'windows-execution-stop.json'
+  $legacyCheckpoint = Join-Path ([IO.Path]::GetDirectoryName($marker)) 'windows-legacy-clearance-v1'
+  if ((Test-Path -LiteralPath $legacyCheckpoint) -or
+      ((Test-Path -LiteralPath $marker -PathType Leaf) -and
+       ((Get-Content -LiteralPath $marker -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).generation -ceq 'legacy-v1'))) {
+    throw 'Legacy execution clearance requires a separately qualified compatible runtime replacement.'
+  }
   $outbox = [IO.Path]::GetFullPath($DispatchDirectory) + '.completion-receipts-v1'
   $items = @()
   if (Test-Path -LiteralPath $marker) { $items += Get-Item -LiteralPath $marker -Force -ErrorAction Stop }

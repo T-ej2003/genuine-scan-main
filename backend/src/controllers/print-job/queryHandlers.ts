@@ -1,3 +1,4 @@
+import { configuredLegacyClearance, projectLegacyOperatorRecovery } from "../../services/legacyPrintClearanceService";
 import { configuredZebraRecoveryDevice } from "../../services/printReceiptRecoveryService";
 import { Response } from "express";
 import { UserRole } from "@prisma/client";
@@ -63,14 +64,17 @@ export const listManufacturerPrintJobs = async (req: AuthRequest, res: Response)
       if (!Array.isArray(rows) || rows.some(row => row.recoveryProjectionVersion !== 1)) {
         return res.status(503).json({ success: false, error: "Recovery information is temporarily unavailable." });
       }
-      return res.json({ success: true, data: rows.map(row => {
+      return res.json({ success: true, data: await Promise.all(rows.map(async row => {
         const { recoveryRegistrationId, recoveryPrinterId, ...safe } = row;
         const binding = { registrationId: recoveryRegistrationId, printerId: recoveryPrinterId };
         const qualification = (purpose: "receipt" | "quiescence") =>
           safe.printMode === "LOCAL_AGENT" && recoveryRegistrationId && recoveryPrinterId &&
           configuredZebraRecoveryDevice(binding, purpose) ? "UNKNOWN" : "INELIGIBLE";
-        return { ...safe, receiptRecoveryQualification: qualification("receipt"), recoveryQualification: qualification("quiescence") };
-      }) });
+        return { ...safe, receiptRecoveryQualification: qualification("receipt"), recoveryQualification: qualification("quiescence"),
+          legacyClearanceConfigured: safe.printMode === "LOCAL_AGENT" && Boolean(recoveryRegistrationId && recoveryPrinterId) &&
+            configuredLegacyClearance(binding),
+          operatorRecovery: parsed.data.jobId ? await projectLegacyOperatorRecovery(safe, binding, user.userId) : undefined };
+      })) });
     }
 
     const rows = await getOrComputeVersionedCache(

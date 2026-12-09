@@ -3476,6 +3476,16 @@
       "ownerIdentity": "identity-auth-function-owner"
     },
     {
+      "table": "PrintJobChunk",
+      "command": "SELECT",
+      "columns": [
+        "registrationId",
+        "status"
+      ],
+      "grantee": "mscqr_rls_cert_auth_owner",
+      "ownerIdentity": "identity-auth-function-owner"
+    },
+    {
       "table": "Batch",
       "command": "SELECT",
       "columns": [
@@ -4483,6 +4493,8 @@
       "table": "PrintItemEvent",
       "command": "SELECT",
       "columns": [
+        "id",
+        "createdAt",
         "eventType",
         "previousState",
         "nextState",

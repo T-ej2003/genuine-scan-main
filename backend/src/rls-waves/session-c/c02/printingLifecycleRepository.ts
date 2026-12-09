@@ -59,7 +59,7 @@ export const operatePrintingRetirement = (input: {
   capability: string;
   requestId: string;
   jobId: string;
-  operation: "LIST" | "REQUEST" | "APPROVE" | "REJECT";
+  operation: "LIST" | "REQUEST" | "APPROVE" | "REJECT" | "OBSERVE";
   itemId?: string;
   reason?: string;
 }) => oneJson(prisma, Prisma.sql`
@@ -258,7 +258,8 @@ export const recordConnectorEvent = async (input: {
   issuedAt: Date | string;
   requestId: string;
   operation: "CLAIM" | "ACK" | "CONFIRM" | "FAIL" | "INTENT" | "ABORT" | "BIND_RECOVERY_PAYLOAD" | "RECEIPT_CHALLENGE" | "RECEIPT_CONTEXT" |
-    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT";
+    "RECOVER_RECEIPT" | "QUIESCENCE_DISCOVER" | "QUIESCENCE_CHALLENGE" | "QUIESCENCE_CONTEXT" | "QUIESCENCE_COMMIT" |
+    "LEGACY_CAPABILITY" | "LEGACY_PREPARE" | "LEGACY_OPERATOR_ACK" | "LEGACY_CHALLENGE" | "LEGACY_CONTEXT" | "LEGACY_COMMIT" | "LEGACY_ACTIVATE";
   jobId: string;
   itemId?: string | null;
   printerId: string;

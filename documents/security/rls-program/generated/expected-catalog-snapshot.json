@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94",
+  "sourceContractSha256": "91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -53,6 +53,14 @@
       "sha256": "46b56f3c761534a1db52da50eac0e154f4a3c89829ecaa24eafbcf38c462519d"
     },
     {
+      "path": "backend/src/rls-waves/session-c/c02/printingUpgradeNoReplayDefinitions.sql",
+      "sha256": "4b985d9886e0adea9b54444e4787b0094aea3e727df0e8349533f9bd872e7f8d"
+    },
+    {
+      "path": "backend/src/rls-waves/session-c/c02/printingTerminalReconciliation.sql",
+      "sha256": "38ac971f841ef1908f0aaa2d57b2d07fa25b0595bdbb075ece47bd72f4d97aea"
+    },
+    {
       "path": "scripts/rls/production-successor/acceptance-repair/forward.sql",
       "sha256": "182fb0f7ba46ec6ff0b2fdd8f57c2e37bab1623b987bbaa93af5cc7adae6d08a"
     },
@@ -73,12 +81,20 @@
       "sha256": "5062dd46e84f30583f63db3b2b58a551c52e328988fac9d6ac65d58298f20969"
     },
     {
+      "path": "scripts/rls/lib/printing-legacy-clearance-source.mjs",
+      "sha256": "984e10ad332d6b58a79828da1dcb527244e5fd2b67f427666abf7b20804b247a"
+    },
+    {
+      "path": "backend/src/rls-waves/session-c/c02/printingLegacyClearanceBlock.sql",
+      "sha256": "574114a71d70c1c8f8ce69c74f01092796196dad29e8bcb8a4988142cdfce86b"
+    },
+    {
       "path": "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",
       "sha256": "817fa5980e07fac7bb7e917bd87e707468fd636126a3db44dbf63024d928c103"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingRetirement.sql",
-      "sha256": "21dcea0ef9684ee918d20ac1cb96450a82c4ec46f63996b5a0edcf298299a21a"
+      "sha256": "37e94996c92c080996d58d306be0cb26d479919250513916d844e5fa412e51c3"
     },
     {
       "path": "scripts/rls/lib/rotation-inventory-contract.mjs",
@@ -90,7 +106,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "13d67b35d3ab63247430d5a0a66ab0011694b1113932cd2381407b56eefc8863"
+      "sha256": "fdf1f0037fa39d52365451763338f9c1700e33e9c60ef1446e4cc48429f879cf"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -106,7 +122,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "076b17467456b3c941043148c3b630673a566df9a22e7825ba07f3dd91933dc7"
+      "sha256": "8105837e7ee339ec5c44034434ac0e0bd802b01857d6d2c12d6ca0efb5e08549"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -122,7 +138,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "7d09434ebf0df729acd16217dde53e0eac53c94aa642d2ec8bb37abb1bb2939c"
+      "sha256": "c89ae0d30c86fcece9960d6cfcfcc26d8574a71ecadc861be61e577526fe0904"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -8383,6 +8399,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_session_id',true)<>'' OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND \"printJobId\"=current_setting('app.printing_job_id',true)) OR (current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_worker' AND current_setting('app.printing_operation',true) LIKE 'printing-worker-%' AND \"printJobId\"=current_setting('app.printing_job_id',true))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:print-qr-retirement:PrintAuditEvent:INSERT",
         "contract:release-fix-5-connector-event:PrintAuditEvent:INSERT",
         "contract:release-fix-5-control-job:PrintAuditEvent:INSERT",
         "contract:release-fix-5-gateway-job:PrintAuditEvent:INSERT",
@@ -8417,6 +8434,7 @@
       "sourceCommandRuleIds": [
         "contract:manufacturer-batch-history:PrintAuditEvent:SELECT",
         "contract:manufacturer-print-run-projection:PrintAuditEvent:SELECT",
+        "contract:print-qr-retirement:PrintAuditEvent:SELECT",
         "contract:release-fix-5-control-job:PrintAuditEvent:SELECT",
         "contract:release-fix-5-readiness:PrintAuditEvent:SELECT",
         "contract:release-fix-5-record-sample:PrintAuditEvent:SELECT",
@@ -9087,6 +9105,7 @@
       "columns": [],
       "sourceCommandRuleIds": [
         "contract:manufacturer-print-run-projection:PrintItemEvent:SELECT",
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],
@@ -9134,6 +9153,7 @@
       "scopePredicate": "current_user='mscqr_rls_cert_auth_owner' AND session_user='mscqr_rls_cert_app' AND current_setting('app.printing_operation',true) LIKE 'printing-connector-%' AND ((current_setting('app.printing_operation',true)='printing-connector-upgrade-protect' AND \"printItemId\" IN (SELECT jsonb_array_elements_text(coalesce(nullif(current_setting('app.printing_upgrade_item_ids',true),''),'[]')::jsonb))) OR (current_setting('app.printing_operation',true) ='printing-connector-claim' AND \"printItemId\" IN (SELECT pi.id FROM public.\"PrintItem\" pi WHERE pi.\"printSessionId\"=current_setting('app.printing_session_row_id',true))))",
       "columns": [],
       "sourceCommandRuleIds": [
+        "contract:release-fix-5-connector-event:PrintItemEvent:SELECT",
         "contract:release-fix-5-reissue-request:PrintItemEvent:SELECT",
         "contract:release-fix-5-upgrade-protect-unknown:PrintItemEvent:SELECT"
       ],
@@ -14227,55 +14247,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:6ec9f55da470485e665abb8e5cc7e91f020a5f5ad06eb5c41db15f53c9fd6f94"
+      "marker": "mscqr-full-rls-clean-room:certification:91b8fcd04b503e44772a9b19e6c50e521d336a25496fd400fc3c271114e3d9b3"
     }
   ]
 }

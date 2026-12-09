@@ -20,4 +20,5 @@ export {
   resolveDirectPrintToken,
   resumeManufacturerPrintJob,
   stopManufacturerPrintJob,
+  operateLegacyPrinterRecovery,
 } from "./print-job/printJobHandlers";

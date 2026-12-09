@@ -6,6 +6,15 @@ export const maintenanceMarkerPath = () => path.join(path.resolve(path.dirname(p
 export const maintenanceHoldPendingPath = () => `${maintenanceMarkerPath()}.hold-release-pending`;
 let fenced = false;
 let active = 0;
+let stopping = false;
+
+// Ordinary process shutdown closes acquisition without changing any durable fence.
+export const ordinaryConnectorStopping = () => stopping;
+export const closeOrdinaryConnectorAdmission = () => { stopping = true; };
+export const connectorWorkIdle = () => active === 0;
+export const assertOrdinarySubmissionOpen = () => {
+  if (stopping) throw Object.assign(new Error("Connector stopped acquiring work before submission."), { errorCode: "connector_stopping" });
+};
 
 export const maintenanceFenced = () => {
   if (fenced) return true;
@@ -66,8 +75,13 @@ export const completeMaintenanceFenceRelease = (commit: () => void) => {
   fenced = false;
 };
 
-export const runUnfencedWork = async <T>(work: () => Promise<T>): Promise<T> => {
-  if (maintenanceFenced()) throw Object.assign(new Error("Connector maintenance fence prevents new print work."), { errorCode: "maintenance_fenced" });
+export const trackConnectorWork = async <T>(work: () => Promise<T>): Promise<T> => {
   active += 1;
   try { return await work(); } finally { active -= 1; }
+};
+
+export const runUnfencedWork = async <T>(work: () => Promise<T>): Promise<T> => {
+  if (maintenanceFenced()) throw Object.assign(new Error("Connector maintenance fence prevents new print work."), { errorCode: "maintenance_fenced" });
+  if (ordinaryConnectorStopping()) throw Object.assign(new Error("Connector is shutting down."), { errorCode: "connector_stopping" });
+  return trackConnectorWork(work);
 };

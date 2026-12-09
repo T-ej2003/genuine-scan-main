@@ -56,7 +56,11 @@ const redis = {
 };
 let tenantId = binding.tenantId;
 let activeVersion = binding.sourceVersion;
-mock('rls-waves/session-c/c02/printingLifecycleRepository.js', { administerPrintingPrinter: async () => ({state:'DISPATCH_FENCED',requestId:'fence-1'}), readUpgradeDeviceBinding: async ({ printerId: id }) => {
+let maintenanceMutation;
+mock('rls-waves/session-c/c02/printingLifecycleRepository.js', { administerPrintingPrinter: async (input) => {
+  maintenanceMutation = input;
+  return {state:'DISPATCH_FENCED',requestId:'fence-1'};
+}, readUpgradeDeviceBinding: async ({ printerId: id }) => {
   assert.equal(id, printerId);
   return { ...binding, tenantId, sourceVersion: activeVersion, publicKeyPem, historicalSession: false };
 } });
@@ -248,5 +252,25 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
   assert.equal(holdAccepted.code, 200);
   await requestConnectorMaintenanceHold(request(envelope), holdReplay);
   assert.equal(holdReplay.code, 409);
+  const terminalReconciliation = { jobId: randomUUID(), maintenanceCompleted: true,
+    earlierOutputSegregated: true, delayedOutputRiskAccepted: true };
+  const terminalRequest = { ...holdChallenge, operation: 'hold-release', terminalReconciliation };
+  process.env.MSCQR_TERMINAL_PRINT_RECONCILIATION = 'true';
+  process.env.NODE_ENV = 'production';
+  const productionTerminal = response();
+  await requestConnectorMaintenanceHold(request(terminalRequest), productionTerminal);
+  assert.equal(productionTerminal.code, 409);
+  process.env.NODE_ENV = 'test';
+  const terminalIssued = response();
+  await requestConnectorMaintenanceHold(request(terminalRequest), terminalIssued);
+  assert.equal(terminalIssued.code, 200);
+  assert.equal(terminalIssued.body.data.challenge.terminalReconciliation, undefined);
+  const terminalStatement = proof.maintenanceHoldSigningBytes({ challenge: terminalIssued.body.data.challenge, windowsDrain });
+  const terminalResult = response();
+  await requestConnectorMaintenanceHold(request({ action: 'hold-release', statement: terminalStatement,
+    signature: sign(null, Buffer.from(terminalStatement), privateKeyPem).toString('base64url') }), terminalResult);
+  assert.equal(terminalResult.code, 200);
+  assert.deepEqual(maintenanceMutation.payload.terminalReconciliation, terminalReconciliation);
+  assert.equal(maintenanceMutation.payload.observationChallengeId, terminalIssued.body.data.challenge.challengeId);
   console.log('connector upgrade device proof tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

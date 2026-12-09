@@ -1,7 +1,7 @@
 import os from "os";
 import { executeGatewayAttempt, flushGatewayPreDispatchFailures } from "./gatewayAttempt";
 import { reserveAutomaticDispatch } from "./dispatchJournal";
-import { maintenanceFenced, runUnfencedWork } from "./maintenanceFence";
+import { assertOrdinarySubmissionOpen, maintenanceFenced, ordinaryConnectorStopping, runUnfencedWork } from "./maintenanceFence";
 import { createHash } from "crypto";
 
 import { renderPdfLabelBuffer } from "../printing/pdfLabel";
@@ -201,6 +201,7 @@ const runIppJob = async (claimed: any, reserve: typeof reserveGatewayAttempt) =>
   const payloadHash = sha256Hex(pdf);
 
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const result = await submitPdfToIppPrinter({
     profile: {
       host: claimed.printer?.host,
@@ -276,7 +277,9 @@ const runDirectJob = async (claimed: any, reserve: typeof reserveGatewayAttempt)
     port: printerPort,
   });
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const socketResult = await sendRawPayloadToNetworkPrinter({
+    beforeWrite: assertOrdinarySubmissionOpen,
     ipAddress: printerIpAddress,
     port: printerPort,
     payload: payloadContent,
@@ -336,6 +339,7 @@ const runIppTestJob = async (claimed: any, reserve: typeof reserveGatewayAttempt
   const payloadHash = sha256Hex(pdf);
 
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const result = await submitPdfToIppPrinter({
     profile: {
       host: claimed.printer?.host,
@@ -409,7 +413,9 @@ const runDirectTestJob = async (claimed: any, reserve: typeof reserveGatewayAtte
     port: printerPort,
   });
   await reserve(claimed, payloadHash);
+  assertOrdinarySubmissionOpen();
   const socketResult = await sendRawPayloadToNetworkPrinter({
+    beforeWrite: assertOrdinarySubmissionOpen,
     ipAddress: printerIpAddress,
     port: printerPort,
     payload: payloadContent,
@@ -463,17 +469,19 @@ export const runGatewayCycle = async (connectionType: GatewayConnectionType) => 
   return runUnfencedWork(async () => {
   const context = { gatewayId: GATEWAY_ID, backendUrl: BACKEND_URL, connectionType };
   await flushGatewayPreDispatchFailures(context, reportPreDispatchFailure);
-  if (maintenanceFenced()) return;
+  if (maintenanceFenced() || ordinaryConnectorStopping()) return;
   // A queued diagnostic owns this printer's physical evidence lease. Claim it
   // before the normal route, which must reject automatic work during the lease.
   const testJob = await claimTestJob();
-  if (!testJob && maintenanceFenced()) return;
+  if (!testJob && (maintenanceFenced() || ordinaryConnectorStopping())) return;
   const job = testJob || await claimNextJob(connectionType);
   if (!job) return;
-  if (maintenanceFenced()) {
+  const fenced = maintenanceFenced();
+  if (fenced || ordinaryConnectorStopping()) {
     // The claim may have committed before the fence. Persist and report a
     // confirmed pre-dispatch failure instead of abandoning its backend lease.
-    await executeGatewayAttempt(context, job, async () => { throw new Error("Connector maintenance began before dispatch."); }, reportPreDispatchFailure);
+    const reason = fenced ? "Connector maintenance began before dispatch." : "Connector stopped acquiring work before dispatch.";
+    await executeGatewayAttempt(context, job, async () => { throw new Error(reason); }, reportPreDispatchFailure);
     return;
   }
   await executeGatewayAttempt(context, job, async reserve => {
@@ -501,10 +509,11 @@ export const startGatewayWorker = () => {
         if (maintenanceFenced()) break;
         const heartbeatData = await heartbeat(null);
         connectionType = (heartbeatData?.connectionType as GatewayConnectionType | undefined) || connectionType;
-        if (connectionType) {
+        if (!stopped && connectionType) {
           await runGatewayCycle(connectionType);
         }
       } catch (error: any) {
+        if (stopped) break;
         console.error("gateway worker cycle failed:", error);
         try {
           await heartbeat(error?.message || "Gateway worker cycle failed.");

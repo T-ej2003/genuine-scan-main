@@ -105,6 +105,7 @@ export const buildPrinterAgentSessionPayload = (input: {
   nonce: string;
   issuedAt: string;
   printerHealth?: Record<string, unknown> | null;
+  workAdmission?: "ready" | "busy" | "draining";
   dispatchEvidenceVersion?: number | null;
   receiptRecoveryVersion?: number | null;
   executionGeneration?: string | null;
@@ -134,6 +135,7 @@ export const buildPrinterAgentSessionPayload = (input: {
       input.printerHealth.selectedPrinterId, input.printerHealth.observedAt,
       input.printerHealth.discovered, input.printerHealth.queueAvailable, input.printerHealth.online,
     ])] : []),
+    ...(input.messageType === "heartbeat" && input.workAdmission ? ["work-admission-v1", input.workAdmission] : []),
     ...(input.dispatchEvidenceVersion === 1 ? ["dispatch-evidence-v1"] : []),
     ...(input.receiptRecoveryVersion === 1 ? ["receipt-recovery-v1"] : []),
     ...(input.messageType === "test_unknown_fenced" ? ["diagnostic-fence-v1", input.payloadHash || ""] : []),

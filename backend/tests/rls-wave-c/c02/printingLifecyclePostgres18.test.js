@@ -94,6 +94,129 @@ const psqlAsync = (raw, sql) => new Promise((resolve) => {
   child.on("close", (status) => resolve({ status, output: output.trim() }));
 });
 
+async function verifyDrainHeartbeat(admin, app) {
+  const { createServer } = require("node:http");
+  const { once } = require("node:events");
+  const { WebSocket } = require("ws");
+  const { attachPrinterAgentSessionWebSocket } = require("../../../dist/services/printerAgentSessionSocket");
+  const { buildPrinterAgentSessionPayload, signPrinterAgentPayload } = require("../../../dist/services/printerAgentSigningService");
+  const connectorVersion = require("../../../dist/local-print-agent/version").LOCAL_PRINT_AGENT_SOURCE_VERSION;
+  const [registrationId, printerId, batchId, jobId, printSessionId, diagnosticId] = Array.from({ length: 6 }, () => randomUUID());
+  const agentId = registrationId, deviceFingerprint = randomUUID(), selectedPrinterId = "drain-queue";
+  const { signQrPayload, hashToken } = require("../../../dist/services/qrTokenService");
+  const iat = Math.floor(Date.now() / 1000), exp = iat + 3600;
+  const codes = [1, 2].map(n => {
+    const id = randomUUID(), nonce = hash(id);
+    const tokenHash = hashToken(signQrPayload({
+      qr_id: id, batch_id: batchId, licensee_id: ids.licenseeA, manufacturer_id: ids.maker, iat, exp, nonce, epoch: 1,
+    }));
+    return `('${id}','synthetic-drain-${id}','DRAIN-${batchId.slice(0, 8)}-${n}','${ids.licenseeA}','${batchId}','${jobId}','ACTIVATED',
+      '${nonce}',to_timestamp(${iat}),to_timestamp(${exp}),'${tokenHash}','GOVERNED_PRINT',now())`;
+  });
+  psql(admin, `
+    INSERT INTO public."PrinterRegistration"(id,"userId","orgId","licenseeId","deviceFingerprint","agentId","publicKeyPem","trustStatus","approvedAt","updatedAt")
+      VALUES('${registrationId}','${ids.maker}','${ids.orgA}','${ids.licenseeA}','${deviceFingerprint}','${agentId}','${signingPublicKey}','TRUSTED',now(),now());
+    INSERT INTO public."Printer"(id,name,"connectionType","commandLanguage","nativePrinterId","agentId","deviceFingerprint","printerRegistrationId","orgId","licenseeId","assignedUserId","createdByUserId","isActive","capabilitySummary","updatedAt")
+      VALUES('${printerId}','ZDesigner ZT410-300dpi ZPL','LOCAL_AGENT','ZPL','${selectedPrinterId}','${agentId}','${deviceFingerprint}','${registrationId}','${ids.orgA}','${ids.licenseeA}','${ids.maker}','${ids.maker}',true,'{"languages":["ZPL"],"dpi":300}'::jsonb,now());
+    INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","sampleScanPolicy","updatedAt")
+      VALUES('${batchId}','Synthetic drain','${ids.licenseeA}','${ids.maker}','DRAIN-${batchId.slice(0, 8)}-1','DRAIN-${batchId.slice(0, 8)}-2',2,'CODES_GENERATED','{"mode":"ONE_PER_PRINT_JOB"}',now());
+    INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","updatedAt")
+      VALUES('${jobId}','${batchId}','${ids.maker}','${printerId}','PENDING','LOCAL_AGENT','QUEUED',2,2,now());
+    INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerRegistrationId","printerId",status,"totalItems","updatedAt")
+      VALUES('${printSessionId}','${jobId}','${batchId}','${ids.maker}','${registrationId}','${printerId}','ACTIVE',2,now());
+    WITH codes AS (
+      INSERT INTO public."QRCode"(id,code,"displayCode","licenseeId","batchId","printJobId",status,"tokenNonce","tokenIssuedAt","tokenExpiresAt","tokenHash","issuanceMode","updatedAt")
+      VALUES ${codes.join(",")} RETURNING id,code)
+    INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+      SELECT gen_random_uuid()::text,'${printSessionId}',id,code,'RESERVED','QUEUED',now() FROM codes;
+    INSERT INTO public."AuditLog"(id,"userId","orgId","licenseeId",action,"entityType","entityId",details)
+      VALUES(gen_random_uuid()::text,'${ids.maker}','${ids.orgA}','${ids.licenseeA}','PRINT_JOB_CREATED','PrintJob','${jobId}',
+        jsonb_build_object('batchId','${batchId}','printerId','${printerId}','quantity',2,'printSessionId','${printSessionId}'));`);
+  const server = createServer().listen(0, "127.0.0.1");
+  const wss = attachPrinterAgentSessionWebSocket(server);
+  await once(server, "listening");
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/api/printer-agent/session`);
+  const messages = [];
+  ws.on("message", raw => messages.push(JSON.parse(raw)));
+  const waitForFrame = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const frame = messages.find(predicate);
+      if (frame) return frame;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail(`Missing socket frame. Received ${JSON.stringify(messages.map(({ type, errorCode, error, messageSeq }) => ({ type, errorCode, error, messageSeq })))}`);
+  };
+  let sessionId;
+  let seq = 0;
+  const send = (type, fields = {}) => {
+    const msg = { type, nonce: randomUUID(), issuedAt: new Date().toISOString(), ...fields };
+    if (type === "hello") Object.assign(msg, { registrationId, agentId, deviceFingerprint, selectedPrinterId, connectorVersion });
+    else Object.assign(msg, { sessionId, messageSeq: ++seq });
+    msg.signature = signPrinterAgentPayload(signingPrivateKey, buildPrinterAgentSessionPayload({
+      ...msg, messageType: type, registrationId, agentId, deviceFingerprint, selectedPrinterId, connectorVersion,
+    }));
+    ws.send(JSON.stringify(msg));
+    return seq;
+  };
+  const ack = messageSeq => waitForFrame(frame => frame.type === "message_ack" && frame.messageSeq === messageSeq);
+  const health = () => ({ healthVersion: 1, selectedPrinterId, observedAt: new Date().toISOString(), discovered: true, queueAvailable: true, online: true });
+  const ageHeartbeat = (seconds) => psql(admin, `UPDATE public."PrinterAgentSession"
+    SET "lastSignedHeartbeatAt"=now()-interval '${seconds} seconds' WHERE id='${sessionId}'`);
+  try {
+    await once(ws, "open");
+    send("hello", { printerHealth: { capabilities: { supportsPersistentPrintSession: true } } });
+    const ready = await waitForFrame(frame => frame.type === "session_ready");
+    sessionId = ready.sessionId;
+    assert.equal(ready.heartbeatAdmission, 1);
+    await ack(send("heartbeat", { workAdmission: "ready", printerHealth: health() }));
+    const chunk = await waitForFrame(frame => frame.type === "print_chunk");
+    assert.equal(chunk.printJobId, jobId);
+    const printItemId = chunk.labels[0].printItemId;
+    const progress = { chunkId: chunk.chunkId, printJobId: jobId, printItemId, deviceJobRef: "synthetic-drain-spool" };
+    await ack(send("label_spooled", progress));
+    psql(admin, `UPDATE public."Printer" SET metadata=jsonb_build_object('pendingLocalAgentTestLabel',
+      jsonb_build_object('testJobId','${diagnosticId}','status','PENDING','expiresAt',now()+interval '90 seconds',
+        'payloadContent','^XA^FDMSCQR TEST^FS^XZ','payloadHash','${hash("^XA^FDMSCQR TEST^FS^XZ")}'))
+      WHERE id='${printerId}'`);
+    // Simulate a 40-second drain without altering application clocks or the production threshold.
+    for (let step = 0; step < 2; step++) {
+      ageHeartbeat(20);
+      await ack(send("heartbeat", { workAdmission: "draining", printerHealth: health() }));
+    }
+    await ack(send("label_confirmed", progress));
+    await ack(send("chunk_confirmed", { chunkId: chunk.chunkId, printJobId: jobId }));
+    // Even a later, valid ready message cannot reopen a draining socket.
+    await ack(send("heartbeat", { workAdmission: "ready", printerHealth: health() }));
+    await ack(send("heartbeat", { workAdmission: "busy", printerHealth: health() }));
+    assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE id='${printItemId}'`), "PRINT_CONFIRMED");
+    assert.equal(psql(admin, `SELECT state FROM public."PrintItem" WHERE "printSessionId"='${printSessionId}' AND id<>'${printItemId}'`), "RESERVED");
+    assert.equal(psql(admin, `SELECT metadata->'pendingLocalAgentTestLabel'->>'status' FROM public."Printer" WHERE id='${printerId}'`), "PENDING");
+    assert.deepEqual(messages.filter(frame => ["print_chunk", "test_label", "error"].includes(frame.type)).map(frame => frame.type), ["print_chunk"]);
+    assert.equal(ws.readyState, WebSocket.OPEN, "accept completion before the connector closes");
+    console.log("PASS PostgreSQL signed drain heartbeat, completion beyond 35s, and no successor or diagnostic acquisition");
+  } finally {
+    if (ws.readyState !== WebSocket.CLOSED) {
+      const closed = once(ws, "close");
+      ws.close();
+      await closed;
+    }
+    wss.close();
+    await new Promise(resolve => server.close(resolve));
+    if (sessionId) {
+      // Socket close schedules an asynchronous database transition. Leave the
+      // successor installed until the real session row reflects that transition.
+      const connectionState = () => psql(admin,
+        `SELECT "connectionState" FROM public."PrinterAgentSession" WHERE id='${sessionId}'`);
+      const deadline = Date.now() + 5000;
+      while (connectionState() === "CONNECTED" && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal(connectionState(), "DISCONNECTED", "persist socket close before catalogue rollback");
+    }
+  }
+}
+
 async function main() {
   if (!enabled) return console.log("Release Fix 5 PostgreSQL 18 proof skipped");
   assert(confirmed, "Release Fix 5 PostgreSQL 18 proof confirmation is required");
@@ -304,6 +427,34 @@ async function main() {
   assert.deepEqual(json(app, mutateRetirement(caps.checker, "LIST")), []);
   boundaryDenied(app, mutateRetirement(caps.outsider, "LIST"));
   boundaryDenied(app, mutateRetirement(caps.checker, "REQUEST", retirementItems[0].item));
+  const inspected = retirementItems[0];
+  const scanHash = hash("synthetic-original-signed-scan");
+  psql(admin, `UPDATE public."QRCode" SET "tokenHash"='${scanHash}' WHERE id='${inspected.qr}'`);
+  const inspectionId = randomUUID();
+  const observe = (cap, item, input = {}) => `SELECT app_rls.printing_retirement('${cap}','${requestId()}','OBSERVE',
+    '${retirementJob}','${item}','${JSON.stringify({ observationId: inspectionId, attemptId: inspected.attempt,
+      outcome: "PRINTED_READABLE", tokenHash: scanHash, evidence: "Original label inspected on the bench", ...input })}')`;
+  boundaryDenied(app, observe(caps.checker, inspected.item));
+  boundaryDenied(app, observe(caps.outsider, inspected.item));
+  denied(app, observe(caps.maker, inspected.item, { tokenHash: hash("wrong-original-label") }), /PRINT_OBSERVATION_QR_MISMATCH/);
+  denied(app, observe(caps.maker, inspected.item, { attemptId: randomUUID() }), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  denied(app, observe(caps.maker, retirementItems[1].item), /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  const repeatedInspection = await Promise.all([psqlAsync(app, observe(caps.maker, inspected.item)),
+    psqlAsync(app, observe(caps.maker, inspected.item))]);
+  assert.deepEqual(repeatedInspection.map(row => row.status), [0, 0]);
+  const observations = repeatedInspection.map(row => JSON.parse(row.output));
+  assert.equal(observations[0].id, observations[1].id);
+  assert.equal(observations.filter(row => row.idempotent).length, 1);
+  assert.equal(json(app, mutateRetirement(caps.maker, "LIST")).find(row => row.itemId===inspected.item).observation.outcome, "PRINTED_READABLE");
+  denied(app, observe(caps.maker, inspected.item, { evidence: "Different inspection details" }), /INVALID_STATE_TRANSITION/);
+  for (const outcome of ["PARTIAL_OR_DAMAGED","NOT_PRINTED","UNKNOWN"]) {
+    assert.equal(json(app, observe(caps.maker, inspected.item, { observationId: randomUUID(), outcome, tokenHash: null })).status, "OBSERVED");
+  }
+  assert.equal(psql(admin, `SELECT q.status||':'||(q."customerVerifiableAt" IS NULL)||':'||(i."printConfirmedAt" IS NULL)
+    FROM public."QRCode" q JOIN public."PrintItem" i ON i."qrCodeId"=q.id WHERE i.id='${inspected.item}'`), "ACTIVATED:true:true");
+  assert.equal(psql(admin, `SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${retirementJob}'
+    AND "actorId"='${ids.maker}' AND "eventType"='PRINT_OUTCOME_OBSERVED' AND NOT (metadata ? 'tokenHash')`), "4");
+  console.log("PASS PostgreSQL scoped print observations, exact QR binding, replay and activation separation");
   const duplicated = await Promise.all(retirementItems.slice(0, 1).flatMap(({ item }) =>
     [psqlAsync(app, mutateRetirement(caps.maker, "REQUEST", item)), psqlAsync(app, mutateRetirement(caps.maker, "REQUEST", item))]));
   assert.deepEqual(duplicated.map(row => row.status), [0, 0]);
@@ -316,6 +467,8 @@ async function main() {
   assert.equal(json(app, mutateRetirement(caps.checker, "APPROVE", retirementItems[0].item)).status, "EXECUTED");
   assert.equal(json(app, mutateRetirement(caps.checker, "APPROVE", retirementItems[0].item)).idempotent, true);
   assert.equal(psql(admin, `SELECT status FROM public."QRCode" WHERE id='${retirementItems[0].qr}'`), "BLOCKED");
+  denied(app, observe(caps.maker, inspected.item, { observationId: randomUUID(), outcome: "NOT_PRINTED", tokenHash: null }),
+    /PHYSICAL_OUTCOME_UNCONFIRMED/);
   assert.equal(psql(admin, `SELECT "pipelineState" FROM public."PrintJob" WHERE id='${retirementJob}'`), "NEEDS_OPERATOR_ACTION");
   assert.equal(psql(admin, `SELECT count(*) FROM public."Notification" WHERE "userId"='${retirementSuperAdmin}'
     AND type='print_qr_retired' AND data->>'approvalId'='${firstRequest.id}'`), "1");
@@ -329,10 +482,15 @@ async function main() {
     '${ids.registration}','printing-agent','printing-device','retirement_race_${requestId()}',now()::timestamp,
     '${requestId()}','CONFIRM','${retirementJob}','${competing.item}','${ids.discoveredPrinter}','${hash(competing.qr)}',
     'retirement-race-spool','{"attemptId":"${competing.attempt}"}'::jsonb)`;
-  const [confirmedFirst, retiredFirst] = await Promise.all([
+  const [confirmedFirst, retiredFirst, observedBeforeDecision] = await Promise.all([
     psqlAsync(app, confirmOriginal),
     psqlAsync(app, mutateRetirement(caps.checker, "APPROVE", competing.item)),
+    psqlAsync(app, observe(caps.maker, competing.item, {
+      attemptId: competing.attempt, observationId: randomUUID(), outcome: "UNKNOWN", tokenHash: null,
+    })),
   ]);
+  if (observedBeforeDecision.status === 0) assert.equal(JSON.parse(observedBeforeDecision.output).status, "OBSERVED");
+  else assert.match(observedBeforeDecision.output, /PHYSICAL_OUTCOME_UNCONFIRMED/);
   assert.equal(Number(confirmedFirst.status === 0) + Number(retiredFirst.status === 0), 1,
     JSON.stringify([confirmedFirst, retiredFirst]));
   if (confirmedFirst.status === 0) assert.match(retiredFirst.output, /PHYSICAL_OUTCOME_UNCONFIRMED/);
@@ -548,6 +706,105 @@ async function main() {
     WHERE id='${item}'`);
   const originalEvidence = psql(admin, `SELECT "dispatchMetadata"::text FROM public."PrintItem" WHERE id='${uncertainItem}'`);
   markHistoricalCancelled(uncertainItem);
+  {
+    const binding = { attemptId: requestId(), agentId: "printing-agent", deviceFingerprint: "printing-device",
+      manufacturerId: ids.maker, tenantId: ids.orgA, printerId: ids.discoveredPrinter,
+      registrationId: ids.registration, version: "2026.11.29.3",
+      runtimeSha256: hash("terminal runtime"), tokenHash: hash("terminal hold") };
+    const drain = { journalSha256: hash("terminal retained journal"), localWorkIdle: true, socketClosed: true, deviceIdle: true };
+    const terminalReconciliation = { jobId: stoppedRun, maintenanceCompleted: true,
+      earlierOutputSegregated: true, delayedOutputRiskAccepted: true };
+    const hold = (operation, windowsDrain = drain, decision = terminalReconciliation) =>
+      `app_rls.printing_printer_administration('${caps.maker}','printing-printer-admin','${requestId()}',
+        'MAINTENANCE_HOLD_${operation}','${ids.discoveredPrinter}','${JSON.stringify({
+          binding, windowsDrain, ...(operation === "REQUEST" ? {} : {
+            terminalReconciliation: decision, observationChallengeId: requestId(),
+          }),
+        })}'::jsonb)`;
+    const tokens = availableQrs.map(qrCodeId => ({qrCodeId, tokenNonce: hash(qrCodeId),
+      tokenHash: hash("terminal continuation:"+qrCodeId), tokenIssuedAt: new Date(Date.now()-2000).toISOString(),
+      tokenExpiresAt: new Date(Date.now()+3600000).toISOString()}));
+    const admit = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}','${recoveryBatch}',
+      '${ids.discoveredPrinter}',18,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,'${JSON.stringify(tokens)}'::jsonb)`;
+    const claim = recoveryCall("CLAIM").replace(/^SELECT /,"");
+    const five = fiveContinuationFixture();
+    const activeChunk = randomUUID();
+    psql(admin, `BEGIN;
+      ${five.seed}
+      INSERT INTO public."PrintJobChunk"(id,"printJobId","printSessionId","registrationId","printerId","idempotencyKey",
+        status,"startSequence","endSequence","itemCount","itemIds","updatedAt")
+      VALUES('${activeChunk}','${stoppedRun}','${stoppedSession}','${ids.registration}','${ids.discoveredPrinter}',
+        '${activeChunk}','SPOOLED',1,1,1,'["${uncertainItem}"]',now());
+      SET LOCAL ROLE "mscqr_rls_cert_owner";
+      GRANT CREATE ON SCHEMA app_rls TO "mscqr_rls_cert_auth_owner";
+      RESET ROLE;
+      SET LOCAL ROLE "mscqr_rls_cert_auth_owner";
+      ${definition("printingUpgradeNoReplayDefinitions.sql", "printing_printer_administration")}
+      RESET ROLE;
+      CREATE TEMP TABLE original_terminal_item AS SELECT * FROM public."PrintItem" WHERE id='${uncertainItem}';
+      SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+      DO $pending$ BEGIN
+        IF (${hold("REQUEST")})->>'dispatchFenced' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Missing hold'; END IF;
+        BEGIN
+          PERFORM ${hold("READY")};
+          RAISE EXCEPTION 'Accepted known spooled work';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' THEN RAISE; END IF;
+        END;
+      END $pending$;
+      RESET SESSION AUTHORIZATION;
+      DELETE FROM public."PrintJobChunk" WHERE id='${activeChunk}';
+      SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+      DO $terminal$ DECLARE next_job jsonb; next_item jsonb;
+      BEGIN
+        BEGIN
+          PERFORM ${hold("READY",{ ...drain, localWorkIdle: false })};
+          RAISE EXCEPTION 'Accepted active helper';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'MAINTENANCE_HOLD_DRAIN_UNVERIFIED' THEN RAISE; END IF;
+        END;
+        BEGIN
+          PERFORM ${hold("READY",drain,{ ...terminalReconciliation, delayedOutputRiskAccepted: false })};
+          RAISE EXCEPTION 'Accepted missing decision';
+        EXCEPTION WHEN insufficient_privilege THEN
+          IF SQLERRM <> 'PRINT_TERMINAL_RECONCILIATION_DENIED' THEN RAISE; END IF;
+        END;
+        IF (${hold("READY")})->>'ready' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Current drain rejected'; END IF;
+        BEGIN
+          PERFORM ${recoveryCall("CLAIM").replace(/^SELECT /,"")};
+          RAISE EXCEPTION 'Claim passed while observation was held';
+        EXCEPTION WHEN SQLSTATE '55000' THEN
+          IF SQLERRM <> 'CONNECTOR_MAINTENANCE_FENCED' THEN RAISE; END IF;
+        END;
+        IF (${hold("RELEASE")})->>'released' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Terminal reconciliation rejected'; END IF;
+        IF (${hold("RELEASE")})->>'idempotent' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Duplicate reconciliation'; END IF;
+        IF app_rls.printing_run_projection('${caps.maker}','printing-readiness','${requestId()}','JOB_LIST',NULL,
+            '{"recovery":true,"jobId":"${stoppedRun}"}'::jsonb)#>>'{0,runSummary,executionSafety}' IS DISTINCT FROM 'TERMINAL_RECONCILED'
+        THEN RAISE EXCEPTION 'Recovery projection did not distinguish terminal reconciliation'; END IF;
+        next_job:=${admit};
+        IF next_job->>'preparedCount' IS DISTINCT FROM '18' THEN RAISE EXCEPTION 'Independent admission failed'; END IF;
+        next_item:=${claim};
+        IF next_item->>'available' IS DISTINCT FROM 'true'
+          OR next_item->>'printJobId' IS DISTINCT FROM next_job#>>'{job,id}'
+          OR next_item->>'qrCodeId' IN ('${uncertainQr}','${knownPrintedQr}')
+        THEN RAISE EXCEPTION 'Independent claim failed'; END IF;
+        IF (${five.admit})->>'preparedCount' IS DISTINCT FROM '5' THEN RAISE EXCEPTION 'Independent 5/10 admission failed'; END IF;
+      END $terminal$;
+      RESET SESSION AUTHORIZATION;
+      DO $terminal$ BEGIN
+        IF EXISTS (SELECT * FROM public."PrintItem" WHERE id='${uncertainItem}' EXCEPT SELECT * FROM original_terminal_item)
+          OR NOT EXISTS (SELECT 1 FROM public."PrintItem" WHERE id='${uncertainItem}')
+          OR NOT EXISTS (SELECT 1 FROM public."QRCode" WHERE id='${uncertainQr}' AND "printJobId"='${stoppedRun}'
+            AND status='ACTIVATED' AND "printedAt" IS NULL AND "customerVerifiableAt" IS NULL)
+          OR (SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${stoppedRun}' AND "eventType"='PRINT_TERMINAL_RECONCILED'
+              AND metadata->>'historicalHostDisposition'='UNKNOWN' AND metadata->>'physicalOutcome'='UNKNOWN')<>1
+          OR EXISTS (SELECT 1 FROM public."SystemCheckpoint" WHERE key='${checkpointKey}' AND value ? 'clearedJobs')
+          OR (SELECT count(*) FROM public."QRCode" WHERE "batchId"='${five.stoppedFiveBatch}' AND "printJobId"='${five.stoppedFiveRun}')<>5
+        THEN RAISE EXCEPTION 'Historical evidence or protections changed'; END IF;
+      END $terminal$;
+      ROLLBACK; `);
+    console.log("PASS terminal reconciliation of acknowledged no-reference history, with no positive host evidence, and 18/20 and 5/10 continuation");
+  }
   const safeRead = (capability, options) => json(app, `SELECT app_rls.printing_run_projection(
     '${capability}','printing-readiness','${requestId()}','JOB_LIST',NULL,'${JSON.stringify({ recovery: true, ...options })}'::jsonb)`);
   const [protectedRun] = safeRead(caps.maker, { jobId: stoppedRun });
@@ -559,9 +816,433 @@ async function main() {
   assert.doesNotMatch(JSON.stringify(protectedRun), new RegExp([uncertainItem, uncertainQr, originalAttempt, approvedHash, '"dispatchMetadata"', '"deviceJobRef"'].join("|")));
   assert.throws(() => safeRead(caps.outsider, { jobId: stoppedRun }), /PRINTING_BOUNDARY_DENIED/);
   assert.deepEqual(safeRead(caps.maker, { printerId: ids.foreignPrinter }), []);
-  denied(app, `SELECT app_rls.printing_retirement('${caps.maker}','${requestId()}','REQUEST',
-    '${stoppedRun}','${uncertainItem}','Historical uncertainty')`, /PHYSICAL_OUTCOME_UNCONFIRMED/);
+  const legacyRetirement = (cap, action) => `app_rls.printing_retirement('${cap}','${requestId()}','${action}',
+    '${stoppedRun}','${uncertainItem}','Historical uncertainty')`;
+  // Exercise the guarded decision against real RLS without retiring the shared
+  // fixture before its independent clearance and late-evidence checks.
+  psql(admin, `BEGIN;
+    SAVEPOINT missing_ack;
+    UPDATE public."PrintItem" SET "agentAckedAt"=NULL WHERE id='${uncertainItem}';
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      PERFORM ${legacyRetirement(caps.maker, "REQUEST")};
+      RAISE EXCEPTION 'Legacy retirement accepted without original ACK';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'PHYSICAL_OUTCOME_UNCONFIRMED' THEN RAISE; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    ROLLBACK TO missing_ack;
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      IF (${legacyRetirement(caps.maker, "REQUEST")}->>'status') <> 'PENDING'
+      THEN RAISE EXCEPTION 'Legacy retirement request was not recorded'; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    SAVEPOINT changed_evidence;
+    UPDATE public."PrintItem" SET "dispatchMetadata"="dispatchMetadata"||'{"evidenceChanged":true}'::jsonb
+      WHERE id='${uncertainItem}';
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      PERFORM ${legacyRetirement(caps.checker, "APPROVE")};
+      RAISE EXCEPTION 'Legacy retirement accepted modified evidence';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'PHYSICAL_OUTCOME_UNCONFIRMED' THEN RAISE; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    ROLLBACK TO changed_evidence;
+    SET SESSION AUTHORIZATION "mscqr_rls_cert_app";
+    DO $proof$ BEGIN
+      IF (${legacyRetirement(caps.checker, "APPROVE")}->>'status') <> 'EXECUTED'
+      THEN RAISE EXCEPTION 'Legacy retirement approval did not execute'; END IF;
+    END $proof$;
+    RESET SESSION AUTHORIZATION;
+    DO $proof$ BEGIN
+      IF (SELECT status FROM public."QRCode" WHERE id='${uncertainQr}') <> 'BLOCKED'
+        OR (SELECT "pipelineState" FROM public."PrintJob" WHERE id='${stoppedRun}') <> 'NEEDS_OPERATOR_ACTION'
+        OR EXISTS (SELECT 1 FROM public."SystemCheckpoint" WHERE key='${checkpointKey}' AND value ? 'activatedAt')
+      THEN RAISE EXCEPTION 'Legacy retirement changed the device fence or failed to protect the identity'; END IF;
+    END $proof$;
+    ROLLBACK;`);
+  console.log("PASS PostgreSQL evidence-bound legacy retirement, independent approval and retained printer fence");
 
+  function fiveContinuationFixture() {
+    const stoppedFiveBatch = randomUUID(), stoppedFiveRun = randomUUID(), stoppedFiveSession = randomUUID();
+    const isolatedTen = Array.from({ length: 10 }, () => randomUUID());
+    const seed = `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
+      VALUES('${stoppedFiveBatch}','Five stopped and five available','${ids.licenseeA}','${ids.maker}','B-01','B-10',10,'CODES_GENERATED',now());
+      INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","completedAt","updatedAt")
+      VALUES('${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.discoveredPrinter}','STOPPED','LOCAL_AGENT','STOPPED',5,5,now(),now());
+      INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerRegistrationId","printerId",status,"totalItems","completedAt","updatedAt")
+      VALUES('${stoppedFiveSession}','${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.registration}','${ids.discoveredPrinter}','STOPPED',5,now(),now());
+      ${isolatedTen.map((id, index) => `INSERT INTO public."QRCode"(id,code,"displayCode","batchId","licenseeId","printJobId",status,
+        "tokenNonce","tokenIssuedAt","tokenExpiresAt","tokenHash","updatedAt")
+      VALUES('${id}','${id}','B-${String(index + 1).padStart(2, "0")}','${stoppedFiveBatch}','${ids.licenseeA}',
+        ${index < 5 ? "'"+stoppedFiveRun+"'" : "NULL"},'${index < 5 ? "ACTIVATED" : "ALLOCATED"}','${hash(id)}',now(),now()+interval '1 hour','${hash("stop:"+id)}',now());
+      ${index < 5 ? `INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
+        VALUES('${randomUUID()}','${stoppedFiveSession}','${id}','${id}','CANCELLED','STOPPED',now());` : ""}`).join("\n")}`;
+    const cleanup = `DELETE FROM public."PrintReissueRequest" WHERE "originalPrintJobId"='${stoppedFiveRun}';
+      DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintItem" WHERE "printSessionId" IN (SELECT id FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}');
+      DELETE FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."PrintJob" WHERE "batchId"='${stoppedFiveBatch}';
+      DELETE FROM public."Batch" WHERE id='${stoppedFiveBatch}';`;
+    const admit = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}',
+      '${stoppedFiveBatch}','${ids.discoveredPrinter}',5,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,
+      '${JSON.stringify(isolatedTen.slice(5).map(qrCodeId => ({ qrCodeId, tokenNonce: hash(qrCodeId), tokenHash: hash("continuation:"+qrCodeId),
+        tokenIssuedAt: new Date(Date.now()-2000).toISOString(), tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() })))}'::jsonb)`;
+    return { stoppedFiveBatch, stoppedFiveRun, isolatedTen, seed, cleanup, admit };
+  }
+
+  function verifyFiveContinuation() {
+    const { stoppedFiveBatch, stoppedFiveRun, isolatedTen, seed, cleanup, admit } = fiveContinuationFixture();
+    psql(admin, seed);
+    const stoppedFiveRequest = json(app, `SELECT app_rls.printing_reissue_request(
+      '${caps.maker}','printing-reissue','${requestId()}','CREATE',NULL,'${stoppedFiveRun}',
+      NULL,NULL,NULL,'Proven unissued fixture',NULL)`);
+    assert.equal(stoppedFiveRequest.status, "PENDING");
+    const independentFive = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness',
+      '${requestId()}','PRINTABLE_ITEMS','${stoppedFiveBatch}','{"limit":10}'::jsonb)`).printableItems;
+    assert.deepEqual(independentFive.map(row => row.id).sort(), isolatedTen.slice(5).sort());
+    const continuation = json(app, `SELECT ${admit}`);
+    assert.equal(continuation.preparedCount, 5);
+    assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}' AND "printJobId"='${stoppedFiveRun}'`), "5");
+    assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}'`), "10");
+    psql(admin, cleanup);
+  }
+
+  const { actOnLegacyOperatorWindow, handleLegacyClearanceFrame, registerLegacyOperatorSocket, unregisterLegacyOperatorSocket } = require("../../../dist/services/legacyPrintClearanceService");
+  const { legacyClearanceDigest } = require("../../../dist/services/legacyPrintClearanceWire");
+  const legacyConnector = { ...recoverySocket, connectorVersion: "fixture-legacy-v1", selectedPrinterId: "printing-native" };
+  const source = "e".repeat(40);
+  const legacyProfile = ["mscqr.print.legacy-clearance-profile.v1", randomUUID(), ids.registration, ids.discoveredPrinter,
+    "printing-native", [governedDevice.serial, "ZT410-300dpi", "USB001", governedDevice.firmware, governedDevice.driverVersion,
+      "ZEBRA_LINK_OS_USB_DRIVER"], source, hash("disposable qualification"), new Date(Date.now()-1000).toISOString(),
+    new Date(Date.now()+300000).toISOString()];
+  const issuanceEvent = randomUUID();
+  psql(admin, `UPDATE public."PrintItem" SET "attemptCount"=1, "dispatchMetadata"="dispatchMetadata"||
+    jsonb_build_object('journalState','ATTEMPT_RESERVED','registrationId','${ids.registration}') WHERE id='${uncertainItem}';
+    INSERT INTO public."PrintItemEvent"(id,"printItemId","eventType","nextState",details,"createdAt")
+      SELECT '${issuanceEvent}',id,'ISSUED','ISSUED',jsonb_build_object('attemptId','${originalAttempt}'),"issuedAt"
+      FROM public."PrintItem" WHERE id='${uncertainItem}';
+    UPDATE public."PrinterAgentSession" SET "connectorVersion"='fixture-legacy-v1',"lastSignedHeartbeatAt"=now(),
+      metadata=metadata||'{"dispatchEvidenceVersion":1}'::jsonb
+    WHERE id='${sessionA}';`);
+  const { mkdtempSync, mkdirSync, rmSync } = require("node:fs");
+  const nativeFixtureRoot = mkdtempSync(path.join(require("node:os").tmpdir(),"mscqr-legacy-postgres-"));
+  const previousBoundedPaths = Object.fromEntries(
+    ["PRINT_AGENT_STATE_FILE", "PRINT_AGENT_DISPATCH_JOURNAL_DIR"].map(key => [key, process.env[key]]));
+  try {
+    const journalRoot = path.join(nativeFixtureRoot,"dispatch-journal");
+    mkdirSync(journalRoot);
+    const journalName = legacyClearanceDigest(["v3",stoppedRun,uncertainItem,originalAttempt])+".json";
+    const reservedAt = psql(admin,`SELECT to_char("issuedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+      FROM public."PrintItem" WHERE id='${uncertainItem}'`);
+    const journalBytes = JSON.stringify({journalVersion:3,state:"ATTEMPT_RESERVED",printJobId:stoppedRun,
+      printItemId:uncertainItem,attemptId:originalAttempt,printerId:"printing-native",payloadHash:approvedHash,reservedAt});
+    writeFileSync(path.join(journalRoot,journalName),journalBytes);
+    const boundedMode = process.env.MSCQR_TEST_BOUNDED_PRINT_RECOVERY === "true";
+    const boundedDomain = kind => `mscqr.print.bounded-recovery-${kind}.v1`;
+    const profile = boundedMode ? [boundedDomain("profile"), legacyProfile] : legacyProfile;
+    const environmentKey = boundedMode ? "PRINT_BOUNDED_EXECUTION_RECOVERY_TEST_PROFILES" : "PRINT_LEGACY_CLEARANCE_PROFILES";
+    process.env[environmentKey] = JSON.stringify([{ connectorVersion:legacyConnector.connectorVersion,
+      profile, preGenerationEvidence:[[uncertainItem,originalAttempt,approvedHash,hash(journalBytes)]] }]);
+    const signedLegacy = (type, statement) => ({ type, statement,
+      signature: signPrinterAgentPayload(signingPrivateKey, recoveryWireBytes(statement).toString("utf8")) });
+    const capLegacy = () => signedLegacy("print_legacy_clearance_capability", [boundedMode ? boundedDomain("capability") : "mscqr.print.legacy-clearance-capability.v1",
+      ids.registration, legacyConnector.agentId, legacyConnector.deviceFingerprint, ids.discoveredPrinter, sessionA,
+      legacyClearanceDigest(profile),source,require("node:crypto").randomBytes(32).toString("base64url"),new Date().toISOString()]);
+    const capFrame = capLegacy();
+    assert.equal((await handleLegacyClearanceFrame(legacyConnector,capFrame)).type,"print_legacy_clearance_capability_accepted");
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,capFrame));
+    const requestLegacy = {type:"request_print_legacy_clearance",printJobId:stoppedRun};
+    const operatorFrames = [];
+    legacyConnector.manufacturerId = ids.maker;
+    registerLegacyOperatorSocket({session:legacyConnector, send:frame=>operatorFrames.push(frame), close:()=>undefined});
+    const operatorTarget = { manufacturerId:ids.maker, licenseeId:ids.licenseeA, jobId:stoppedRun,
+      registrationId:ids.registration, printerId:ids.discoveredPrinter };
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy), /LEGACY_CLEARANCE_DENIED/);
+    await assert.rejects(actOnLegacyOperatorWindow({...operatorTarget, manufacturerId:ids.outsider}), /LEGACY_CLEARANCE_DENIED/);
+    const [preparing, duplicatePreparing] = await Promise.all([
+      actOnLegacyOperatorWindow(operatorTarget), actOnLegacyOperatorWindow(operatorTarget),
+    ]);
+    assert.deepEqual(duplicatePreparing,preparing);
+    assert.equal(preparing.phase,"PREPARING");
+    assert.equal(operatorFrames[0].type,"print_legacy_clearance_operator_prepare");
+    assert.deepEqual(await actOnLegacyOperatorWindow(operatorTarget),preparing);
+    const relayClient = require("node:util").promisify(require("node:child_process").execFile);
+    const relayModule = require.resolve("../../../dist/services/legacyPrintClearanceService");
+    const redisModule = require.resolve("../../../dist/services/redisService");
+    const remotePrepare = await relayClient(process.execPath, ["-e", `
+      const { actOnLegacyOperatorWindow } = require(process.argv[1]);
+      const { closeRedisConnections } = require(process.argv[2]);
+      actOnLegacyOperatorWindow(JSON.parse(process.argv[3]))
+        .then(status => console.log(JSON.stringify(status)))
+        .catch(error => { console.error(error.message); process.exitCode = 1; })
+        .finally(closeRedisConnections);
+    `, relayModule, redisModule, JSON.stringify(operatorTarget)], { timeout: 7500 });
+    assert.deepEqual(JSON.parse(remotePrepare.stdout.trim().split("\n").at(-1)), preparing,
+      "a different backend process must route to the current connector owner");
+    await assert.rejects(actOnLegacyOperatorWindow(operatorTarget,preparing.requestId));
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy));
+    const connectorFrames = [];
+    let nativeObservations = 0;
+    let connectorBounded;
+    let activeBoundedChallenge;
+    let writeSyntheticHostDisposition;
+    let readyObservations = 0;
+    if (boundedMode) {
+      const { createBoundedClearanceSocket } = require("../../../dist/local-print-agent/boundedClearanceSocket");
+      const { readBoundedHostDispositions } = require("../../../dist/local-print-agent/boundedHostDisposition");
+      const { readWindowsExecutionState, windowsBoundedClearanceCheckpoints } =
+        require("../../../dist/local-print-agent/executionGenerationFence");
+      const retained = path.join(nativeFixtureRoot, "retained");
+      mkdirSync(retained);
+      process.env.PRINT_AGENT_STATE_FILE = path.join(nativeFixtureRoot, "connector-state.json");
+      process.env.PRINT_AGENT_DISPATCH_JOURNAL_DIR = journalRoot;
+      const collector = generateKeyPairSync("ed25519");
+      const collectorPrivateKey = collector.privateKey.export({type:"pkcs8",format:"pem"}).toString();
+      const collectorPublicKey = collector.publicKey.export({type:"spki",format:"pem"}).toString();
+      const scope = operatorFrames[0].scope;
+      const ackedAt = psql(admin,`SELECT to_char("agentAckedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        FROM public."PrintItem" WHERE id='${uncertainItem}'`);
+      const disposition = ["mscqr.local.windows-host-disposition.v1",scope,uncertainItem,originalAttempt,
+        approvedHash,"HOST_TRANSFER_COMPLETED",hash("synthetic native host observation:"+originalAttempt),ackedAt];
+      writeSyntheticHostDisposition = () => writeFileSync(path.join(retained,journalName),
+        JSON.stringify([disposition,signPrinterAgentPayload(collectorPrivateKey,JSON.stringify(disposition))]));
+      connectorBounded = createBoundedClearanceSocket({
+        scope, profile, admittedSourceSha:source, sessionId:sessionA,
+        privateKeyPem:signingPrivateKey, current:()=>true, send:frame=>connectorFrames.push(frame),
+        hostDispositions: obligations=>readBoundedHostDispositions(retained,collectorPublicKey,obligations),
+        drain:async()=>assert.equal(readWindowsExecutionState().fenced,true),
+        observeCleared:async()=>{
+          nativeObservations++;
+          const pausedAt = new Date().toISOString();
+          await new Promise(resolve=>setTimeout(resolve,5));
+          return {pausedAt,readyAt:new Date().toISOString()};
+        },
+        observeReady:async()=>{
+          readyObservations++;
+          const ledger = windowsBoundedClearanceCheckpoints(legacyClearanceDigest(activeBoundedChallenge));
+          assert.ok(ledger.verify().release,"fresh readback must follow durable release persistence");
+          assert.equal(ledger.allows(ids.registration,ids.discoveredPrinter,"1"),false);
+          return new Date().toISOString();
+        },
+      });
+      connectorBounded.advertise();
+      await connectorBounded.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+      await connectorBounded.handle(operatorFrames[0]);
+    }
+    const preparedFrame = connectorBounded ? connectorFrames.shift() :
+      {type:"print_legacy_clearance_operator_prepared", requestId:preparing.requestId};
+    assert.equal(preparedFrame.requestId,preparing.requestId);
+    await handleLegacyClearanceFrame(legacyConnector,preparedFrame);
+    const acknowledgements = await Promise.all([
+      actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
+      actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
+    ]);
+    assert.ok(acknowledgements.every(result => result.phase === "VERIFYING"));
+    const executionKey = "connector-execution:" + ids.registration;
+    const operatorExpiry = psql(admin, `SELECT value#>>'{operatorWindow,expiresAt}'
+      FROM public."SystemCheckpoint" WHERE key='${executionKey}'`);
+    psql(admin, `UPDATE public."SystemCheckpoint" SET value=jsonb_set(value,'{operatorWindow,expiresAt}',
+      to_jsonb(clock_timestamp()-interval '1 second')) WHERE key='${executionKey}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy));
+    psql(admin, `UPDATE public."SystemCheckpoint" SET value=jsonb_set(value,'{operatorWindow,expiresAt}',
+      to_jsonb('${operatorExpiry}'::text)) WHERE key='${executionKey}'`);
+    assert.equal(operatorFrames.filter(frame=>frame.type==="print_legacy_clearance_operator_verify").length,1);
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+    if (connectorBounded) await connectorBounded.handle(operatorFrames[1]);
+    const initialLegacy = await handleLegacyClearanceFrame(legacyConnector,
+      connectorBounded ? connectorFrames.shift() : requestLegacy);
+    assert.equal(initialLegacy.obligations[3][0][1],originalAttempt);
+    assert.equal(initialLegacy.obligations[3][0][4], null);
+    assert.equal(initialLegacy.obligations[3][0][8], null);
+    if (connectorBounded) {
+      // The historical shape has an ACK and journal reservation, but neither a spool reference nor a host disposition.
+      await assert.rejects(connectorBounded.handle(initialLegacy), {code:"ENOENT"});
+      assert.deepEqual(connectorFrames, []);
+      assert.equal(connectorBounded.activatedGeneration(), undefined);
+      assert.equal(psql(admin, `SELECT value ? 'legacyRelease' FROM public."SystemCheckpoint"
+        WHERE key='${executionKey}'`), "f");
+      console.log("PASS PostgreSQL acknowledged missing-reference attempt remains fenced without retained host disposition");
+      // Positive continuation checks below use separate, synthetic evidence.
+      writeSyntheticHostDisposition();
+    }
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.maker,"REQUEST")}`).status, "PENDING");
+    // A change to attempt evidence invalidates the challenge without waiting for retirement.
+    psql(admin, `UPDATE public."PrintItem" SET "failureReason"='fixture evidence changed' WHERE id='${uncertainItem}'`);
+    const legacyProof = ({challenge, obligations}, incomplete = false) => {
+      const attempts = obligations[3];
+      const rows = attempts.map(([item, attempt, , , , issuedAt]) => [item,attempt,
+        legacyClearanceDigest(["v3",stoppedRun,item,attempt])+".json",hash(journalBytes),issuedAt]);
+      const challengeHash = legacyClearanceDigest(challenge), obligationHash=legacyClearanceDigest(obligations);
+      const coverage = ["mscqr.print.legacy-clearance-journal.v1",obligationHash, incomplete ? [] : rows];
+      const stamp = new Date().toISOString();
+      const evidence = ["mscqr.print.legacy-clearance-native.v1",challengeHash,obligationHash,legacyClearanceDigest(coverage),
+        legacyClearanceDigest(legacyProfile),legacyProfile[5],challenge[4],hash("fixture barrier"),stamp,stamp,
+        hash("fixture device isolation"),stamp,stamp,stamp,[],[true,1,0,0],[true,0,0,0],[false,0,0,0]];
+      const statement = ["mscqr.print.legacy-clearance-proof.v1",challengeHash,obligationHash,legacyClearanceDigest(coverage),
+        legacyClearanceDigest(evidence),stamp];
+      return { type:"print_legacy_clearance_proof", envelopeBase64url: recoveryWireBytes([statement,coverage,evidence,
+        signPrinterAgentPayload(signingPrivateKey,recoveryWireBytes(statement).toString("utf8"))]).toString("base64url") };
+    };
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(initialLegacy)));
+    const currentLegacy = await handleLegacyClearanceFrame(legacyConnector,requestLegacy);
+    assert.notEqual(currentLegacy.challenge[1],initialLegacy.challenge[1]);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy,true)));
+    psql(admin, `UPDATE public."QRCode" SET "printJobId"=NULL WHERE id='${uncertainQr}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy)));
+    psql(admin, `UPDATE public."QRCode" SET "printJobId"='${stoppedRun}' WHERE id='${uncertainQr}'`);
+    const { createLegacyClearanceSocket } = require("../../../dist/local-print-agent/legacyClearanceSocket");
+    const { createLegacyClearanceCheckpoints, legacyBarrierBinding } = require("../../../dist/local-print-agent/legacyClearanceCheckpoints");
+    const anchor = path.join(nativeFixtureRoot,"anchor");
+    const checkpoints = createLegacyClearanceCheckpoints(path.join(nativeFixtureRoot,"records"),
+      () => readFileSync(anchor,"utf8"), value => writeFileSync(anchor,legacyBarrierBinding(value),{flag:"wx"}));
+    const fenceSha = hash("bounded fixture barrier");
+    const boundedObservation = (timestamp, paused) => [timestamp, paused, [0,0,0], 0, legacyClearanceDigest(legacyProfile[5])];
+    function boundedProof(delayedWork) {
+      const { challenge, obligations } = currentLegacy;
+      const challengeHash = legacyClearanceDigest(challenge);
+      const obligationHash = legacyClearanceDigest(obligations);
+      const rows = obligations[3].map(([item, attempt, , , , issuedAt]) => [item,attempt,hash(journalBytes),issuedAt]);
+      const journal = [boundedDomain("journal"),obligationHash,rows];
+      const journalHash = legacyClearanceDigest(journal);
+      const stamp = new Date().toISOString();
+      const ready = new Date(Date.now()+1).toISOString();
+      const evidence = [boundedDomain("evidence"),challengeHash,obligationHash,journalHash,legacyClearanceDigest(profile),
+        preparing.requestId,challenge[4],fenceSha,stamp,stamp,hash("complete fixture host accounting"),
+        delayedWork ? [] : obligations[3].map(row => [row[0],row[1],row[3],"HOST_TRANSFER_COMPLETED",hash("positive fixture host evidence"),row[7]]),
+        boundedObservation(stamp,true),boundedObservation(ready,false)];
+      const statement = [boundedDomain("proof"),challengeHash,obligationHash,journalHash,legacyClearanceDigest(evidence),ready];
+      return { type:"print_legacy_clearance_proof", envelopeBase64url: recoveryWireBytes([statement,journal,evidence,
+        signPrinterAgentPayload(signingPrivateKey,recoveryWireBytes(statement).toString("utf8"))]).toString("base64url") };
+    }
+    const exclusiveSince = new Date().toISOString();
+    const connectorLegacy = boundedMode ? undefined : createLegacyClearanceSocket({scope:currentLegacy.obligations[1],profile:legacyProfile,
+      sessionId:sessionA,admittedSourceSha:source,privateKeyPem:signingPrivateKey,checkpoints,journalRoot,
+      current:()=>true,send:frame=>connectorFrames.push(frame),
+      operator:{protect:()=>undefined,acquire:async()=>({
+        verify:async()=>({ evidenceSha256:hash("fixture isolation"),exclusiveFrom:exclusiveSince }),close:async()=>undefined })},
+      native:async ({verifyJournal})=>{
+        await verifyJournal();
+        nativeObservations++;
+        const stamp = new Date().toISOString();
+        return {device:legacyProfile[5],drainedAt:stamp,isolationSha256:hash("fixture isolation"),
+          exclusiveFrom:exclusiveSince,startedAt:stamp,observedAt:stamp,spool:[],
+          before:[true,0,0,0],paused:[true,0,0,0],resumed:[false,0,0,0]};
+      }});
+    if (connectorLegacy) {
+      connectorLegacy.advertise();
+      await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+      await connectorLegacy.handle(operatorFrames[0]);
+      assert.equal(connectorFrames.shift().requestId,preparing.requestId);
+      await connectorLegacy.handle(operatorFrames[1]);
+      await connectorLegacy.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+    } else {
+      await assert.rejects(handleLegacyClearanceFrame(legacyConnector,boundedProof(true)));
+      await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy)));
+    }
+    if (connectorBounded) {
+      activeBoundedChallenge = currentLegacy.challenge;
+      await connectorBounded.handle(currentLegacy);
+    }
+    const connector = connectorBounded ?? connectorLegacy;
+    const proofFrame = connectorFrames.shift();
+    const releasedLegacy = await handleLegacyClearanceFrame(legacyConnector,proofFrame);
+    assert.equal(releasedLegacy.release[4],"1");
+    assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,proofFrame),releasedLegacy);
+    assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,requestLegacy),releasedLegacy);
+    await connector.handle(releasedLegacy);
+    const signedActivation = connectorFrames.shift();
+    assert.equal(connector.activatedGeneration(),undefined);
+    assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"1"}})).reconciliationRequired,true);
+    denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
+    psql(admin,`UPDATE public."PrinterAgentSession" SET "connectionState"='DISCONNECTED' WHERE id='${sessionA}'`);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,signedActivation));
+    psql(admin,`UPDATE public."PrinterAgentSession" SET "connectionState"='CONNECTED', "lastSignedHeartbeatAt"=now() WHERE id='${sessionA}'`);
+    const activateFrame = () => {
+      const statement = [...signedActivation.statement];
+      statement[7] = require("node:crypto").randomBytes(32).toString("base64url");
+      statement[8] = new Date().toISOString();
+      return signedLegacy("activate_print_legacy_clearance",statement);
+    };
+    const accepted = await handleLegacyClearanceFrame(legacyConnector,signedActivation);
+    await connector.handle(accepted);
+    assert.equal(connector.activatedGeneration(),"1");
+    assert.equal(nativeObservations,1);
+    if (boundedMode) {
+      assert.equal(readyObservations,1);
+      assert.equal(accepted.activation[0],boundedDomain("activated"));
+      assert.equal(accepted.activation[3],"1");
+      assert.equal(psql(admin,`SELECT value->'boundedRecoveredJobs'->>0 FROM public."SystemCheckpoint" WHERE key='${executionKey}'`),stoppedRun);
+    }
+    assert.equal(readFileSync(path.join(journalRoot,journalName),"utf8"),journalBytes);
+    await assert.rejects(handleLegacyClearanceFrame(legacyConnector,signedActivation));
+    assert.equal((await handleLegacyClearanceFrame(legacyConnector,activateFrame())).activation[3],"1");
+    unregisterLegacyOperatorSocket(sessionA);
+    assert.equal(printerStatus().priorJobRecoveryRequired,false);
+    assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"0"}})).reconciliationRequired,true);
+    await assert.rejects(handleLegacyClearanceFrame({ ...legacyConnector, connectorVersion: "obsolete" },activateFrame()));
+    assert.equal(psql(admin,`SELECT count(*) FROM public."PrintAuditEvent" WHERE "printJobId"='${stoppedRun}'
+      AND "eventType" IN ('CONNECTOR_${boundedMode ? "BOUNDED" : "LEGACY"}_EXECUTION_RELEASED',
+        'CONNECTOR_${boundedMode ? "BOUNDED" : "LEGACY"}_EXECUTION_ACTIVATED')`),"2");
+    assert.deepEqual(json(app,`SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness','${requestId()}',
+      'PRINTABLE_ITEMS','${recoveryBatch}','{"limit":20}'::jsonb)`).printableItems.map(qr=>qr.id).sort(),[...availableQrs].sort());
+    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"ACTIVATED");
+    const tokens = availableQrs.map(qrCodeId => ({ qrCodeId, tokenNonce: hash(qrCodeId),
+      tokenHash: hash("legacy-continuation:"+qrCodeId), tokenIssuedAt: new Date(Date.now()-2000).toISOString(),
+      tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() }));
+    const admitted = `app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}','${recoveryBatch}',
+      '${ids.discoveredPrinter}',18,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,'${JSON.stringify(tokens)}'::jsonb)`;
+    const legacyCall = (operation, job, item, payload, details) =>
+      `app_rls.printing_connector_event('${ids.registration}','printing-agent','printing-device',
+        '${randomUUID().replaceAll("-","")}',now()::timestamp,'${requestId()}','${operation}',
+        ${job},${item},'${ids.discoveredPrinter}',${payload},NULL,${details})`;
+    const claim = legacyCall("CLAIM",`'${stoppedRun}'`,"NULL","NULL",
+      `'${JSON.stringify({sessionId:sessionA,executionGeneration:"1",dispatchEvidenceVersion:1,receiptRecoveryVersion:1})}'::jsonb`);
+    const bind = legacyCall("BIND_RECOVERY_PAYLOAD","claimed->>'printJobId'","claimed->>'printItemId'",`'${approvedHash}'`,
+      `jsonb_build_object('sessionId','${sessionA}','attemptId',claimed->>'attemptId')`);
+    const intent = legacyCall("INTENT","claimed->>'printJobId'","claimed->>'printItemId'",`'${approvedHash}'`,
+      `jsonb_build_object('dispatchEvidenceVersion',1,'attemptId',claimed->>'attemptId','journalState','ATTEMPT_RESERVED')`);
+    psql(app,`BEGIN;
+      DO $continuation$ DECLARE reservation jsonb; claimed jsonb;
+      BEGIN
+        reservation:=${admitted};
+        IF reservation->>'preparedCount' IS DISTINCT FROM '18' THEN RAISE EXCEPTION 'Legacy reservation lost eligible inventory'; END IF;
+        claimed:=${claim};
+        IF claimed->>'available' IS DISTINCT FROM 'true' OR claimed->>'printJobId' IS DISTINCT FROM reservation#>>'{job,id}'
+          OR claimed->>'qrCodeId' IN ('${uncertainQr}','${knownPrintedQr}')
+        THEN RAISE EXCEPTION 'Legacy claim did not select independent inventory'; END IF;
+        IF (${bind})->>'bound' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Successor payload did not bind'; END IF;
+        IF (${intent})->>'authorized' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Successor intent denied'; END IF;
+      END $continuation$;
+      ROLLBACK;`);
+    if (boundedMode) {
+      verifyFiveContinuation();
+      console.log("PASS PostgreSQL bounded recovery and 5/10 continuation on the activated printer");
+    }
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).status, "EXECUTED");
+    assert.equal(json(app, `SELECT ${legacyRetirement(caps.checker,"APPROVE")}`).idempotent, true);
+    assert.equal(psql(admin,`SELECT status FROM public."QRCode" WHERE id='${uncertainQr}'`),"BLOCKED");
+    console.log(`PASS PostgreSQL ${boundedMode ? "bounded recovery" : "legacy clearance"} and 18/20 continuation before retirement approval`);
+  } finally {
+    delete process.env.PRINT_LEGACY_CLEARANCE_PROFILES;
+    delete process.env.PRINT_BOUNDED_EXECUTION_RECOVERY_TEST_PROFILES;
+    for (const [key,value] of Object.entries(previousBoundedPaths)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(nativeFixtureRoot,{recursive:true,force:true});
+  }
+  psql(admin,`DELETE FROM public."SystemCheckpoint" WHERE key='${checkpointKey}';
+    DELETE FROM public."PrintItemEvent" WHERE id='${issuanceEvent}';
+    UPDATE public."PrinterAgentSession" SET "connectorVersion"='2026.11.19.1',metadata=metadata-'dispatchEvidenceVersion'
+      WHERE id='${sessionA}';
+    DELETE FROM public."SensitiveActionApproval" WHERE "entityId"='${uncertainItem}' AND "actionKey"='PRINT_QR_RETIREMENT';
+    UPDATE public."QRCode" SET status='ACTIVATED',"blockedAt"=NULL WHERE id='${uncertainQr}';
+    UPDATE public."PrintItem" SET "dispatchMetadata"='${JSON.stringify(JSON.parse(originalEvidence))}'::jsonb-'completionCorrelation'-'spoolIdentity',
+      "attemptCount"=0,"failureReason"=NULL WHERE id='${uncertainItem}';`);
   installCoverageRoutine("batch-accounting-printing-recovery");
   try {
     const oldChallenge = json(app, recoveryCall("QUIESCENCE_CHALLENGE"));
@@ -656,41 +1337,7 @@ async function main() {
   const successorClaim = json(app, recoveryCall("CLAIM", { details: { executionGeneration: "1" } }));
   assert.equal(successorClaim.printJobId, successor.job.id);
   assert.ok(availableQrs.includes(successorClaim.qrCodeId));
-  const stoppedFiveBatch = randomUUID(), stoppedFiveRun = randomUUID(), stoppedFiveSession = randomUUID();
-  const isolatedTen = Array.from({ length: 10 }, () => randomUUID());
-  psql(admin, `INSERT INTO public."Batch"(id,name,"licenseeId","manufacturerId","startCode","endCode","totalCodes","lifecycleState","updatedAt")
-    VALUES('${stoppedFiveBatch}','Five stopped and five available','${ids.licenseeA}','${ids.maker}','B-01','B-10',10,'CODES_GENERATED',now());
-    INSERT INTO public."PrintJob"(id,"batchId","manufacturerId","printerId",status,"printMode","pipelineState",quantity,"itemCount","completedAt","updatedAt")
-    VALUES('${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.discoveredPrinter}','STOPPED','LOCAL_AGENT','STOPPED',5,5,now(),now());
-    INSERT INTO public."PrintSession"(id,"printJobId","batchId","manufacturerId","printerRegistrationId","printerId",status,"totalItems","completedAt","updatedAt")
-    VALUES('${stoppedFiveSession}','${stoppedFiveRun}','${stoppedFiveBatch}','${ids.maker}','${ids.registration}','${ids.discoveredPrinter}','STOPPED',5,now(),now());
-    ${isolatedTen.map((id, index) => `INSERT INTO public."QRCode"(id,code,"displayCode","batchId","licenseeId","printJobId",status,
-      "tokenNonce","tokenIssuedAt","tokenExpiresAt","tokenHash","updatedAt")
-    VALUES('${id}','${id}','B-${String(index + 1).padStart(2, "0")}','${stoppedFiveBatch}','${ids.licenseeA}',
-      ${index < 5 ? "'"+stoppedFiveRun+"'" : "NULL"},'${index < 5 ? "ACTIVATED" : "ALLOCATED"}','${hash(id)}',now(),now()+interval '1 hour','${hash("stop:"+id)}',now());
-    ${index < 5 ? `INSERT INTO public."PrintItem"(id,"printSessionId","qrCodeId",code,state,"pipelineState","updatedAt")
-      VALUES('${randomUUID()}','${stoppedFiveSession}','${id}','${id}','CANCELLED','STOPPED',now());` : ""}`).join("\n")}`);
-  const stoppedFiveRequest = json(app, `SELECT app_rls.printing_reissue_request(
-    '${caps.maker}','printing-reissue','${requestId()}','CREATE',NULL,'${stoppedFiveRun}',
-    NULL,NULL,NULL,'Proven unissued fixture',NULL)`);
-  assert.equal(stoppedFiveRequest.status, "PENDING");
-  const independentFive = json(app, `SELECT app_rls.printing_readiness('${caps.maker}','printing-readiness',
-    '${requestId()}','PRINTABLE_ITEMS','${stoppedFiveBatch}','{"limit":10}'::jsonb)`).printableItems;
-  assert.deepEqual(independentFive.map(row => row.id).sort(), isolatedTen.slice(5).sort());
-  const continuation = json(app, `SELECT app_rls.printing_create_job('${caps.maker}','printing-create-job','${requestId()}',
-    '${stoppedFiveBatch}','${ids.discoveredPrinter}',5,NULL,NULL,'LOCAL_AGENT','ZPL',NULL,
-    '${JSON.stringify(independentFive.map(row => ({ qrCodeId: row.id, tokenNonce: hash(row.id), tokenHash: hash("continuation:"+row.id),
-      tokenIssuedAt: new Date(Date.now()-2000).toISOString(), tokenExpiresAt: new Date(Date.now()+3_600_000).toISOString() })))}'::jsonb)`);
-  assert.equal(continuation.preparedCount, 5);
-  assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}' AND "printJobId"='${stoppedFiveRun}'`), "5");
-  assert.equal(psql(admin, `SELECT count(*) FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}'`), "10");
-  psql(admin, `DELETE FROM public."PrintReissueRequest" WHERE "originalPrintJobId"='${stoppedFiveRun}';
-    DELETE FROM public."PrintAuditEvent" WHERE "batchId"='${stoppedFiveBatch}';
-    DELETE FROM public."PrintItem" WHERE "printSessionId" IN (SELECT id FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}');
-    DELETE FROM public."QRCode" WHERE "batchId"='${stoppedFiveBatch}';
-    DELETE FROM public."PrintSession" WHERE "batchId"='${stoppedFiveBatch}';
-    DELETE FROM public."PrintJob" WHERE "batchId"='${stoppedFiveBatch}';
-    DELETE FROM public."Batch" WHERE id='${stoppedFiveBatch}';`);
+  verifyFiveContinuation();
   const receiptArgs = { itemId: uncertainItem, payloadHash: approvedHash, deviceRef: `zebra-hv:${correlation}`,
     details: { attemptId: originalAttempt, originalSessionId: stoppedSession, qrIdentity: uncertainQr } };
   assert.equal(json(app, recoveryCall("RECEIPT_CONTEXT", receiptArgs)).expectedTokenHash,
@@ -3737,6 +4384,8 @@ COMMIT;`);
   } finally {
     await new Promise(resolve => operatorServer.close(resolve));
   }
+
+  await verifyDrainHeartbeat(admin, app);
 
   const priorRecoveryInverse = readFileSync(path.resolve(__dirname,
     "../../../../scripts/rls/production-successor/printing-recovery/rollback.sql"), "utf8")

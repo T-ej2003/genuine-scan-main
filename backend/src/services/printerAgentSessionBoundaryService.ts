@@ -134,6 +134,7 @@ const verifyMessage = (
   const payload = buildPrinterAgentSessionPayload({
     messageType: message.type,
     printerHealth: message.printerHealth,
+    workAdmission: message.type === "heartbeat" ? message.workAdmission : undefined,
     registrationId: message.type === "hello" ? message.registrationId || null : session.registrationId,
     agentId: session.agentId,
     deviceFingerprint: session.deviceFingerprint,
@@ -352,7 +353,7 @@ export const buildNextPrintChunkForSession = async (
     printerIds: [session.printerId],
     connectorBoundary: {
       sessionId: session.id,
-      executionGeneration: session.executionGeneration,
+      executionGeneration: session.legacyExecutionGeneration ?? session.executionGeneration,
       diagnosticRecoveryVersion: isLocalAgentBuildAtLeast(session.connectorVersion, DIAGNOSTIC_FENCE_MIN_VERSION) ? "1" : undefined,
       diagnosticRecoveryGeneration: session.executionGeneration || "0",
       registrationId: session.registrationId,
@@ -390,7 +391,8 @@ export const buildNextPrintChunkForSession = async (
     details: { sessionId: session.id, deliveryMode: "PERSISTENT_SESSION",
       ...(session.dispatchEvidenceVersion === 1 ? { dispatchEvidenceVersion: 1 } : {}),
       ...(qualifiedZebraRecoveryDevice(session) ? { receiptRecoveryVersion: 1 } : {}),
-      ...(qualifiedZebraRecoveryDevice(session, "quiescence") ? { executionGeneration: session.executionGeneration } : {}) },
+      ...(session.legacyExecutionGeneration !== undefined || qualifiedZebraRecoveryDevice(session, "quiescence")
+        ? { executionGeneration: session.legacyExecutionGeneration ?? session.executionGeneration } : {}) },
   }) as ClaimedChunkProjection;
   if (claimed?.executionActivatedJobId) {
     await publishPrintJobViewEvent({
@@ -509,7 +511,7 @@ export const handleTrustedSessionProgressMessage = async (
         await mutateActiveSession(session, "ADVANCE", message, signedPayload, client);
         const result = await mutatePrintingTestLabelJob({
           client, requestId: connectorBoundary.requestId, operation: "ACK", printerId: session.printerId,
-          connector: { ...connectorBoundary, executionGeneration: session.executionGeneration },
+          connector: { ...connectorBoundary, executionGeneration: session.legacyExecutionGeneration ?? session.executionGeneration },
           job: {
             testJobId: input.testJobId,
             metadata: { ...input.metadata, signedMessageDigest: hash(signedPayload) },
