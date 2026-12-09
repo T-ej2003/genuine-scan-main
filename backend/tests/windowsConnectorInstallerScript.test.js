@@ -427,7 +427,7 @@ const run = async () => {
       !installerTemplate.includes('-ExecutionPolicy AllSigned -File'),
     "Upgrade execution must verify the signed transaction and sourced helper scripts before noninteractive launch"
   );
-  assert(upgradeTransaction.includes('Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live') &&
+  assert(upgradeTransaction.includes('$sourceVersion=Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live') &&
     upgradeTransaction.includes('certifiedUpgradeSources') &&
     !upgradeTransaction.includes("'2026.11.6.2'") &&
     upgradeTransaction.includes("Start-MscqrOfflineBridge $candidate $stateFile $sourceVersion") &&
@@ -436,6 +436,11 @@ const run = async () => {
     upgradeTransaction.includes("if($Journal.binding.upgradeMode -ne 'OFFLINE_EXISTING_INSTALL')") &&
     upgradeTransaction.includes("Assert-MscqrDispatchJournalLive $journal.dispatchJournal"),
   "Stopped legacy upgrades must preserve the fence and journal without starting the legacy connector");
+  const localRelease = upgradeTransaction.slice(upgradeTransaction.indexOf("[IO.File]::Move($marker,$pending)"),
+    upgradeTransaction.indexOf("Remove-Item -LiteralPath $pending -Force -ErrorAction Stop", upgradeTransaction.indexOf("[IO.File]::Move($marker,$pending)")));
+  assert(upgradeTransaction.includes("/status?upgrade=1") && localRelease.includes("Wait-MscqrRuntime $journal") &&
+    !localRelease.includes("Wait-MscqrTrustedSession $journal"),
+  "After verified backend release, software commit checks the runtime without waiting for a ready printer");
   assert(installerTemplate.includes('AppId={{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}') &&
     installerTemplate.includes('UsePreviousAppDir=yes') &&
     installerTemplate.includes("PowerShellLiteral(ExpandConstant('{app}')) +") &&

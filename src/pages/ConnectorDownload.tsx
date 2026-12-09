@@ -303,7 +303,7 @@ export default function ConnectorDownload() {
       const [releaseRes, previewRes, localRes] = await Promise.all([
         apiClient.getLatestConnectorRelease({ includeInternal: showInternalArtifacts }),
         inviteToken ? apiClient.getInvitePreview(inviteToken) : Promise.resolve<InvitePreviewResponse | null>(null),
-        apiClient.getLocalPrintAgentStatus().catch(() => null),
+        apiClient.getLocalPrintAgentStatus({ upgrade: true }).catch(() => null),
       ]);
       if (cancelled) return;
       if (!releaseRes?.success || !releaseRes.data) {

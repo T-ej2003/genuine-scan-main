@@ -23,11 +23,11 @@ const ok = (data: unknown = {}) => ({ success: true, data });
 describe("automatic connector upgrade handoff", () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
-  it.each([[false, false], [true, false], [false, true], [true, true]])(
-    "binds proof to the pairing, including a stopped connector: lost=%s offline=%s", async (lostReleaseResponse, offline) => {
+  it.each([[false, false, false], [true, false, false], [false, true, true], [true, true, true], [false, false, true]])(
+    "binds proof to the pairing: lost=%s stopped=%s disconnected=%s", async (lostReleaseResponse, offline, disconnected) => {
     vi.useFakeTimers();
     vi.mocked(apiClient.getLocalPrintAgentStatus).mockResolvedValue(ok({ ...binding, buildVersion: binding.sourceVersion,
-      upgradeMode: offline ? "OFFLINE_EXISTING_INSTALL" : null }) as any);
+      upgradeMode: offline ? "OFFLINE_EXISTING_INSTALL" : null, websocket: { connected: !disconnected } }) as any);
     vi.mocked(apiClient.listRegisteredPrinters).mockResolvedValue(ok([{ id: printerId, agentId: binding.agentId,
       deviceFingerprint: binding.deviceFingerprint }]) as any);
     const calls: string[] = [];
@@ -73,7 +73,8 @@ describe("automatic connector upgrade handoff", () => {
     expect(apiClient.connectorUpgradeReleaseStatus).toHaveBeenCalledTimes(lostReleaseResponse ? 1 : 0);
     expect(apiClient.completeConnectorUpgradePairing).toHaveBeenCalledTimes(2);
     expect(authorizationResponses).toBe(2);
-    expect(calls.slice(0, 2)).toEqual(offline ? ["fence", "pairing"] : ["pairing", "fence"]);
+    expect(apiClient.getLocalPrintAgentStatus).toHaveBeenCalledWith({ upgrade: true });
+    expect(calls.slice(0, 2)).toEqual(offline || disconnected ? ["fence", "pairing"] : ["pairing", "fence"]);
     vi.unstubAllGlobals();
   });
 });

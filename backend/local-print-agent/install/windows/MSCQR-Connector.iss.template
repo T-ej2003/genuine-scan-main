@@ -387,12 +387,12 @@ begin
     if PrintingPaused then
       WizardForm.FinishedLabel.Caption := 'The connector and printer settings were preserved. Printing remains paused because backend safety verification did not complete. Uncertain print attempts will not be replayed.'
     else
-      WizardForm.FinishedLabel.Caption := 'The connector and printer settings were preserved. Eligible printing can resume. Uncertain print attempts remain protected.';
+      WizardForm.FinishedLabel.Caption := 'The connector and printer settings were preserved. Open Printer Setup to check when your printer is ready. Uncertain print attempts remain protected.';
   end;
   if (CurPageID = wpFinished) and InitializationFailed then begin
     WizardForm.FinishedHeadingLabel.Caption := 'MSCQR Connector setup failed';
     if UpgradeMode then
-      WizardForm.FinishedLabel.Caption := 'The connector upgrade did not complete. Close Setup to run recovery. Keep dispatch fenced and inspect the durable upgrade journal before retrying.'
+      WizardForm.FinishedLabel.Caption := 'The connector upgrade did not complete. Close Setup so it can restore the previous installation. Check the browser for any authorization or active printing issue before trying again.'
     else
       WizardForm.FinishedLabel.Caption := 'The connector installation did not initialize successfully. Review the setup log before retrying.';
   end;

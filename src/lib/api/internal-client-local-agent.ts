@@ -5,12 +5,12 @@ const localPrintAgentBaseUrl = () =>
 
 export const createLocalAgentPrintingApi = () => {
   const api = {
-    async getLocalPrintAgentStatus() {
+    async getLocalPrintAgentStatus(options?: { upgrade?: true }) {
       const base = localPrintAgentBaseUrl();
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 2500);
       try {
-        const response = await fetch(`${base}/status`, {
+        const response = await fetch(`${base}/status${options?.upgrade ? "?upgrade=1" : ""}`, {
           method: "GET",
           cache: "no-store",
           mode: "cors",

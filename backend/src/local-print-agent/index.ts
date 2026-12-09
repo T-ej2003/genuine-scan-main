@@ -574,13 +574,14 @@ const requirePrinter = async (printerId: string | null | undefined) => {
   return { state, snapshot, printer };
 };
 
-app.get("/status", async (_req, res) => {
+app.get("/status", async (req, res) => {
   try {
-    if (offlineUpgrade) {
+    if (offlineUpgrade || req.query.upgrade === "1") {
       const state = await loadAgentState({ initialize: false });
       return res.json({ connected: false, agentId: state.agentId, deviceFingerprint: state.deviceFingerprint,
-        selectedPrinterId: state.selectedPrinterId, buildVersion: offlineSourceVersion,
-        protocolVersion: LOCAL_AGENT_DIRECT_PROTOCOL_VERSION, upgradeMode: "OFFLINE_EXISTING_INSTALL",
+        selectedPrinterId: state.selectedPrinterId, buildVersion: offlineUpgrade ? offlineSourceVersion : AGENT_BUILD_VERSION,
+        protocolVersion: LOCAL_AGENT_DIRECT_PROTOCOL_VERSION,
+        ...(offlineUpgrade ? { upgradeMode: "OFFLINE_EXISTING_INSTALL" } : {}),
         websocket: getPersistentPrintSessionStatus() });
     }
     const { snapshot } = await buildSnapshot();

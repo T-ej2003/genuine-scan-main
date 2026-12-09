@@ -21,13 +21,19 @@ const mockModule = (name, exportsValue) => {
 mockModule("local-print-agent/state.js", { loadAgentState: async () => state });
 const cups = require("../dist/local-print-agent/cups");
 let discoveryAvailable = false;
+let discoveryCalls = 0;
 mockModule("local-print-agent/cups.js", {
   ...cups,
-  listLocalPrinters: async () => discoveryAvailable
+  listLocalPrinters: async () => {
+    discoveryCalls += 1;
+    return discoveryAvailable
     ? { printers: [{ printerId: "test-printer", printerName: "Test printer", online: true, languages: ["ZPL"], queueStatus: "Normal" }], error: null, discoveryState: "AVAILABLE" }
-    : { printers: [], error: "Temporary test discovery failure", discoveryState: "FAILED" },
+    : { printers: [], error: "Temporary test discovery failure", discoveryState: "FAILED" };
+  },
 });
 const { startDirectPrintWorker, getPersistentPrintSessionStatus, requestDirectPrintWake } = require("../dist/local-print-agent/directPrintWorker");
+const { blockMaintenanceWork } = require("../dist/local-print-agent/maintenanceFence");
+const { buildPrinterAgentSessionPayload, verifyPrinterAgentPayloadSignature } = require("../dist/services/printerAgentSigningService");
 
 const waitFor = async (condition) => {
   const deadline = Date.now() + 5_000;
@@ -43,6 +49,8 @@ const waitFor = async (condition) => {
   let rejectedSocketClosed = false;
   let signedHello = false;
   let signedHeartbeats = 0;
+  let lastHeartbeat;
+  let lastHello;
   let lastCloseAt = 0;
   const retryDelays = [];
   const server = http.createServer();
@@ -70,9 +78,13 @@ const waitFor = async (condition) => {
         const message = JSON.parse(String(raw));
         if (message.type === "hello") {
           signedHello = Boolean(message.signature);
-          ws.send(JSON.stringify({ type: "session_ready", sessionId: `test-session-${upgrades}`, registrationId: "test-registration" }));
+          lastHello = message;
+          ws.send(JSON.stringify({ type: "session_ready", sessionId: `test-session-${upgrades}`, registrationId: "test-registration", heartbeatAdmission: 1 }));
         }
-        if (message.type === "heartbeat" && message.signature) signedHeartbeats += 1;
+        if (message.type === "heartbeat" && message.signature) {
+          signedHeartbeats += 1;
+          lastHeartbeat = message;
+        }
       });
     });
   });
@@ -97,6 +109,28 @@ const waitFor = async (condition) => {
     await waitFor(() => signedHeartbeats === 3);
     assert.equal(upgrades, 4, "network interruption must trigger one authenticated reconnect");
     assert(retryDelays.every((ms) => ms >= 2_000 && ms < 4_000), "reconnect delay must stay bounded with jitter");
+    blockMaintenanceWork();
+    discoveryAvailable = false;
+    const callsBeforeMaintenance = discoveryCalls;
+    [...wss.clients][0].close(4003, "restart_fenced_for_fixture");
+    await waitFor(() => signedHeartbeats === 4);
+    assert.equal(upgrades, 5, "fenced runtime can reconnect without a discovered printer");
+    assert.equal(discoveryCalls, callsBeforeMaintenance, "maintenance identity and heartbeat do not enumerate printers");
+    assert.equal(lastHello.selectedPrinterId, state.selectedPrinterId);
+    assert.equal(lastHeartbeat.workAdmission, "busy");
+    assert.equal(lastHeartbeat.printerHealth.discovered, false);
+    assert.equal(lastHeartbeat.printerHealth.queueAvailable, false);
+    assert.equal(verifyPrinterAgentPayloadSignature({
+      publicKeyPem: keyPair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      payload: buildPrinterAgentSessionPayload({
+        messageType: "heartbeat", printerHealth: lastHeartbeat.printerHealth, workAdmission: lastHeartbeat.workAdmission,
+        registrationId: "test-registration", agentId: state.agentId, deviceFingerprint: state.deviceFingerprint,
+        selectedPrinterId: state.selectedPrinterId, connectorVersion: lastHello.connectorVersion,
+        nonce: lastHeartbeat.nonce, issuedAt: lastHeartbeat.issuedAt, sessionId: lastHeartbeat.sessionId,
+        messageSeq: lastHeartbeat.messageSeq,
+      }),
+      signature: lastHeartbeat.signature,
+    }), true, "unready fenced heartbeat remains signed by the registered key");
   } finally {
     stop();
     console.info = originalInfo;

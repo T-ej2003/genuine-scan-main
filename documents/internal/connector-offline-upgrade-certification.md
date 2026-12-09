@@ -34,6 +34,14 @@ The published 2026.12.6.1 installer came from source `8e06bcd91aa0d905ec67c59108
 
 The PR910 target is **2026.12.8.1**. The existing Windows Startup registration keeps its path. The transaction verifies and stages a launcher from the signed target setup payload, binds its hash in the existing journal, replaces it after verified shutdown, and restores the original launcher from the authenticated backup on rollback. The launcher pins both version fields after loading the retained configuration. It accepts START, STOP, RESTART and STATUS. Any unfinished older upgrade must be recovered with its originating signed installer and authorization.
 
+### Maintain software separately from printer readiness
+
+For a published `certified-upgrade` pair, the manufacturer opens the signed installer and completes the browser authorization on the same computer. Release management verifies the signed pair once and publishes its supported source version and runtime digest. The installer checks that source record before starting browser pairing for a running or stopped installation. The per-device certification permit exists only for unpublished qualification candidates.
+
+The installer uses local registration identity and a signed, fenced post-install session to verify the replacement. A fenced runtime can authenticate using its saved printer selection while discovery fails or the printer is offline. It advertises no printer readiness and acquires no print work. After verified backend release, the installer checks the replacement locally and normal printer discovery and reconnect continue separately. Older running versions use the existing status and maintenance endpoints. A disconnected predecessor still needs a matching retained signed session under the existing fenced authorization route. The installer never falls back to untrusted version or identity data.
+
+Active work must drain before replacement. Matching uncertain attempts are protected by the existing journal and backend no-replay checks without settling their physical outcomes. Unaccounted work or an unverifiable journal still blocks authorization. For release review, verify Authenticode and both exact digests, run installer transaction fixtures, and record one controlled Windows in-place upgrade and rollback for each supported predecessor pair, including an unavailable-printer case. Physical print confirmation is a separate acceptance test.
+
 ### Signing and disposable Windows handoff
 
 - Source version **2026.12.6.1**, build run **47718946061**, installer SHA-256 `b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8`. Obtain the installed source runtime hash from the authenticated source installation under the existing qualification workflow.
