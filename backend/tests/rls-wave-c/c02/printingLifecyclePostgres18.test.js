@@ -823,6 +823,8 @@ async function main() {
     WHERE id='${sessionA}';`);
   const { mkdtempSync, mkdirSync, rmSync } = require("node:fs");
   const nativeFixtureRoot = mkdtempSync(path.join(require("node:os").tmpdir(),"mscqr-legacy-postgres-"));
+  const previousBoundedPaths = Object.fromEntries(
+    ["PRINT_AGENT_STATE_FILE", "PRINT_AGENT_DISPATCH_JOURNAL_DIR"].map(key => [key, process.env[key]]));
   try {
     const journalRoot = path.join(nativeFixtureRoot,"dispatch-journal");
     mkdirSync(journalRoot);
@@ -876,7 +878,57 @@ async function main() {
       "a different backend process must route to the current connector owner");
     await assert.rejects(actOnLegacyOperatorWindow(operatorTarget,preparing.requestId));
     await assert.rejects(handleLegacyClearanceFrame(legacyConnector,requestLegacy));
-    await handleLegacyClearanceFrame(legacyConnector,{type:"print_legacy_clearance_operator_prepared", requestId:preparing.requestId});
+    const connectorFrames = [];
+    let nativeObservations = 0;
+    let connectorBounded;
+    let activeBoundedChallenge;
+    let readyObservations = 0;
+    if (boundedMode) {
+      const { createBoundedClearanceSocket } = require("../../../dist/local-print-agent/boundedClearanceSocket");
+      const { readBoundedHostDispositions } = require("../../../dist/local-print-agent/boundedHostDisposition");
+      const { readWindowsExecutionState, windowsBoundedClearanceCheckpoints } =
+        require("../../../dist/local-print-agent/executionGenerationFence");
+      const retained = path.join(nativeFixtureRoot, "retained");
+      mkdirSync(retained);
+      process.env.PRINT_AGENT_STATE_FILE = path.join(nativeFixtureRoot, "connector-state.json");
+      process.env.PRINT_AGENT_DISPATCH_JOURNAL_DIR = journalRoot;
+      const collector = generateKeyPairSync("ed25519");
+      const collectorPrivateKey = collector.privateKey.export({type:"pkcs8",format:"pem"}).toString();
+      const collectorPublicKey = collector.publicKey.export({type:"spki",format:"pem"}).toString();
+      const scope = operatorFrames[0].scope;
+      const ackedAt = psql(admin,`SELECT to_char("agentAckedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        FROM public."PrintItem" WHERE id='${uncertainItem}'`);
+      const disposition = ["mscqr.local.windows-host-disposition.v1",scope,uncertainItem,originalAttempt,
+        approvedHash,"HOST_TRANSFER_COMPLETED",hash("synthetic native host observation:"+originalAttempt),ackedAt];
+      writeFileSync(path.join(retained,journalName),
+        JSON.stringify([disposition,signPrinterAgentPayload(collectorPrivateKey,JSON.stringify(disposition))]));
+      connectorBounded = createBoundedClearanceSocket({
+        scope, profile, admittedSourceSha:source, sessionId:sessionA,
+        privateKeyPem:signingPrivateKey, current:()=>true, send:frame=>connectorFrames.push(frame),
+        hostDispositions: obligations=>readBoundedHostDispositions(retained,collectorPublicKey,obligations),
+        drain:async()=>assert.equal(readWindowsExecutionState().fenced,true),
+        observeCleared:async()=>{
+          nativeObservations++;
+          const pausedAt = new Date().toISOString();
+          await new Promise(resolve=>setTimeout(resolve,5));
+          return {pausedAt,readyAt:new Date().toISOString()};
+        },
+        observeReady:async()=>{
+          readyObservations++;
+          const ledger = windowsBoundedClearanceCheckpoints(legacyClearanceDigest(activeBoundedChallenge));
+          assert.ok(ledger.verify().release,"fresh readback must follow durable release persistence");
+          assert.equal(ledger.allows(ids.registration,ids.discoveredPrinter,"1"),false);
+          return new Date().toISOString();
+        },
+      });
+      connectorBounded.advertise();
+      await connectorBounded.handle(await handleLegacyClearanceFrame(legacyConnector,connectorFrames.shift()));
+      await connectorBounded.handle(operatorFrames[0]);
+    }
+    const preparedFrame = connectorBounded ? connectorFrames.shift() :
+      {type:"print_legacy_clearance_operator_prepared", requestId:preparing.requestId};
+    assert.equal(preparedFrame.requestId,preparing.requestId);
+    await handleLegacyClearanceFrame(legacyConnector,preparedFrame);
     const acknowledgements = await Promise.all([
       actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
       actOnLegacyOperatorWindow(operatorTarget,preparing.requestId),
@@ -892,7 +944,9 @@ async function main() {
       to_jsonb('${operatorExpiry}'::text)) WHERE key='${executionKey}'`);
     assert.equal(operatorFrames.filter(frame=>frame.type==="print_legacy_clearance_operator_verify").length,1);
     denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
-    const initialLegacy = await handleLegacyClearanceFrame(legacyConnector,requestLegacy);
+    if (connectorBounded) await connectorBounded.handle(operatorFrames[1]);
+    const initialLegacy = await handleLegacyClearanceFrame(legacyConnector,
+      connectorBounded ? connectorFrames.shift() : requestLegacy);
     assert.equal(initialLegacy.obligations[3][0][1],originalAttempt);
     assert.equal(initialLegacy.obligations[3][0][4], null);
     assert.equal(initialLegacy.obligations[3][0][8], null);
@@ -927,7 +981,6 @@ async function main() {
     const anchor = path.join(nativeFixtureRoot,"anchor");
     const checkpoints = createLegacyClearanceCheckpoints(path.join(nativeFixtureRoot,"records"),
       () => readFileSync(anchor,"utf8"), value => writeFileSync(anchor,legacyBarrierBinding(value),{flag:"wx"}));
-    const connectorFrames = [];
     const fenceSha = hash("bounded fixture barrier");
     const boundedObservation = (timestamp, paused) => [timestamp, paused, [0,0,0], 0, legacyClearanceDigest(legacyProfile[5])];
     function boundedProof(delayedWork) {
@@ -947,7 +1000,6 @@ async function main() {
       return { type:"print_legacy_clearance_proof", envelopeBase64url: recoveryWireBytes([statement,journal,evidence,
         signPrinterAgentPayload(signingPrivateKey,recoveryWireBytes(statement).toString("utf8"))]).toString("base64url") };
     }
-    let nativeObservations = 0;
     const exclusiveSince = new Date().toISOString();
     const connectorLegacy = boundedMode ? undefined : createLegacyClearanceSocket({scope:currentLegacy.obligations[1],profile:legacyProfile,
       sessionId:sessionA,admittedSourceSha:source,privateKeyPem:signingPrivateKey,checkpoints,journalRoot,
@@ -973,18 +1025,19 @@ async function main() {
       await assert.rejects(handleLegacyClearanceFrame(legacyConnector,boundedProof(true)));
       await assert.rejects(handleLegacyClearanceFrame(legacyConnector,legacyProof(currentLegacy)));
     }
-    const proofFrame = connectorLegacy ? connectorFrames.shift() : boundedProof(false);
+    if (connectorBounded) {
+      activeBoundedChallenge = currentLegacy.challenge;
+      await connectorBounded.handle(currentLegacy);
+    }
+    const connector = connectorBounded ?? connectorLegacy;
+    const proofFrame = connectorFrames.shift();
     const releasedLegacy = await handleLegacyClearanceFrame(legacyConnector,proofFrame);
     assert.equal(releasedLegacy.release[4],"1");
     assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,proofFrame),releasedLegacy);
     assert.deepEqual(await handleLegacyClearanceFrame(legacyConnector,requestLegacy),releasedLegacy);
-    await connectorLegacy?.handle(releasedLegacy);
-    const activationTime = new Date().toISOString();
-    const signedActivation = connectorLegacy ? connectorFrames.shift() : signedLegacy("activate_print_legacy_clearance",
-      [boundedDomain("activation"),legacyClearanceDigest(releasedLegacy.release),ids.registration,ids.discoveredPrinter,
-        sessionA,"1",hash("successor retained fixture checkpoint"),require("node:crypto").randomBytes(32).toString("base64url"),
-        activationTime,fenceSha,boundedObservation(activationTime,false)]);
-    assert.equal(connectorLegacy?.activatedGeneration(),undefined);
+    await connector.handle(releasedLegacy);
+    const signedActivation = connectorFrames.shift();
+    assert.equal(connector.activatedGeneration(),undefined);
     assert.equal(json(app,recoveryCall("CLAIM",{details:{executionGeneration:"1"}})).reconciliationRequired,true);
     denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
     psql(admin,`UPDATE public."PrinterAgentSession" SET "connectionState"='DISCONNECTED' WHERE id='${sessionA}'`);
@@ -997,11 +1050,11 @@ async function main() {
       return signedLegacy("activate_print_legacy_clearance",statement);
     };
     const accepted = await handleLegacyClearanceFrame(legacyConnector,signedActivation);
-    if (connectorLegacy) {
-      await connectorLegacy.handle(accepted);
-      assert.equal(connectorLegacy.activatedGeneration(),"1");
-      assert.equal(nativeObservations,1);
-    } else {
+    await connector.handle(accepted);
+    assert.equal(connector.activatedGeneration(),"1");
+    assert.equal(nativeObservations,1);
+    if (boundedMode) {
+      assert.equal(readyObservations,1);
       assert.equal(accepted.activation[0],boundedDomain("activated"));
       assert.equal(accepted.activation[3],"1");
       assert.equal(psql(admin,`SELECT value->'boundedRecoveredJobs'->>0 FROM public."SystemCheckpoint" WHERE key='${executionKey}'`),stoppedRun);
@@ -1058,6 +1111,9 @@ async function main() {
   } finally {
     delete process.env.PRINT_LEGACY_CLEARANCE_PROFILES;
     delete process.env.PRINT_BOUNDED_EXECUTION_RECOVERY_TEST_PROFILES;
+    for (const [key,value] of Object.entries(previousBoundedPaths)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
     rmSync(nativeFixtureRoot,{recursive:true,force:true});
   }
   psql(admin,`DELETE FROM public."SystemCheckpoint" WHERE key='${checkpointKey}';
