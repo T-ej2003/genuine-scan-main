@@ -161,7 +161,7 @@ try {
     $script:targetVersion=$(if($offline){'2026.11.19.1'}else{'2026.10.29.1'})
     if ($scenario -in @('success','verify')) {
       $script:sourceVersion='2026.12.6.1'
-      $script:targetVersion='2026.12.8.1'
+      $script:targetVersion='2026.12.9.1'
     }
     $case=Join-Path $fixture $scenario
     $live=Join-Path $case 'live'; $payload=Join-Path $case 'payload'

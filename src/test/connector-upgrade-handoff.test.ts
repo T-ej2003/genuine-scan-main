@@ -74,6 +74,8 @@ describe("automatic connector upgrade handoff", () => {
     expect(apiClient.completeConnectorUpgradePairing).toHaveBeenCalledTimes(2);
     expect(authorizationResponses).toBe(2);
     expect(apiClient.getLocalPrintAgentStatus).toHaveBeenCalledWith({ upgrade: true });
+    expect(apiClient.connectorUpgradeChallenge).toHaveBeenCalledWith(printerId, binding.targetVersion,
+      undefined, offline ? id : undefined);
     expect(calls.slice(0, 2)).toEqual(offline || disconnected ? ["fence", "pairing"] : ["pairing", "fence"]);
     vi.unstubAllGlobals();
   });

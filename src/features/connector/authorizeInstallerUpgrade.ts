@@ -48,7 +48,7 @@ async function runInstallerUpgrade(pairingId: string) {
       candidate.sourceVersion !== status.buildVersion || !candidate.targetVersion)
     throw new Error("The installed connector differs from the signed installer.");
   const challengeResponse = await apiClient.connectorUpgradeChallenge(printerId, candidate.targetVersion,
-    candidate.attemptId || undefined);
+    candidate.attemptId || undefined, status.upgradeMode === "OFFLINE_EXISTING_INSTALL" ? pairingId : undefined);
   if (!challengeResponse.success || !challengeResponse.data?.challenge) throw new Error("Device verification is unavailable.");
   const challenge = challengeResponse.data.challenge;
   const challengeId = String(challenge.challengeId || "");

@@ -11,6 +11,8 @@ DECLARE
   registration_row record;
   session_row record;
   maintenance_status jsonb;
+  stopped_fence_id text;
+  session_binding_valid boolean;
 BEGIN
   IF session_user <> '{{APP_ROLE}}' OR p_printer_id !~* '^[0-9a-f-]{36}$'
   THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
@@ -44,7 +46,7 @@ BEGIN
 
   PERFORM set_config('app.printing_registration_id',registration_row.id,true),
     set_config('app.printing_operation','printing-readiness',true);
-  SELECT s.metadata->>'connectorVersion' AS "connectorVersion",s."connectionState",s."agentId",s."deviceFingerprint",s."publicKeyFingerprint",s."selectedPrinterId"
+  SELECT s.id,s.metadata->>'connectorVersion' AS "connectorVersion",s."connectionState",s."agentId",s."deviceFingerprint",s."publicKeyFingerprint",s."selectedPrinterId"
     INTO session_row FROM public."PrinterAgentSession" s
     WHERE s."registrationId"=registration_row.id AND s."connectionState"='CONNECTED'
       AND s."revokedAt" IS NULL AND s."expiresAt">transaction_timestamp()
@@ -55,30 +57,34 @@ BEGIN
        WHERE active."registrationId"=registration_row.id AND active."connectionState"='CONNECTED'
          AND active."revokedAt" IS NULL AND active."expiresAt">transaction_timestamp())
   THEN
-    -- Offline eligibility is checked against certified source digests before
-    -- authorization; a historical signed session only binds the device.
-    SELECT s.metadata->>'connectorVersion' AS "connectorVersion",s."connectionState",s."agentId",s."deviceFingerprint",
+    -- The stopped path can use the registration when the signed installer
+    -- independently verifies the certified predecessor and the device key.
+    stopped_fence_id:=nullif(maintenance_status->>'requestId','');
+    SELECT s.id,s.metadata->>'connectorVersion' AS "connectorVersion",s."connectionState",s."agentId",s."deviceFingerprint",
       s."publicKeyFingerprint",s."selectedPrinterId"
       INTO session_row FROM public."PrinterAgentSession" s
       WHERE s."registrationId"=registration_row.id AND s."connectionState"='DISCONNECTED'
         AND s.metadata->>'connectorVersion' ~ '^[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$'
       ORDER BY s."lastSignedHeartbeatAt" DESC LIMIT 1;
   END IF;
-  IF session_row."agentId" IS DISTINCT FROM registration_row."agentId" OR
+  session_binding_valid:=NOT (session_row."agentId" IS DISTINCT FROM registration_row."agentId" OR
      session_row."deviceFingerprint" IS DISTINCT FROM registration_row."deviceFingerprint" OR
      session_row."publicKeyFingerprint" IS DISTINCT FROM encode(sha256(convert_to(registration_row."publicKeyPem",'UTF8')),'hex') OR
      (session_row."selectedPrinterId" IS DISTINCT FROM printer_row.id AND
       session_row."selectedPrinterId" IS DISTINCT FROM printer_row."nativePrinterId") OR
      session_row."connectorVersion" IS NULL OR
-     session_row."connectorVersion" !~ '^[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$'
+     session_row."connectorVersion" !~ '^[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$');
+  IF stopped_fence_id IS NULL AND NOT session_binding_valid
   THEN RAISE EXCEPTION 'PRINTING_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
 
   RETURN jsonb_build_object('agentId',registration_row."agentId",
     'deviceFingerprint',registration_row."deviceFingerprint",'manufacturerId',printer_row."assignedUserId",
     'tenantId',printer_row."orgId",'printerId',printer_row.id,
     'registrationId',registration_row.id,'publicKeyPem',registration_row."publicKeyPem",
-    'sourceVersion',session_row."connectorVersion",
-    'historicalSession',session_row."connectionState"='DISCONNECTED');
+    'sourceVersion',CASE WHEN session_binding_valid THEN session_row."connectorVersion" END,
+    'historicalSession',session_binding_valid AND coalesce(session_row."connectionState"='DISCONNECTED',false))
+    || CASE WHEN session_binding_valid AND session_row."connectionState"='CONNECTED' THEN jsonb_build_object('sessionId',session_row.id) ELSE '{}'::jsonb END
+    || CASE WHEN stopped_fence_id IS NOT NULL THEN jsonb_build_object('stoppedFenceRequestId',stopped_fence_id) ELSE '{}'::jsonb END;
 END
 $fn$;
 REVOKE ALL ON FUNCTION app_rls.printing_upgrade_device_binding(text,text,text) FROM PUBLIC;

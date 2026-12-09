@@ -40,7 +40,7 @@ export const requestConnectorMaintenanceHold = async (req: AuthRequest, res: Res
     const { binding, sourceVersion, historicalSession, publicKeyPem } = await trustedBinding(req);
     const candidate = getConnectorReleaseManifest().releases.find(release => release.version === sourceVersion);
     const runtimeSha256 = candidate?.certification?.runtimeSha256;
-    if (!holdCapableVersions.has(sourceVersion) || !runtimeSha256) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
+    if (!sourceVersion || !holdCapableVersions.has(sourceVersion) || !runtimeSha256) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     const redis = await getRedisClient();
     if (!redis) throw new Error("MAINTENANCE_HOLD_UNAVAILABLE");
     if (request.action === "hold-challenge") {
