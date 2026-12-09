@@ -109,9 +109,9 @@ export const createPrintingApi = (core: ApiClientCore) => ({
     return core.request<{ binding: Record<string, string | null> }>(`/manufacturer/printers/${encodeURIComponent(printerId)}/maintenance/pairing/${encodeURIComponent(pairingId)}`);
   },
 
-  async connectorUpgradeChallenge(printerId: string, targetVersion: string, attemptId?: string) {
+  async connectorUpgradeChallenge(printerId: string, targetVersion: string, attemptId?: string, pairingId?: string) {
     return core.request<{ challenge: Record<string, unknown> }>(`/manufacturer/printers/${encodeURIComponent(printerId)}/maintenance/challenge`,
-      { method: "POST", body: JSON.stringify({ targetVersion, ...(attemptId ? { attemptId } : {}) }) });
+      { method: "POST", body: JSON.stringify({ targetVersion, ...(attemptId ? { attemptId } : {}), ...(pairingId ? { pairingId } : {}) }) });
   },
 
   async connectorUpgradeProof(printerId: string, challengeId: string, signature: string) {

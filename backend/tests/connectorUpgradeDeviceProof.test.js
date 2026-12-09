@@ -56,13 +56,14 @@ const redis = {
 };
 let tenantId = binding.tenantId;
 let activeVersion = binding.sourceVersion;
+let stoppedFenceRequestId;
 let maintenanceMutation;
 mock('rls-waves/session-c/c02/printingLifecycleRepository.js', { administerPrintingPrinter: async (input) => {
   maintenanceMutation = input;
   return {state:'DISPATCH_FENCED',requestId:'fence-1'};
 }, readUpgradeDeviceBinding: async ({ printerId: id }) => {
   assert.equal(id, printerId);
-  return { ...binding, tenantId, sourceVersion: activeVersion, publicKeyPem, historicalSession: false };
+  return { ...binding, tenantId, sourceVersion: activeVersion, publicKeyPem, historicalSession: false, stoppedFenceRequestId };
 } });
 let installationScope = 'certified-upgrade';
 let publishedFreshOnly = false;
@@ -74,9 +75,11 @@ let bridgeCertified = false;
 mock('services/connectorReleaseService.js', { getConnectorReleaseManifest: () => ({ releases: [{ version: binding.targetVersion,
   publishedAt: installationScope === 'certified-upgrade' || publishedFreshOnly ? '2026-11-22T00:00:00.000Z' : null,
   productionSignedAvailable: installationScope === 'certified-upgrade' || publishedFreshOnly,
-  platforms: { windows: installationScope === 'certified-upgrade' || publishedFreshOnly ? { installationScope } : null },
+  platforms: { windows: installationScope === 'certified-upgrade' || publishedFreshOnly ? { installationScope, sha256: 'c'.repeat(64) } : null },
   certification: candidateAvailable ? candidateProvenance : null },
-  { version: bridgeVersion, certification: bridgeCertified ? { runtimeSha256: bridgeDigest } : null }] }) });
+  { version: bridgeVersion, certification: bridgeCertified ? { runtimeSha256: bridgeDigest } : null }] }),
+  isCertifiedUpgradeSource: (target, source, digest) =>
+    target === binding.targetVersion && source === binding.sourceVersion && digest === 'a'.repeat(64) });
 mock('services/redisService.js', { getRedisClient: async () => redis });
 const controller = require(path.join(dist, 'controllers/connectorUpgradeDeviceProofController'));
 const request = (body) => ({ body, params: { id: printerId }, user: { userId: binding.manufacturerId }, databaseSessionCapability: 'fixture-capability', requestId: 'fixture-request' });
@@ -213,6 +216,62 @@ const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = 
   await controller.issueConnectorUpgradeChallenge(request({ targetVersion: binding.targetVersion }), expired);
   assert.equal(expired.code, 409);
   delete process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT;
+
+  installationScope = 'certified-upgrade';
+  activeVersion = null;
+  const stoppedPairing = {
+    agentId: binding.agentId, deviceFingerprint: binding.deviceFingerprint,
+    upgradeMode: 'OFFLINE_EXISTING_INSTALL', sourceVersion: binding.sourceVersion, targetVersion: binding.targetVersion,
+    sourceSha256: 'a'.repeat(64), targetSha256: 'b'.repeat(64), installerSha256: 'c'.repeat(64),
+    publicKeySha256: createHash('sha256').update(publicKeyPem).digest('hex'),
+    stateSha256: 'e'.repeat(64), stateDiscoverySha256: 'f'.repeat(64),
+  };
+  const requestStopped = async (pair = stoppedPairing) => {
+    const pairingId = randomUUID();
+    redisRecords.set(proof.upgradePairingKey(pairingId), JSON.stringify({ binding: pair }));
+    const result = response();
+    await controller.issueConnectorUpgradeChallenge(request({ targetVersion: binding.targetVersion, pairingId }), result);
+    return { pairingId, result };
+  };
+  assert.equal((await requestStopped()).result.code, 409, 'registration without a live fence cannot replace a signed session');
+  stoppedFenceRequestId = 'fence-1';
+  for (const field of ['agentId', 'deviceFingerprint', 'sourceSha256', 'installerSha256', 'publicKeySha256']) {
+    assert.equal((await requestStopped({ ...stoppedPairing, [field]: '9'.repeat(64) })).result.code, 409, field);
+  }
+  assert.equal((await requestStopped({ ...stoppedPairing, upgradeMode: 'LIVE_MAINTENANCE' })).result.code, 409);
+  const unpaired = response();
+  await controller.issueConnectorUpgradeChallenge(request({ targetVersion: binding.targetVersion }), unpaired);
+  assert.equal(unpaired.code, 409);
+  const stoppedProof = async (change = () => undefined) => {
+    const { pairingId, result } = await requestStopped();
+    assert.equal(result.code, 200);
+    const issued = result.body.data.challenge;
+    assert.equal(issued.attemptId, pairingId);
+    assert.equal(issued.currentVersion, binding.sourceVersion);
+    const saved = JSON.parse(redisRecords.get(proof.upgradeAttemptKey(pairingId)));
+    assert.equal(saved.sourceSha256, stoppedPairing.sourceSha256);
+    assert.equal(saved.fenceRequestId, stoppedFenceRequestId);
+    const proofRequest = request({ challengeId: issued.challengeId, signature: proof.signUpgradeDeviceChallenge(privateKeyPem, issued) });
+    change(proofRequest);
+    const verified = response();
+    await controller.verifyConnectorUpgradeProof(proofRequest, verified);
+    return { verified, proofRequest };
+  };
+  assert.equal((await stoppedProof(() => { stoppedFenceRequestId = 'fence-replaced'; })).verified.code, 403);
+  assert.equal((await stoppedProof(() => { activeVersion = binding.sourceVersion; stoppedFenceRequestId = undefined; })).verified.code, 403,
+    'a live predecessor appearing after challenge cannot use stopped proof');
+  activeVersion = null;
+  stoppedFenceRequestId = 'fence-1';
+  assert.equal((await stoppedProof(req => { req.body.signature = 'a'.repeat(86); })).verified.code, 403);
+  const { verified: stoppedVerified, proofRequest: replayStopped } = await stoppedProof();
+  assert.equal(stoppedVerified.code, 200);
+  const stoppedReplay = response();
+  await controller.verifyConnectorUpgradeProof(replayStopped, stoppedReplay);
+  assert.equal(stoppedReplay.code, 403);
+  activeVersion = '2026.11.6.2';
+  assert.equal((await stoppedProof()).verified.code, 200, 'retained history cannot change the certified stopped source');
+  stoppedFenceRequestId = undefined;
+  installationScope = 'fresh-install-only';
   const { requestConnectorMaintenanceHold } = require(path.join(dist, 'controllers/connectorMaintenanceHoldController'));
   const holdChallenge = { action: 'hold-challenge', operation: 'hold-ready', attemptId: randomUUID(), tokenHash: 'e'.repeat(64) };
   activeVersion = binding.sourceVersion;

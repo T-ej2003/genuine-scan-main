@@ -46,6 +46,7 @@ let redisAvailable = true;
 let authorizations = 0;
 let authorizedTokenHash;
 let runtimeVersion = attempt.sourceVersion;
+let stoppedFenceRequestId;
 const redis = { get: async key => records.get(key) || null,
   set: async (key, value, _px, _ttl, nx) => { if (failHandoffStore && key.startsWith('connector-upgrade:handoff:')) return null;
     if (nx === 'NX' && records.has(key)) return null;
@@ -68,7 +69,8 @@ mock('controllers/connectorUpgradeDeviceProofController.js', { trustedBinding: a
   binding: { agentId: attempt.agentId, deviceFingerprint: attempt.deviceFingerprint,
     manufacturerId: attempt.manufacturerId, tenantId: attempt.tenantId,
     printerId: attempt.printerId, registrationId: attempt.registrationId },
-  publicKeyPem: publicPem, sourceVersion: runtimeVersion,
+  publicKeyPem: publicPem, sourceVersion: stoppedFenceRequestId ? null : runtimeVersion,
+  stoppedFenceRequestId, sessionId: stoppedFenceRequestId ? undefined : 'trusted-session',
 }) });
 let consumed = false;
 let released = false;
@@ -150,10 +152,21 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
       'installer authorization must outlive the short device challenge');
     assert.deepEqual(verified.reconciliations, []);
     assert.equal(verified.isolationEvidence[1].sha256, emptyJournal.sha256);
+    const stoppedBinding = { ...binding, upgradeMode: 'OFFLINE_EXISTING_INSTALL' };
+    const attemptKey = proofService.upgradeAttemptKey(challenge.attemptId);
+    const previousAttempt = records.get(attemptKey);
+    records.set(attemptKey, JSON.stringify({ ...stoppedBinding, historicalSession: false }));
+    stoppedFenceRequestId = 'wrong-fence';
+    const staleFence = response();
+    await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId,
+      checkpoint, binding: stoppedBinding }), staleFence);
+    assert.equal(staleFence.code, 409);
+    stoppedFenceRequestId = 'fence-1';
     unresolved = true;
     const blocked = response();
-    await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId, checkpoint, binding }), blocked);
-    assert.equal(blocked.code, 409, 'unresolved physical work cannot receive a false reconciliation');
+    await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId,
+      checkpoint, binding: stoppedBinding }), blocked);
+    assert.equal(blocked.code, 409, 'stopped authorization cannot ignore unresolved physical work');
     unresolved = false;
     const entries = Array.from({ length: 12 }, (_, index) => ({ name: `${hash(`journal-${index}`)}.json`,
       sha256: hash(`record-${index}`), printJobId: `job-${index}`, printItemId: `item-${index}`,
@@ -166,8 +179,10 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
     });
     const reservedResult = response();
     await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId,
-      checkpoint: reserved, binding }), reservedResult);
+      checkpoint: reserved, binding: stoppedBinding }), reservedResult);
     assert.equal(reservedResult.code, 200, '12 reserved records can authorize only after durable item-by-item protection');
+    stoppedFenceRequestId = undefined;
+    records.set(attemptKey, previousAttempt);
     const protectedEvidence = require(path.join(dist, 'services/connectorMaintenanceEvidence')).verifyConnectorIsolationEvidence(reservedResult.body.evidence);
     assert.equal(protectedEvidence.reconciliations.length, 12);
     assert(protectedEvidence.reconciliations.every(item => item.outcome === 'PROTECTED_UNKNOWN'));
@@ -294,6 +309,11 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
       journalSha256: protectedJournalSha, fenced: true });
     const postInstallProof = { statement,
       signature: sign(null, Buffer.from(statement), device.privateKey).toString('base64url') };
+    const wrongSessionStatement = JSON.stringify({ ...JSON.parse(statement), sessionId: 'old-session' });
+    const wrongSession = response();
+    await controller.issueVerifiedPostInstallEvidence(request({ token, proof: { statement: wrongSessionStatement,
+      signature: sign(null, Buffer.from(wrongSessionStatement), device.privateKey).toString('base64url') } }), wrongSession);
+    assert.equal(wrongSession.code, 409, 'correct key cannot release printing using the wrong session');
     const badPostInstall = response();
     await controller.issueVerifiedPostInstallEvidence(request({ token,
       proof: { ...postInstallProof, signature: 'a'.repeat(86) } }), badPostInstall);

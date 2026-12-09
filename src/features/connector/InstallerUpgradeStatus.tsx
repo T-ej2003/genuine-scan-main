@@ -5,7 +5,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { authorizeInstallerUpgrade } from "./authorizeInstallerUpgrade";
 
-const success = "Upgrade verified. Eligible printing can resume; uncertain attempts remain protected.";
+const success = "Upgrade verified. Check Printer Setup for current readiness. Uncertain print attempts remain protected.";
 
 export function InstallerUpgradeStatus({ pairingId }: { pairingId: string | null }) {
   const [state, setState] = useState("Authorizing the signed connector upgrade…");

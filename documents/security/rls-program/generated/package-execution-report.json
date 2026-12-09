@@ -777,7 +777,7 @@
       "fileChecksums": {
         "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
         "20-context-helpers.sql": "1a8a2806e43b1713054406e97784e560526369b1e4da747354b17d89cafe7ea1",
-        "22-printing-upgrade.sql": "addab2f043be50613e755c7a23157f88cb2093ea9a9f01a1f35bbd51e9963476",
+        "22-printing-upgrade.sql": "6c38c5843df3e92edf1d02fac53a8a69cf1aa0320adc1faa4eb8e0e43c02a7c0",
         "21-runtime-grants.sql": "4a3c914e6a1eeb856cc97616ed00ecb37d97187ac5b869370e194f29c0183581",
         "30-policies.sql": "2f4d4563b2c31bc172fec08288e8362b5fa72f449f94f3d25b496cbcdeadd2f9"
       }

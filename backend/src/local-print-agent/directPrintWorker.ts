@@ -541,7 +541,10 @@ export const buildSignedSessionMessage = async (params: {
   if (params.type === "heartbeat") {
     params.printerHealth = {
       ...params.printerHealth,
-      ...await observeSelectedPrinterHealth(params.selectedPrinterId, state.selectedPrinterId),
+      ...(maintenanceFenced()
+        ? { healthVersion: 1, selectedPrinterId: params.selectedPrinterId, observedAt: new Date().toISOString(),
+          discovered: false, queueAvailable: false, online: false }
+        : await observeSelectedPrinterHealth(params.selectedPrinterId, state.selectedPrinterId)),
     };
   }
   // Discovery can finish after STOP. Decide acquisition at signing time.
@@ -1718,9 +1721,13 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
 
   const resolveSelection = async () => {
     const state = await loadAgentState();
+    const selectedPrinterId = state.selectedPrinterId;
+    // A fenced runtime can authenticate for post-install verification without authorizing print work.
+    if (maintenanceFenced() && selectedPrinterId) {
+      return { ok: true, state, selectedPrinterId, selectedPrinterName: null, printerCount: 0, maintenanceOnly: true } as const;
+    }
     const inventory = await listLocalPrinters();
     const selection = resolveDiscoveredPrinter(inventory.printers, state.selectedPrinterId);
-    const selectedPrinterId = state.selectedPrinterId;
     if (inventory.discoveryState === "TIMED_OUT") return { ok: false, reason: "printer_discovery_timeout", selectedPrinterId } as const;
     if (inventory.discoveryState === "FAILED") return { ok: false, reason: "printer_discovery_failed", selectedPrinterId } as const;
     if (inventory.printers.length === 0) return { ok: false, reason: "printer_inventory_empty", selectedPrinterId } as const;
@@ -1728,7 +1735,8 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
     if (selection.printerId !== selectedPrinterId || !selection.printer?.online) {
       return { ok: false, reason: "selected_printer_unavailable", selectedPrinterId } as const;
     }
-    return { ok: true, state, inventory, selection, selectedPrinterId, selectedPrinterName: selection.printer.printerName } as const;
+    return { ok: true, state, selectedPrinterId, selectedPrinterName: selection.printer.printerName,
+      printerCount: inventory.printers.length, maintenanceOnly: false } as const;
   };
 
   const loop = async () => {
@@ -1768,7 +1776,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
       let heartbeatAdmission = false;
       let sendHeartbeat: (() => void | Promise<void>) | undefined;
       let selectionReconnect = false;
-      const recoveryConfig = readWindowsRecoveryConfig(selection.selectedPrinterId);
+      const recoveryConfig = selection.maintenanceOnly ? null : readWindowsRecoveryConfig(selection.selectedPrinterId);
       let recovery: ReturnType<typeof createWindowsRecoverySocket> | undefined;
       let recoveryBinding: RecoveryBinding | undefined;
       const sessionUrl = resolveSessionUrl(backendUrl);
@@ -1853,7 +1861,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
                 capabilities: LOCAL_AGENT_CAPABILITIES,
                 selectedPrinterId: selection.selectedPrinterId,
                 selectedPrinterName: selection.selectedPrinterName,
-                printers: selection.inventory.printers.length,
+                printers: selection.printerCount,
             },
           }).then((hello) => {
             if (!ordinaryConnectorStopping()) ws.send(JSON.stringify(hello));
@@ -1896,13 +1904,18 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
               reconnectAttempt = 0;
               sendHeartbeat = () => {
                 if (!session || ws.readyState !== WebSocket.OPEN || deferHeartbeat?.()) return;
+                if (selection.maintenanceOnly && !maintenanceFenced()) {
+                  selectionReconnect = true;
+                  ws.close();
+                  return;
+                }
                 const activeSession = session;
                 return runPersistentSelectionHeartbeat(selection.selectedPrinterId,
                   async () => (await loadAgentState()).selectedPrinterId || null,
                   () => sendSessionMessage(ws, activeSession, selection.selectedPrinterId, {
                   type: "heartbeat",
                   ...(heartbeatAdmission ? { workAdmission: () => ordinaryConnectorStopping()
-                    ? "draining" : processing || activeSession.pendingProgress?.size || maintenanceFenced() ||
+                    ? "draining" : processing || activeSession.pendingProgress?.size || selection.maintenanceOnly || maintenanceFenced() ||
                       recovery?.awaitingLegacyActivation() ? "busy" : "ready" } : {}),
                   ...recovery?.heartbeatFields(),
                   printerHealth: {
@@ -1995,7 +2008,7 @@ const startPersistentPrintSessionWorker = (deferHeartbeat?: () => boolean,
                 return;
               }
             }
-            if (maintenanceFenced() || ordinaryConnectorStopping()) return;
+            if (selection.maintenanceOnly || maintenanceFenced() || ordinaryConnectorStopping()) return;
             if (!session || processing || ws.readyState !== WebSocket.OPEN) return;
             const workSession = session;
             if (payload?.type === "test_fence_unknown") {

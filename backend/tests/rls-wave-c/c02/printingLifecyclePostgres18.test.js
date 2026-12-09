@@ -1382,6 +1382,7 @@ async function main() {
   assert.equal(trustedDevice.manufacturerId, ids.maker);
   assert.equal(trustedDevice.tenantId, ids.orgA);
   assert.equal(trustedDevice.historicalSession, false);
+  assert.equal(trustedDevice.sessionId, sessionA);
   assert.equal(trustedDevice.publicKeyPem, signingPublicKey);
   assert.equal(trustedDevice.sourceVersion, "2026.11.19.1");
   denied(app, deviceBinding(caps.outsider), /PRINTING_BOUNDARY_DENIED|query returned no rows/);
@@ -3882,6 +3883,16 @@ COMMIT;`);
   assert.equal(json(app,deviceBinding(caps.maker,ids.printer)).sourceVersion,'2026.11.9.1',
     'fenced historical binding is version agnostic; certified digest policy is enforced before authorization');
   denied(app,deviceBinding(caps.outsider,ids.printer), /PRINTING_BOUNDARY_DENIED|query returned no rows/);
+  psql(admin, `UPDATE public."PrinterAgentSession" SET "connectionState"='SUPERSEDED'
+    WHERE "registrationId"='${ids.registration}'`);
+  const stoppedBinding = json(app, deviceBinding(caps.maker, ids.printer));
+  assert.equal(stoppedBinding.sourceVersion, null, "registration fallback must not invent executable provenance");
+  assert.equal(stoppedBinding.sessionId, undefined);
+  assert.equal(stoppedBinding.registrationId, ids.registration);
+  assert.ok(stoppedBinding.stoppedFenceRequestId);
+  denied(app, deviceBinding(caps.outsider, ids.printer), /PRINTING_BOUNDARY_DENIED|query returned no rows/);
+  psql(admin, `UPDATE public."PrinterAgentSession" SET "connectionState"='DISCONNECTED'
+    WHERE "registrationId"='${ids.registration}'`);
   denied(app,'SELECT "agentId" FROM public."PrinterAgentSession" LIMIT 1', /permission denied/);
 
   // Retirement uses a separate synthetic registration so prior maintenance

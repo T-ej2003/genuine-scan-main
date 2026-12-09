@@ -359,6 +359,44 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const recoveryFingerprint = (objects) => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRecovery = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
         `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified printing recovery successor");
+      // Prove the stopped-upgrade delta separately before reconstructing the
+      // frozen printing catalogue transitions below.
+      const bindingName = "printing_upgrade_device_binding";
+      const bindingSource = "backend/src/rls-waves/session-c/c02/connectorOfflineUpgradeDeviceBindingIncremental.sql";
+      const bindingPredecessor = "4aab6efb6a0eecffb0921146addcd6753c8eb9e7";
+      const bindingDelta = (source) => ({ statements: [
+        ...recoveryForward.statements.slice(0, 4),
+        printingRoutine(source.replaceAll("{{APP_ROLE}}", "mscqr_prd_rls_phase2_app"), bindingName),
+        "RESET ROLE;",
+        "SET LOCAL ROLE mscqr_prd_rls_phase2_owner;",
+        "REVOKE CREATE ON SCHEMA app_rls FROM mscqr_prd_rls_phase2_auth_owner;",
+        "RESET ROLE;",
+      ] });
+      const bindingForward = bindingDelta(fs.readFileSync(path.join(root, bindingSource), "utf8"));
+      const bindingInverse = bindingDelta(run("git", ["show", `${bindingPredecessor}:${bindingSource}`]));
+      const bindingCandidateCatalogue = await readRecoveryCatalogue();
+      applyRecovery(bindingInverse);
+      const bindingPredecessorCatalogue = await readRecoveryCatalogue();
+      for (const collection of ["tables", "policies", "schemas", "roles"]) {
+        assert.deepEqual(bindingCandidateCatalogue[collection], bindingPredecessorCatalogue[collection]);
+      }
+      const bindingIdentity = "app_rls.printing_upgrade_device_binding(p_capability text, p_request_id text, p_printer_id text)";
+      assert.deepEqual(bindingCandidateCatalogue.routines.filter(row => row.identity !== bindingIdentity),
+        bindingPredecessorCatalogue.routines.filter(row => row.identity !== bindingIdentity));
+      assert.notDeepEqual(bindingCandidateCatalogue.routines.find(row => row.identity === bindingIdentity),
+        bindingPredecessorCatalogue.routines.find(row => row.identity === bindingIdentity));
+      assert.throws(() => applyRecovery(bindingForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingPredecessorCatalogue);
+      applyRecovery(bindingForward);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+      applyRecovery(bindingForward);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+      applyRecovery(bindingInverse);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingPredecessorCatalogue);
+      t.diagnostic(JSON.stringify({ stoppedUpgradeDelta: {
+        before: recoveryFingerprint(bindingPredecessorCatalogue), after: recoveryFingerprint(bindingCandidateCatalogue),
+        forward: true, inverse: true, repeatedForward: true, injectedRollback: true,
+      } }));
       const legacyRoutineNames = ["printing_connector_event", "printing_run_projection", "printing_retirement", "printing_test_label_job"];
       const legacyDefinitions = legacyRoutineNames.map(name => psql(greenUrl, ["-q", "-t", "-A", "-c",
         `SELECT pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace

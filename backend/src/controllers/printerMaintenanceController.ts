@@ -151,6 +151,13 @@ export const issueVerifiedConnectorMaintenanceEvidence = async (req: AuthRequest
         input.binding.protocolVersion !== LOCAL_AGENT_DIRECT_PROTOCOL_VERSION ||
         (attempt.fenceRequestId && input.binding.fenceRequestId !== attempt.fenceRequestId))
       throw new Error("CONNECTOR_UPGRADE_BINDING_INVALID");
+    if (attempt.upgradeMode === "OFFLINE_EXISTING_INSTALL") {
+      const stopped = await trustedBinding(req);
+      if (!stopped.stoppedFenceRequestId || stopped.stoppedFenceRequestId !== attempt.fenceRequestId ||
+          stopped.publicKeyPem !== proof.publicKeyPem ||
+          Object.entries(stopped.binding).some(([key, value]) => input.binding[key] !== value))
+        throw new Error("CONNECTOR_UPGRADE_STOPPED_BINDING_INVALID");
+    }
     let snapshot = await administerPrintingPrinter({ capability: printingCapability(req), requestId: printingRequestId(req),
       operation: "MAINTENANCE_INVENTORY", printerId: challenge.printerId, payload: {} });
     if (snapshot.state !== "DISPATCH_FENCED" || snapshot.requestId !== input.binding.fenceRequestId ||
@@ -213,7 +220,7 @@ export const issueVerifiedPostInstallEvidence = async (req: AuthRequest, res: Re
   try {
     const input = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/),
       proof: z.object({ statement: z.string().max(4096), signature: z.string().max(200) }).strict() }).strict().parse(req.body);
-    const { binding: trusted, publicKeyPem, sourceVersion } = await trustedBinding(req);
+    const { binding: trusted, publicKeyPem, sourceVersion, sessionId } = await trustedBinding(req);
     const tokenHash = createHash("sha256").update(input.token).digest("hex");
     const redis = await getRedisClient();
     const raw = redis && await redis.get(upgradeHandoffKey(tokenHash));
@@ -221,7 +228,8 @@ export const issueVerifiedPostInstallEvidence = async (req: AuthRequest, res: Re
     const handoff = JSON.parse(raw);
     const binding = maintenanceBinding.parse(handoff.binding);
     const proof = verifyPostInstallStatement(input.proof, publicKeyPem);
-    if (handoff.printerId !== req.params.id || binding.manufacturerId !== req.user?.userId ||
+    if (!sessionId || proof.sessionId !== sessionId ||
+        handoff.printerId !== req.params.id || binding.manufacturerId !== req.user?.userId ||
         binding.printerId !== req.params.id || sourceVersion !== binding.targetVersion ||
         proof.attemptId !== binding.attemptId || proof.version !== binding.targetVersion ||
         proof.sha256 !== binding.targetSha256 || proof.agentId !== binding.agentId ||

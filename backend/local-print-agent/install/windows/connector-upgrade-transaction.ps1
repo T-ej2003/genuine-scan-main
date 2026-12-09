@@ -340,7 +340,7 @@ function Acquire-MscqrUpgradeAuthorization([string]$Live,[string]$Payload,[strin
   if($authority.Scheme -cne 'https' -or $authority.UserInfo -or $authority.Query -or $authority.Fragment -or
      $authority.GetLeftPart([UriPartial]::Authority) -cne '__MSCQR_MAINTENANCE_API_ORIGIN__') {throw 'Connector backend does not match the signed maintenance authority.'}
   $installerSha256=(Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant()
-  $sourceVersion=if($offline){Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live $identity.agentId $identity.deviceFingerprint}else{Get-MscqrRuntimeVersion $runtime}
+  $sourceVersion=Get-MscqrCertifiedSource $authority $Version $installerSha256 $runtime $Live $identity.agentId $identity.deviceFingerprint
   $startup=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\MSCQR Connector.vbs'
   $bridge=$null
   if($offline) {
@@ -414,7 +414,7 @@ function Assert-MscqrRuntime([string]$Runtime, [string]$Version, [string]$StateF
       @($listeners | Where-Object {$_.LocalAddress -notin @('127.0.0.1','::1')}).Count) {throw 'Local health endpoint is not owned exclusively by the intended connector.'}
   if ((Get-FileHash -LiteralPath $Startup -Algorithm SHA256).Hash -ine $StartupHash) { throw 'Startup registration changed.' }
   $identity = Read-MscqrJson $StateFile
-  $status = Invoke-RestMethod -Uri 'http://127.0.0.1:17866/status' -TimeoutSec 5 -ErrorAction Stop
+  $status = Invoke-RestMethod -Uri 'http://127.0.0.1:17866/status?upgrade=1' -TimeoutSec 5 -ErrorAction Stop
   if ($status.buildVersion -cne $Version -or $status.agentId -cne $identity.agentId -or
       $status.deviceFingerprint -cne $identity.deviceFingerprint -or
       $status.selectedPrinterId -cne $identity.selectedPrinterId -or [string]::IsNullOrWhiteSpace($status.protocolVersion)) { throw 'Runtime health, version, identity, printer or protocol verification failed.' }
@@ -871,7 +871,9 @@ function Invoke-MscqrUpgradeTransaction {
             Stop-MscqrVerifiedRuntime $journal.runtime $journal.binding.targetSha256
             [IO.File]::Move($marker,$pending)
             Start-MscqrVerifiedRuntime $journal.wrapper
-            Wait-MscqrTrustedSession $journal | Out-Null
+            # The backend has already verified and released the fenced runtime.
+            # Printer readiness and normal reconnection can recover after setup.
+            Wait-MscqrRuntime $journal | Out-Null
             Remove-Item -LiteralPath $pending -Force -ErrorAction Stop
             Write-MscqrTransaction $journalPath $journal 'COMMITTED'
           } catch {
