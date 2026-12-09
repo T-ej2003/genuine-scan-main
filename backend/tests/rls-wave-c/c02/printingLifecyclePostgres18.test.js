@@ -882,6 +882,7 @@ async function main() {
     let nativeObservations = 0;
     let connectorBounded;
     let activeBoundedChallenge;
+    let writeSyntheticHostDisposition;
     let readyObservations = 0;
     if (boundedMode) {
       const { createBoundedClearanceSocket } = require("../../../dist/local-print-agent/boundedClearanceSocket");
@@ -900,7 +901,7 @@ async function main() {
         FROM public."PrintItem" WHERE id='${uncertainItem}'`);
       const disposition = ["mscqr.local.windows-host-disposition.v1",scope,uncertainItem,originalAttempt,
         approvedHash,"HOST_TRANSFER_COMPLETED",hash("synthetic native host observation:"+originalAttempt),ackedAt];
-      writeFileSync(path.join(retained,journalName),
+      writeSyntheticHostDisposition = () => writeFileSync(path.join(retained,journalName),
         JSON.stringify([disposition,signPrinterAgentPayload(collectorPrivateKey,JSON.stringify(disposition))]));
       connectorBounded = createBoundedClearanceSocket({
         scope, profile, admittedSourceSha:source, sessionId:sessionA,
@@ -950,6 +951,17 @@ async function main() {
     assert.equal(initialLegacy.obligations[3][0][1],originalAttempt);
     assert.equal(initialLegacy.obligations[3][0][4], null);
     assert.equal(initialLegacy.obligations[3][0][8], null);
+    if (connectorBounded) {
+      // The historical shape has an ACK and journal reservation, but neither a spool reference nor a host disposition.
+      await assert.rejects(connectorBounded.handle(initialLegacy), {code:"ENOENT"});
+      assert.deepEqual(connectorFrames, []);
+      assert.equal(connectorBounded.activatedGeneration(), undefined);
+      assert.equal(psql(admin, `SELECT value ? 'legacyRelease' FROM public."SystemCheckpoint"
+        WHERE key='${executionKey}'`), "f");
+      console.log("PASS PostgreSQL acknowledged missing-reference attempt remains fenced without retained host disposition");
+      // Positive continuation checks below use separate, synthetic evidence.
+      writeSyntheticHostDisposition();
+    }
     denied(app, admitForRecovery(ids.raceBatch,ids.raceQr), /RECOVERY_REQUIRED_BEFORE_NEW_PRINT/);
     assert.equal(json(app, `SELECT ${legacyRetirement(caps.maker,"REQUEST")}`).status, "PENDING");
     // A change to attempt evidence invalidates the challenge without waiting for retirement.

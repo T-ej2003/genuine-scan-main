@@ -101,7 +101,7 @@ function RecoveryContent({ runtime, context, printerId, jobId }: {
       <p>Current saved profile: {printer?.name || "No matching saved printer"}</p>
       <p>Selected queue: {status.selectedPrinterName || snapshot.preferredPrinterId || "Unavailable"}</p>
       <p>Setup verification: {printer?.diagnosticVerification?.status === "OPERATOR_VERIFIED" ? "Verified" : "Unverified or unavailable"}</p>
-      <p>Production readiness: {printerId && printer?.id !== activePrinter?.id ? "Check the selected printer" : readiness.ready ? "Ready" : "Blocked"}</p>
+      <p>New print work: {printerId && printer?.id !== activePrinter?.id ? "Check the selected printer" : readiness.ready ? "Ready" : "Blocked"}</p>
       <p>{readiness.summary}</p>
       {snapshot.inventoryDisplay?.stale ? <p>Discovery {snapshot.inventoryDisplay.state}. Showing last-known printers from {snapshot.inventoryDisplay.lastSuccessfulAt}. These readings cannot authorize dispatch.</p> : null}
       {status.lastHeartbeatAt ? <p>Last trusted status timestamp: {status.lastHeartbeatAt}</p> : null}
@@ -275,14 +275,14 @@ function RecoveryRun({ jobId, scope, onChanged, printerReady }: {
     {needsRecovery && <>
       {typeof run.protectedCount === "number" && <p>Affected identities: {run.protectedCount}</p>}
       {missingReference > 0 ? <p role="status">
-        A required device reference is missing for {missingReference} unresolved label(s).
+        Earlier work requires reconciliation. Protected labels with missing printer job records: {missingReference}.
         {run.runSummary?.executionSafety === "VERIFIED"
           ? " Printer execution has been cleared. The original labels remain protected."
           : run.runSummary?.executionSafety === "BOUNDED_ACTIVATED"
             ? " New MSCQR work may continue when the printer is ready. The original labels remain protected."
             : run.legacyClearanceConfigured
             ? " A qualified profile is configured. Keep the original connector journal. Clearance requires an eligible stopped run and the qualified connector."
-            : " Keep the original connector journal and contact support with this run reference."}
+            : " Keep the original Connector records and contact Support with this run reference. Checking the current printer status cannot settle the earlier work."}
       </p> : <p className="text-sm">
         Unknown physical output remains protected. Reconnect the original connector to recover any retained confirmation.
         Printer clearance requires an eligible stopped run, a supported printer and an idle queue.

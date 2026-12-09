@@ -53,10 +53,11 @@ describe("Printing Recovery Centre", () => {
   it("opens scoped history while the connector is offline and explains unavailable signed recovery", async () => {
     renderCentre();
     expect(await screen.findByText("Affected identities: 1")).toBeInTheDocument();
-    expect(screen.getByText(/required device reference is missing/i)).toHaveTextContent(/keep the original connector journal/i);
+    expect(screen.getByText(/earlier work requires reconciliation/i)).toHaveTextContent(/keep the original connector records/i);
+    expect(screen.getByText(/earlier work requires reconciliation/i)).toHaveTextContent(/checking the current printer status cannot settle the earlier work/i);
     expect(screen.queryByRole("button", { name: "Recover this printer" })).not.toBeInTheDocument();
     expect(screen.getByText(/unavailable for this printer registration/i)).toBeInTheDocument();
-    expect(screen.getByText(/Production readiness: Blocked/i)).toBeInTheDocument();
+    expect(screen.getByText(/New print work: Blocked/i)).toBeInTheDocument();
     expect(screen.getByText("Blocked by earlier work")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /signed recovery/i })).not.toBeInTheDocument();
     expect(apiClient.listPrintJobs).toHaveBeenCalledWith(expect.objectContaining({ recovery: true, jobId: ids.job, limit: 1 }));
