@@ -16,7 +16,7 @@ const digest = (rows) => Object.fromEntries(Object.entries(hashProductionRlsCata
 
 export function readSuccessorPackage(direction, repositoryRoot = root, packageId = "acceptance-repair") {
   assert.ok(direction === "forward" || direction === "rollback");
-  assert.ok(packageId === "acceptance-repair" || packageId === "operator-diagnostic" || packageId === "batch-accounting" || packageId === "printing-recovery" || packageId === "batch-accounting-printing-recovery" || packageId === "printing-recovery-centre", "Unknown fixed successor package");
+  assert.ok(packageId === "acceptance-repair" || packageId === "operator-diagnostic" || packageId === "batch-accounting" || packageId === "printing-recovery" || packageId === "batch-accounting-printing-recovery" || packageId === "printing-recovery-centre" || packageId === "printing-recovery-centre-pr910", "Unknown fixed successor package");
   const files = path.join(repositoryRoot, "scripts/rls/production-successor", packageId);
   const manifests = Object.fromEntries(["forward", "rollback"].map((name) => [
     name, fs.readFileSync(path.join(files, name + ".manifest.json")),
