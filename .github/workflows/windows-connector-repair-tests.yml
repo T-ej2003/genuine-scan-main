@@ -55,6 +55,8 @@ jobs:
           & ./backend/tests/windowsConnectorInitializationResults.test.ps1
           & ./backend/tests/windowsConnectorCertificationWait.test.ps1
           & ./backend/tests/windowsConnectorTransaction.test.ps1
+          & powershell.exe -NoProfile -NonInteractive -File ./backend/tests/windowsConnectorPairingPoll.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./backend/tests/windowsConnectorStateDiscovery.test.ps1
           & ./backend/tests/windowsConnectorLifecycleClassification.test.ps1
           & ./backend/tests/windowsConnectorUninstallPreservation.test.ps1

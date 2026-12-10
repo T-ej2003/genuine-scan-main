@@ -386,7 +386,7 @@ function Acquire-MscqrUpgradeAuthorization([string]$Live,[string]$Payload,[strin
   $reply=$null
   for($index=0;$index -lt 30;$index++) {
     Start-Sleep -Seconds 30
-    $response=Invoke-WebRequest -Uri "$base/api/connector-upgrade/pairing/poll" -Method Post -Body (@{pairingId=$pairingId;secret=$secret}|ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 20 -MaximumRedirection 0
+    $response=Invoke-WebRequest -Uri "$base/api/connector-upgrade/pairing/poll" -UseBasicParsing -Method Post -Body (@{pairingId=$pairingId;secret=$secret}|ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 20 -MaximumRedirection 0
     if($response.StatusCode -eq 202) {continue}
     if($response.StatusCode -ne 200) {throw 'Upgrade authorization pairing was rejected.'}
     $reply=$response.Content | ConvertFrom-Json -ErrorAction Stop
