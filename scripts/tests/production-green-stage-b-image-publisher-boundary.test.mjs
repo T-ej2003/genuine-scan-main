@@ -359,7 +359,7 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   const bridge = steps.findIndex((step) => step.name === "Stage reviewed unpublished bridge candidate metadata");
   assert.ok(bridge > steps.findIndex((step) => step.name === "Preserve current production connector download"));
   assert.ok(bridge < steps.findIndex((step) => step.uses?.startsWith("aws-actions/configure-aws-credentials@")));
-  assert.match(steps[bridge].run, /git show "\$GITHUB_SHA:\.github\/workflows\/connector-candidate\/connector-bridge-candidate\.json"/);
+  assert.match(steps[bridge].run, /git show "\$GITHUB_SHA:scripts\/release\/connector-bridge-candidate\.json"/);
   assert.match(steps[bridge].run, /stage-connector-bridge-candidate\.mjs/);
   const sourceGate = steps.find((step) => step.name === "Require an exact merged main source").run;
   assert.match(sourceGate, /test "\$GITHUB_REF" = refs\/heads\/main/);

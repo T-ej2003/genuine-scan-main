@@ -203,8 +203,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git show "$GITHUB_SHA:.github/workflows/connector-candidate/connector-bridge-candidate.json" > "$RUNNER_TEMP/bridge-contract.json"
-          git show "$GITHUB_SHA:.github/workflows/connector-candidate/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
+          git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/bridge-contract.json"
+          git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
           node "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs" "$RUNNER_TEMP/bridge-contract.json" backend/local-print-agent/releases/manifest.json "$RUNNER_TEMP"
 
       - name: Limit connector build context to served releases

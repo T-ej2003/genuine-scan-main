@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addUnpublishedCandidate } from '../../.github/workflows/connector-candidate/stage-connector-bridge-candidate.mjs';
+import { addUnpublishedCandidate } from '../../scripts/release/stage-connector-bridge-candidate.mjs';
 
 const predecessor = { version: '2026.12.6.1', runtimeSha256: '1'.repeat(64), installerSha256: '2'.repeat(64), signedRunId: 10 };
 const source = { version: '2026.12.10.1', sourceSha: 'a'.repeat(40), runtimeSha256: '3'.repeat(64),
