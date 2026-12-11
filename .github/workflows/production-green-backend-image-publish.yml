@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       connector_bridge_candidate_metadata:
-        description: Package the pinned unpublished 2026.11.29.3 bridge candidate
+        description: Stage the protected-main Connector candidate bindings
         required: false
         type: boolean
         default: false
@@ -64,7 +64,7 @@ on:
         type: boolean
         default: false
       connector_bridge_candidate_metadata:
-        description: Package the pinned unpublished 2026.11.29.3 bridge candidate
+        description: Stage the protected-main Connector candidate bindings
         required: false
         type: boolean
         default: false
@@ -107,6 +107,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
       id-token: write
     env:
       AWS_REGION: eu-west-2
@@ -130,7 +131,8 @@ jobs:
           node scripts/aws/stage-b-release-gate.mjs "$RELEASE_SHA"
           test -z "$(git status --porcelain)"
           if [[ "$CONNECTOR_BRIDGE_CANDIDATE" == "true" ]]; then
-            test "$RELEASE_SHA" = 4f03dca98702d5ba6a61e9651c849ebce20120bd
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_SHA" = "$(git rev-parse FETCH_HEAD)"
             test "$CONNECTOR_DISTRIBUTION" != "true"
           fi
 
@@ -195,67 +197,15 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_ENV, `CURRENT_CONNECTOR_VERSION=${current.version}\n`);
           NODE
 
-      - name: Stage pinned unpublished bridge candidate metadata
+      - name: Stage reviewed unpublished bridge candidate metadata
         if: inputs.connector_bridge_candidate_metadata
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Both archives are pinned to the verified signing and hosted qualification receipts.
-          repo="repos/T-ej2003/genuine-scan-main/actions/artifacts"
-          gh api --hostname github.com "$repo/15431517697/zip" > "$RUNNER_TEMP/bridge-signed.zip"
-          gh api --hostname github.com "$repo/15438255033/zip" > "$RUNNER_TEMP/bridge-qualification.zip"
-          echo "7ce244d257e190fd0573adb6f92fc8c4094de0882501b85fafce88ff304318cb  $RUNNER_TEMP/bridge-signed.zip" | sha256sum --check --status
-          echo "08772cfe72ba36df55958ad20f4b1d4302689a89c8e7438a4d2a5255f167c417  $RUNNER_TEMP/bridge-qualification.zip" | sha256sum --check --status
-          unzip -p "$RUNNER_TEMP/bridge-signed.zip" production-source.json > "$RUNNER_TEMP/bridge-source.json"
-          unzip -p "$RUNNER_TEMP/bridge-signed.zip" MSCQR-Connector-Windows-2026.11.29.3.exe > "$RUNNER_TEMP/bridge-installer.exe"
-          unzip -p "$RUNNER_TEMP/bridge-qualification.zip" upgrade-qualification.json > "$RUNNER_TEMP/bridge-qualification.json"
-          echo "e16083ee4cc6637b7c1bd7e1c49751bed6d6602b3fceb0227f484403644e57fc  $RUNNER_TEMP/bridge-installer.exe" | sha256sum --check --status
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import fs from 'node:fs';
-          const dir = process.env.RUNNER_TEMP;
-          const source = JSON.parse(fs.readFileSync(`${dir}/bridge-source.json`));
-          const proof = JSON.parse(fs.readFileSync(`${dir}/bridge-qualification.json`));
-          const version = '2026.11.29.3';
-          const certification = {
-            targetSourceSha: process.env.RELEASE_SHA,
-            installerSha256: 'e16083ee4cc6637b7c1bd7e1c49751bed6d6602b3fceb0227f484403644e57fc',
-            runtimeSha256: '29ff26afb3319eab0cae34cfdb22fb9b48060cb750565cae1d648ea23076b1db',
-          };
-          assert.equal(source.scope, 'production-origin-build-only');
-          assert.equal(source.sourceSha, certification.targetSourceSha);
-          assert.equal(source.runtimeSha256, certification.runtimeSha256);
-          assert.equal(source.sourceTree, '0fb4fe62a15bc50bb67f30ad513e91ca5a75e7fb');
-          assert.equal(source.version, version);
-          assert.equal(source.apiOrigin, 'https://mscqr.com');
-          assert.equal(source.uiOrigin, 'https://mscqr.com');
-          assert.equal(source.runId, '46531975630');
-          assert.equal(proof.targetSignedRunId, Number(source.runId));
-          assert.equal(proof.scope, 'upgrade-qualification-only');
-          assert.equal(proof.targetVersion, version);
-          assert.equal(proof.targetSourceSha, certification.targetSourceSha);
-          assert.equal(proof.targetRuntimeSha256, certification.runtimeSha256);
-          assert.equal(proof.targetInstallerSha256, certification.installerSha256);
-          assert.equal(proof.sources.length, 1);
-          const predecessor = proof.sources[0];
-          assert.equal(predecessor.version, '2026.11.24.1');
-          assert.equal(predecessor.runtimeSha256, 'b1441b8b618645d36311e5ec9d02727c9e643f9618a2365e10ca94bcb001e704');
-          const manifestPath = 'backend/local-print-agent/releases/manifest.json';
-          const manifest = JSON.parse(fs.readFileSync(manifestPath));
-          const records = manifest.releases.filter(release => release.version === version);
-          assert.equal(records.length, 1);
-          assert.equal(records[0].publishedAt, null);
-          assert.deepEqual(records[0].platforms, {});
-          assert.equal(manifest.latestVersion, predecessor.version);
-          assert.equal(manifest.latestVersion, process.env.CURRENT_CONNECTOR_VERSION);
-          records[0].certification = certification;
-          fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-          fs.writeFileSync(`${dir}/bridge-candidate.json`, JSON.stringify({
-            version, certification, predecessor, signingRunId: Number(source.runId), signingArtifactId: 15431517697,
-            qualificationRunId: 46541799645, qualificationArtifactId: 15438255033,
-          }));
-          NODE
+          git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/bridge-contract.json"
+          git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
+          node "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs" "$RUNNER_TEMP/bridge-contract.json" backend/local-print-agent/releases/manifest.json "$RUNNER_TEMP"
 
       - name: Limit connector build context to served releases
         run: |
@@ -290,7 +240,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$CONNECTOR_DISTRIBUTION" == "true" ]]; then BACKEND_IMAGE_TAG="${RELEASE_SHA}-connector-${CONNECTOR_VERSION}"; fi
-          if [[ "$CONNECTOR_BRIDGE_CANDIDATE" == "true" ]]; then BACKEND_IMAGE_TAG="${RELEASE_SHA}-bridge-candidate"; fi
+          if [[ "$CONNECTOR_BRIDGE_CANDIDATE" == "true" ]]; then BACKEND_IMAGE_TAG="${RELEASE_SHA}-bridge-$(jq -er '.version' "$RUNNER_TEMP/bridge-candidate.json")-${GITHUB_SHA:0:12}"; fi
+          if [[ "$CONNECTOR_BRIDGE_CANDIDATE" == "true" ]]; then
+            export SOURCE_CONTRACT_SHA256=$(node -p 'require("./documents/security/rls-program/generated/checksums.json").sourceContractSha256')
+            export MIGRATION_SET_DIGEST=$(node -p 'require("./documents/security/rls-program/generated/checksums.json").migrationSetDigest')
+            [[ "$SOURCE_CONTRACT_SHA256" =~ ^[a-f0-9]{64}$ && "$MIGRATION_SET_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          fi
           : > "$OUTPUT_FILE"
           MSCQR_AWS_CREDENTIAL_SOURCE=github-oidc-release-deployer ./scripts/aws/apply-ecr-repository-controls.sh backend
           if [[ "$BACKEND_IMAGE_TAG" == "${RELEASE_SHA}-backend-only" && "$RELEASE_SHA" == "$GITHUB_SHA" ]]; then
@@ -363,12 +318,19 @@ jobs:
           docker run --rm -i --net none -v "$RUNNER_TEMP/bridge-candidate.json:/app/bridge-candidate.json:ro" --entrypoint node "$BACKEND_IMAGE" - <<'NODE'
           const assert = require('node:assert/strict');
           const { randomUUID } = require('node:crypto');
-          const { version, certification, predecessor } = require('./bridge-candidate.json');
+          const { existsSync } = require('node:fs');
+          const { version, certification, predecessor, backendSourceSha } = require('./bridge-candidate.json');
           const { getConnectorReleaseManifest } = require('./dist/services/connectorReleaseService');
           const { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } = require('./dist/services/connectorUpgradeCertification');
-          const release = getConnectorReleaseManifest().releases.find(item => item.version === version);
+          const manifest = getConnectorReleaseManifest();
+          assert.equal(manifest.latestVersion, predecessor.version);
+          assert.equal(manifest.releases.find(item => item.version === predecessor.version).productionSignedAvailable, true);
+          const release = manifest.releases.find(item => item.version === version);
           assert.equal(release.publishedAt, null);
           assert.equal(release.productionSignedAvailable, false);
+          assert.equal(Object.values(release.platforms).some(Boolean), false);
+          assert.equal(existsSync(`/app/local-print-agent/releases/${version}`), false);
+          assert.equal(getConnectorUpgradeCertificationPermit(), null);
           assert.deepEqual(release.certification, certification);
           const now = Date.now();
           const permit = {
@@ -378,7 +340,7 @@ jobs:
             sourceVersion: predecessor.version, sourceRuntimeSha256: predecessor.runtimeSha256,
             targetVersion: version, targetRuntimeSha256: certification.runtimeSha256,
             targetInstallerSha256: certification.installerSha256, targetSourceSha: certification.targetSourceSha,
-            backendSourceSha: certification.targetSourceSha, issuedAt: new Date(now).toISOString(),
+            backendSourceSha, issuedAt: new Date(now).toISOString(),
             expiresAt: new Date(now + 60_000).toISOString(),
           };
           process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
@@ -388,7 +350,10 @@ jobs:
           assert.equal(matchesConnectorUpgradeCertification(binding, now, true), true);
           assert.equal(matchesConnectorUpgradeCertification({ ...binding, agentId: 'other-device' }, now, true), false);
           assert.equal(matchesConnectorUpgradeCertification({ ...binding, sourceSha256: '0'.repeat(64) }, now, true), false);
+          assert.equal(matchesConnectorUpgradeCertification({ ...binding, registrationId: randomUUID() }, now, true), false);
           assert.equal(getConnectorUpgradeCertificationPermit(now + 60_000), null);
+          process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...permit, backendSourceSha: certification.targetSourceSha });
+          if (backendSourceSha !== certification.targetSourceSha) assert.equal(getConnectorUpgradeCertificationPermit(now), null);
           NODE
 
       - name: Verify exact source labels and runtime provenance
@@ -402,6 +367,13 @@ jobs:
           const labels = image.Config.Labels || {};
           const environment = new Map((image.Config.Env || []).map((entry) => entry.split(/=(.*)/s)));
           if (labels["org.opencontainers.image.revision"] !== releaseSha || environment.get("GIT_SHA") !== releaseSha || environment.get("RELEASE_GIT_SHA") !== releaseSha) throw new Error("Published image provenance does not bind to the requested release SHA.");
+          if (process.env.CONNECTOR_BRIDGE_CANDIDATE === "true") {
+            const checksums = JSON.parse(fs.readFileSync("documents/security/rls-program/generated/checksums.json", "utf8"));
+            if (labels["com.mscqr.rls.source-contract-sha256"] !== checksums.sourceContractSha256 ||
+                labels["com.mscqr.rls.migration-set-digest"] !== checksums.migrationSetDigest) {
+              throw new Error("Unpublished candidate image does not preserve the application source database bindings.");
+            }
+          }
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Gate 4 immutable image evidence\n\n- Digest ref: \`${process.env.BACKEND_IMAGE}\`\n- Entrypoint: \`${JSON.stringify(image.Config.Entrypoint)}\`\n- Cmd: \`${JSON.stringify(image.Config.Cmd)}\`\n- Source SHA: \`${releaseSha}\`\n`);
           NODE
 
@@ -483,6 +455,7 @@ jobs:
           };
           if (process.env.CONNECTOR_BRIDGE_CANDIDATE === "true") {
             metadata.unpublishedBridgeCandidate = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bridge-candidate.json`));
+            metadata.unpublishedBridgeCandidate.workflowSourceSha = process.env.GITHUB_SHA;
           }
           fs.writeFileSync(file, JSON.stringify({ buildType: "mscqr-release-provenance", subject: { imageRef }, invocation: { repository: process.env.GITHUB_REPOSITORY, sha: releaseSha, workflow: process.env.GITHUB_WORKFLOW, runId: process.env.GITHUB_RUN_ID }, metadata }, null, 2));
           NODE
