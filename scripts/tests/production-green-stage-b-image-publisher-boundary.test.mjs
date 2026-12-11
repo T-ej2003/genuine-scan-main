@@ -356,13 +356,14 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.equal(backendPublisher.on.workflow_dispatch.inputs.connector_upgrade_distribution.default, false);
   assert.equal(backendPublisher.on.workflow_dispatch.inputs.connector_bridge_candidate_metadata.default, false);
   const steps = backendPublisher.jobs["publish-and-verify"].steps;
-  const bridge = steps.findIndex((step) => step.name === "Stage pinned unpublished bridge candidate metadata");
+  const bridge = steps.findIndex((step) => step.name === "Stage reviewed unpublished bridge candidate metadata");
   assert.ok(bridge > steps.findIndex((step) => step.name === "Preserve current production connector download"));
   assert.ok(bridge < steps.findIndex((step) => step.uses?.startsWith("aws-actions/configure-aws-credentials@")));
-  assert.match(steps[bridge].run, /assert.equal\(records\[0\].publishedAt, null\)/);
-  assert.match(steps[bridge].run, /assert.deepEqual\(records\[0\].platforms, \{\}\)/);
-  assert.match(steps.find((step) => step.name === "Require an exact merged main source").run,
-    /test "\$RELEASE_SHA" = 4f03dca98702d5ba6a61e9651c849ebce20120bd/);
+  assert.match(steps[bridge].run, /git show "\$GITHUB_SHA:\.github\/release\/connector-bridge-candidate\.json"/);
+  assert.match(steps[bridge].run, /stage-connector-bridge-candidate\.mjs/);
+  const sourceGate = steps.find((step) => step.name === "Require an exact merged main source").run;
+  assert.match(sourceGate, /test "\$GITHUB_REF" = refs\/heads\/main/);
+  assert.match(sourceGate, /test "\$GITHUB_SHA" = "\$\(git rev-parse FETCH_HEAD\)"/);
   assert.equal(steps.find((step) => step.name === "Verify unpublished bridge permit inside the immutable image").if,
     "inputs.connector_bridge_candidate_metadata");
   assert.match(JSON.stringify(backendPublisher), /Preserve current production connector download/);
@@ -370,7 +371,7 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   assert.match(JSON.stringify(backendPublisher), /certified-upgrade/);
   assert.deepEqual(backendPublisher.permissions, { contents: "read" });
   const job = backendPublisher.jobs["publish-and-verify"];
-  assert.deepEqual(job.permissions, { contents: "read", actions: "read", "id-token": "write" });
+  assert.deepEqual(job.permissions, { contents: "read", actions: "read", attestations: "read", "id-token": "write" });
   assert.equal(job.environment, publisherEnvironment);
   assert.equal(job.env.AWS_REGION, "eu-west-2");
   assert.equal(job.env.BACKEND_ECR_REPO, "mscqr-backend");

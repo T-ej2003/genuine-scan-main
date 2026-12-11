@@ -1,0 +1,14 @@
+{
+  "backendSourceSha": "abeb3d3f968d9fb31768b9bbb7aee0344f63d08d",
+  "connectorSourceSha": "b6a490d82db698c16a20ab6f4fb7870f249575f8",
+  "signing": {
+    "runId": 48591948073,
+    "artifactId": 16426942767,
+    "sha256": "a211bb4b5956a1f5a333a03be65d5e72cf942678f294e38188389620b87f477e"
+  },
+  "qualification": {
+    "runId": 48661897898,
+    "artifactId": 16463776013,
+    "sha256": "07fd48f0da0311a29634842ca676ccd6236350bdb617208c3d254be5b4061e09"
+  }
+}

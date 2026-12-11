@@ -112,6 +112,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
       id-token: write
 
   sign-and-manifest:
