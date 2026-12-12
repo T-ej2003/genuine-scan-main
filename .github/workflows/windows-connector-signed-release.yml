@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       execution_mode:
-        description: "Build a candidate, or certify and stage the pinned signed candidate for fresh installation."
+        description: "Build, qualify, or package a previously signed Connector."
         type: choice
         required: true
         default: build_verify_only
@@ -14,6 +14,7 @@ on:
           - certify_fresh_install
           - publish_fresh_install
           - qualify_upgrade
+          - package_certified_upgrade
       connector_release_version:
         description: "Optional connector version. Defaults to backend/src/local-print-agent/version.ts and must match that source buildVersion."
         required: false
@@ -66,6 +67,14 @@ on:
         type: string
       upgrade_source_installer_sha256:
         description: "SHA-256 of the signed source installer."
+        required: false
+        type: string
+      reviewed_upgrade_acceptance_base64:
+        description: "Redacted real-machine upgrade and rollback review, encoded as base64."
+        required: false
+        type: string
+      reviewed_upgrade_acceptance_sha256:
+        description: "SHA-256 of the exact reviewed acceptance JSON bytes."
         required: false
         type: string
   push:
@@ -1107,4 +1116,33 @@ jobs:
           name: mscqr-upgrade-qualification-${{ steps.target.outputs.target_version }}
           path: |
             ${{ runner.temp }}/upgrade-qualification.json
+          if-no-files-found: error
+
+  package-certified-upgrade:
+    name: Package reviewed certified upgrade without rebuilding the Connector
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.execution_mode == 'package_certified_upgrade'
+    runs-on: ubuntu-latest
+    environment: production-signing
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Bind reviewed acceptance to the signed production pair
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_ACCEPTANCE_BASE64: ${{ inputs.reviewed_upgrade_acceptance_base64 }}
+          REVIEWED_ACCEPTANCE_SHA256: ${{ inputs.reviewed_upgrade_acceptance_sha256 }}
+        run: node scripts/release/package-certified-connector-upgrade.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mscqr-upgrade-distribution-${{ steps.package.outputs.version }}
+          path: ${{ runner.temp }}/upgrade-distribution/
           if-no-files-found: error
