@@ -347,3 +347,21 @@ test('signed source and a policy sibling share only the pinned parent', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('certified upgrade packaging is protected, read-only and separate from signing and qualification', () => {
+  const inputs = workflow.on.workflow_dispatch.inputs;
+  assert(inputs.execution_mode.options.includes('package_certified_upgrade'));
+  const packaging = workflow.jobs['package-certified-upgrade'];
+  assert.match(packaging.if, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(packaging.if, /inputs\.execution_mode == 'package_certified_upgrade'/);
+  assert.equal(packaging.environment, 'production-signing');
+  assert.deepEqual(packaging.permissions, { actions: 'read', attestations: 'read', contents: 'read' });
+  assert.doesNotMatch(workflow.jobs['build-sign-windows'].if, /package_certified_upgrade/);
+  assert.doesNotMatch(workflow.jobs['upgrade-qualification'].if, /package_certified_upgrade/);
+  const stage = packaging.steps.find(step => step.id === 'package');
+  assert.equal(stage.run, 'node scripts/release/package-certified-connector-upgrade.mjs');
+  assert.equal(stage.env.REVIEWED_ACCEPTANCE_SHA256, '${{ inputs.reviewed_upgrade_acceptance_sha256 }}');
+  const upload = packaging.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(upload.with.name, 'mscqr-upgrade-distribution-${{ steps.package.outputs.version }}');
+  assert.equal(upload.with.path, '${{ runner.temp }}/upgrade-distribution/');
+});

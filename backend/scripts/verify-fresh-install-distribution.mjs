@@ -6,24 +6,62 @@ import path from "node:path";
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
+export function bindCertifiedUpgradeManifest(manifest, certification) {
+  const { targetVersion, targetSourceSha, targetInstallerSha256, targetRuntimeSha256, apiOrigin, uiOrigin, sources } = certification;
+  assert.equal(manifest.latestVersion, targetVersion);
+  const matches = manifest.releases.filter(release => release.version === targetVersion);
+  assert.equal(matches.length, 1);
+  const record = matches[0];
+  assert.equal(record.publishedAt, null);
+  assert.deepEqual(record.platforms, {});
+  assert.match(targetSourceSha, /^[a-f0-9]{40}$/);
+  for (const digest of [targetInstallerSha256, targetRuntimeSha256]) assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.equal(apiOrigin, 'https://mscqr.com');
+  assert.equal(uiOrigin, apiOrigin);
+  const metadata = { targetSourceSha, installerSha256: targetInstallerSha256, runtimeSha256: targetRuntimeSha256,
+    apiOrigin, uiOrigin, upgradeSources: sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })) };
+  if (record.certification) assert.deepEqual(record.certification, metadata);
+  return { ...manifest, releases: manifest.releases.map(release => release === record ? { ...record, certification: metadata } : release) };
+}
+
 export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, artifact, run, contract) {
   const upgrade = contract.scope === "certified-upgrade";
+  const packagingSha = upgrade ? contract.workflowSourceSha : contract.sourceSha;
   assert.equal(artifact.id, contract.artifactId);
   assert.equal(artifact.name, `mscqr-${upgrade ? "upgrade" : "fresh-install"}-distribution-${contract.version}`);
   assert.equal(artifact.digest, contract.artifactDigest);
   assert.equal(artifact.expired, false);
   assert.equal(artifact.workflow_run?.id, contract.runId);
-  assert.equal(artifact.workflow_run?.head_sha, contract.sourceSha);
+  assert.equal(artifact.workflow_run?.head_sha, packagingSha);
   assert.equal(run.id, contract.runId);
   assert.equal(run.repository?.full_name, contract.repository);
   assert.equal(run.workflow_id, contract.workflowId);
   assert.equal(run.path, ".github/workflows/windows-connector-signed-release.yml");
   assert.equal(run.event, "workflow_dispatch");
   assert.equal(run.head_branch, "main");
-  assert.equal(run.head_sha, contract.sourceSha);
+  assert.equal(run.head_sha, packagingSha);
   assert.equal(run.conclusion, "success");
 
-  const source = read(path.join(sourceRoot, "manifest.json"));
+  const base = read(path.join(sourceRoot, "manifest.json"));
+  let certification;
+  if (upgrade) {
+    certification = read(path.join(distributionRoot, "upgrade-certification.json"));
+    assert.equal(certification.scope, "certified-upgrade");
+    assert.equal(certification.workflowSourceSha, packagingSha);
+    assert.equal(certification.applicationSourceSha, contract.applicationSourceSha);
+    assert.equal(certification.targetSourceSha, contract.connectorSourceSha);
+    assert.equal(certification.targetVersion, contract.version);
+    assert.equal(certification.targetInstallerSha256, contract.installerSha256);
+    assert.deepEqual(certification.signing, contract.signing);
+    assert.deepEqual(certification.qualification, contract.qualification);
+    const evidence = certification.realMachineAcceptance;
+    const keys = ["reviewSha256", "upgradeEvidenceSha256", "upgradeBackendAuditSha256", "rollbackEvidenceSha256", "rollbackBackendAuditSha256"];
+    assert.deepEqual(Object.keys(evidence).sort(), keys.slice().sort());
+    for (const key of keys) assert.match(evidence[key], /^[a-f0-9]{64}$/);
+    assert.notEqual(evidence.upgradeEvidenceSha256, evidence.rollbackEvidenceSha256);
+    assert.notEqual(evidence.upgradeBackendAuditSha256, evidence.rollbackBackendAuditSha256);
+  }
+  const source = upgrade ? bindCertifiedUpgradeManifest(base, certification) : base;
   const staged = read(path.join(distributionRoot, "manifest.json"));
   assert.equal(source.latestVersion, contract.version);
   assert.equal(staged.latestVersion, contract.version);
@@ -52,10 +90,6 @@ export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, art
   assert.equal(Object.keys(published.platforms).join(","), "windows");
   assert.equal(windows?.installationScope, upgrade ? "certified-upgrade" : "fresh-install-only");
   if (upgrade) {
-    const certification = read(path.join(distributionRoot, "upgrade-certification.json"));
-    assert.equal(certification.targetVersion, contract.version);
-    assert.equal(certification.targetInstallerSha256, contract.installerSha256);
-    assert.equal(certification.targetSourceSha, contract.sourceSha);
     assert.ok(Array.isArray(certification.sources) && certification.sources.length > 0);
     assert.deepEqual(windows.certifiedUpgradeSources,
       certification.sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })));

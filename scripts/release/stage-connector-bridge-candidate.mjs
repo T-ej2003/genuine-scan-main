@@ -39,7 +39,7 @@ function fetchArchive(binding, sourceSha, directory, label) {
   return member => run('unzip', ['-p', archive, member]);
 }
 
-export function addUnpublishedCandidate(manifest, current, source, proof, installerSha256) {
+export function matchQualifiedCandidate(source, proof, installerSha256) {
   const { version, sourceSha: targetSourceSha, runtimeSha256, apiOrigin, uiOrigin } = source;
   assert.match(version, versionPattern);
   assert.match(runtimeSha256, sha256Pattern);
@@ -58,10 +58,18 @@ export function addUnpublishedCandidate(manifest, current, source, proof, instal
   assert.match(predecessor.version, versionPattern);
   assert.match(predecessor.runtimeSha256, sha256Pattern);
   assert.ok(Number.isSafeInteger(predecessor.signedRunId) && predecessor.signedRunId > 0);
+  assert.match(predecessor.installerSha256, sha256Pattern);
+  assert.ok(version.localeCompare(predecessor.version, 'en', { numeric: true }) > 0);
+  return { version, predecessor, certification: { targetSourceSha, installerSha256, runtimeSha256, apiOrigin, uiOrigin,
+    upgradeSources: [{ version: predecessor.version, runtimeSha256: predecessor.runtimeSha256 }] } };
+}
+
+export function addUnpublishedCandidate(manifest, current, source, proof, installerSha256) {
+  const result = matchQualifiedCandidate(source, proof, installerSha256);
+  const { version, predecessor, certification } = result;
   assert.equal(manifest.latestVersion, predecessor.version);
   assert.equal(current.version, predecessor.version);
   assert.equal(current.sha256, predecessor.installerSha256);
-  assert.ok(version.localeCompare(predecessor.version, 'en', { numeric: true }) > 0);
   const installed = manifest.releases.filter(release => release.version === predecessor.version);
   assert.equal(installed.length, 1);
   assert.ok(installed[0].publishedAt);
@@ -71,19 +79,15 @@ export function addUnpublishedCandidate(manifest, current, source, proof, instal
   const candidate = records[0] ?? { version, publishedAt: null, summary: 'Pending controlled upgrade acceptance', platforms: {} };
   assert.equal(candidate.publishedAt, null);
   assert.deepEqual(candidate.platforms, {});
-  const certification = { targetSourceSha, installerSha256, runtimeSha256, apiOrigin, uiOrigin,
-    upgradeSources: [{ version: predecessor.version, runtimeSha256: predecessor.runtimeSha256 }] };
   if (candidate.certification) assert.deepEqual(candidate.certification, certification);
   candidate.certification = certification;
   if (!records.length) manifest.releases.push(candidate);
-  return { version, certification, predecessor };
+  return result;
 }
 
-function stage(contractPath, manifestPath, directory) {
-  const contract = json(fs.readFileSync(contractPath));
+export function authenticateBridgeCandidate(contract, directory) {
   for (const source of [contract.backendSourceSha, contract.connectorSourceSha]) assert.match(source, /^[a-f0-9]{40}$/);
-  assert.equal(process.env.RELEASE_SHA, contract.backendSourceSha);
-  assert.equal(git('rev-parse', 'HEAD'), contract.backendSourceSha);
+  git('merge-base', '--is-ancestor', contract.backendSourceSha, 'FETCH_HEAD');
   git('merge-base', '--is-ancestor', contract.connectorSourceSha, 'FETCH_HEAD');
   assert.notEqual(contract.signing.runId, contract.qualification.runId);
   assert.notEqual(contract.signing.artifactId, contract.qualification.artifactId);
@@ -96,7 +100,10 @@ function stage(contractPath, manifestPath, directory) {
   assert.match(source.version, versionPattern);
   const installerName = `MSCQR-Connector-Windows-${source.version}.exe`;
   const installer = signed(installerName);
-  const signature = json(signed('signature-report.json'));
+  const signatureBytes = signed('signature-report.json');
+  const signature = json(signatureBytes);
+  const signaturePath = path.join(directory, 'signature-report.json');
+  fs.writeFileSync(signaturePath, signatureBytes);
   assert.equal(signature.artifactFilename, installerName);
   assert.equal(signature.status, 'Valid');
   assert.equal(signature.publisherName, 'L&D Health Ltd');
@@ -111,9 +118,17 @@ function stage(contractPath, manifestPath, directory) {
   for (const attestation of attestations) assert.deepEqual(attestation.verificationResult.statement.predicate, source);
 
   const qualified = fetchArchive(contract.qualification, contract.connectorSourceSha, directory, 'bridge-qualification');
+  return { source, proof: json(qualified('upgrade-qualification.json')), installerSha256: sha(installer), installerPath, signaturePath };
+}
+
+function stage(contractPath, manifestPath, directory) {
+  const contract = json(fs.readFileSync(contractPath));
+  assert.equal(process.env.RELEASE_SHA, contract.backendSourceSha);
+  assert.equal(git('rev-parse', 'HEAD'), contract.backendSourceSha);
+  const { source, proof, installerSha256 } = authenticateBridgeCandidate(contract, directory);
   const manifest = json(fs.readFileSync(manifestPath));
   const current = json(fs.readFileSync(path.join(directory, 'current-connector.json')));
-  const result = addUnpublishedCandidate(manifest, current, source, json(qualified('upgrade-qualification.json')), sha(installer));
+  const result = addUnpublishedCandidate(manifest, current, source, proof, installerSha256);
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   fs.writeFileSync(path.join(directory, 'bridge-candidate.json'), JSON.stringify({ ...result, ...contract }));
 }
