@@ -45,6 +45,12 @@ const checkpoint = proof.signMaintenanceCheckpoint(privateKeyPem, {
 });
 assert(checkpoint.statement.length > 900_000 && checkpoint.statement.length <= proof.MAX_MAINTENANCE_CHECKPOINT_CHARS);
 assert.equal(proof.verifyMaintenanceCheckpoint(checkpoint, currentChallenge, publicKeyPem).journal.count, 10_000);
+const activeStatement = JSON.parse(checkpoint.statement);
+activeStatement.fence.active = 1;
+const activeEnvelope = JSON.stringify(activeStatement);
+assert.throws(() => proof.verifyMaintenanceCheckpoint({
+  statement: activeEnvelope, signature: sign(null, Buffer.from(activeEnvelope), privateKeyPem).toString('base64url'),
+}, currentChallenge, publicKeyPem), /active/, 'a correctly signed checkpoint with active printing cannot authorize an upgrade');
 assert.throws(() => proof.verifyMaintenanceCheckpoint({ ...checkpoint,
   statement: checkpoint.statement.padEnd(proof.MAX_MAINTENANCE_CHECKPOINT_CHARS + 1) }, currentChallenge, publicKeyPem));
 
