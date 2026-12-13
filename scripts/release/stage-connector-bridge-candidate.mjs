@@ -15,17 +15,20 @@ const run = (command, args) => execFileSync(command, args, { maxBuffer: 256 * 10
 const git = (...args) => run('git', args).toString().trim();
 
 export function parseConnectorReleaseBinding(value) {
-  const { backendSourceSha, connectorSourceSha, ...artifacts } = JSON.parse(value);
+  const { backendSourceSha, connectorSourceSha, signing, qualification } = JSON.parse(value);
   for (const source of [backendSourceSha, connectorSourceSha]) assert.match(source, /^[a-f0-9]{40}$/);
-  const [signing, qualification] = ['signing', 'qualification'].map(name => {
-    const { runId, artifactId, sha256 } = artifacts[name];
+  const qualifications = [qualification].flat();
+  assert.ok(qualifications.length > 0, 'At least one hosted qualification is required');
+  const artifacts = [signing, ...qualifications].map(({ runId, artifactId, sha256 }) => {
     for (const id of [runId, artifactId]) assert.ok(Number.isSafeInteger(id) && id > 0);
     assert.match(sha256, sha256Pattern);
     return { runId, artifactId, sha256 };
   });
-  assert.notEqual(signing.runId, qualification.runId);
-  assert.notEqual(signing.artifactId, qualification.artifactId);
-  return { backendSourceSha, connectorSourceSha, signing, qualification };
+  for (const key of ['runId', 'artifactId']) {
+    assert.equal(new Set(artifacts.map(artifact => artifact[key])).size, artifacts.length);
+  }
+  const [signedArtifact, ...qualifiedArtifacts] = artifacts;
+  return { backendSourceSha, connectorSourceSha, signing: signedArtifact, qualification: qualifiedArtifacts };
 }
 
 function fetchArchive(binding, firstParents, directory, label) {
@@ -59,39 +62,54 @@ export function matchQualifiedCandidate(source, proof, installerSha256) {
   assert.equal(apiOrigin, 'https://mscqr.com');
   assert.equal(uiOrigin, apiOrigin);
   assert.equal(source.scope, 'production-origin-build-only');
-  assert.equal(proof.scope, 'upgrade-qualification-only');
-  assert.equal(proof.targetSignedRunId, Number(source.runId));
-  assert.equal(proof.targetVersion, version);
-  assert.equal(proof.targetSourceSha, targetSourceSha);
-  assert.equal(proof.targetRuntimeSha256, runtimeSha256);
-  assert.equal(proof.targetInstallerSha256, installerSha256);
-  assert.equal(proof.sources.length, 1);
-  const predecessor = proof.sources[0];
-  assert.match(predecessor.version, versionPattern);
-  assert.match(predecessor.runtimeSha256, sha256Pattern);
-  assert.ok(Number.isSafeInteger(predecessor.signedRunId) && predecessor.signedRunId > 0);
-  assert.match(predecessor.installerSha256, sha256Pattern);
-  assert.ok(version.localeCompare(predecessor.version, 'en', { numeric: true }) > 0);
-  return { version, predecessor, certification: { targetSourceSha, installerSha256, runtimeSha256, apiOrigin, uiOrigin,
-    upgradeSources: [{ version: predecessor.version, runtimeSha256: predecessor.runtimeSha256 }] } };
+  const proofs = [proof].flat();
+  assert.ok(proofs.length > 0, 'Hosted qualification is required');
+  const sources = proofs.map(qualified => {
+    assert.equal(qualified.scope, 'upgrade-qualification-only');
+    assert.equal(qualified.targetSignedRunId, Number(source.runId));
+    assert.equal(qualified.targetVersion, version);
+    assert.equal(qualified.targetSourceSha, targetSourceSha);
+    assert.equal(qualified.targetRuntimeSha256, runtimeSha256);
+    assert.equal(qualified.targetInstallerSha256, installerSha256);
+    const [predecessor, ...extra] = qualified.sources;
+    assert.ok(predecessor && extra.length === 0, 'Each hosted qualification run must identify its single tested installation');
+    assert.match(predecessor.version, versionPattern);
+    assert.match(predecessor.runtimeSha256, sha256Pattern);
+    assert.ok(Number.isSafeInteger(predecessor.signedRunId) && predecessor.signedRunId > 0);
+    assert.match(predecessor.installerSha256, sha256Pattern);
+    assert.ok(version.localeCompare(predecessor.version, 'en', { numeric: true }) > 0);
+    return predecessor;
+  });
+  for (const key of ['version', 'runtimeSha256']) {
+    assert.equal(new Set(sources.map(source => source[key])).size, sources.length, `Duplicate predecessor ${key}`);
+  }
+  return { version, sources, certification: { targetSourceSha, installerSha256, runtimeSha256, apiOrigin, uiOrigin,
+    upgradeSources: sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })) } };
 }
 
 export function addUnpublishedCandidate(manifest, current, source, proof, installerSha256) {
   const result = matchQualifiedCandidate(source, proof, installerSha256);
-  const { version, predecessor, certification } = result;
-  assert.equal(manifest.latestVersion, predecessor.version);
-  assert.equal(current.version, predecessor.version);
-  assert.equal(current.sha256, predecessor.installerSha256);
-  const installed = manifest.releases.filter(release => release.version === predecessor.version);
+  const { version, sources, certification } = result;
+  assert.equal(manifest.latestVersion, current.version);
+  assert.ok(sources.some(source => source.version === current.version && source.installerSha256 === current.sha256),
+    'Hosted qualification must cover the current production installer');
+  const installed = manifest.releases.filter(release => release.version === current.version);
   assert.equal(installed.length, 1);
   assert.ok(installed[0].publishedAt);
-  assert.equal(installed[0].platforms.windows.sha256, predecessor.installerSha256);
+  assert.equal(installed[0].platforms.windows.sha256, current.sha256);
   const records = manifest.releases.filter(release => release.version === version);
   assert.ok(records.length <= 1);
   const candidate = records[0] ?? { version, publishedAt: null, summary: 'Pending controlled upgrade acceptance', platforms: {} };
   assert.equal(candidate.publishedAt, null);
   assert.deepEqual(candidate.platforms, {});
-  if (candidate.certification) assert.deepEqual(candidate.certification, certification);
+  if (candidate.certification) {
+    const { upgradeSources, ...target } = candidate.certification;
+    const { upgradeSources: certifiedSources, ...certifiedTarget } = certification;
+    assert.deepEqual(target, certifiedTarget);
+    for (const existing of upgradeSources) {
+      assert.deepEqual(certifiedSources.find(source => source.version === existing.version), existing);
+    }
+  }
   candidate.certification = certification;
   if (!records.length) manifest.releases.push(candidate);
   return result;
@@ -129,9 +147,12 @@ export function authenticateBridgeCandidate(contract, directory) {
   assert.ok(attestations.length > 0);
   for (const attestation of attestations) assert.deepEqual(attestation.verificationResult.statement.predicate, source);
 
-  const qualified = fetchArchive(contract.qualification, firstParents, directory, 'bridge-qualification');
-  assert.equal(qualified.name, `mscqr-upgrade-qualification-${source.version}`);
-  return { source, proof: json(qualified.read('upgrade-qualification.json')), installerSha256: sha(installer), installerPath, signaturePath };
+  const proof = contract.qualification.map(binding => {
+    const qualified = fetchArchive(binding, firstParents, directory, `bridge-qualification-${binding.artifactId}`);
+    assert.equal(qualified.name, `mscqr-upgrade-qualification-${source.version}`);
+    return json(qualified.read('upgrade-qualification.json'));
+  });
+  return { source, proof, installerSha256: sha(installer), installerPath, signaturePath };
 }
 
 function stage(contractPath, manifestPath, directory) {

@@ -59,6 +59,24 @@ try {
     if(-not $failed) {throw "Unsafe source accepted: $scenario"}
     $script:manifest.data.releases[0].platforms.windows.sha256='b'*64
   }
+  $release=$script:manifest.data.releases[0]
+  $release.version='2031.2.3.4'
+  $args[1]=$release.version
+  $older=Join-Path $root 'older-runtime.exe'
+  [IO.File]::WriteAllText($older,'separately qualified older fixture binary')
+  $olderDigest=(Get-FileHash -LiteralPath $older -Algorithm SHA256).Hash.ToLowerInvariant()
+  $release.platforms.windows.certifiedUpgradeSources += [pscustomobject]@{version='2026.10.29.1';runtimeSha256=$olderDigest}
+  if((Get-MscqrCertifiedSource @args) -cne '2026.11.6.2') {throw 'Current predecessor rejected for future target'}
+  $args[3]=$older
+  $script:registryVersion='2026.10.29.1';$script:binaryVersion=$script:registryVersion
+  if((Get-MscqrCertifiedSource @args) -cne '2026.10.29.1') {throw 'Older independent predecessor rejected for future target'}
+  [IO.File]::WriteAllText($older,'unexpected older fixture binary')
+  $failed=$false
+  try {Get-MscqrCertifiedSource @args | Out-Null} catch {$failed=$true}
+  if(-not $failed) {throw 'Older version with a mismatched runtime digest was accepted'}
+  $release.version='2026.11.19.1'
+  $args[1]=$release.version;$args[3]=$runtime
+  $script:registryVersion='2026.11.6.2';$script:binaryVersion=$script:registryVersion
   $script:manifest.data.releases[0].platforms.windows.installationScope='fresh-install-only'
   $failed=$false
   try {Get-MscqrCertifiedSource @args | Out-Null} catch {$failed=$true}

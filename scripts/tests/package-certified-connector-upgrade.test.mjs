@@ -9,10 +9,10 @@ const source = value => value.repeat(40);
 const binding = {
   backendSourceSha: source('a'),
   signing: { runId: 11, artifactId: 12, sha256: digest('a') },
-  qualification: { runId: 13, artifactId: 14, sha256: digest('b') },
+  qualification: [{ runId: 13, artifactId: 14, sha256: digest('b') }],
 };
 const predecessor = { version: '2026.12.6.1', runtimeSha256: digest('c'), installerSha256: digest('d'), signedRunId: 99 };
-const candidate = { version: '2026.12.10.1', predecessor, certification: {
+const candidate = { version: '2026.12.10.1', sources: [predecessor], certification: {
   targetSourceSha: source('b'), runtimeSha256: digest('e'), installerSha256: digest('f'),
   apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
   upgradeSources: [{ version: predecessor.version, runtimeSha256: predecessor.runtimeSha256 }],
@@ -44,7 +44,7 @@ test('binds the three source identities and emits only redacted acceptance hashe
   assert.equal(result.workflowSourceSha, workflowSourceSha);
   assert.equal(result.targetSourceSha, candidate.certification.targetSourceSha);
   assert.deepEqual(result.sources, [predecessor]);
-  assert.equal(result.realMachineAcceptance.rollbackEvidenceSha256, digest('3'));
+  assert.equal(result.realMachineAcceptance.sources[0].rollbackEvidenceSha256, digest('3'));
   assert.equal(JSON.stringify(result).includes('test-device'), false);
 });
 
@@ -89,6 +89,6 @@ test('uses the same release and review path for a future build and a different p
   assert.deepEqual(result.sources, [prior]);
   assert.throws(() => matchQualifiedCandidate(signed, { ...proof, sources: [{ ...prior, version }] },
     signed.installerSha256), assert.AssertionError);
-  assert.throws(() => parseConnectorReleaseBinding(JSON.stringify({ ...futureBinding, qualification: futureBinding.signing })),
+  assert.throws(() => parseConnectorReleaseBinding(JSON.stringify({ ...futureBinding, qualification: [futureBinding.signing] })),
     assert.AssertionError);
 });

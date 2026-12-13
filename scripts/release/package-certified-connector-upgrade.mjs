@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { authenticateBridgeCandidate, matchQualifiedCandidate, parseConnectorReleaseBinding } from './stage-connector-bridge-candidate.mjs';
-import { bindCertifiedUpgradeManifest } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
+import { bindCertifiedUpgradeManifest, verifyUpgradeAcceptanceEvidence } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -20,25 +20,38 @@ export function createUpgradeCertification(reviewBytes, reviewSha256, candidate,
   assert.equal(review.applicationSourceSha, binding.backendSourceSha);
   assert.deepEqual(review.target, { version: candidate.version, ...candidate.certification,
     signingRunId: binding.signing.runId, signingArtifactId: binding.signing.artifactId });
-  assert.deepEqual(review.predecessor, candidate.predecessor);
-  assert.equal(review.qualificationRunId, binding.qualification.runId);
-  assert.equal(review.qualificationArtifactId, binding.qualification.artifactId);
-  assert.equal(review.upgrade.result, 'PASS');
-  assert.equal(review.upgrade.installedRuntimeSha256, candidate.certification.runtimeSha256);
-  assert.equal(review.upgrade.authenticatedReconnect, true);
-  assert.equal(review.rollback.result, 'PASS');
-  assert.equal(review.rollback.restoredRuntimeSha256, candidate.predecessor.runtimeSha256);
-  for (const result of [review.upgrade, review.rollback]) {
-    assert.equal(result.originalRegistrationPreserved, true);
-    assert.equal(result.configurationPreserved, true);
-    assert.equal(result.journalAndReceiptsPreserved, true);
-    assert.equal(result.uncertainWorkProtected, true);
-    assert.equal(result.physicalSubmissions, 0);
-    assert.match(result.evidenceSha256, digestPattern);
-    assert.match(result.backendAuditSha256, digestPattern);
-  }
-  assert.notEqual(review.upgrade.evidenceSha256, review.rollback.evidenceSha256);
-  assert.notEqual(review.upgrade.backendAuditSha256, review.rollback.backendAuditSha256);
+  const records = review.predecessors ?? [review];
+  assert.equal(records.length, candidate.sources.length, 'A native review is required for every qualified source');
+  assert.equal(binding.qualification.length, candidate.sources.length);
+  const sources = candidate.sources.map((predecessor, index) => {
+    const record = records[index];
+    const qualification = binding.qualification[index];
+    assert.deepEqual(record.predecessor, predecessor);
+    assert.equal(record.qualificationRunId, qualification.runId);
+    assert.equal(record.qualificationArtifactId, qualification.artifactId);
+    assert.equal(record.upgrade.result, 'PASS');
+    assert.equal(record.upgrade.installedRuntimeSha256, candidate.certification.runtimeSha256);
+    assert.equal(record.upgrade.authenticatedReconnect, true);
+    assert.equal(record.rollback.result, 'PASS');
+    assert.equal(record.rollback.restoredRuntimeSha256, predecessor.runtimeSha256);
+    for (const result of [record.upgrade, record.rollback]) {
+      assert.equal(result.originalRegistrationPreserved, true);
+      assert.equal(result.configurationPreserved, true);
+      assert.equal(result.journalAndReceiptsPreserved, true);
+      assert.equal(result.uncertainWorkProtected, true);
+      assert.equal(result.physicalSubmissions, 0);
+    }
+    return {
+      version: predecessor.version,
+      runtimeSha256: predecessor.runtimeSha256,
+      upgradeEvidenceSha256: record.upgrade.evidenceSha256,
+      upgradeBackendAuditSha256: record.upgrade.backendAuditSha256,
+      rollbackEvidenceSha256: record.rollback.evidenceSha256,
+      rollbackBackendAuditSha256: record.rollback.backendAuditSha256,
+    };
+  });
+  const realMachineAcceptance = { reviewSha256, sources };
+  verifyUpgradeAcceptanceEvidence(realMachineAcceptance, candidate.sources);
   return {
     scope: 'certified-upgrade',
     targetVersion: candidate.version,
@@ -49,16 +62,10 @@ export function createUpgradeCertification(reviewBytes, reviewSha256, candidate,
     uiOrigin: candidate.certification.uiOrigin,
     signing: binding.signing,
     qualification: binding.qualification,
-    sources: [candidate.predecessor],
+    sources: candidate.sources,
     applicationSourceSha: binding.backendSourceSha,
     workflowSourceSha,
-    realMachineAcceptance: {
-      reviewSha256,
-      upgradeEvidenceSha256: review.upgrade.evidenceSha256,
-      upgradeBackendAuditSha256: review.upgrade.backendAuditSha256,
-      rollbackEvidenceSha256: review.rollback.evidenceSha256,
-      rollbackBackendAuditSha256: review.rollback.backendAuditSha256,
-    },
+    realMachineAcceptance,
   };
 }
 

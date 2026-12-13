@@ -48,7 +48,7 @@ test('historical isolated candidates stay on protected first-parent history and 
   for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
     '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $apiOrigin',
     '$claim.uiOrigin -ceq $uiOrigin', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
-    '--source-digest $run.head_sha', '--signer-workflow', 'Installed source is outside the exact target certification']) {
+    '--source-digest $run.head_sha', '--signer-workflow', 'Ambiguous certified source runtime']) {
     assert(verify.run.includes(required), required);
   }
   const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
