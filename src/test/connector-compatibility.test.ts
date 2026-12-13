@@ -26,7 +26,9 @@ describe("connector compatibility and installation matrix", () => {
     ["J missing minimum", { minimumBuildVersion: null }, "unknown", null, false],
     ["K historical missing scope", { installationScope: null }, "supported", false, true],
     ["L fresh only latest", {}, "supported", false, false],
-    ["M upgrade certified latest", { installationScope: "certified-upgrade" }, "supported", false, true],
+    ["M certified source version", { installationScope: "certified-upgrade", certifiedUpgradeSources: [{ version: base.buildVersion }] }, "supported", false, true],
+    ["M unsupported source version", { installationScope: "certified-upgrade", certifiedUpgradeSources: [{ version: "2026.10.29.1" }] }, "supported", false, false],
+    ["M same-version installation", { installationScope: "certified-upgrade", buildVersion: base.latestVersion }, "supported", false, false],
     ["N unreachable connector", { reachable: false, buildVersion: null }, "unknown", null, true],
     ["O backend session rejected", { backendUpdateRequired: true }, "unsupported", true, false],
     ["P backend CONNECTOR_UPDATE_REQUIRED", { backendUpdateRequired: true }, "unsupported", true, false],
@@ -50,7 +52,7 @@ describe("connector compatibility and installation matrix", () => {
   });
 
   it("separates an optional certified upgrade from a required compatibility update", () => {
-    expect(evaluateConnectorCompatibility({ ...base, installationScope: null }))
+    expect(evaluateConnectorCompatibility({ ...base, installationScope: "certified-upgrade", latestVersion: "2031.2.3.4", certifiedUpgradeSources: [{ version: base.buildVersion }] }))
       .toMatchObject({ status: "supported", updateRequired: false, updateAvailable: true, offerInstaller: true });
   });
 });

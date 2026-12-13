@@ -20,8 +20,34 @@ export function bindCertifiedUpgradeManifest(manifest, certification) {
   assert.equal(uiOrigin, apiOrigin);
   const metadata = { targetSourceSha, installerSha256: targetInstallerSha256, runtimeSha256: targetRuntimeSha256,
     apiOrigin, uiOrigin, upgradeSources: sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })) };
-  if (record.certification) assert.deepEqual(record.certification, metadata);
+  if (record.certification) {
+    const { upgradeSources, ...target } = record.certification;
+    const { upgradeSources: certifiedSources, ...certifiedTarget } = metadata;
+    assert.deepEqual(target, certifiedTarget);
+    for (const existing of upgradeSources) {
+      assert.deepEqual(certifiedSources.find(source => source.version === existing.version), existing);
+    }
+  }
   return { ...manifest, releases: manifest.releases.map(release => release === record ? { ...record, certification: metadata } : release) };
+}
+
+export function verifyUpgradeAcceptanceEvidence(evidence, sources) {
+  assert.deepEqual(Object.keys(evidence).sort(), ["reviewSha256", "sources"]);
+  assert.match(evidence.reviewSha256, /^[a-f0-9]{64}$/);
+  assert.ok(Array.isArray(evidence.sources) && evidence.sources.length > 0);
+  const fields = ["rollbackBackendAuditSha256", "rollbackEvidenceSha256", "runtimeSha256",
+    "upgradeBackendAuditSha256", "upgradeEvidenceSha256", "version"];
+  for (const source of evidence.sources) assert.deepEqual(Object.keys(source).sort(), fields);
+  assert.deepEqual(evidence.sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })),
+    sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })));
+  for (const [upgradeKey, rollbackKey] of [
+    ["upgradeEvidenceSha256", "rollbackEvidenceSha256"],
+    ["upgradeBackendAuditSha256", "rollbackBackendAuditSha256"],
+  ]) {
+    const digests = evidence.sources.flatMap(source => [source[upgradeKey], source[rollbackKey]]);
+    for (const digest of digests) assert.match(digest, /^[a-f0-9]{64}$/);
+    assert.equal(new Set(digests).size, digests.length, "Each predecessor needs distinct upgrade and rollback evidence");
+  }
 }
 
 export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, artifact, run, contract) {
@@ -54,12 +80,8 @@ export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, art
     assert.equal(certification.targetInstallerSha256, contract.installerSha256);
     assert.deepEqual(certification.signing, contract.signing);
     assert.deepEqual(certification.qualification, contract.qualification);
-    const evidence = certification.realMachineAcceptance;
-    const keys = ["reviewSha256", "upgradeEvidenceSha256", "upgradeBackendAuditSha256", "rollbackEvidenceSha256", "rollbackBackendAuditSha256"];
-    assert.deepEqual(Object.keys(evidence).sort(), keys.slice().sort());
-    for (const key of keys) assert.match(evidence[key], /^[a-f0-9]{64}$/);
-    assert.notEqual(evidence.upgradeEvidenceSha256, evidence.rollbackEvidenceSha256);
-    assert.notEqual(evidence.upgradeBackendAuditSha256, evidence.rollbackBackendAuditSha256);
+    assert.equal(certification.sources.length, contract.qualification.length);
+    verifyUpgradeAcceptanceEvidence(certification.realMachineAcceptance, certification.sources);
   }
   const source = upgrade ? bindCertifiedUpgradeManifest(base, certification) : base;
   const staged = read(path.join(distributionRoot, "manifest.json"));
@@ -93,7 +115,9 @@ export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, art
     assert.ok(Array.isArray(certification.sources) && certification.sources.length > 0);
     assert.deepEqual(windows.certifiedUpgradeSources,
       certification.sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })));
-    assert.equal(new Set(certification.sources.map((source) => source.version)).size, certification.sources.length);
+    for (const key of ["version", "runtimeSha256"]) {
+      assert.equal(new Set(certification.sources.map(source => source[key])).size, certification.sources.length);
+    }
     for (const source of certification.sources) {
       assert.match(source.runtimeSha256, /^[a-f0-9]{64}$/);
       assert.match(source.installerSha256, /^[a-f0-9]{64}$/);

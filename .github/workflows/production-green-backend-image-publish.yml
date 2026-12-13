@@ -22,6 +22,10 @@ on:
         required: false
         type: boolean
         default: false
+      connector_release_binding:
+        description: JSON binding for application source, signed Connector source, signing and hosted qualification artifacts
+        required: false
+        type: string
       connector_distribution_artifact_id:
         required: false
         type: string
@@ -68,6 +72,10 @@ on:
         required: false
         type: boolean
         default: false
+      connector_release_binding:
+        description: JSON binding for application source, signed Connector source, signing and hosted qualification artifacts
+        required: false
+        type: string
       connector_distribution_artifact_id:
         description: Exact successful certification artifact ID
         required: false
@@ -117,6 +125,7 @@ jobs:
       CONNECTOR_DISTRIBUTION: ${{ inputs.connector_fresh_install_distribution || inputs.connector_upgrade_distribution }}
       CONNECTOR_UPGRADE_DISTRIBUTION: ${{ inputs.connector_upgrade_distribution }}
       CONNECTOR_BRIDGE_CANDIDATE: ${{ inputs.connector_bridge_candidate_metadata }}
+      CONNECTOR_RELEASE_BINDING: ${{ inputs.connector_release_binding }}
       COSIGN_EXPERIMENTAL: "1"
       PROVENANCE_ATTESTATION_TYPE: https://mscqr.com/attestations/release-provenance/v1
     steps:
@@ -159,7 +168,7 @@ jobs:
           source_root=backend/local-print-agent/releases
           verifier=backend/scripts/verify-fresh-install-distribution.mjs
           if [[ "$CONNECTOR_UPGRADE_DISTRIBUTION" == "true" ]]; then
-            git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/upgrade-binding.json"
+            printf '%s' "$CONNECTOR_RELEASE_BINDING" > "$RUNNER_TEMP/upgrade-binding.json"
             test "$RELEASE_SHA" = "$(jq -er .backendSourceSha "$RUNNER_TEMP/upgrade-binding.json")"
             connector_sha="$(jq -er '.connectorSourceSha | select(test("^[a-f0-9]{40}$"))' "$RUNNER_TEMP/upgrade-binding.json")"
             git merge-base --is-ancestor "$connector_sha" FETCH_HEAD
@@ -169,11 +178,13 @@ jobs:
             git show "$connector_sha:backend/src/local-print-agent/version.ts" > "$RUNNER_TEMP/connector-version.ts"
             verifier="$RUNNER_TEMP/verify-fresh-install-distribution.mjs"
             git show "$GITHUB_SHA:backend/scripts/verify-fresh-install-distribution.mjs" > "$verifier"
+            git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
           else
             cp backend/src/local-print-agent/version.ts "$RUNNER_TEMP/connector-version.ts"
           fi
           node --input-type=module - "$source_root" <<'NODE'
           import fs from 'node:fs';
+          import { pathToFileURL } from 'node:url';
           const temp = process.env.RUNNER_TEMP;
           const version = fs.readFileSync(temp + '/connector-version.ts', 'utf8').match(/LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([0-9.]+)"/)?.[1];
           const manifest = JSON.parse(fs.readFileSync(process.argv[2] + '/manifest.json', 'utf8'));
@@ -184,7 +195,8 @@ jobs:
             artifactDigest: `sha256:${process.env.ARCHIVE_SHA256}`, version, installerSha256: process.env.INSTALLER_SHA256,
             scope: upgrade ? 'certified-upgrade' : 'fresh-install-only' };
           if (upgrade) {
-            const binding = JSON.parse(fs.readFileSync(temp + '/upgrade-binding.json', 'utf8'));
+            const { parseConnectorReleaseBinding } = await import(pathToFileURL(temp + '/stage-connector-bridge-candidate.mjs'));
+            const binding = parseConnectorReleaseBinding(process.env.CONNECTOR_RELEASE_BINDING);
             Object.assign(contract, { workflowSourceSha: process.env.GITHUB_SHA, connectorSourceSha: binding.connectorSourceSha,
               applicationSourceSha: process.env.RELEASE_SHA, signing: binding.signing, qualification: binding.qualification });
           } else {
@@ -214,7 +226,7 @@ jobs:
           if [[ "$CONNECTOR_DISTRIBUTION" == "true" ]]; then staged=staged; else staged=backend-only; fi
           node backend/scripts/preserve-production-connector-download.mjs backend/local-print-agent/releases "$staged" > "$RUNNER_TEMP/current-connector.json"
           if [[ "$CONNECTOR_UPGRADE_DISTRIBUTION" == "true" ]]; then
-            jq --slurp --exit-status '.[0] as $current | .[1].sources | length == 1 and any(.[]; .version == $current.version and .installerSha256 == $current.sha256)' \
+            jq --slurp --exit-status '.[0] as $current | .[1].sources | any(.[]; .version == $current.version and .installerSha256 == $current.sha256)' \
               "$RUNNER_TEMP/current-connector.json" "$RUNNER_TEMP/connector-distribution/upgrade-certification.json" > /dev/null
           fi
           node --input-type=module - <<'NODE'
@@ -235,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/bridge-contract.json"
+          printf '%s' "$CONNECTOR_RELEASE_BINDING" > "$RUNNER_TEMP/bridge-contract.json"
           git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
           node "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs" "$RUNNER_TEMP/bridge-contract.json" backend/local-print-agent/releases/manifest.json "$RUNNER_TEMP"
 
@@ -351,12 +363,14 @@ jobs:
           const assert = require('node:assert/strict');
           const { randomUUID } = require('node:crypto');
           const { existsSync } = require('node:fs');
-          const { version, certification, predecessor, backendSourceSha } = require('./bridge-candidate.json');
+          const { version, certification, sources, backendSourceSha } = require('./bridge-candidate.json');
           const { getConnectorReleaseManifest } = require('./dist/services/connectorReleaseService');
           const { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } = require('./dist/services/connectorUpgradeCertification');
           const manifest = getConnectorReleaseManifest();
-          assert.equal(manifest.latestVersion, predecessor.version);
-          assert.equal(manifest.releases.find(item => item.version === predecessor.version).productionSignedAvailable, true);
+          const current = manifest.releases.find(item => item.version === manifest.latestVersion);
+          assert.equal(current.productionSignedAvailable, true);
+          assert.ok(sources.some(source => source.version === current.version &&
+            source.installerSha256 === current.platforms.windows.sha256));
           const release = manifest.releases.find(item => item.version === version);
           assert.equal(release.publishedAt, null);
           assert.equal(release.productionSignedAvailable, false);
@@ -365,27 +379,29 @@ jobs:
           assert.equal(getConnectorUpgradeCertificationPermit(), null);
           assert.deepEqual(release.certification, certification);
           const now = Date.now();
-          const permit = {
-            attemptId: randomUUID(), manufacturerId: randomUUID(), tenantId: randomUUID(),
-            agentId: 'isolated-test-agent', deviceFingerprint: 'isolated-test-device',
-            printerId: randomUUID(), registrationId: randomUUID(),
-            sourceVersion: predecessor.version, sourceRuntimeSha256: predecessor.runtimeSha256,
-            targetVersion: version, targetRuntimeSha256: certification.runtimeSha256,
-            targetInstallerSha256: certification.installerSha256, targetSourceSha: certification.targetSourceSha,
-            backendSourceSha, issuedAt: new Date(now).toISOString(),
-            expiresAt: new Date(now + 60_000).toISOString(),
-          };
-          process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
-          const binding = { ...permit, sourceSha256: permit.sourceRuntimeSha256,
-            targetSha256: permit.targetRuntimeSha256, installerSha256: permit.targetInstallerSha256 };
-          assert.deepEqual(getConnectorUpgradeCertificationPermit(now), permit);
-          assert.equal(matchesConnectorUpgradeCertification(binding, now, true), true);
-          assert.equal(matchesConnectorUpgradeCertification({ ...binding, agentId: 'other-device' }, now, true), false);
-          assert.equal(matchesConnectorUpgradeCertification({ ...binding, sourceSha256: '0'.repeat(64) }, now, true), false);
-          assert.equal(matchesConnectorUpgradeCertification({ ...binding, registrationId: randomUUID() }, now, true), false);
-          assert.equal(getConnectorUpgradeCertificationPermit(now + 60_000), null);
-          process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...permit, backendSourceSha: certification.targetSourceSha });
-          if (backendSourceSha !== certification.targetSourceSha) assert.equal(getConnectorUpgradeCertificationPermit(now), null);
+          for (const predecessor of sources) {
+            const permit = {
+              attemptId: randomUUID(), manufacturerId: randomUUID(), tenantId: randomUUID(),
+              agentId: 'isolated-test-agent', deviceFingerprint: 'isolated-test-device',
+              printerId: randomUUID(), registrationId: randomUUID(),
+              sourceVersion: predecessor.version, sourceRuntimeSha256: predecessor.runtimeSha256,
+              targetVersion: version, targetRuntimeSha256: certification.runtimeSha256,
+              targetInstallerSha256: certification.installerSha256, targetSourceSha: certification.targetSourceSha,
+              backendSourceSha, issuedAt: new Date(now).toISOString(),
+              expiresAt: new Date(now + 60_000).toISOString(),
+            };
+            process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
+            const binding = { ...permit, sourceSha256: permit.sourceRuntimeSha256,
+              targetSha256: permit.targetRuntimeSha256, installerSha256: permit.targetInstallerSha256 };
+            assert.deepEqual(getConnectorUpgradeCertificationPermit(now), permit);
+            assert.equal(matchesConnectorUpgradeCertification(binding, now, true), true);
+            assert.equal(matchesConnectorUpgradeCertification({ ...binding, agentId: 'other-device' }, now, true), false);
+            assert.equal(matchesConnectorUpgradeCertification({ ...binding, sourceSha256: '0'.repeat(64) }, now, true), false);
+            assert.equal(matchesConnectorUpgradeCertification({ ...binding, registrationId: randomUUID() }, now, true), false);
+            assert.equal(getConnectorUpgradeCertificationPermit(now + 60_000), null);
+            process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...permit, backendSourceSha: certification.targetSourceSha });
+            if (backendSourceSha !== certification.targetSourceSha) assert.equal(getConnectorUpgradeCertificationPermit(now), null);
+          }
           NODE
 
       - name: Verify exact source labels and runtime provenance

@@ -69,6 +69,10 @@ on:
         description: "SHA-256 of the signed source installer."
         required: false
         type: string
+      connector_release_binding:
+        description: "JSON binding for application source, signed Connector source, signing and hosted qualification artifacts for each source."
+        required: false
+        type: string
       reviewed_upgrade_acceptance_base64:
         description: "Redacted real-machine upgrade and rollback review, encoded as base64."
         required: false
@@ -905,16 +909,17 @@ jobs:
           $targetVersion = [regex]::Match(($targetVersionSource -join "`n"), 'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"').Groups[1].Value
           if (-not $targetVersion -or $env:SOURCE_VERSION -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?$' -or
               [version]$env:SOURCE_VERSION -ge [version]$targetVersion) { throw 'Unsupported source or target version.' }
-          $policy = Get-Content backend/local-print-agent/packaging/offline-upgrade-compatibility.json -Raw | ConvertFrom-Json
-          $approvedSources = @($policy.targets.PSObject.Properties[$targetVersion].Value)
-          if ($approvedSources -cnotcontains $env:SOURCE_VERSION) { throw 'Source version is not approved for offline upgrade certification.' }
-          if ($isolated -or $historicalProduction) {
-            $targetPolicy = git show "${targetSource}:backend/local-print-agent/packaging/offline-upgrade-compatibility.json"
-            if ($LASTEXITCODE -ne 0) { throw 'Target source compatibility policy is unavailable.' }
-            $targetPolicy = ($targetPolicy -join "`n") | ConvertFrom-Json
-            if (@($targetPolicy.targets.PSObject.Properties[$targetVersion].Value) -cnotcontains $env:SOURCE_VERSION) {
-              throw 'Source version is not approved by the exact target.'
-            }
+          $manifest = Get-Content backend/local-print-agent/releases/manifest.json -Raw | ConvertFrom-Json
+          $records = @($manifest.releases | Where-Object {
+            $_.version -ceq $targetVersion -and $_.certification.targetSourceSha -ceq $targetSource -and
+            $_.certification.installerSha256 -ceq $env:TARGET_SHA256
+          })
+          if ($records.Count -gt 1) { throw 'Ambiguous target runtime certification.' }
+          $sourceCertification = @($records.certification.upgradeSources | Where-Object version -CEQ $env:SOURCE_VERSION)
+          if ($sourceCertification.Count -gt 1) { throw 'Ambiguous certified source runtime.' }
+          if ($sourceCertification.Count -eq 1) {
+            if ($sourceCertification[0].runtimeSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid certified source runtime digest.' }
+            "EXPECTED_SOURCE_RUNTIME_SHA256=$($sourceCertification[0].runtimeSha256)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           }
           foreach ($id in @($env:TARGET_RUN_ID,$env:SOURCE_RUN_ID)) {
             if ($id -cnotmatch '^[1-9][0-9]{0,17}$') { throw 'Signed run ID is required.' }
@@ -945,9 +950,17 @@ jobs:
                 })
                 if ($candidates.Count -gt 1) { throw 'Ambiguous pinned predecessor artifact.' }
                 if ($candidates.Count -eq 1) { $name = $candidates[0].name; $pinnedArtifact = $true }
-                if ($policy.targets.PSObject.Properties[$item.version] -and !$pinnedArtifact) {
-                  throw 'An intermediate upgrade requires a signed predecessor in the same origin scope.'
-                }
+              }
+            }
+            if ($item.role -eq 'source' -and !$pinnedArtifact -and $sourceCertification.Count -eq 0) {
+              # An unpinned baseline must come from the signed production catalogue.
+              $catalogue = Invoke-RestMethod -Uri 'https://www.mscqr.com/api/public/connector/releases' -TimeoutSec 20 -MaximumRedirection 0
+              $publishedSource = @($catalogue.data.releases | Where-Object {
+                $_.version -ceq $item.version -and $_.publishedAt -and $_.productionSignedAvailable -eq $true -and
+                $_.platforms.windows.signatureStatus -ceq 'signed' -and $_.platforms.windows.sha256 -ceq $item.digest
+              })
+              if ($catalogue.success -ne $true -or $publishedSource.Count -ne 1) {
+                throw 'Source installer does not match a signed published release. Use an exact, scoped signed source artifact or reviewed certification metadata.'
               }
             }
             $matching = @($artifacts.artifacts | Where-Object {
@@ -1007,6 +1020,9 @@ jobs:
               if ($bound.Count -ne 1) { throw 'Pinned installer does not bind the approved source, runtime and origins.' }
               $runtime = $bound[0].verificationResult.statement.predicate.runtimeSha256
               if ($item.role -eq 'source') {
+                if ($sourceCertification.Count -eq 1 -and $runtime -cne $sourceCertification[0].runtimeSha256) {
+                  throw 'Source runtime digest differs from exact target certification.'
+                }
                 "EXPECTED_SOURCE_RUNTIME_SHA256=$runtime" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
               } else {
                 $verifiedTargetRuntime = $runtime
@@ -1024,12 +1040,6 @@ jobs:
             if ($item.role -eq 'source') { $sourceInstaller = $installer }
           }
           if (!$isolated -and !$historicalProduction) {
-            $manifest = Get-Content backend/local-print-agent/releases/manifest.json -Raw | ConvertFrom-Json
-            $records = @($manifest.releases | Where-Object {
-              $_.version -ceq $targetVersion -and $_.certification.targetSourceSha -ceq $targetSource -and
-              $_.certification.installerSha256 -ceq $env:TARGET_SHA256
-            })
-            if ($records.Count -gt 1) { throw 'Ambiguous target runtime certification.' }
             if ($records.Count -eq 1) {
               $verifiedTargetRuntime = $records[0].certification.runtimeSha256
               if ($verifiedTargetRuntime -isnot [string] -or $verifiedTargetRuntime -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid certified target runtime digest.' }
@@ -1138,6 +1148,7 @@ jobs:
         id: package
         env:
           GH_TOKEN: ${{ github.token }}
+          CONNECTOR_RELEASE_BINDING: ${{ inputs.connector_release_binding }}
           REVIEWED_ACCEPTANCE_BASE64: ${{ inputs.reviewed_upgrade_acceptance_base64 }}
           REVIEWED_ACCEPTANCE_SHA256: ${{ inputs.reviewed_upgrade_acceptance_sha256 }}
         run: node scripts/release/package-certified-connector-upgrade.mjs

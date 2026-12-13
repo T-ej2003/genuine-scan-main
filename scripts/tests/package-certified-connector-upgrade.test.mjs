@@ -2,16 +2,17 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createUpgradeCertification } from '../release/package-certified-connector-upgrade.mjs';
+import { matchQualifiedCandidate, parseConnectorReleaseBinding } from '../release/stage-connector-bridge-candidate.mjs';
 
 const digest = value => value.repeat(64);
 const source = value => value.repeat(40);
 const binding = {
   backendSourceSha: source('a'),
   signing: { runId: 11, artifactId: 12, sha256: digest('a') },
-  qualification: { runId: 13, artifactId: 14, sha256: digest('b') },
+  qualification: [{ runId: 13, artifactId: 14, sha256: digest('b') }],
 };
 const predecessor = { version: '2026.12.6.1', runtimeSha256: digest('c'), installerSha256: digest('d'), signedRunId: 99 };
-const candidate = { version: '2026.12.10.1', predecessor, certification: {
+const candidate = { version: '2026.12.10.1', sources: [predecessor], certification: {
   targetSourceSha: source('b'), runtimeSha256: digest('e'), installerSha256: digest('f'),
   apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
   upgradeSources: [{ version: predecessor.version, runtimeSha256: predecessor.runtimeSha256 }],
@@ -43,7 +44,7 @@ test('binds the three source identities and emits only redacted acceptance hashe
   assert.equal(result.workflowSourceSha, workflowSourceSha);
   assert.equal(result.targetSourceSha, candidate.certification.targetSourceSha);
   assert.deepEqual(result.sources, [predecessor]);
-  assert.equal(result.realMachineAcceptance.rollbackEvidenceSha256, digest('3'));
+  assert.equal(result.realMachineAcceptance.sources[0].rollbackEvidenceSha256, digest('3'));
   assert.equal(JSON.stringify(result).includes('test-device'), false);
 });
 
@@ -66,4 +67,28 @@ for (const [label, tamper] of [
 
 test('rejects any byte change to the approved review', () => {
   assert.throws(() => reviewed(fixture(), digest('0')), assert.AssertionError);
+});
+
+test('uses the same release and review path for a future build and a different published predecessor', () => {
+  const version = '2031.2.3.4';
+  const futureBinding = parseConnectorReleaseBinding(JSON.stringify({ ...binding, connectorSourceSha: source('9') }));
+  const prior = { ...predecessor, version: '2030.1.2.3' };
+  const signed = { ...candidate.certification, version, sourceSha: futureBinding.connectorSourceSha,
+    scope: 'production-origin-build-only', runId: String(futureBinding.signing.runId) };
+  const proof = { scope: 'upgrade-qualification-only', targetSignedRunId: futureBinding.signing.runId,
+    targetVersion: version, targetSourceSha: signed.sourceSha, targetInstallerSha256: signed.installerSha256,
+    targetRuntimeSha256: signed.runtimeSha256, sources: [prior] };
+  const future = matchQualifiedCandidate(signed, proof, signed.installerSha256);
+  const review = fixture();
+  review.target = { ...review.target, version, ...future.certification };
+  review.predecessor = prior;
+  const bytes = Buffer.from(JSON.stringify(review));
+  const result = createUpgradeCertification(bytes, createHash('sha256').update(bytes).digest('hex'),
+    future, futureBinding, workflowSourceSha);
+  assert.equal(result.targetVersion, version);
+  assert.deepEqual(result.sources, [prior]);
+  assert.throws(() => matchQualifiedCandidate(signed, { ...proof, sources: [{ ...prior, version }] },
+    signed.installerSha256), assert.AssertionError);
+  assert.throws(() => parseConnectorReleaseBinding(JSON.stringify({ ...futureBinding, qualification: [futureBinding.signing] })),
+    assert.AssertionError);
 });

@@ -6,7 +6,7 @@ const { isCertifiedUpgradeSource, getConnectorReleaseManifest } = require('../di
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mscqr-offline-policy-'));
 const previous = process.cwd();
-const target = '2026.11.19.1';
+let target = '2026.11.19.1';
 const source = '2026.11.6.2';
 const digest = 'a'.repeat(64);
 try {
@@ -30,12 +30,14 @@ try {
   assert.equal(isCertifiedUpgradeSource(target, '2026.10.29.1', digest), false, 'unsupported version');
   assert.deepEqual(getConnectorReleaseManifest().releases[0].platforms.windows.certifiedUpgradeSources,
     windows.certifiedUpgradeSources, 'authenticated backend release metadata exposes the same policy');
+  target = '2031.2.3.4';
   windows.certifiedUpgradeSources.push({ version: '2026.11.9.1', runtimeSha256: 'd'.repeat(64) });
   write();
   let refreshed = new Date(Date.now() + 2000);
   fs.utimesSync(path.join(releases, 'manifest.json'), refreshed, refreshed);
   assert.equal(isCertifiedUpgradeSource(target, '2026.11.9.1', 'd'.repeat(64)), true,
-    'a future certified source needs metadata, not installer code');
+    'a future target and certified source resolve from the same catalogue logic');
+  assert.equal(isCertifiedUpgradeSource('2026.11.19.1', source, digest), false, 'superseded fixture record no longer served');
   windows.installationScope = 'fresh-install-only';
   write();
   const manifestPath = path.join(releases, 'manifest.json');

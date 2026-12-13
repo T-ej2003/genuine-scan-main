@@ -48,7 +48,7 @@ test('historical isolated candidates stay on protected first-parent history and 
   for (const required of ['$targetSource -cnotin $firstParents', '$claim.sourceTree -ceq $tree',
     '$claim.runId -ceq [string]$item.runId', '$claim.apiOrigin -ceq $apiOrigin',
     '$claim.uiOrigin -ceq $uiOrigin', '$claim.runtimeSha256 -ceq $requestedTargetRuntime',
-    '--source-digest $run.head_sha', '--signer-workflow', 'Source version is not approved by the exact target']) {
+    '--source-digest $run.head_sha', '--signer-workflow', 'Ambiguous certified source runtime']) {
     assert(verify.run.includes(required), required);
   }
   const fresh = workflow.jobs['fresh-install'].steps.find(step => step.id === 'candidate');
@@ -160,11 +160,9 @@ test('upgrade qualification derives source digest without certifying publication
   assert.match(job.if, /inputs.execution_mode == 'qualify_upgrade'/);
   const authenticate = job.steps.find(step => step.name === 'Authenticate both signed installers').run;
   for (const required of ['gh attestation verify', 'Get-AuthenticodeSignature', 'git merge-base --is-ancestor',
-    'SOURCE_SHA256', 'TARGET_SHA256', '$matching.Count -ne 1', 'offline-upgrade-compatibility.json',
-    '$approvedSources -cnotcontains $env:SOURCE_VERSION']) assert(authenticate.includes(required));
-  const policy = JSON.parse(fs.readFileSync(path.join(__dirname, '../../backend/local-print-agent/packaging/offline-upgrade-compatibility.json')));
-  assert.deepEqual(policy.targets['2026.11.19.1'], ['2026.11.6.2']);
-  assert(!policy.targets['2026.11.19.1'].includes('2026.10.29.1'));
+    'SOURCE_SHA256', 'TARGET_SHA256', '$matching.Count -ne 1', 'releases/manifest.json',
+    '/api/public/connector/releases', 'upgradeSources', 'EXPECTED_SOURCE_RUNTIME_SHA256']) assert(authenticate.includes(required));
+  assert.doesNotMatch(authenticate, /\b20\d{2}\.\d+\.\d+|offline-upgrade-compatibility/);
   const source = job.steps.find(step => step.name === 'Verify signed source executable on disposable Windows host').run;
   assert.match(source, /Get-FileHash -LiteralPath \$runtime -Algorithm SHA256/);
   assert.match(source, /\$runtimeVersion -cne \$env:SOURCE_VERSION/);
@@ -201,10 +199,15 @@ function git {
     'rev-parse' { if ($args[1] -eq 'HEAD') { $env:GITHUB_SHA } else { 'tree' } }
     'rev-list' { $env:GITHUB_SHA }
     'show' {
-      if ($args[1] -like '*version.ts') { 'LOCAL_PRINT_AGENT_SOURCE_VERSION = "2026.11.29.3"' }
-      else { Get-Content backend/local-print-agent/packaging/offline-upgrade-compatibility.json -Raw }
+      if ($args[1] -like '*version.ts') { 'LOCAL_PRINT_AGENT_SOURCE_VERSION = "' + $env:FIXTURE_TARGET_VERSION + '"' }
     }
   }
+}
+function Invoke-RestMethod {
+  param($Uri,$TimeoutSec,$MaximumRedirection)
+  if ($Uri -cne 'https://www.mscqr.com/api/public/connector/releases') { throw 'Unexpected catalogue' }
+  @{success=$true;data=@{releases=@(@{version=$env:SOURCE_VERSION;publishedAt='2030-01-01';productionSignedAvailable=$true;
+    platforms=@{windows=@{signatureStatus='signed';sha256=if($env:UNKNOWN_SOURCE){'f'*64}else{$env:SOURCE_SHA256}}}})}}
 }
 function gh {
   $global:LASTEXITCODE = 0
@@ -217,7 +220,7 @@ function gh {
         if ($env:QUALIFICATION_ONLY -eq 'true' -or $env:CROSS_ORIGIN_PROOF) { $prefix = 'mscqr-windows-qualification-candidate' }
         elseif ($historical) { $prefix = 'mscqr-windows-historical-production-candidate' }
       }
-      $version = if ($id -eq 11) { '2026.11.29.3' } else { '2026.11.24.1' }
+      $version = if ($id -eq 11) { $env:FIXTURE_TARGET_VERSION } else { $env:SOURCE_VERSION }
       return @{ artifacts=@(@{ name="$prefix-$version-$env:GITHUB_SHA"; expired=$false; workflow_run=@{id=$id} }) } | ConvertTo-Json -Depth 5
     }
     return @{ repository=@{full_name=$env:GITHUB_REPOSITORY}; workflow_id=273963817; path='.github/workflows/windows-connector-signed-release.yml';
@@ -234,7 +237,7 @@ function gh {
     if ($env:WRONG_ATTESTED_ORIGIN) { $origin = $env:ISOLATED_API }
     $statement = @{ predicateType=$args[($args.IndexOf('--predicate-type') + 1)]; subject=$subject; predicate=@{
       scope=$scope; sourceSha=$env:GITHUB_SHA; sourceTree='tree'; workflowSha=$env:GITHUB_SHA;
-      runId='11'; version='2026.11.29.3'; apiOrigin=$origin; uiOrigin=$origin; runtimeSha256=('b' * 64)
+      runId='11'; version=$env:FIXTURE_TARGET_VERSION; apiOrigin=$origin; uiOrigin=$origin; runtimeSha256=('b' * 64)
     } }
   } else {
     $statement = @{ predicateType='https://slsa.dev/provenance/v1'; subject=$subject; predicate=@{buildDefinition=@{
@@ -256,6 +259,9 @@ function Get-AuthenticodeSignature {
   try {
     for (const [label, isolated, supplied, expected, record, extraEnv] of [
       ['standard verified', false, runtime, runtime, true],
+      ['future target without version-pair source changes', false, runtime, runtime, true, { FIXTURE_TARGET_VERSION: '2031.2.3.4' }],
+      ['unsupported source installer digest', false, '', null, false, { UNKNOWN_SOURCE: 'true' }],
+      ['same version', false, '', null, false, { FIXTURE_TARGET_VERSION: '2026.11.24.1' }],
       ['standard omitted input derives digest', false, '', runtime, true],
       ['standard malformed', false, 'invalid', null, true],
       ['standard conflicting', false, wrong, null, true],
@@ -272,12 +278,9 @@ function Get-AuthenticodeSignature {
       ['isolated artifact cannot serve as production target', false, '', null, false, { PRODUCTION_SOURCE: sha, CROSS_ORIGIN_PROOF: 'true' }],
     ]) {
       const dir = fs.mkdtempSync(path.join(root, 'case-'));
-      const packaging = path.join(dir, 'backend/local-print-agent/packaging');
       const releases = path.join(dir, 'backend/local-print-agent/releases');
-      fs.mkdirSync(packaging, { recursive: true });
       fs.mkdirSync(releases, { recursive: true });
-      fs.writeFileSync(path.join(packaging, 'offline-upgrade-compatibility.json'), JSON.stringify({ targets: { '2026.11.29.3': ['2026.11.24.1'] } }));
-      fs.writeFileSync(path.join(releases, 'manifest.json'), JSON.stringify({ releases: [{ version: '2026.11.29.3', ...(record && {
+      fs.writeFileSync(path.join(releases, 'manifest.json'), JSON.stringify({ releases: [{ version: extraEnv?.FIXTURE_TARGET_VERSION || '2026.11.29.3', ...(record && {
         certification: { targetSourceSha: sha, installerSha256: record === 'wrong-installer' ? wrong : installer, runtimeSha256: runtime },
       }) }] }));
       fs.writeFileSync(path.join(dir, 'qualify.ps1'), fixture + verify.run + String.raw`
@@ -291,7 +294,7 @@ $env:TARGET_VERSION = $output.target_version
           ...process.env, GITHUB_SHA: sha, GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/repository',
           GITHUB_OUTPUT: path.join(dir, 'outputs'), GITHUB_ENV: path.join(dir, 'env'), RUNNER_TEMP: dir,
           TARGET_RUN_ID: '11', SOURCE_RUN_ID: '22', TARGET_SHA256: installer, SOURCE_SHA256: installer,
-          SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: isolated ? sha : '',
+          FIXTURE_TARGET_VERSION: '2026.11.29.3', SOURCE_VERSION: '2026.11.24.1', SOURCE_RUNTIME_SHA256: runtime, TARGET_SOURCE_SHA: isolated ? sha : '',
           ISOLATED_API: 'https://127.0.0.1:18443', ISOLATED_UI: 'https://127.0.0.1:18443',
           PRODUCTION_API: 'https://mscqr.com', PRODUCTION_SOURCE: '', REQUESTED_TARGET_RUNTIME_SHA256: supplied, QUALIFICATION_ONLY: String(isolated),
           ...extraEnv,
@@ -302,12 +305,13 @@ $env:TARGET_VERSION = $output.target_version
       if (expected === null) {
         assert.notEqual(output.status, 0, label);
         assert(!fs.existsSync(evidence), label);
-        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime|installer provenance mismatch/, label);
+        assert.match(output.stderr, /runtime digest|runtime SHA-256|approved source, runtime|installer provenance mismatch|signed published release|Unsupported source or target version/, label);
       } else {
         assert.equal(output.status, 0, label + ': ' + output.stderr);
         const result = JSON.parse(fs.readFileSync(evidence, 'utf8'));
         assert.equal(Object.hasOwn(result, 'targetRuntimeSha256'), expected !== undefined, label);
         assert.equal(result.targetRuntimeSha256, expected, label);
+        assert.equal(result.targetVersion, extraEnv?.FIXTURE_TARGET_VERSION || '2026.11.29.3');
       }
     }
   } finally {
@@ -360,6 +364,7 @@ test('certified upgrade packaging is protected, read-only and separate from sign
   assert.doesNotMatch(workflow.jobs['upgrade-qualification'].if, /package_certified_upgrade/);
   const stage = packaging.steps.find(step => step.id === 'package');
   assert.equal(stage.run, 'node scripts/release/package-certified-connector-upgrade.mjs');
+  assert.equal(stage.env.CONNECTOR_RELEASE_BINDING, '${{ inputs.connector_release_binding }}');
   assert.equal(stage.env.REVIEWED_ACCEPTANCE_SHA256, '${{ inputs.reviewed_upgrade_acceptance_sha256 }}');
   const upload = packaging.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload.with.name, 'mscqr-upgrade-distribution-${{ steps.package.outputs.version }}');
