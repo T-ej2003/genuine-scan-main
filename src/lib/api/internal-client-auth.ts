@@ -260,6 +260,7 @@ export const createAuthApi = (core: ApiClientCore) => ({
           windows: null | {
             platform: "windows";
             installationScope?: "fresh-install-only" | "certified-upgrade" | null;
+            certifiedUpgradeSources?: { version: string; runtimeSha256: string }[];
             label: string;
             installerKind: "pkg" | "zip" | "exe" | "msi";
             artifactType?: string | null;
@@ -335,6 +336,7 @@ export const createAuthApi = (core: ApiClientCore) => ({
           windows: null | {
             platform: "windows";
             installationScope?: "fresh-install-only" | "certified-upgrade" | null;
+            certifiedUpgradeSources?: { version: string; runtimeSha256: string }[];
             label: string;
             installerKind: "pkg" | "zip" | "exe" | "msi";
             artifactType?: string | null;

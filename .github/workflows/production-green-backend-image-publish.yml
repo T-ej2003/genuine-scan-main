@@ -22,6 +22,10 @@ on:
         required: false
         type: boolean
         default: false
+      connector_release_binding:
+        description: JSON binding for application source, signed Connector source, signing and hosted qualification artifacts
+        required: false
+        type: string
       connector_distribution_artifact_id:
         required: false
         type: string
@@ -68,6 +72,10 @@ on:
         required: false
         type: boolean
         default: false
+      connector_release_binding:
+        description: JSON binding for application source, signed Connector source, signing and hosted qualification artifacts
+        required: false
+        type: string
       connector_distribution_artifact_id:
         description: Exact successful certification artifact ID
         required: false
@@ -117,6 +125,7 @@ jobs:
       CONNECTOR_DISTRIBUTION: ${{ inputs.connector_fresh_install_distribution || inputs.connector_upgrade_distribution }}
       CONNECTOR_UPGRADE_DISTRIBUTION: ${{ inputs.connector_upgrade_distribution }}
       CONNECTOR_BRIDGE_CANDIDATE: ${{ inputs.connector_bridge_candidate_metadata }}
+      CONNECTOR_RELEASE_BINDING: ${{ inputs.connector_release_binding }}
       COSIGN_EXPERIMENTAL: "1"
       PROVENANCE_ATTESTATION_TYPE: https://mscqr.com/attestations/release-provenance/v1
     steps:
@@ -159,7 +168,7 @@ jobs:
           source_root=backend/local-print-agent/releases
           verifier=backend/scripts/verify-fresh-install-distribution.mjs
           if [[ "$CONNECTOR_UPGRADE_DISTRIBUTION" == "true" ]]; then
-            git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/upgrade-binding.json"
+            printf '%s' "$CONNECTOR_RELEASE_BINDING" > "$RUNNER_TEMP/upgrade-binding.json"
             test "$RELEASE_SHA" = "$(jq -er .backendSourceSha "$RUNNER_TEMP/upgrade-binding.json")"
             connector_sha="$(jq -er '.connectorSourceSha | select(test("^[a-f0-9]{40}$"))' "$RUNNER_TEMP/upgrade-binding.json")"
             git merge-base --is-ancestor "$connector_sha" FETCH_HEAD
@@ -169,11 +178,13 @@ jobs:
             git show "$connector_sha:backend/src/local-print-agent/version.ts" > "$RUNNER_TEMP/connector-version.ts"
             verifier="$RUNNER_TEMP/verify-fresh-install-distribution.mjs"
             git show "$GITHUB_SHA:backend/scripts/verify-fresh-install-distribution.mjs" > "$verifier"
+            git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
           else
             cp backend/src/local-print-agent/version.ts "$RUNNER_TEMP/connector-version.ts"
           fi
           node --input-type=module - "$source_root" <<'NODE'
           import fs from 'node:fs';
+          import { pathToFileURL } from 'node:url';
           const temp = process.env.RUNNER_TEMP;
           const version = fs.readFileSync(temp + '/connector-version.ts', 'utf8').match(/LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([0-9.]+)"/)?.[1];
           const manifest = JSON.parse(fs.readFileSync(process.argv[2] + '/manifest.json', 'utf8'));
@@ -184,7 +195,8 @@ jobs:
             artifactDigest: `sha256:${process.env.ARCHIVE_SHA256}`, version, installerSha256: process.env.INSTALLER_SHA256,
             scope: upgrade ? 'certified-upgrade' : 'fresh-install-only' };
           if (upgrade) {
-            const binding = JSON.parse(fs.readFileSync(temp + '/upgrade-binding.json', 'utf8'));
+            const { parseConnectorReleaseBinding } = await import(pathToFileURL(temp + '/stage-connector-bridge-candidate.mjs'));
+            const binding = parseConnectorReleaseBinding(process.env.CONNECTOR_RELEASE_BINDING);
             Object.assign(contract, { workflowSourceSha: process.env.GITHUB_SHA, connectorSourceSha: binding.connectorSourceSha,
               applicationSourceSha: process.env.RELEASE_SHA, signing: binding.signing, qualification: binding.qualification });
           } else {
@@ -235,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git show "$GITHUB_SHA:scripts/release/connector-bridge-candidate.json" > "$RUNNER_TEMP/bridge-contract.json"
+          printf '%s' "$CONNECTOR_RELEASE_BINDING" > "$RUNNER_TEMP/bridge-contract.json"
           git show "$GITHUB_SHA:scripts/release/stage-connector-bridge-candidate.mjs" > "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs"
           node "$RUNNER_TEMP/stage-connector-bridge-candidate.mjs" "$RUNNER_TEMP/bridge-contract.json" backend/local-print-agent/releases/manifest.json "$RUNNER_TEMP"
 

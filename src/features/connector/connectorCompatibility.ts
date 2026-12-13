@@ -1,3 +1,5 @@
+type CertifiedUpgradeSource = { version: string };
+
 export type LatestConnectorReleaseInfo = {
   latestVersion?: string;
   minimumBuildVersion?: string | null;
@@ -6,7 +8,7 @@ export type LatestConnectorReleaseInfo = {
     productionSignedAvailable?: boolean;
     platforms?: {
       macos?: { installationScope?: "fresh-install-only" | "certified-upgrade" | null } | null;
-      windows?: { installationScope?: "fresh-install-only" | "certified-upgrade" | null } | null;
+      windows?: { installationScope?: "fresh-install-only" | "certified-upgrade" | null; certifiedUpgradeSources?: readonly CertifiedUpgradeSource[] } | null;
     };
   };
 } | null;
@@ -20,6 +22,7 @@ type CompatibilityInput = {
   minimumBuildVersion?: string | null;
   latestVersion?: string | null;
   installationScope?: string | null;
+  certifiedUpgradeSources?: readonly CertifiedUpgradeSource[];
   backendUpdateRequired?: boolean;
 };
 
@@ -52,7 +55,10 @@ export const evaluateConnectorCompatibility = (input: CompatibilityInput) => {
   const newerAvailable = Boolean(installed && latest && compare(installed, latest) < 0);
   const updateRequired = unsupported ? true : !input.reachable || !knownScope || !known ? null : false;
   const installerResolvesMinimum = !input.minimumBuildVersion || Boolean(minimum && latest && compare(latest, minimum) >= 0);
-  const offerInstaller = input.installerAvailable && knownScope && Boolean(latest) && installerResolvesMinimum && (!input.reachable || !freshOnly);
+  const publishedSource = input.certifiedUpgradeSources?.some(({ version }) => version === input.buildVersion?.trim()) === true;
+  const eligibleInstallation = !input.reachable ||
+    (!freshOnly && (input.installationScope !== "certified-upgrade" || (newerAvailable && publishedSource)));
+  const offerInstaller = input.installerAvailable && knownScope && Boolean(latest) && installerResolvesMinimum && eligibleInstallation;
   const updateAvailable = knownScope && !freshOnly && newerAvailable && offerInstaller;
   return { status, updateRequired, updateAvailable, offerInstaller, maintenanceRequired: input.reachable && unsupported && !offerInstaller } as const;
 };

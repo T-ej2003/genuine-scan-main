@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { authenticateBridgeCandidate, matchQualifiedCandidate } from './stage-connector-bridge-candidate.mjs';
+import { authenticateBridgeCandidate, matchQualifiedCandidate, parseConnectorReleaseBinding } from './stage-connector-bridge-candidate.mjs';
 import { bindCertifiedUpgradeManifest } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
 
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -64,7 +64,7 @@ export function createUpgradeCertification(reviewBytes, reviewSha256, candidate,
 
 function packageUpgrade() {
   const { GITHUB_SHA: workflowSourceSha, GITHUB_REF, GITHUB_ACTOR, RUNNER_TEMP,
-    REVIEWED_ACCEPTANCE_BASE64, REVIEWED_ACCEPTANCE_SHA256 } = process.env;
+    CONNECTOR_RELEASE_BINDING, REVIEWED_ACCEPTANCE_BASE64, REVIEWED_ACCEPTANCE_SHA256 } = process.env;
   assert.equal(GITHUB_REF, 'refs/heads/main');
   assert.equal(GITHUB_ACTOR, 'T-ej2003');
   assert.equal(git('rev-parse', 'HEAD'), workflowSourceSha);
@@ -75,7 +75,7 @@ function packageUpgrade() {
   const reviewBytes = Buffer.from(REVIEWED_ACCEPTANCE_BASE64, 'base64');
   assert.equal(reviewBytes.toString('base64'), REVIEWED_ACCEPTANCE_BASE64);
   assert.equal(hash(reviewBytes), REVIEWED_ACCEPTANCE_SHA256);
-  const binding = read('scripts/release/connector-bridge-candidate.json');
+  const binding = parseConnectorReleaseBinding(CONNECTOR_RELEASE_BINDING);
   const { source, proof, installerSha256, installerPath, signaturePath } = authenticateBridgeCandidate(binding, RUNNER_TEMP);
   const sourceRoot = path.join(RUNNER_TEMP, 'signed-connector-source');
   git('worktree', 'add', '--detach', sourceRoot, binding.connectorSourceSha);

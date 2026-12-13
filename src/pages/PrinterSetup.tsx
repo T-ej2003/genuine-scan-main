@@ -403,6 +403,7 @@ export default function PrinterSetupPage() {
     protocolVersion: typeof remoteStatus?.protocolVersion === "string" ? remoteStatus.protocolVersion : null, requiredProtocol: connectorReleaseQuery.data?.requiredProtocolVersion || "local-agent-direct-v2",
     minimumBuildVersion: minimumHelperVersion,
     latestVersion: latestHelperVersion, installationScope: detectedPlatformRelease?.installationScope,
+    certifiedUpgradeSources: detectedPlatform === "windows" ? connectorReleaseQuery.data?.release?.platforms?.windows?.certifiedUpgradeSources : undefined,
     backendUpdateRequired: Boolean(remoteStatus?.connectorUpdateRequired || remoteStatus?.persistentSessionUpdateRequired) });
   const helperNeedsUpdate = compatibility.updateRequired === true || compatibility.updateAvailable;
 
