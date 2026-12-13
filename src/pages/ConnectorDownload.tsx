@@ -387,13 +387,11 @@ export default function ConnectorDownload() {
     Boolean(release && detectedPlatform === "windows" && !release.release.platforms.windows && release.release.productionSignedAvailable === false);
   const requiredProtocol = release?.requiredProtocolVersion || release?.release.requiredProtocolVersion || "local-agent-direct-v2";
   const availableConnectorVersion = release?.latestVersion || release?.release.version || "";
-  const windowsRelease = detectedPlatform === "windows" ? release?.release.platforms.windows : null;
   const freshInstallOnlyWindows = release?.release.platforms.windows?.installationScope === "fresh-install-only";
-  const existingWindowsConnector = detectedPlatform === "windows" && Boolean(localConnector?.reachable);
   const installedConnectorVersion = localConnector?.buildVersion || localConnector?.agentVersion || (localConnector?.reachable ? "Installed version not reported" : "Not detected");
   const compatibility = evaluateConnectorCompatibility({ reachable: Boolean(localConnector?.reachable), installerAvailable: Boolean(detectedCard), buildVersion: localConnector?.buildVersion,
     protocolVersion: localConnector?.protocolVersion, requiredProtocol, minimumBuildVersion: release?.minimumBuildVersion || release?.release.minimumBuildVersion,
-    latestVersion: availableConnectorVersion, installationScope: windowsRelease?.installationScope, certifiedUpgradeSources: windowsRelease?.certifiedUpgradeSources });
+    latestVersion: availableConnectorVersion, installationScope: detectedPlatform === "windows" ? detectedCard?.installationScope : null, certifiedUpgradeSources: detectedCard?.certifiedUpgradeSources });
   const detectedPlatformLabel =
     detectedPlatform === "macos"
       ? "This computer looks like a Mac."
@@ -662,7 +660,7 @@ export default function ConnectorDownload() {
                   compatibility={compatibility.status}
                 />
                 {freshInstallOnlyWindows ? <p className="mt-5 text-sm text-amber-800">Windows release for new installations only. Existing connector upgrades require the authorized maintenance workflow.</p> : null}
-                {existingWindowsConnector && !compatibility.offerInstaller && !freshInstallOnlyWindows && localConnector?.buildVersion !== availableConnectorVersion ? <p className="mt-5 text-sm text-amber-800">The published installer is not authorized for this existing installation. Contact support for a compatible installer.</p> : null}
+                {detectedPlatform === "windows" && localConnector?.reachable && !compatibility.offerInstaller && !freshInstallOnlyWindows && localConnector?.buildVersion !== availableConnectorVersion ? <p className="mt-5 text-sm text-amber-800">The published installer is not authorized for this existing installation. Contact support for a compatible installer.</p> : null}
                 <div className="mt-8 grid gap-5 xl:grid-cols-2">
                   {downloadCards.map((item) => {
                     const Icon = item.icon;
