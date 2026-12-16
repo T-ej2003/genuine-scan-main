@@ -37,6 +37,9 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
   assert.equal(inventory().inventory.items.length,1,'terminal-looking state without durable confirmation remains unresolved');
   psql(admin,`UPDATE public."PrintItem" SET state='ISSUED',"printConfirmedAt"=NULL WHERE id='${first}'`);
   const second=newItem('AGENT_ACKED'),third=newItem('FAILED');
+  const queued=newItem('RESERVED',0),cancelled=newItem('CANCELLED',0);
+  psql(admin,`UPDATE public."PrintItem" SET "pipelineState"='QUEUED' WHERE id='${queued}';
+    UPDATE public."PrintItem" SET "pipelineState"='STOPPED' WHERE id='${cancelled}';`);
   // Bulk insertion changes only synthetic rows. The final authorization still
   // executes the production HTTP/controller, signature verifier, RLS and SQL.
   psql(admin,`CREATE TEMP TABLE settled_history AS SELECT n,gen_random_uuid()::text qr,gen_random_uuid()::text item FROM generate_series(1,100000) n;
@@ -45,13 +48,15 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
       SELECT item,qr,'synthetic-settled-'||qr,'${historySession}',CASE WHEN n%2=0 THEN 'CLOSED' ELSE 'PRINT_CONFIRMED' END::public."PrintItemState",1,now(),CASE WHEN n%2=0 THEN now() ELSE NULL END,now() FROM settled_history;`);
   snapshot=(await call({action:'inventory'},200)).data;
   assert.equal(snapshot.inventory.settledHistory.items,100000);
-  assert.deepEqual(snapshot.inventory.items.map(i=>i.id).sort(),[first,second,third].sort());
+  assert.deepEqual(snapshot.inventory.items.map(i=>i.id).sort(),[first,second,third,queued,cancelled].sort());
   assert.deepEqual(snapshot.inventory.jobs.map(j=>j.id),[job],'settled jobs must not create an unbounded JSON inventory');
   psql(admin,`UPDATE public."Printer" SET metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('pendingLocalAgentTestLabel',jsonb_build_object('testJobId','${randomUUID()}','recovery',repeat('x',1000001))) WHERE id='${printer}'`);
   assert.equal((await call({action:'inventory'},409)).code,'MAINTENANCE_WORKSET_TOO_LARGE','diagnostic evidence is part of the same inventory byte bound');
   psql(admin,`UPDATE public."Printer" SET metadata=metadata-'pendingLocalAgentTestLabel' WHERE id='${printer}'`);
   const binding=authorizeFixtureHop({...baseBinding,printerId:printer,registrationId:registration,agentId:agent,deviceFingerprint:device,fenceRequestId:snapshot.requestId,attemptId:randomUUID()});
-  const reconciliations=snapshot.inventory.items.map(i=>({itemId:i.id,outcome:'VOID_NO_REPLAY',reference:'independently-verified-synthetic-isolation'}));
+  assert.deepEqual(snapshot.inventory.items.filter(item=>item.upgradeUnissued===true).map(item=>item.id).sort(),
+    [queued,cancelled].sort(),'only never-issued work qualifies for preservation without journal entries');
+  const reconciliations=snapshot.inventory.items.filter(item=>item.upgradeUnissued!==true).map(i=>({itemId:i.id,outcome:'VOID_NO_REPLAY',reference:'independently-verified-synthetic-isolation'}));
   const statement={...baseStatement,binding,workDigest:snapshot.workDigest,verifiedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+600000).toISOString(),reconciliations};
   for(const size of [0,1,2])await call({action:'authorize',evidence:signedEvidence({...statement,reconciliations:reconciliations.slice(0,size)})},409);
   await call({action:'authorize',evidence:signedEvidence({...statement,binding:{...binding,tenantId:ids.orgB}})},409);
@@ -95,12 +100,12 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
   assert.equal(JSON.parse(psql(app,handoff('REVOKE'))).revoked,true);
   assert.match(psql(app,handoff('VERIFY'),true),/UPGRADE_HANDOFF_DENIED/);
   snapshot=inventory();
-  assert.equal(snapshot.inventory.items.length,2);assert.equal(snapshot.inventory.settledHistory.items,100001);
+  assert.equal(snapshot.inventory.items.length,4);assert.equal(snapshot.inventory.settledHistory.items,100001);
   for(let index=0;index<10;index++)newItem('RESERVED',0);
   psql(admin,`UPDATE public."PrintSession" SET "totalItems"=13 WHERE id='${session}'`);
   snapshot=inventory();
-  assert.equal(snapshot.inventory.items.length,12,'twelve legacy reservations remain individually visible');
-  const uncertain=snapshot.inventory.items.map((item,index)=>({name:`${hash(`upgrade-journal-${index}`)}.json`,
+  assert.equal(snapshot.inventory.items.length,14,'twelve legacy attempts and two unissued items remain visible');
+  const uncertain=snapshot.inventory.items.filter(item=>item.id!==queued && item.id!==cancelled).map((item,index)=>({name:`${hash(`upgrade-journal-${index}`)}.json`,
     sha256:hash(`upgrade-record-${index}`),printJobId:job,printItemId:item.id,attemptId:null,state:'ATTEMPT_RESERVED'}));
   const latestRecoveredAttempt=randomUUID();
   uncertain[2].attemptId=latestRecoveredAttempt;
@@ -115,17 +120,18 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
   const settledId=psql(admin,`SELECT id FROM public."PrintItem" WHERE "printSessionId"='${historySession}' AND state='PRINT_CONFIRMED' LIMIT 1`);
   const journalEntries=[...uncertain,{name:`${hash('settled-journal')}.json`,sha256:hash('settled-record'),
     printJobId:historyJob,printItemId:settledId,attemptId:null,state:'ATTEMPT_RESERVED'},reissued];
-  const diagnosticId=randomUUID();
-  const diagnostic={name:`${hash('settled-diagnostic')}.json`,sha256:hash('diagnostic-record'),
-    printJobId:`diagnostic:${diagnosticId}`,printItemId:`diagnostic:${diagnosticId}`,
-    attemptId:null,state:'ATTEMPT_RESERVED'};
-  const unverified=[...journalEntries,diagnostic];
-  assert.match(psql(app,`SELECT app_rls.printing_upgrade_protect_unknown('${capability}','${randomUUID()}',
-    '${printer}','${snapshot.requestId}','${hash('unverified-diagnostic')}','${JSON.stringify(unverified)}'::jsonb)`,true),
-    /UPGRADE_NO_REPLAY_MISMATCH/,'a diagnostic without durable confirmation remains blocked');
-  psql(admin,`INSERT INTO public."AuditLog"(id,"userId","orgId","licenseeId",action,"entityType","entityId",details)
-    SELECT '${randomUUID()}',"assignedUserId","orgId","licenseeId",'PRINTER_TEST_LABEL_CONFIRMED','Printer',id,
-      jsonb_build_object('testJobId','${diagnosticId}') FROM public."Printer" WHERE id='${printer}'`);
+  const diagnosticId=`diagnostic:${randomUUID()}`;
+  const diagnostic={name:`${hash(JSON.stringify(['v2',diagnosticId,diagnosticId]))}.json`,sha256:hash('diagnostic-record'),
+    printJobId:diagnosticId,printItemId:diagnosticId,attemptId:null,state:'ATTEMPT_RESERVED'};
+  const protectDiagnostic=(entry)=>`SELECT app_rls.printing_upgrade_protect_unknown('${capability}','${randomUUID()}',
+    '${printer}','${snapshot.requestId}','${hash('diagnostic-inventory')}','${JSON.stringify([entry])}'::jsonb)`;
+  assert.match(psql(app,protectDiagnostic({...diagnostic,name:`${hash('wrong-reservation-key')}.json`}),true),
+    /UPGRADE_NO_REPLAY_MISMATCH/,'a diagnostic must retain the exact v2 replay guard');
+  psql(admin,`UPDATE public."Printer" SET metadata=metadata||jsonb_build_object('pendingLocalAgentTestLabel',
+    jsonb_build_object('testJobId','${diagnosticId.slice(11)}','status','ACKED')) WHERE id='${printer}'`);
+  assert.match(psql(app,protectDiagnostic(diagnostic),true),/UPGRADE_NO_REPLAY_DENIED/,
+    'a retained journal cannot stand in for unfinished backend diagnostics');
+  psql(admin,`UPDATE public."Printer" SET metadata=metadata-'pendingLocalAgentTestLabel' WHERE id='${printer}'`);
   journalEntries.push(diagnostic);
   const abortedAttempt=randomUUID();
   const superseded={...uncertain[0],name:`${hash('superseded-unsubmitted')}.json`,
@@ -176,7 +182,10 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
     '${printer}','${snapshot.requestId}','${journalHash}','${JSON.stringify(journalEntries)}'::jsonb)`;
   const protectedResult=JSON.parse(psql(app,protection));
   assert.equal(protectedResult.protected,12,'uncertain attempts must be durably protected');
-  assert.equal(protectedResult.settled,2,'confirmed print and diagnostic history must be verified without freezing them');
+  assert.equal(protectedResult.settled,1,'only confirmed print history counts as settled');
+  assert.equal(protectedResult.retainedDiagnostics,1,'a historical diagnostic reservation is retained without a confirmation audit');
+  assert.deepEqual(inventory().inventory.items.filter(item=>item.upgradeUnissued===true).map(item=>item.state).sort(),
+    ['CANCELLED','RESERVED'],'protecting attempts leaves unissued states untouched');
   assert.equal(protectedResult.historicalReissues,1,'governed reissue history remains retained without claiming physical completion');
   assert.equal(protectedResult.supersededUnsubmitted,2,'connector abort and worker recovery remain retained without being mistaken for physical output');
   assert.equal(protectedResult.gatewayJournalEntries,2,'gateway guard and reservation remain in the journal without entering local-printer reconciliation');

@@ -25,6 +25,7 @@ export const cleanRoomSourcePaths = [...new Set([
   "scripts/rls/production-successor/batch-accounting/forward.sql",
   "scripts/rls/production-successor/printing-recovery/forward.sql",
   "scripts/rls/production-successor/printing-recovery-centre/forward.sql",
+  "scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql",
   "scripts/rls/lib/printing-legacy-clearance-source.mjs",
   "backend/src/rls-waves/session-c/c02/printingLegacyClearanceBlock.sql",
   "backend/src/rls-waves/session-c/c02/printingRunProjection.sql",

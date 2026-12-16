@@ -40,6 +40,10 @@ const records = new Map([
 ]);
 let unresolved = false;
 let protectedEntries = [];
+const unissuedItems = [
+  { id: 'queued', state: 'RESERVED', pipelineState: 'QUEUED', upgradeUnissued: true },
+  { id: 'cancelled', state: 'CANCELLED', pipelineState: 'STOPPED', upgradeUnissued: true },
+];
 let protectedJournalSha;
 let failHandoffStore = false;
 let redisAvailable = true;
@@ -91,11 +95,12 @@ mock('rls-waves/session-c/c02/printingLifecycleRepository.js', { redeemPrintingU
   } else if (!consumed) throw new Error('MAINTENANCE_AUTHORIZATION_DENIED');
   return { authorized: true, dispatchFenced: true, binding: input.binding };
 }, protectUpgradeUnknownAttempts: async input => {
-  protectedEntries = input.entries.filter(entry => entry.printItemId !== 'settled-item' && entry.printJobId !== 'old-job');
+  protectedEntries = input.entries.filter(entry => entry.printItemId !== 'settled-item' && entry.printJobId !== 'old-job' && !entry.printItemId.startsWith('diagnostic:'));
   protectedJournalSha = input.journalSha256;
   return { protected: protectedEntries.length, settled: input.entries.filter(entry => entry.printItemId === 'settled-item').length,
     historicalReissues: input.entries.filter(entry => entry.printJobId === 'old-job').length,
     supersededUnsubmitted: 0, gatewayJournalEntries: 0,
+    retainedDiagnostics: input.entries.filter(entry => entry.printItemId.startsWith('diagnostic:')).length,
     protectedItemIds: protectedEntries.map(entry => entry.printItemId) };
 }, administerPrintingPrinter: async input => {
   if (input.operation === 'RETIRE') { retiredCount += 1; return { retired: true, idempotent: retiredCount > 1 }; }
@@ -104,11 +109,11 @@ mock('rls-waves/session-c/c02/printingLifecycleRepository.js', { redeemPrintingU
     return { authorized: true, dispatchFenced: false, binding: input.payload.evidence.binding };
   }
   if (input.operation === 'MAINTENANCE_INVENTORY') return { state: 'DISPATCH_FENCED', requestId: 'fence-1',
-    workDigest: hash('inventory'), inventory: { items: unresolved ? [{ id: 'unresolved' }] : protectedEntries.map(entry => ({
+    workDigest: hash('inventory'), inventory: { items: unresolved ? [{ id: 'unresolved' }] : [...unissuedItems, ...protectedEntries.map(entry => ({
       id: entry.printItemId, state: 'FROZEN', pipelineState: 'NEEDS_OPERATOR_ACTION',
       dispatchMetadata: { upgradeNoReplay: { journalSha256: protectedJournalSha,
         entrySha256: entry.sha256, attemptId: entry.attemptId } },
-    })),
+    }))],
       diagnostics: {}, localDiagnostics: [] } };
   if (input.operation === 'MAINTENANCE_AUTHORIZE') {
     if (authorizations && (consumed || authorizedTokenHash !== input.payload.tokenHash))
@@ -202,7 +207,11 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
     assert.equal(reissuedResult.code, 200, 'historical governed record cannot replace the current no-replay marker');
     const settledEntry = { name: `${hash('settled-journal')}.json`, sha256: hash('settled-record'),
       printJobId: 'settled-job', printItemId: 'settled-item', attemptId: null, state: 'ATTEMPT_RESERVED' };
-    const historicalEntries = [...entries, settledEntry];
+    const diagnosticId = 'diagnostic:00000000-0000-4000-8000-000000000001';
+    const diagnostic = { name: hash(JSON.stringify(['v2', diagnosticId, diagnosticId])) + '.json',
+      sha256: hash('diagnostic record'), printJobId: diagnosticId, printItemId: diagnosticId,
+      attemptId: null, state: 'ATTEMPT_RESERVED' };
+    const historicalEntries = [...entries, settledEntry, diagnostic];
     const historical = proofService.signMaintenanceCheckpoint(device.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), {
       purpose: 'mscqr-connector-maintenance-checkpoint-v1', challenge, observedAt: new Date().toISOString(),
       fence: { fenced: true, active: 0, idle: true, socketClosed: true },
@@ -215,7 +224,8 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
       checkpoint: historical, binding }), historicalResult);
     assert.equal(historicalResult.code, 200);
     const historicalEvidence = require(path.join(dist, 'services/connectorMaintenanceEvidence')).verifyConnectorIsolationEvidence(historicalResult.body.evidence);
-    assert.equal(historicalEvidence.reconciliations.length, 12, 'settled history is verified but is not frozen again');
+    assert.equal(historicalEvidence.reconciliations.length, 12, 'retained diagnostics and unissued work do not become frozen print items');
+    assert.equal(historicalEvidence.isolationEvidence[1].sha256, protectedJournalSha);
     protectedEntries = [];
     const wrongInstaller = response();
     await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId, checkpoint,
