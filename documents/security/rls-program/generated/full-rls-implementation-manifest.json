@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "31866967198f1edbbb251cdda9b6346b6b95ea50a95ca820067bf15682dd068d",
+  "sourceContractSha256": "19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -68,7 +68,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingUpgradeNoReplayDefinitions.sql",
-      "sha256": "b150892370d6b466d741d811e08cdf5cc530a07d23d718e8a26801d1aa2b4063"
+      "sha256": "ad0c1c08725dd29175d2e2fa2cbba4ddab1f9d6e0942cd9b93a9a4ad101f515f"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingTerminalReconciliation.sql",
@@ -96,7 +96,7 @@
     },
     {
       "path": "scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql",
-      "sha256": "2986aa5ef1ea2433ad5c0f561d1e2d5ca2c114158d0860f79ec5d39b5b5dd729"
+      "sha256": "fd983e7b4ec716bcddf92c4182acff8261ae618c8d9b2643407ad5f0a48b8816"
     },
     {
       "path": "scripts/rls/lib/printing-legacy-clearance-source.mjs",
@@ -484,7 +484,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:31866967198f1edbbb251cdda9b6346b6b95ea50a95ca820067bf15682dd068d",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

@@ -56,6 +56,17 @@ module.exports=async function certifyHistory({admin,app,psql,psqlAsync,ids,capab
   const binding=authorizeFixtureHop({...baseBinding,printerId:printer,registrationId:registration,agentId:agent,deviceFingerprint:device,fenceRequestId:snapshot.requestId,attemptId:randomUUID()});
   assert.deepEqual(snapshot.inventory.items.filter(item=>item.upgradeUnissued===true).map(item=>item.id).sort(),
     [queued,cancelled].sort(),'only never-issued work qualifies for preservation without journal entries');
+  for (const [column,value] of [
+    ['currentRenderTokenHash', `'${hash('contradictory-render-token')}'`],
+    ['closedAt','now()'],['frozenAt','now()'],['failedAt','now()'],
+  ]) {
+    psql(admin,`UPDATE public."PrintItem" SET "${column}"=${value} WHERE id='${queued}'`);
+    const contradictory=inventory();
+    assert.equal(contradictory.inventory.items.find(item=>item.id===queued).upgradeUnissued,false,column);
+    assert.notEqual(contradictory.workDigest,snapshot.workDigest,column);
+    psql(admin,`UPDATE public."PrintItem" SET "${column}"=NULL WHERE id='${queued}'`);
+  }
+  assert.equal(inventory().workDigest,snapshot.workDigest);
   const reconciliations=snapshot.inventory.items.filter(item=>item.upgradeUnissued!==true).map(i=>({itemId:i.id,outcome:'VOID_NO_REPLAY',reference:'independently-verified-synthetic-isolation'}));
   const statement={...baseStatement,binding,workDigest:snapshot.workDigest,verifiedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+600000).toISOString(),reconciliations};
   for(const size of [0,1,2])await call({action:'authorize',evidence:signedEvidence({...statement,reconciliations:reconciliations.slice(0,size)})},409);

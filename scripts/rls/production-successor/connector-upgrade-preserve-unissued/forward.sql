@@ -341,6 +341,8 @@ BEGIN
             AND pi."attemptCount"=0 AND pi."issuedAt" IS NULL AND pi."dispatchedAt" IS NULL
             AND pi."agentAckedAt" IS NULL AND pi."confirmationDeadlineAt" IS NULL
             AND pi."printConfirmedAt" IS NULL AND pi."deviceJobRef" IS NULL
+            AND pi."currentRenderTokenHash" IS NULL AND pi."closedAt" IS NULL
+            AND pi."frozenAt" IS NULL AND pi."failedAt" IS NULL
             AND coalesce(pi."dispatchMetadata",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
             AND coalesce(pi."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)) AS "upgradeUnissued"
         FROM public."PrintItem" pi JOIN public."PrintSession" ps ON ps.id=pi."printSessionId"
