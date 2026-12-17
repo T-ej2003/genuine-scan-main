@@ -2817,6 +2817,12 @@ COMMIT;`);
     assert.deepEqual(getConnectorUpgradeCertificationPermit(), permit, 'fixture must use the manifest-qualified upgrade hop');
     return binding;
   };
+  const preserveUnissuedSql = readFileSync(path.join(__dirname,
+    "../../../../scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql"), "utf8")
+    .replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_");
+  psql(admin, `BEGIN;
+${preserveUnissuedSql}
+COMMIT;`);
   const maintenanceServer=await new Promise(resolve=>{const server=createBackendApp().listen(0,'127.0.0.1',()=>resolve(server));});
   let lastAuthorizeEvidence;
   const postMaintenance=async(name,body,expected,printerId=ids.printer)=>{
@@ -2923,6 +2929,9 @@ COMMIT;`);
     const releaseStatement={...statement,purpose:'mscqr-upgrade-verification-v1',tokenHash:hash(token),runtime:{version:binding.targetVersion,sha256:binding.targetSha256,
       agentId:binding.agentId,deviceFingerprint:binding.deviceFingerprint,processCount:1,verificationSha256:hash('disposable-runtime-verification')}};
     await postMaintenance('maker',{action:'release',evidence:signedEvidence(statement)},409);
+    await postMaintenance('maker',{action:'release',evidence:signedEvidence({...releaseStatement,
+      isolationEvidence:[statement.isolationEvidence[0],{...statement.isolationEvidence[1],sha256:hash('changed-journal')}],
+    })},403);
     await postMaintenance('maker',{action:'release',evidence:signedEvidence({...releaseStatement,runtime:{...releaseStatement.runtime,processCount:2}})},403);
     const releaseStatusSql=bound=>`SELECT app_rls.printing_upgrade_handoff('RELEASE_STATUS','${hash(token)}','${JSON.stringify(bound)}'::jsonb)`;
     denied(app,releaseStatusSql(binding),/UPGRADE_HANDOFF_DENIED/);

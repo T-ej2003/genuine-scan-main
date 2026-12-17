@@ -364,6 +364,27 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const bindingName = "printing_upgrade_device_binding";
       const bindingForward = readSuccessorPackage("forward", root, "connector-stopped-upgrade-pr912");
       const bindingInverse = readSuccessorPackage("rollback", root, "connector-stopped-upgrade-pr912");
+      const preserveForward = readSuccessorPackage("forward", root, "connector-upgrade-preserve-unissued");
+      const preserveRollback = readSuccessorPackage("rollback", root, "connector-upgrade-preserve-unissued");
+      const preserveCandidate = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(preserveCandidate), preserveForward.manifest.after);
+      applyRecovery(preserveRollback);
+      const preservedPredecessor = await readRecoveryCatalogue();
+      assert.deepEqual(recoveryFingerprint(preservedPredecessor), preserveForward.manifest.before);
+      for (const collection of ["tables", "policies", "schemas", "roles"]) {
+        assert.deepEqual(preserveCandidate[collection], preservedPredecessor[collection]);
+      }
+      const changedRoutines = preserveCandidate.routines.filter((row, index) =>
+        JSON.stringify(row) !== JSON.stringify(preservedPredecessor.routines[index]));
+      assert.deepEqual(changedRoutines.map(row => row.identity.split("(")[0]), [
+        "app_rls.printing_maintenance_gate", "app_rls.printing_printer_administration", "app_rls.printing_upgrade_protect_unknown",
+      ]);
+      assert.throws(() => applyRecovery(preserveForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), preservedPredecessor);
+      applyRecovery(preserveForward);
+      assert.deepEqual(await readRecoveryCatalogue(), preserveCandidate);
+      applyRecovery(preserveRollback);
+      assert.deepEqual(await readRecoveryCatalogue(), preservedPredecessor);
       const bindingCandidateCatalogue = await readRecoveryCatalogue();
       assert.deepEqual(recoveryFingerprint(bindingCandidateCatalogue), bindingForward.manifest.after);
       applyRecovery(bindingInverse);

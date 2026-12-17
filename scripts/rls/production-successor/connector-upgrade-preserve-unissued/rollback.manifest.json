@@ -1,0 +1,22 @@
+{
+  "kind": "MSCQR_FIXED_RLS_SUCCESSOR_V1",
+  "packageId": "connector-upgrade-preserve-unissued",
+  "direction": "rollback",
+  "database": "mscqr_production_rls_green_phase2",
+  "databaseResourceId": "db-3C27FYJOJ2IY27X7QGQG5YB4IM",
+  "before": {
+    "routines": "e7175aa8472ef57702ff4b54efcd69bfb622c53fadf04965f9b8c18cf1d151fd",
+    "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+    "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "after": {
+    "routines": "624e4c0477cb32280693d19a898820dc6dcec8fef757e0f6e4d18e23f8f93831",
+    "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+    "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "sqlSha256": "ffe3f418d91363a3840fdf9ea4e02f5eddf729e2ba8fb9f3a9699feceaf54af5"
+}

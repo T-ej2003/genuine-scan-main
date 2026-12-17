@@ -178,27 +178,29 @@ export const issueVerifiedConnectorMaintenanceEvidence = async (req: AuthRequest
       if (!Array.isArray(protectedResult.protectedItemIds) ||
           protectedResult.protectedItemIds.length !== protectedResult.protected ||
           protectedResult.protected + protectedResult.settled + protectedResult.historicalReissues +
-            protectedResult.supersededUnsubmitted + protectedResult.gatewayJournalEntries !== checkpoint.journal.count)
+            protectedResult.supersededUnsubmitted + protectedResult.gatewayJournalEntries +
+            (protectedResult.retainedDiagnostics ?? 0) !== checkpoint.journal.count)
         throw new Error("MAINTENANCE_RECONCILIATION_REQUIRED");
       protectedItemIds = protectedResult.protectedItemIds;
       snapshot = await administerPrintingPrinter({ capability: printingCapability(req), requestId: printingRequestId(req),
         operation: "MAINTENANCE_INVENTORY", printerId: challenge.printerId, payload: {} });
     }
+    const items = snapshot.inventory.items.filter((item: any) => item.upgradeUnissued !== true);
     const protectedSet = new Set(protectedItemIds);
     const entriesByItemAndHash = new Map<string, (typeof checkpoint.journal.entries)[number]>(
       checkpoint.journal.entries.map(entry => [`${entry.printItemId}:${entry.sha256}`, entry]));
-    const journalByItem = new Map<string, (typeof checkpoint.journal.entries)[number] | undefined>(snapshot.inventory.items.map((item: any) => [item.id,
+    const journalByItem = new Map<string, (typeof checkpoint.journal.entries)[number] | undefined>(items.map((item: any) => [item.id,
       entriesByItemAndHash.get(`${item.id}:${item.dispatchMetadata?.upgradeNoReplay?.entrySha256}`)]));
     if (snapshot.state !== "DISPATCH_FENCED" || snapshot.requestId !== input.binding.fenceRequestId ||
-        journalByItem.size !== protectedSet.size || snapshot.inventory.items.length !== journalByItem.size ||
-        snapshot.inventory.items.some((item: any) => {
+        journalByItem.size !== protectedSet.size || items.length !== journalByItem.size ||
+        items.some((item: any) => {
           const entry = journalByItem.get(item.id);
           const marker = item.dispatchMetadata?.upgradeNoReplay;
-          return !entry || item.state !== "FROZEN" || item.pipelineState !== "NEEDS_OPERATOR_ACTION" ||
+          return !protectedSet.has(item.id) || !entry || item.state !== "FROZEN" || item.pipelineState !== "NEEDS_OPERATOR_ACTION" ||
             marker?.journalSha256 !== checkpoint.journal.sha256 || marker.entrySha256 !== entry.sha256 ||
             marker.attemptId !== entry.attemptId;
         })) throw new Error("MAINTENANCE_RECONCILIATION_REQUIRED");
-    const reconciliations = snapshot.inventory.items.map((item: any) => ({ itemId: item.id,
+    const reconciliations = items.map((item: any) => ({ itemId: item.id,
       outcome: "PROTECTED_UNKNOWN", reference: journalByItem.get(item.id)!.sha256 }));
     const now = Date.now();
     const evidence = issueConnectorIsolationEvidence({ purpose: "mscqr-legacy-connector-isolation-v1",
@@ -241,10 +243,12 @@ export const issueVerifiedPostInstallEvidence = async (req: AuthRequest, res: Re
         !/^[a-f0-9]{64}$/.test(String(snapshot.workDigest || "")) ||
         !Array.isArray(snapshot.inventory?.items) ||
         Object.keys(snapshot.inventory?.diagnostics || {}).length > 0 ||
-        (snapshot.inventory?.localDiagnostics || []).length > 0 ||
-        snapshot.inventory.items.some((item: any) => item.state !== "FROZEN" ||
-          item.pipelineState !== "NEEDS_OPERATOR_ACTION" ||
-          item.dispatchMetadata?.upgradeNoReplay?.journalSha256 !== proof.journalSha256))
+        (snapshot.inventory?.localDiagnostics || []).length > 0)
+      throw new Error("POSTINSTALL_RECONCILIATION_REQUIRED");
+    const items = snapshot.inventory.items.filter((item: any) => item.upgradeUnissued !== true);
+    if (items.some((item: any) => item.state !== "FROZEN" ||
+        item.pipelineState !== "NEEDS_OPERATOR_ACTION" ||
+        item.dispatchMetadata?.upgradeNoReplay?.journalSha256 !== proof.journalSha256))
       throw new Error("POSTINSTALL_RECONCILIATION_REQUIRED");
     const now = Date.now();
     const evidence = issueConnectorIsolationEvidence({ purpose: "mscqr-upgrade-verification-v1", binding,
@@ -256,7 +260,7 @@ export const issueVerifiedPostInstallEvidence = async (req: AuthRequest, res: Re
       isolationEvidence: [
         { kind: "dispatch-isolation", sha256: createHash("sha256").update(input.proof.statement).digest("hex"), reference: proof.attemptId },
         { kind: "connector-work-inventory", sha256: proof.journalSha256, reference: proof.attemptId },
-      ], reconciliations: snapshot.inventory.items.map((item: any) => ({ itemId: item.id,
+      ], reconciliations: items.map((item: any) => ({ itemId: item.id,
         outcome: "PROTECTED_UNKNOWN", reference: item.dispatchMetadata.upgradeNoReplay.entrySha256 })) });
     return res.json({ success: true, evidence });
   } catch {

@@ -155,6 +155,12 @@ BEGIN
          coalesce(p_details->'evidence'->>'evidenceSha256','') !~ '^[a-f0-9]{64}$' OR
          coalesce((p_details->'evidence'->>'expiresAt')::timestamptz,'-infinity')<=clock_timestamp() OR
          p_details->'evidence'->>'workDigest' IS DISTINCT FROM p_details->>'workDigest' OR
+         jsonb_path_exists(p_details->'evidence'->'isolationEvidence',
+           '$[*] ? (@.kind == "connector-work-inventory" && @.sha256 like_regex "^[a-f0-9]{64}$")') IS DISTINCT FROM true OR
+         jsonb_path_query_first(p_details->'evidence'->'isolationEvidence',
+           '$[*] ? (@.kind == "connector-work-inventory").sha256') IS DISTINCT FROM
+         jsonb_path_query_first(current_value->'upgrade'->'evidence'->'isolationEvidence',
+           '$[*] ? (@.kind == "connector-work-inventory").sha256') OR
          p_details->'evidence'->'runtime'->>'version' IS DISTINCT FROM p_details->'binding'->>'targetVersion' OR
          p_details->'evidence'->'runtime'->>'sha256' IS DISTINCT FROM p_details->'binding'->>'targetSha256' OR
          p_details->'evidence'->'runtime'->>'agentId' IS DISTINCT FROM p_details->'binding'->>'agentId' OR
@@ -338,14 +344,20 @@ BEGIN
           ELSE p.id=printer_row.id END;
       PERFORM set_config('app.printing_maintenance_printers',to_json(maintenance_printers)::text,true);
       -- Only PRINT_CONFIRMED/CLOSED with a durable confirmation timestamp are
-      -- settled. Legacy backfill also writes that timestamp (without JSON
-      -- evidence). FAILED/FROZEN/CANCELLED remain governably reissuable; even a
-      -- never-issued RESERVED item is pending work and must be reconciled.
-      -- One bounded workset feeds inventory, authorization and consumption.
+      -- Keep the full bounded workset in the digest, including unissued work.
       WITH unresolved AS MATERIALIZED (
         SELECT pi.id,pi.state,pi."attemptCount",pi."printSessionId",pi."deviceJobRef",pi."failureReason",
           pi."pipelineState",pi."issuedAt",pi."dispatchedAt",pi."agentAckedAt",pi."confirmationDeadlineAt",
-          pi."printConfirmedAt",pi."dispatchMetadata",pi."confirmationEvidence",ps."printJobId"
+          pi."printConfirmedAt",pi."dispatchMetadata",pi."confirmationEvidence",ps."printJobId",
+          ((pi.state='RESERVED' AND pi."pipelineState"='QUEUED' OR
+            pi.state='CANCELLED' AND pi."pipelineState"='STOPPED')
+            AND pi."attemptCount"=0 AND pi."issuedAt" IS NULL AND pi."dispatchedAt" IS NULL
+            AND pi."agentAckedAt" IS NULL AND pi."confirmationDeadlineAt" IS NULL
+            AND pi."printConfirmedAt" IS NULL AND pi."deviceJobRef" IS NULL
+            AND pi."currentRenderTokenHash" IS NULL AND pi."closedAt" IS NULL
+            AND pi."frozenAt" IS NULL AND pi."failedAt" IS NULL
+            AND coalesce(pi."dispatchMetadata",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)
+            AND coalesce(pi."confirmationEvidence",'null'::jsonb) IN ('null'::jsonb,'{}'::jsonb)) AS "upgradeUnissued"
         FROM public."PrintItem" pi JOIN public."PrintSession" ps ON ps.id=pi."printSessionId"
         WHERE ps."printerId"=ANY(maintenance_printers)
           AND NOT (pi.state IN ('PRINT_CONFIRMED','CLOSED') AND pi."printConfirmedAt" IS NOT NULL)
@@ -506,7 +518,8 @@ BEGIN
       -- Reconciliation is an audit record, never a retry/reset instruction or
       -- a claim that the legacy binary supports native drain acknowledgement.
       IF EXISTS(SELECT 1 FROM jsonb_array_elements(maintenance_inventory->'items') item
-        WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(p_payload->'evidence'->'reconciliations') r
+        WHERE item->'upgradeUnissued' IS DISTINCT FROM 'true'::jsonb
+          AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(p_payload->'evidence'->'reconciliations') r
           WHERE r->>'itemId'=item->>'id' AND (r->>'outcome' IN ('PHYSICAL_CONFIRMED','VOID_NO_REPLAY')
             OR (r->>'outcome'='PROTECTED_UNKNOWN' AND item->>'state'='FROZEN'
               AND item->>'pipelineState'='NEEDS_OPERATOR_ACTION'
@@ -1149,15 +1162,16 @@ BEGIN
   prior_operation:=current_setting('app.printing_operation',true);
   PERFORM set_config('app.printing_operation','printing-connector-upgrade-protect',true),
     set_config('app.printing_printer_id',p_printer_id,true);
+  -- The signed runtime preserves these exact v2 reservation keys across replacement and refuses a repeat dispatch.
+  IF snapshot->'inventory'->'diagnostics' IS DISTINCT FROM '{}'::jsonb OR
+     snapshot->'inventory'->'localDiagnostics' IS DISTINCT FROM '[]'::jsonb
+  THEN RAISE EXCEPTION 'UPGRADE_NO_REPLAY_DENIED' USING ERRCODE='42501'; END IF;
   SELECT count(*) INTO diagnostic_count FROM jsonb_to_recordset(p_entries)
-    AS e(name text,"printJobId" text,"printItemId" text,"gatewayId" text)
-    WHERE e.name !~ '\.gateway-attempt\.json$' AND e."gatewayId" IS NULL AND e."printJobId"=e."printItemId" AND
-      e."printItemId" ~* '^diagnostic:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND
-      EXISTS (SELECT 1 FROM public."AuditLog" a WHERE a."userId"=current_setting('app.printing_user_id',true)
-        AND a."orgId" IS NOT DISTINCT FROM nullif(current_setting('app.printing_organization_id',true),'')
-        AND a."licenseeId" IS NOT DISTINCT FROM nullif(current_setting('app.printing_licensee_id',true),'')
-        AND a.action='PRINTER_TEST_LABEL_CONFIRMED' AND a."entityType"='Printer'
-        AND a."entityId"=p_printer_id AND a.details->>'testJobId'=substring(e."printItemId" from 12));
+    AS e(name text,"printJobId" text,"printItemId" text,"attemptId" text,"gatewayId" text)
+    WHERE e."gatewayId" IS NULL AND e."attemptId" IS NULL AND e."printJobId"=e."printItemId"
+      AND e."printItemId" ~ '^diagnostic:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      AND e.name=encode(sha256(convert_to(
+        format('["v2","%s","%s"]', e."printJobId", e."printItemId"),'UTF8')),'hex')||'.json';
   PERFORM set_config('app.printing_operation',prior_operation,true);
   SELECT coalesce(jsonb_agg(jsonb_build_object('itemId',pi.id,'sessionId',ps.id,
       'jobId',j.id,'qrCodeId',pi."qrCodeId",'entrySha256',e.sha256,'attemptId',e."attemptId") ORDER BY pi.id),'[]'::jsonb)
@@ -1221,7 +1235,6 @@ BEGIN
     set_config('app.printing_operation',prior_operation,true);
   IF jsonb_array_length(matches)+diagnostic_count+historical_count+superseded_count+gateway_entry_count<>expected_count
   THEN RAISE EXCEPTION 'UPGRADE_NO_REPLAY_MISMATCH' USING ERRCODE='42501'; END IF;
-  settled:=diagnostic_count;
 
   FOR entry IN SELECT value FROM jsonb_array_elements(matches) ORDER BY value->>'itemId' LOOP
     PERFORM set_config('app.printing_operation','printing-connector-upgrade-protect',true),
@@ -1263,7 +1276,7 @@ BEGIN
       "pipelineState"='NEEDS_OPERATOR_ACTION',"failureReason"='physical_outcome_unconfirmed',"updatedAt"=clock_timestamp()
       WHERE j.id=entry->>'jobId';
   END LOOP;
-  RETURN jsonb_build_object('protected',expected_count-settled-historical_count-superseded_count-gateway_entry_count,'settled',settled,
+  RETURN jsonb_build_object('protected',jsonb_array_length(protected_ids),'settled',settled,'retainedDiagnostics',diagnostic_count,
     'historicalReissues',historical_count,'supersededUnsubmitted',superseded_count,'gatewayJournalEntries',gateway_entry_count,
     'protectedItemIds',protected_ids,'newlyProtected',added,'journalSha256',p_journal_sha256);
 END

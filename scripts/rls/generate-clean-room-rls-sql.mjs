@@ -400,6 +400,13 @@ const printingRecoveryCentre = (terminalCertification ? recoveryCentre
   .join("\n")
   .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
   .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
+const printingUpgradePreserveUnissued = fs.readFileSync(
+  path.join(repoRoot, "scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql"), "utf8",
+).split("\n").filter((line) =>
+  !/^(SET LOCAL ROLE |RESET ROLE;|(?:GRANT|REVOKE) CREATE ON SCHEMA )/.test(line))
+  .join("\n")
+  .replaceAll("mscqr_prd_rls_phase2_app", roleNames.app)
+  .replaceAll("mscqr_prd_rls_phase2_worker", roleNames.worker);
 const printingLifecycleUpgradeAppSignatures = printingLifecycleUpgradeContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("app")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingLifecycleWorkerSignatures = printingLifecycleBaseContracts.filter((contract) => contract.security.runtimeExecuteGrantees.includes("worker")).map((contract) => `app_rls.${contract.name}(${contract.signature})`);
 const printingLifecycleBaseOwnerPrivileges = [...new Map(printingLifecycleBaseContracts.flatMap((contract) => contract.security.ownerPrivileges || []).map((entry) => [JSON.stringify(entry), entry])).values()];
@@ -3091,7 +3098,7 @@ ${printingAcceptanceRepair}
 ${printingOperatorDiagnostic}
 ${printingPriorRecovery}
 ${printingRecoveryCentre}
-${terminalCertification ? terminalPrinterAdministration : ""}
+${printingUpgradePreserveUnissued}${terminalCertification ? terminalPrinterAdministration : ""}
 ${terminalCertification ? printingTerminalReconciliation : ""}
 ${readContractSources(printingDeviceBindingContracts, [["{{APP_ROLE}}", roleNames.app]])}
 ${printingLifecycleUpgradeAppSignatures.map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${q(roleNames.app)};`).join("\n")}
