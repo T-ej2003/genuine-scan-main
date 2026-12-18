@@ -295,6 +295,19 @@ export const backfillBatchLineageFromAuditLogs = async (opts?: {
   }
 };
 
+const completeProjectedInventory = (batch: BatchWithScope, projected?: BatchInventoryCounts) => {
+  if (!projected) return null;
+  const counts = emptyCounts();
+  let total = 0;
+  for (const status of Object.keys(counts) as Array<keyof BatchInventoryCounts>) {
+    const count = projected[status];
+    if (!Number.isSafeInteger(count) || count < 0) return null;
+    counts[status] = count;
+    total += count;
+  }
+  return total === (batch._count?.qrCodes ?? batch.totalCodes) ? counts : null;
+};
+
 const buildCountMaps = async (
   batches: BatchWithScope[],
   db: CanonicalTransactionClient,
@@ -360,11 +373,17 @@ const buildCountMaps = async (
   const rollups = [] as Awaited<ReturnType<typeof readRollups>>;
   const unassignedRanges = [] as Awaited<ReturnType<typeof readUnassignedRanges>>;
   const reservableSummaryMap = new Map<string, ReservableQrCodeSummary>();
+  const countsMap = new Map<string, BatchInventoryCounts>();
   for (const batch of batches) {
-    if (batch.reservableSummary) reservableSummaryMap.set(batch.id, batch.reservableSummary);
+    if (!batch.reservableSummary) continue;
+    reservableSummaryMap.set(batch.id, batch.reservableSummary);
+    // The same scoped print-accounting projection already counted this inventory.
+    const counts = completeProjectedInventory(batch, batch.reservableSummary.statusCounts);
+    if (counts) countsMap.set(batch.id, counts);
   }
   for (const ids of chunks) {
-    rollups.push(...await readRollups(ids));
+    const rollupIds = ids.filter((id) => !countsMap.has(id));
+    if (rollupIds.length) rollups.push(...await readRollups(rollupIds));
     const parentIds = ids.filter((id) => !manufacturerBatchIds.has(id));
     // Older database revisions return only the count, so fetch any missing child summaries.
     const childIds = ids.filter((id) => manufacturerBatchIds.has(id) && !reservableSummaryMap.has(id));
@@ -376,7 +395,6 @@ const buildCountMaps = async (
     }
   }
 
-  const countsMap = new Map<string, BatchInventoryCounts>();
   for (const rollup of rollups) {
     countsMap.set(rollup.batch_id, {
       dormant: safeCount(rollup.dormant, "dormant"),
@@ -395,16 +413,8 @@ const buildCountMaps = async (
     const counts = countsMap.get(batch.id);
     if (counts && Object.values(counts).reduce((total, value) => total + value, 0) === expected) return false;
 
-    // The print accounting scan already inspected each identity in the child batch.
-    const projected = reservableSummaryMap.get(batch.id)?.statusCounts;
-    if (!projected) return true;
-    const live = emptyCounts();
-    let total = 0;
-    for (const status of Object.keys(live) as Array<keyof BatchInventoryCounts>) {
-      live[status] = safeCount(projected[status], status);
-      total += live[status];
-    }
-    if (total !== expected) return true;
+    const live = completeProjectedInventory(batch, reservableSummaryMap.get(batch.id)?.statusCounts);
+    if (!live) return true;
     countsMap.set(batch.id, live);
     return false;
   }).map((batch) => batch.id);
