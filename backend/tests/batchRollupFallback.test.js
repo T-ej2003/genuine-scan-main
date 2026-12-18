@@ -54,14 +54,19 @@ const batch = {
   const childId = "40000000-0000-4000-8000-000000000704";
   const child = { ...batch, id: childId, manufacturerId: "40000000-0000-4000-8000-000000000705", totalCodes: 1, _count: { qrCodes: 1 } };
   const calls = [];
+  const rollupCalls = [];
   let childRollup = 1;
   let childStatusCounts;
   const mixedDb = { async $queryRaw(strings, ...values) {
     const sql = strings.join("?");
-    if (sql.includes("batch_inventory_rollups")) return [batchId, childId].map((id) => ({
-      batch_id: id, dormant: id === batchId ? 140 : 0, active: 0, allocated: id === childId ? childRollup : 0,
-      activated: 0, printed: 0, redeemed: 0, blocked: 0, scanned: 0,
-    }));
+    if (sql.includes("batch_inventory_rollups")) {
+      const scopedIds = [batchId, childId].filter(id => values.at(-1).values.includes(id));
+      rollupCalls.push(scopedIds);
+      return scopedIds.map((id) => ({
+        batch_id: id, dormant: id === batchId ? 140 : 0, active: 0, allocated: id === childId ? childRollup : 0,
+        activated: 0, printed: 0, redeemed: 0, blocked: 0, scanned: 0,
+      }));
+    }
     if (sql.includes("batch_unassigned_ranges")) {
       calls.push(["parent", values]);
       return [{ batch_id: batchId, start_code: "L0011", end_code: "L0150" }];
@@ -90,6 +95,7 @@ const batch = {
   assert.deepEqual(calls.map(([operation]) => operation), ["parent", "child"], "use child status counts already computed by print accounting");
 
   calls.length = 0;
+  rollupCalls.length = 0;
   const [, inlineChild] = await enrichBatchSummaries([parent, {
     ...child,
     reservableSummary: { count: 1, startCode: "L0151", endCode: "L0151", statusCounts: childStatusCounts },
@@ -98,6 +104,26 @@ const batch = {
   assert.equal(inlineChild.printableCodes, 1);
   assert.equal(Object.hasOwn(inlineChild, "reservableSummary"), false);
   assert.deepEqual(calls.map(([operation]) => operation), ["parent"], "the same scoped child accounting is used only once");
+  assert.deepEqual(rollupCalls, [[batchId]], "only batches without complete inline inventory require rollups");
+
+  calls.length = 0;
+  rollupCalls.length = 0;
+  const [childOnly] = await enrichBatchSummaries([{
+    ...child,
+    reservableSummary: { count: 1, startCode: "L0151", endCode: "L0151", statusCounts: childStatusCounts },
+  }], mixedDb, boundary);
+  assert.deepEqual(childOnly.inventoryCounts, childStatusCounts);
+  assert.deepEqual(rollupCalls, [], "a manufacturer-only page with complete inventory skips the rollup query");
+  assert.deepEqual(calls, []);
+
+  rollupCalls.length = 0;
+  const [incompleteInline] = await enrichBatchSummaries([{
+    ...child,
+    reservableSummary: { count: 1, startCode: "L0151", endCode: "L0151", statusCounts: { ...childStatusCounts, allocated: 0 } },
+  }], mixedDb, boundary);
+  assert.deepEqual(incompleteInline.inventoryCounts, childStatusCounts);
+  assert.deepEqual(rollupCalls, [[childId]]);
+  assert.deepEqual(calls.map(([operation]) => operation), ["fallback"]);
 
   for (const statusCounts of [undefined, { ...childStatusCounts, allocated: 0 }]) {
     childStatusCounts = statusCounts;
