@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { collectAppOnlyDatabaseCatalogue, collectAppOnlyDatabaseCatalogueRows } from "../aws/production-app-only-database-verifier.mjs";
-import { createAppOnlyRequirements, assertAppOnlyRequirements, compareAppOnlyRequirements } from "../aws/production-app-only-requirements.mjs";
+import { appOnlyRequirementIdentity, createAppOnlyRequirements, assertAppOnlyRequirements, compareAppOnlyRequirements } from "../aws/production-app-only-requirements.mjs";
 import { assertAppOnlyCandidateAncestor } from "../aws/produce-production-app-only-requirements.mjs";
 import { createLiveSecurityRebaselineInventory, createSecurityRebaselineInventory, diffSecurityRebaselineInventories, SECURITY_REBASELINE_COVERAGE, SECURITY_REBASELINE_NORMALIZED_COLLECTIONS } from "../aws/production-security-rebaseline-inventory.mjs";
 import { writeStageBPrivateFileExclusive } from "../aws/stage-b-artifact-contract.mjs";
@@ -358,7 +358,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
       const recoveryFingerprint = (objects) => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRecovery = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
-        `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified printing recovery successor");
+        `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified catalogue transition");
       // Prove the stopped-upgrade delta separately before reconstructing the
       // frozen printing catalogue transitions below.
       const bindingName = "printing_upgrade_device_binding";
@@ -366,8 +366,57 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const bindingInverse = readSuccessorPackage("rollback", root, "connector-stopped-upgrade-pr912");
       const preserveForward = readSuccessorPackage("forward", root, "connector-upgrade-preserve-unissued");
       const preserveRollback = readSuccessorPackage("rollback", root, "connector-upgrade-preserve-unissued");
-      const preserveCandidate = await readRecoveryCatalogue();
+      // Undo only the reviewed Batch routine before entering the frozen successor chain.
+      const batchReviewPath = path.join(root, "documents/security/rls-program/batch-reservable-scope-review");
+      const batchIdentity = "app_rls.batch_reservable_qr_summaries(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, batch_ids text[])";
+      const batchSignature = "app_rls.batch_reservable_qr_summaries(text,text,text,text,text,text[])";
+      const batchChange = (direction) => {
+        const manifest = JSON.parse(fs.readFileSync(path.join(batchReviewPath, `${direction}.manifest.json`), "utf8"));
+        const sql = fs.readFileSync(path.join(batchReviewPath, `${direction}.sql`), "utf8");
+        assert.equal(manifest.evidenceKind, "DISPOSABLE_RLS_SUCCESSOR_REHEARSAL");
+        assert.equal(manifest.productionAuthorized, false);
+        assert.equal(manifest.identity, batchSignature);
+        assert.equal(manifest.direction, direction);
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256);
+        return { manifest, statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;", sql, "RESET ROLE;"] };
+      };
+      const batchForward = batchChange("forward"), batchRollback = batchChange("rollback");
+      assert.deepEqual(batchForward.manifest.before, batchRollback.manifest.after);
+      assert.deepEqual(batchForward.manifest.after, batchRollback.manifest.before);
+      const batchCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      applyRecovery(batchRollback);
+      const batchPredecessorCatalogue = await collectCatalogueRows(verifier);
+      const preserveCandidate = hashProductionRlsCatalogue(batchPredecessorCatalogue);
       assert.deepEqual(recoveryFingerprint(preserveCandidate), preserveForward.manifest.after);
+      for (const collection of ["tables", "policies", "schemas", "roles"]) {
+        assert.deepEqual(batchCandidate[collection], preserveCandidate[collection]);
+      }
+      const isBatchRoutine = row => row.identity === batchIdentity;
+      assert.deepEqual(batchCandidate.routines.filter(row => !isBatchRoutine(row)),
+        preserveCandidate.routines.filter(row => !isBatchRoutine(row)));
+      const batchRoutine = (catalogue, expectedDefinitionSha256) => {
+        const routines = catalogue.securityRoutines.filter(row => appOnlyRequirementIdentity("routines", row) === batchIdentity);
+        assert.equal(routines.length, 1);
+        const [{ definition, body, ...metadata }] = routines;
+        assert.equal(crypto.createHash("sha256").update(definition).digest("hex"), expectedDefinitionSha256);
+        return metadata;
+      };
+      assert.deepEqual(batchRoutine(candidateCatalogue, batchForward.manifest.after.functionDefinitionSha256),
+        batchRoutine(batchPredecessorCatalogue, batchForward.manifest.before.functionDefinitionSha256));
+      assert.notDeepEqual(batchCandidate.routines.find(isBatchRoutine), preserveCandidate.routines.find(isBatchRoutine));
+      assert.throws(() => applyRecovery(batchForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), preserveCandidate);
+      applyRecovery(batchForward);
+      assert.deepEqual(await readRecoveryCatalogue(), batchCandidate);
+      applyRecovery(batchForward);
+      assert.deepEqual(await readRecoveryCatalogue(), batchCandidate);
+      applyRecovery(batchRollback);
+      assert.deepEqual(await readRecoveryCatalogue(), preserveCandidate);
+      t.diagnostic(JSON.stringify({ batchReservableScopeDelta: { routine: batchSignature,
+        before: recoveryFingerprint(preserveCandidate), after: recoveryFingerprint(batchCandidate),
+        forward: true, inverse: true, repeatedForward: true, injectedRollback: true,
+      } }));
+
       applyRecovery(preserveRollback);
       const preservedPredecessor = await readRecoveryCatalogue();
       assert.deepEqual(recoveryFingerprint(preservedPredecessor), preserveForward.manifest.before);
@@ -485,6 +534,12 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, candidateRequirements);
+      assert.equal(batchPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.equal(batchPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
+      assert.deepEqual(classifyProductionRlsCatalogue(preserveCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [batchIdentity],
+      });
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
         catalogue, repositoryRoot: root, packageChecksums });
       assert.equal(securityRebaselineCanonical.protectedMainSha, sourceSha);
