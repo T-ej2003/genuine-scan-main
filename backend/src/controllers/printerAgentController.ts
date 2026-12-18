@@ -494,29 +494,16 @@ export const printerConnectionEvents = async (req: AuthRequest, res: Response) =
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
 
-    const sendSnapshot = async (reason: string) => {
-      const status = await readPrinterStatus(req);
-      writeSseRealtimeEnvelope(res, {
-        channel: "printer",
-        type: "snapshot",
-        payload: {
-          reason,
-          status,
-          serverTime: new Date().toISOString(),
-        },
-      });
-    };
-
-    await sendSnapshot("initial");
     let closed = false;
     let refreshing = false;
-    let pendingReason: "changed" | "periodic" | null = null;
-    const publishSnapshot = async (reason: "changed" | "periodic") => {
+    let pendingReason: "initial" | "changed" | "periodic" | null = null;
+    const publishSnapshot = async (reason: NonNullable<typeof pendingReason>) => {
+      if (closed) return;
       pendingReason = reason;
-      if (refreshing || closed) return;
+      if (refreshing) return;
       refreshing = true;
       try {
-        // Changes during a read need one fresh projection, and must supersede that read.
+        // Supersede an in-flight read and perform one fresh projection for the latest trigger.
         while (pendingReason && !closed && !res.writableEnded) {
           const nextReason = pendingReason;
           pendingReason = null;
@@ -526,26 +513,23 @@ export const printerConnectionEvents = async (req: AuthRequest, res: Response) =
           writeSseRealtimeEnvelope(res, { channel: "printer", type: "snapshot",
             payload: { reason: nextReason, status, serverTime }, occurredAt: serverTime });
         }
-      } catch {
+      } catch (error) {
+        if (reason === "initial") throw error;
         closed = true;
         if (!res.writableEnded) req.destroy();
       } finally {
         refreshing = false;
       }
     };
+    await publishSnapshot("initial");
     const off = onPrinterConnectionEvent((event) => {
       if (event.userId === req.user!.userId) void publishSnapshot("changed");
     });
 
     const keepAlive = setInterval(() => {
       const nowIso = new Date().toISOString();
-      writeSseRealtimeEnvelope(res, {
-        channel: "printer",
-        type: "keepalive",
-        payload: {
-          serverTime: nowIso,
-          signature: sseKeepaliveSignature(req.user!.userId, nowIso),
-        },
+      writeSseRealtimeEnvelope(res, { channel: "printer", type: "keepalive",
+        payload: { serverTime: nowIso, signature: sseKeepaliveSignature(req.user!.userId, nowIso) },
         occurredAt: nowIso,
       });
       void publishSnapshot("periodic");
