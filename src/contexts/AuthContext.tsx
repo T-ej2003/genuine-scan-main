@@ -91,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastRefreshAttemptAtRef = useRef(0);
   const lastRefreshSuccessAtRef = useRef(0);
   const refreshCooldownUntilRef = useRef(0);
+  const terminalRestoreTargetRef = useRef<string | null>(null);
   const sessionGenerationRef = useRef(0);
   const scopeRetryRef = useRef<number | null>(null);
   const bootstrapRetryRef = useRef<number | null>(null);
@@ -128,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     sessionGenerationRef.current += 1;
+    terminalRestoreTargetRef.current = null;
     transientRestoreRef.current = false;
     bootstrapRetryCountRef.current = 0;
     refreshCooldownUntilRef.current = 0;
@@ -145,6 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     sessionGenerationRef.current += 1;
+    terminalRestoreTargetRef.current = null;
     transientRestoreRef.current = false;
     bootstrapRetryCountRef.current = 0;
     refreshCooldownUntilRef.current = 0;
@@ -212,6 +215,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           continue;
         }
         if ((attempt === refreshSession && res?.status === 401) || res?.code === "AUTH_SCOPE_UNAVAILABLE") {
+          terminalRestoreTargetRef.current = navigationTarget;
           clearSession();
           return;
         }
@@ -303,7 +307,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (!shouldBootstrapCurrentUser(location.pathname)) {
+    if (terminalRestoreTargetRef.current !== navigationTarget) terminalRestoreTargetRef.current = null;
+    // Clearing the user after terminal rejection reruns this effect on the same route.
+    if (!shouldBootstrapCurrentUser(location.pathname) || (!user && terminalRestoreTargetRef.current === navigationTarget)) {
       setIsLoading(false);
       setValidatedTarget(navigationTarget);
       setNavigationCheckInFlight(false);
