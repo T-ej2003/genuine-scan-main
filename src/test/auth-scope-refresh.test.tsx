@@ -36,13 +36,15 @@ function NavigationProbe() {
   return <div><span data-testid="auth-loading">{auth.isLoading ? "loading" : "ready"}</span>
     <span data-testid="navigation-pending">{String(auth.navigationValidationPending)}</span>
     <span>{auth.user?.id || "signed-out"}</span>
-    <button onClick={() => navigate("/batches")}>Open batches</button></div>;
+    <button onClick={() => navigate("/batches")}>Open batches</button>
+    <button onClick={() => navigate("/dashboard")}>Open dashboard</button></div>;
 }
 const mount = () => render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><Probe /></AuthProvider></MemoryRouter>);
 
 describe("auth scope refresh", () => {
   beforeEach(() => {
-    vi.mocked(apiClient.getCurrentUser).mockResolvedValue({ success: false, status: 401 } as any);
+    vi.mocked(apiClient.getCurrentUser).mockReset().mockResolvedValue({ success: false, status: 401 });
+    vi.mocked(apiClient.refreshSession).mockReset().mockResolvedValue({ success: false, status: 401 });
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); scope = "initial"; ready = true; });
 
@@ -75,6 +77,7 @@ describe("auth scope refresh", () => {
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
     expect(screen.getByTestId("auth-loading")).toHaveTextContent("ready");
+    await waitFor(() => expect(apiClient.refreshSession).toHaveBeenCalledTimes(2));
     await act(async () => { resolveRefresh({ success: true, data: { user } }); });
   });
 
@@ -106,9 +109,17 @@ describe("auth scope refresh", () => {
     render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><NavigationProbe /></AuthProvider></MemoryRouter>);
     await screen.findByText("actor");
     now += 61_000;
-    fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open batches" })); });
     await screen.findByText("signed-out");
     expect(screen.getByTestId("auth-loading")).toHaveTextContent("ready");
+    expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2);
+    expect(apiClient.refreshSession).toHaveBeenCalledTimes(2);
+
+    vi.mocked(apiClient.getCurrentUser).mockResolvedValue({ success: true, data: { user } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open dashboard" })); });
+    expect(screen.getByText("actor")).toBeInTheDocument();
+    expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(3);
+    expect(apiClient.refreshSession).toHaveBeenCalledTimes(2);
   });
 
   it("adopts a completed implicit refresh without starting another session request", async () => {
