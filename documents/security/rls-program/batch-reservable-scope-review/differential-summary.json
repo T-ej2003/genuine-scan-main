@@ -1,0 +1,19 @@
+{
+  "engineMajor": 18,
+  "comparisons": {
+    "acceptedIdCombinations": 2,
+    "rejectedIdCombinations": 11
+  },
+  "predecessor": {
+    "batch": "application-path-certified",
+    "workflowsApplicationPathCertified": 7,
+    "greenDatabaseResidueCount": 0,
+    "managedRoleResidueCount": 0
+  },
+  "candidate": {
+    "batch": "application-path-certified",
+    "workflowsApplicationPathCertified": 7,
+    "greenDatabaseResidueCount": 0,
+    "managedRoleResidueCount": 0
+  }
+}

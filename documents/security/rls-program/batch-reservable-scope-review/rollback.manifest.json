@@ -1,0 +1,27 @@
+{
+  "evidenceKind": "DISPOSABLE_RLS_SUCCESSOR_REHEARSAL",
+  "postgresVersion": "18.4",
+  "productionAuthorized": false,
+  "identity": "app_rls.batch_reservable_qr_summaries(text,text,text,text,text,text[])",
+  "direction": "rollback",
+  "before": {
+    "functionDefinitionSha256": "74732065b6c2b5a6a0a1ff721a0e82e5eeebc38ec09f688a7f2db83aded712f9",
+    "sourceContractSha256": "577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+  },
+  "after": {
+    "functionDefinitionSha256": "c87c38b6dabe899ccc8ee7b32bf2ad82723f55cc0ef14fcf1779bb87d2607bf2",
+    "sourceContractSha256": "19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b"
+  },
+  "sqlSha256": "7135e6f63f63f12720583e6d4cc42867fb57bb9f95b296b944f124087a39c46c",
+  "unchanged": {
+    "owner": "mscqr_rls_cert_owner",
+    "acl": "{mscqr_rls_cert_owner=X/mscqr_rls_cert_owner,mscqr_rls_cert_auth_owner=X/mscqr_rls_cert_owner}",
+    "security_definer": false,
+    "settings": [
+      "search_path=pg_catalog, app_rls",
+      "jit=off"
+    ],
+    "volatility": "v"
+  },
+  "publicPolicyInventoryDigest": "8bb3257db4ef5bc01c66bb2c1384ef66"
+}

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
-const { PrismaClient } = require("@prisma/client");
+const { createHash, randomUUID } = require("node:crypto");
+const { Prisma, PrismaClient } = require("@prisma/client");
 
 const enabled = process.env.MSCQR_BATCH_OPERATIONAL_POSTGRES18_TEST === "true";
 const confirmed = process.env.MSCQR_BATCH_OPERATIONAL_POSTGRES18_CONFIRM ===
@@ -405,6 +405,54 @@ const main = async () => {
     ]);
     assert(!expectSuccess(concurrent[0], "concurrent tenant read").data.some(row => row.id === ids.foreign));
     assert.deepEqual(expectSuccess(concurrent[1], "concurrent manufacturer read").data.map(row => row.id), [ids.foreign, ids.childA]);
+
+    const unrelatedId = randomUUID();
+    await bootstrap.batch.create({ data: {
+      id: unrelatedId, name: "Separate allocation family", licenseeId: ids.licenseeA, manufacturerId: ids.manufacturerA,
+      startCode: "BOR-UNRELATED", endCode: "BOR-UNRELATED", totalCodes: 1,
+    } });
+    const readReservable = (batchIds, auditId, requestId, focusBatchId = null, wrongFingerprint = false) =>
+      prisma.$transaction(async (tx) => {
+        const route = focusBatchId ? "GET /api/qr/batches/:id/allocation-map" : "GET /api/qr/batches";
+        const candidates = batchIds === null ? Prisma.sql`NULL::text[]`
+          : batchIds.length ? Prisma.sql`ARRAY[${Prisma.join(batchIds)}]::text[]` : Prisma.sql`ARRAY[]::text[]`;
+        const [{ scope_fingerprint: scope }] = await tx.$queryRaw`
+          SELECT scope_fingerprint FROM app_rls.batch_operational_scope(
+            ${capabilities.manufacturer}, 'batch-operational-read', ${requestId}, ${auditId},
+            ${ids.licenseeA}, ${route}, ${focusBatchId})`;
+        return tx.$queryRaw`
+          SELECT batch_id FROM app_rls.batch_reservable_qr_summaries(
+            ${capabilities.manufacturer}, 'batch-operational-read', ${requestId}, ${auditId},
+            ${ids.licenseeA}, ${route}, ${focusBatchId}, ${wrongFingerprint ? "0".repeat(32) : scope}, ${candidates})`;
+      });
+    try {
+      const owned = await readReservable([ids.childA, unrelatedId], randomUUID(), success("batch-pg-guard-owned"));
+      assert.deepEqual(owned.map(({ batch_id }) => batch_id).sort(), [ids.childA, unrelatedId].sort());
+      const family = await readReservable([ids.source, ids.childA, ids.childB], randomUUID(), success("batch-pg-guard-family"), ids.childA);
+      assert.deepEqual(family.map(({ batch_id }) => batch_id).sort(), [ids.source, ids.childA, ids.childB]);
+      const deniedArrays = [
+        { label: "foreign-tenant", batchIds: [ids.childA, ids.foreign] },
+        { label: "unowned-parent", batchIds: [ids.childA, ids.source] },
+        { label: "unowned-sibling", batchIds: [ids.childA, ids.childB] },
+        { label: "other-family", batchIds: [ids.childA, unrelatedId], focus: ids.childA },
+        { label: "duplicate", batchIds: [ids.childA, ids.childA] },
+        { label: "empty", batchIds: [] },
+        { label: "null-array", batchIds: null },
+        { label: "null-member", batchIds: [ids.childA, null] },
+        { label: "malformed", batchIds: [ids.childA, "invalid"] },
+        { label: "missing", batchIds: [ids.childA, randomUUID()] },
+        { label: "fingerprint", batchIds: [ids.childA], wrongFingerprint: true },
+      ];
+      for (const { label, batchIds, focus, wrongFingerprint } of deniedArrays) {
+        const auditId = randomUUID();
+        await assert.rejects(readReservable(batchIds, auditId, `batch-pg-guard-${label}`, focus, wrongFingerprint),
+          /batch operational access denied/i, `${label} must fail closed`);
+        assert.equal(await bootstrap.auditLog.findUnique({ where: { id: auditId } }), null,
+          `${label} must roll back success attribution`);
+      }
+    } finally {
+      await bootstrap.batch.delete({ where: { id: unrelatedId } });
+    }
 
     const auditRows = await bootstrap.auditLog.findMany({
       where: { action: "BATCH_OPERATIONAL_READ" },
