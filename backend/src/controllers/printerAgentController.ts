@@ -73,12 +73,6 @@ const heartbeatSchema = z.object({
   calibrationProfile: boundedJsonSchema({ maxDepth: 4, maxKeys: 60, maxArrayLength: 40 }).optional(),
 }).strict();
 
-const sseKeepaliveSignature = (userId: string, nowIso: string) => {
-  const secret = getPrinterSseSignSecret();
-  const payload = `${userId}|${nowIso}`;
-  return hmacSha256Hex(payload, secret);
-};
-
 const isRecoverableHeartbeatStorageError = (error: unknown) => {
   if (isPrismaMissingTableError(error, ["printerregistration", "printerattestation"])) {
     return true;
@@ -483,66 +477,66 @@ export const getPrinterConnectionStatus = async (req: AuthRequest, res: Response
   }
 };
 
-export const printerConnectionEvents = async (req: AuthRequest, res: Response) => {
-  try {
-    if (!req.user || !isManufacturerRole(req.user.role)) {
-      return res.status(403).json({ success: false, error: "Access denied" });
-    }
-
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders?.();
-
-    let closed = false;
-    let refreshing = false;
-    let pendingReason: "initial" | "changed" | "periodic" | null = null;
-    const publishSnapshot = async (reason: NonNullable<typeof pendingReason>) => {
-      if (closed) return;
-      pendingReason = reason;
-      if (refreshing) return;
-      refreshing = true;
-      try {
-        // Supersede an in-flight read and perform one fresh projection for the latest trigger.
-        while (pendingReason && !closed && !res.writableEnded) {
-          const nextReason = pendingReason;
-          pendingReason = null;
-          const status = await readPrinterStatus(req);
-          if (pendingReason || closed || res.writableEnded) continue;
-          const serverTime = new Date().toISOString();
-          writeSseRealtimeEnvelope(res, { channel: "printer", type: "snapshot",
-            payload: { reason: nextReason, status, serverTime }, occurredAt: serverTime });
-        }
-      } catch (error) {
-        if (reason === "initial") throw error;
-        closed = true;
-        if (!res.writableEnded) req.destroy();
-      } finally {
-        refreshing = false;
-      }
-    };
-    await publishSnapshot("initial");
-    const off = onPrinterConnectionEvent((event) => {
-      if (event.userId === req.user!.userId) void publishSnapshot("changed");
-    });
-
-    const keepAlive = setInterval(() => {
-      const nowIso = new Date().toISOString();
-      writeSseRealtimeEnvelope(res, { channel: "printer", type: "keepalive",
-        payload: { serverTime: nowIso, signature: sseKeepaliveSignature(req.user!.userId, nowIso) },
-        occurredAt: nowIso,
-      });
-      void publishSnapshot("periodic");
-    }, 20_000);
-
-    req.on("close", () => {
-      closed = true;
-      clearInterval(keepAlive);
-      off();
-      res.end();
-    });
-  } catch (error) {
-    console.error("printerConnectionEvents error:", error);
-    return res.status(500).end();
+export const printerConnectionEvents = (req: AuthRequest, res: Response) => {
+  if (!req.user || !isManufacturerRole(req.user.role)) {
+    return res.status(403).json({ success: false, error: "Access denied" });
   }
+  const ended = () => res.destroyed || res.writableEnded;
+  if (ended()) return;
+  const userId = req.user.userId;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let keepAlive: ReturnType<typeof setInterval> | undefined;
+  let off: (() => void) | undefined;
+  res.once("close", () => {
+    clearTimeout(deadline);
+    clearInterval(keepAlive);
+    off?.();
+  });
+  // Keepalives and superseded reads cannot renew readiness.
+  const startDeadline = () => setTimeout(() => res.destroy(), 30_000);
+  let refreshing = false;
+  let pendingReason: "initial" | "changed" | "periodic" | null = null;
+  const publishSnapshot = async (reason: NonNullable<typeof pendingReason>) => {
+    if (ended()) return;
+    pendingReason = reason;
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      while (pendingReason && !ended()) {
+        const nextReason = pendingReason;
+        pendingReason = null;
+        const status = await readPrinterStatus(req);
+        if (pendingReason || ended()) continue;
+        clearTimeout(deadline);
+        deadline = startDeadline();
+        const serverTime = new Date().toISOString();
+        writeSseRealtimeEnvelope(res, { channel: "printer", type: "snapshot",
+          payload: { reason: nextReason, status, serverTime }, occurredAt: serverTime });
+      }
+    } catch (error) {
+      if (!ended()) {
+        console.error("printerConnectionEvents error:", error);
+        res.destroy();
+      }
+    } finally {
+      refreshing = false;
+    }
+  };
+  deadline = startDeadline();
+  off = onPrinterConnectionEvent((event) => {
+    if (event.userId === userId) void publishSnapshot("changed");
+  });
+  keepAlive = setInterval(() => {
+    if (ended()) return;
+    const serverTime = new Date().toISOString();
+    const signature = hmacSha256Hex(`${userId}|${serverTime}`, getPrinterSseSignSecret());
+    writeSseRealtimeEnvelope(res, { channel: "printer", type: "keepalive",
+      payload: { serverTime, signature }, occurredAt: serverTime });
+    void publishSnapshot("periodic");
+  }, 20_000);
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+  return publishSnapshot("initial");
 };
