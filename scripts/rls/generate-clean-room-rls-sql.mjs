@@ -1597,10 +1597,31 @@ $function$;
 CREATE FUNCTION app_rls.batch_reservable_qr_summaries(audit_id text,requested_licensee_id text,route_surface text,focus_batch_id text,expected_scope_fingerprint text,batch_ids text[])
 RETURNS TABLE(batch_id text,item_count bigint,start_code text,end_code text,accounting jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,app_rls SET jit=off AS $function$
-DECLARE fingerprint text;
+DECLARE
+  fingerprint text;
+  focus_id text := NULLIF(btrim(focus_batch_id),'');
+  allowed_count bigint;
 BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
-  IF ${batchOperationalArrayGuardSql} THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+  IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR batch_ids IS NULL OR cardinality(batch_ids) NOT BETWEEN 1 AND 500
+     OR cardinality(batch_ids)<>(SELECT count(DISTINCT id) FROM unnest(batch_ids) id)
+     OR EXISTS (SELECT 1 FROM unnest(batch_ids) id
+       WHERE id IS NULL OR id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+  THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+
+  IF focus_id IS NULL THEN
+    SELECT count(*) INTO allowed_count FROM public.${q("Batch")} b
+    WHERE b.${q("id")}=ANY(batch_ids) AND ${batchOperationalListBatchScope("b")};
+  ELSE
+    WITH focus AS MATERIALIZED (
+      SELECT f.${q("licenseeId")},coalesce(f.${q("rootBatchId")},f.${q("parentBatchId")},f.${q("id")}) AS source_id
+      FROM public.${q("Batch")} f WHERE f.${q("id")}=focus_id AND ${batchOperationalListBatchScope("f")}
+    )
+    SELECT count(*) INTO allowed_count FROM public.${q("Batch")} b JOIN focus f ON b.${q("licenseeId")}=f.${q("licenseeId")}
+    WHERE b.${q("id")}=ANY(batch_ids)
+      AND (b.${q("id")}=f.source_id OR b.${q("parentBatchId")}=f.source_id OR b.${q("rootBatchId")}=f.source_id);
+  END IF;
+  IF allowed_count<>cardinality(batch_ids) THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   RETURN QUERY
   SELECT ids.id,count(*) FILTER (WHERE available),min(serial) FILTER (WHERE available),max(serial) FILTER (WHERE available),
     jsonb_build_object(

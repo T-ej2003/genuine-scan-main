@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b'
+    AND source_contract_sha256='577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:19a6345b8ea2312d223e09b553ef061fc47c03b6e750856802d3cb296098364b')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -660,12 +660,47 @@ $function$;
 CREATE FUNCTION app_rls.batch_reservable_qr_summaries(audit_id text,requested_licensee_id text,route_surface text,focus_batch_id text,expected_scope_fingerprint text,batch_ids text[])
 RETURNS TABLE(batch_id text,item_count bigint,start_code text,end_code text,accounting jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,app_rls SET jit=off AS $function$
-DECLARE fingerprint text;
+DECLARE
+  fingerprint text;
+  focus_id text := NULLIF(btrim(focus_batch_id),'');
+  allowed_count bigint;
 BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
   IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR batch_ids IS NULL OR cardinality(batch_ids) NOT BETWEEN 1 AND 500
      OR cardinality(batch_ids)<>(SELECT count(DISTINCT id) FROM unnest(batch_ids) id)
-     OR EXISTS (SELECT 1 FROM unnest(batch_ids) id WHERE id IS NULL OR NOT app_rls.batch_operational_batch_allowed(id,focus_batch_id)) THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+     OR EXISTS (SELECT 1 FROM unnest(batch_ids) id
+       WHERE id IS NULL OR id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+  THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
+
+  IF focus_id IS NULL THEN
+    SELECT count(*) INTO allowed_count FROM public."Batch" b
+    WHERE b."id"=ANY(batch_ids) AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
+  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
+  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
+  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
+  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
+    AND scope_ml."licenseeId"=b."licenseeId"
+    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+    AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
+)));
+  ELSE
+    WITH focus AS MATERIALIZED (
+      SELECT f."licenseeId",coalesce(f."rootBatchId",f."parentBatchId",f."id") AS source_id
+      FROM public."Batch" f WHERE f."id"=focus_id AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND f."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND f."manufacturerId"=app_rls.current_user_id() AND EXISTS (
+  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
+  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
+  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
+  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
+    AND scope_ml."licenseeId"=f."licenseeId"
+    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+    AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
+)))
+    )
+    SELECT count(*) INTO allowed_count FROM public."Batch" b JOIN focus f ON b."licenseeId"=f."licenseeId"
+    WHERE b."id"=ANY(batch_ids)
+      AND (b."id"=f.source_id OR b."parentBatchId"=f.source_id OR b."rootBatchId"=f.source_id);
+  END IF;
+  IF allowed_count<>cardinality(batch_ids) THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   RETURN QUERY
   SELECT ids.id,count(*) FILTER (WHERE available),min(serial) FILTER (WHERE available),max(serial) FILTER (WHERE available),
     jsonb_build_object(
