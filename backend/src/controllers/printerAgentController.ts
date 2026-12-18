@@ -508,18 +508,33 @@ export const printerConnectionEvents = async (req: AuthRequest, res: Response) =
     };
 
     await sendSnapshot("initial");
-    let changeGeneration = 0;
-    const publishSnapshot = (reason: string) => {
-      const generation = ++changeGeneration;
-      void readPrinterStatus(req).then((status) => {
-        if (generation !== changeGeneration || res.writableEnded) return;
-        const serverTime = new Date().toISOString();
-        writeSseRealtimeEnvelope(res, { channel: "printer", type: "snapshot",
-          payload: { reason, status, serverTime }, occurredAt: serverTime });
-      }).catch(() => { if (!res.writableEnded) req.destroy(); });
+    let closed = false;
+    let refreshing = false;
+    let pendingReason: "changed" | "periodic" | null = null;
+    const publishSnapshot = async (reason: "changed" | "periodic") => {
+      pendingReason = reason;
+      if (refreshing || closed) return;
+      refreshing = true;
+      try {
+        // Changes during a read need one fresh projection, and must supersede that read.
+        while (pendingReason && !closed && !res.writableEnded) {
+          const nextReason = pendingReason;
+          pendingReason = null;
+          const status = await readPrinterStatus(req);
+          if (pendingReason || closed || res.writableEnded) continue;
+          const serverTime = new Date().toISOString();
+          writeSseRealtimeEnvelope(res, { channel: "printer", type: "snapshot",
+            payload: { reason: nextReason, status, serverTime }, occurredAt: serverTime });
+        }
+      } catch {
+        closed = true;
+        if (!res.writableEnded) req.destroy();
+      } finally {
+        refreshing = false;
+      }
     };
     const off = onPrinterConnectionEvent((event) => {
-      if (event.userId === req.user!.userId) publishSnapshot("changed");
+      if (event.userId === req.user!.userId) void publishSnapshot("changed");
     });
 
     const keepAlive = setInterval(() => {
@@ -533,10 +548,11 @@ export const printerConnectionEvents = async (req: AuthRequest, res: Response) =
         },
         occurredAt: nowIso,
       });
-      publishSnapshot("periodic");
+      void publishSnapshot("periodic");
     }, 20_000);
 
     req.on("close", () => {
+      closed = true;
       clearInterval(keepAlive);
       off();
       res.end();

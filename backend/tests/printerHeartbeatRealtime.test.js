@@ -15,6 +15,8 @@ const status = { connected: false, trusted: true, eligibleForPrinting: false };
 let storageFails = false;
 let projectionFails = false;
 let connectionListener;
+let pendingRead;
+let projectionReads = 0;
 mock("services/manufacturerScopeService", {});
 mock("services/printerConnectionService", {
   emitConnectionEvent: (event) => { order.push("event"); assert.equal(event.userId, "maker-fixture"); assert.deepEqual(event.status, status); },
@@ -37,7 +39,9 @@ mock("rls-waves/session-c/c02/printingLifecycleRepository", {
     assert.equal(operation, "PRINTER_STATUS");
     assert.equal(subjectId, "maker-fixture");
     if (projectionFails) throw new Error("fixture status unavailable");
-    order.push("readback"); return status;
+    projectionReads++;
+    order.push("readback");
+    return pendingRead ? pendingRead() : status;
   },
 });
 const signing = require(path.join(dist, "services/printerAgentSigningService"));
@@ -96,5 +100,41 @@ test("event stream revalidates persisted readiness periodically and after a loca
     projectionFails = false;
     global.setInterval = originalSetInterval;
     global.clearInterval = originalClearInterval;
+  }
+});
+
+
+test("event stream queues one fresh read when several changes arrive during a read", async () => {
+  let close;
+  const writes = [];
+  const req = { user: { userId: "maker-fixture", role: "MANUFACTURER_ADMIN" },
+    databaseSessionCapability: "fixture-capability", requestId: "fixture-request",
+    on(name, handler) { if (name === "close") close = handler; },
+    destroy() { close(); } };
+  const res = { writableEnded: false, setHeader() {}, flushHeaders() {},
+    write(chunk) { writes.push(chunk); }, end() { this.writableEnded = true; } };
+  const snapshots = () => writes.filter(chunk => chunk.startsWith("data: "))
+    .map(chunk => JSON.parse(chunk.slice(6))).filter(envelope => envelope.type === "snapshot");
+  let release;
+  const olderRead = new Promise(resolve => { release = resolve; });
+  const changed = () => connectionListener({ userId: "maker-fixture" });
+  try {
+    await printerConnectionEvents(req, res);
+    const initialReads = projectionReads;
+    pendingRead = () => olderRead;
+    changed();
+    changed();
+    changed();
+    assert.equal(projectionReads - initialReads, 1, "only one read starts during the change burst");
+    pendingRead = () => ({ ...status, eligibleForPrinting: false });
+    release({ ...status, eligibleForPrinting: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(projectionReads - initialReads, 2, "one trailing read uses the latest state");
+    assert.equal(snapshots().length, 2, "the superseded read never publishes");
+    assert.equal(snapshots().at(-1).payload.status.eligibleForPrinting, false);
+  } finally {
+    release(status);
+    pendingRead = undefined;
+    close?.();
   }
 });
