@@ -79,3 +79,34 @@ it("keeps no-scope state when a previous brand request rejects and preserves lic
   await waitFor(() => expect(apiClient.getBatches).toHaveBeenCalledWith({ licenseeId: "tenant-own", limit: 100, offset: 0 }));
   await waitFor(() => expect(licenseeAdmin.result.current.loading).toBe(false));
 });
+
+it("loads the manufacturer directory only when allocation has a source batch in the current brand", async () => {
+  vi.mocked(apiClient.getBatches).mockResolvedValue({ success: true, data: [], meta: { total: 0, limit: 100, offset: 0 } });
+  vi.mocked(apiClient.getManufacturers).mockResolvedValue({ success: true, data: [], meta: { total: 0, limit: 100, offset: 0 } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result, rerender } = renderHook(({ scope }) => useBatchOperationsController({
+    role: "licensee_admin", userLicenseeId: scope, searchParams: new URLSearchParams(),
+    canAssignManufacturer: true, canDelete: false, toast: vi.fn(),
+    progress: { start: vi.fn(), close: vi.fn(), complete: vi.fn().mockResolvedValue(undefined) },
+  }), { wrapper, initialProps: { scope: "tenant-own" } });
+  await waitFor(() => expect(apiClient.getBatches).toHaveBeenCalledTimes(1));
+  expect(apiClient.getManufacturers).toHaveBeenCalledTimes(0);
+
+  const source = {
+    id: "source", name: "Source", licenseeId: "tenant-own", startCode: "1",
+    endCode: "1", totalCodes: 1, printedAt: null, createdAt: "2026-01-01T00:00:00Z",
+  };
+  act(() => result.current.setAssignBatch(source));
+  await waitFor(() => expect(apiClient.getManufacturers).toHaveBeenCalledTimes(1));
+  expect(apiClient.getManufacturers).toHaveBeenLastCalledWith({ licenseeId: "tenant-own", includeInactive: false, limit: 100, offset: 0 });
+
+  rerender({ scope: "tenant-other" });
+  await waitFor(() => expect(apiClient.getBatches).toHaveBeenCalledTimes(2));
+  expect(result.current.manufacturers).toEqual([]);
+  expect(apiClient.getManufacturers).toHaveBeenCalledTimes(1);
+
+  act(() => result.current.setAssignBatch({ ...source, licenseeId: "tenant-other" }));
+  await waitFor(() => expect(apiClient.getManufacturers).toHaveBeenCalledTimes(2));
+  expect(apiClient.getManufacturers).toHaveBeenLastCalledWith({ licenseeId: "tenant-other", includeInactive: false, limit: 100, offset: 0 });
+});

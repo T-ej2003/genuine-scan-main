@@ -28,7 +28,7 @@ export function useBatches(licenseeId?: string, enabled = true, offset = 0) {
 
 export function useAssignableManufacturers(licenseeId?: string, enabled = true, offset = 0) {
   return useQuery({
-    queryKey: [...queryKeys.batches.manufacturers(licenseeId), offset],
+    queryKey: [...queryKeys.batches.manufacturers(licenseeId), offset, getRequestCoordinatorScope()],
     enabled,
     queryFn: async () => {
       const response = await apiClient.getManufacturers({ licenseeId, includeInactive: false, limit: 100, offset });
