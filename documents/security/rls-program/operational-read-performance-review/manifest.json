@@ -1,0 +1,23 @@
+{
+  "evidenceKind": "DISPOSABLE_RLS_SUCCESSOR_REHEARSAL",
+  "productionAuthorized": false,
+  "postgresVersion": "18.6",
+  "sourceContractSha256": {
+    "before": "577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0",
+    "after": "c2908f5113bd4d810bbb3002210e4d70ec4cf46b6a533f620279b3647e627d53"
+  },
+  "routines": {
+    "app_rls.batch_scope_fingerprint(requested_licensee_id text, route_surface text, focus_batch_id text)": {
+      "after": "a0fc608c8f6a8476f47dcd61333579e728412f72ca7d699fcd7269e28ea9f081",
+      "before": "f6d7e1b2edb80c3d72ed8aaf514b70cf675329d73d9294179474268fffa3f73b"
+    },
+    "app_rls.dashboard_snapshot_data(audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text)": {
+      "after": "01c4c65b110b9ea48fa230b2be660c0ce568762bbb8afb6d16a4c44151e3ccfb",
+      "before": "7b25c335cbb96e8603d89c32c4879f1c09e91a37a0cb724cb44b839320cbf3a8"
+    }
+  },
+  "sqlSha256": {
+    "forward": "a1f87e6bc8640b59241b47e6c65455cb4fd5539af5c9d2900916ae133bf4fa4a",
+    "rollback": "59889f6c3dd637545b4ba0f8cd61d0cc31ecc963985a35c5fc8dcf437db01a2a"
+  }
+}
