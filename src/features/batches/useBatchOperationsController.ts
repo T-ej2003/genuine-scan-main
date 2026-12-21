@@ -78,7 +78,6 @@ export function useBatchOperationsController({
   const [q, setQ] = useState("");
   const [assignmentFilter, setAssignmentFilter] = useState<"all" | "assigned" | "unassigned">("all");
   const [printFilter, setPrintFilter] = useState<"all" | "printed" | "unprinted">("all");
-  const [manufacturers, setManufacturers] = useState<ManufacturerRow[]>([]);
   const [assignBatch, setAssignBatch] = useState<BatchRow | null>(null);
   const [assignManufacturerId, setAssignManufacturerId] = useState("");
   const [assignQuantity, setAssignQuantity] = useState("");
@@ -102,7 +101,9 @@ export function useBatchOperationsController({
   const batchesQuery = useBatches(licenseeScope, false, batchOffset);
   const [manufacturerPage, setManufacturerPage] = useState({ scope: userLicenseeId, offset: 0 });
   const manufacturerOffset = manufacturerPage.scope === userLicenseeId ? manufacturerPage.offset : 0;
-  const manufacturersQuery = useAssignableManufacturers(userLicenseeId || undefined, false, manufacturerOffset);
+  const manufacturerDirectoryEnabled = canAssignManufacturer && Boolean(userLicenseeId && assignBatch?.licenseeId === userLicenseeId);
+  const manufacturersQuery = useAssignableManufacturers(userLicenseeId || undefined, manufacturerDirectoryEnabled, manufacturerOffset);
+  const manufacturers: ManufacturerRow[] = manufacturerDirectoryEnabled ? manufacturersQuery.data?.rows ?? [] : [];
 
   const fetchBatches = async (options?: { force?: boolean }) => {
     if (role === "super_admin" && !licenseeScope) {
@@ -129,11 +130,6 @@ export function useBatchOperationsController({
     } finally {
       if (currentBatchKey.current === batchKey) setLoading(false);
     }
-  };
-
-  const fetchManufacturersForAssign = async () => {
-    if (!canAssignManufacturer) return;
-    await manufacturersQuery.refetch();
   };
 
   useEffect(() => {
@@ -174,22 +170,11 @@ export function useBatchOperationsController({
           !endpoint.startsWith("/manufacturer/print-reissue-requests")) return;
       if (isActivePrintSessionSuppressed()) return;
       void fetchBatches();
-      void fetchManufacturersForAssign();
+      if (manufacturerDirectoryEnabled) void manufacturersQuery.refetch();
     });
     return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canAssignManufacturer, userLicenseeId, licenseeScope, batchOffset, manufacturerOffset, batchKey]);
-
-  useEffect(() => {
-    if (canAssignManufacturer) {
-      void fetchManufacturersForAssign();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canAssignManufacturer, userLicenseeId, manufacturerOffset]);
-
-  useEffect(() => {
-    setManufacturers((manufacturersQuery.data?.rows as ManufacturerRow[]) || []);
-  }, [manufacturersQuery.data]);
+  }, [manufacturerDirectoryEnabled, batchKey, manufacturerOffset]);
 
   const filteredRows = useMemo(() => {
     const search = q.trim().toLowerCase();
@@ -499,7 +484,7 @@ export function useBatchOperationsController({
     printFilter,
     manufacturers,
     manufacturerOffset,
-    manufacturerTotal: manufacturersQuery.data?.meta?.total,
+    manufacturerTotal: manufacturerDirectoryEnabled ? manufacturersQuery.data?.meta?.total : undefined,
     manufacturersLoading: manufacturersQuery.isFetching,
     setManufacturerOffset: (offset: number) => { setAssignManufacturerId(""); setManufacturerPage({ scope: userLicenseeId, offset }); },
     assignBatch,
@@ -525,7 +510,6 @@ export function useBatchOperationsController({
     setRenameValue,
     setDeleteOpen,
     fetchBatches,
-    fetchManufacturersForAssign,
     openRename,
     resetRenameState,
     submitRename,
