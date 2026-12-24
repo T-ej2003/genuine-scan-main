@@ -1983,7 +1983,11 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
     definitionLocation:requestAccessReviewSource, definitionKind:"checked-in-production-package", definitionStatus:"production-reviewed",
     security:requestAccessReviewSecurity, tableCommands:[["User","SELECT"],["RequestAccess","SELECT"],["RequestAccess","UPDATE"],["AuditLog","INSERT"]],
     context:"Lists bounded access requests or updates one exact record under live platform scope and recent MFA.",
-    canonicalWorkflowIds:[], repositoryCallers:["backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:reviewRequestAccess"],
+    // Stable inventory IDs predate consolidation into the B03 function.
+    canonicalWorkflowIds:[
+      "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-request-access-rows",
+      "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-update-request-access-row",
+    ], repositoryCallers:["backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:reviewRequestAccess"],
     inputAuthority:"live authenticated platform capability and recent MFA; the record ID only selects a target",
     outputColumns:["result"], disposableProbes:["b03-authenticated-postgres18"],
   },

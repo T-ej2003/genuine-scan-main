@@ -5378,26 +5378,27 @@
       "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-request-access-rows",
       "sessionId": "session-b",
       "waveId": "b-02-public-proof-support-intake",
-      "entryPoint": "internal:listRequestAccessRows",
+      "entryPoint": "internal:reviewRequestAccess",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts"
+        "backend/src/controllers/publicIntakeController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
-        "internal:listRequestAccessRows"
+        "internal:reviewRequestAccess"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-781a6f1b94890cc3",
-          "source": "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts:72",
+          "accessId": "access-1d7b9b0a05a735ac",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_request_access_review"
         },
         {
-          "accessId": "access-a9f12900565ae13d",
-          "source": "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts:79",
+          "accessId": "access-bf95c0aab255826a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.b03_request_access_review"
         }
       ],
       "implementationFamilyId": null,
@@ -6070,26 +6071,39 @@
       "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-update-request-access-row",
       "sessionId": "session-b",
       "waveId": "b-02-public-proof-support-intake",
-      "entryPoint": "internal:updateRequestAccessRow",
+      "entryPoint": "internal:reviewRequestAccess",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts"
+        "backend/src/controllers/publicIntakeController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
-        "internal:updateRequestAccessRow"
+        "internal:reviewRequestAccess"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-4932f0f68cccaa23",
-          "source": "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts:101",
+          "accessId": "access-1d7b9b0a05a735ac",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.b03_request_access_review"
         },
         {
-          "accessId": "access-5f059ab6a3f38d5b",
-          "source": "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts:95",
+          "accessId": "access-25d966763c0c9ae8",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.b03_request_access_review"
+        },
+        {
+          "accessId": "access-87180504fa946951",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_request_access_review"
+        },
+        {
+          "accessId": "access-bf95c0aab255826a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:953",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_request_access_review"
         }
       ],
       "implementationFamilyId": null,
@@ -6360,7 +6374,19 @@
       ],
       "productionAccessPath": [
         {
+          "accessId": "access-09cc9cb6aca332e6",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.begin_customer_passkey"
+        },
+        {
           "accessId": "access-37817048c1f3a699",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.begin_customer_passkey"
+        },
+        {
+          "accessId": "access-3d7b16ae6dd20aaa",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.begin_customer_passkey"
@@ -6478,7 +6504,19 @@
           "method": "$function:app_public.claim_customer_ownership"
         },
         {
+          "accessId": "access-308ef6ed1b78fd1e",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.claim_customer_ownership"
+        },
+        {
           "accessId": "access-4eaed034e327de1d",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.claim_customer_ownership"
+        },
+        {
+          "accessId": "access-5af05b8d9cfc0bc1",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.claim_customer_ownership"
@@ -6491,6 +6529,12 @@
         },
         {
           "accessId": "access-8c8ec974219e197d",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.claim_customer_ownership"
+        },
+        {
+          "accessId": "access-b459da0062c8f6a8",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.claim_customer_ownership"
@@ -6686,6 +6730,18 @@
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.delete_customer_passkey"
+        },
+        {
+          "accessId": "access-a5de3aa46ac3b7a2",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.delete_customer_passkey"
+        },
+        {
+          "accessId": "access-aab906832f573172",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.delete_customer_passkey"
         }
       ],
       "implementationFamilyId": null,
@@ -6727,6 +6783,18 @@
         },
         {
           "accessId": "access-76f371a59eec3484",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.finish_customer_passkey"
+        },
+        {
+          "accessId": "access-7f974e0cd5041e30",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.finish_customer_passkey"
+        },
+        {
+          "accessId": "access-8f24b4da172cadf7",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.finish_customer_passkey"
@@ -6992,6 +7060,12 @@
       ],
       "productionAccessPath": [
         {
+          "accessId": "access-0f96b102f5f42d9b",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.write_verification_session"
+        },
+        {
           "accessId": "access-46c59fcfdc98d5a9",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
           "registration": "reachable-from-registered-entrypoint",
@@ -7023,6 +7097,12 @@
         },
         {
           "accessId": "access-9f48c69fa0b3189a",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.write_verification_session"
+        },
+        {
+          "accessId": "access-a7d94ffec95a9f1d",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.write_verification_session"

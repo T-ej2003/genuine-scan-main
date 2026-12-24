@@ -366,7 +366,20 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const profilePath = path.join(root, "documents/security/rls-program/profile-assurance-review");
       const profile = JSON.parse(fs.readFileSync(path.join(profilePath, "manifest.json"), "utf8"));
       assert.equal(profile.productionAuthorized, false);
-      assert.deepEqual(profile.sourceContractSha256, { before: readManifest.sourceContractSha256.after, after: sourceContractSha256 });
+      // Governance evidence changed the source marker only. Verify every SQL byte
+      // against the frozen profile predecessor before rehearsing its transitions.
+      const evidence = JSON.parse(fs.readFileSync(path.join(profilePath, "../workflow-evidence-successor.json"), "utf8"));
+      assert.equal(evidence.productionAuthorized, false);
+      assert.deepEqual(profile.sourceContractSha256, { before: readManifest.sourceContractSha256.after, after: evidence.sourceContractSha256.before });
+      assert.equal(evidence.sourceContractSha256.after, sourceContractSha256);
+      const generatedSql = sqlBackup;
+      const sqlFiles = fs.readdirSync(generatedSql).filter(name => name.endsWith(".sql")).sort();
+      assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
+      for (const name of sqlFiles) {
+        const restored = fs.readFileSync(path.join(generatedSql, name), "utf8")
+          .replaceAll(sourceContractSha256, profile.sourceContractSha256.after);
+        assert.equal(crypto.createHash("sha256").update(restored).digest("hex"), evidence.predecessorSqlSha256[name], name);
+      }
       const profileIdentity = "app_rls.require_recent_sensitive_session(p_session_id text, p_checked_at timestamp without time zone, p_max_password_age_minutes integer, p_max_mfa_age_minutes integer)";
       const profileChange = (direction) => {
         const sql = fs.readFileSync(path.join(profilePath, direction + ".sql"), "utf8");

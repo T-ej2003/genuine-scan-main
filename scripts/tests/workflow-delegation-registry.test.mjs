@@ -177,3 +177,95 @@ test("relocated access stays bound to its exact reviewed routine, identity and c
     assert(covered.has(name), name);
   }
 });
+
+test("the shared request review routine keeps GET read-only and PATCH MFA-bound to one record", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { manifests } = await import("../rls/lib/program-inventory.mjs");
+  const { namedFunctionContractFor } = await import("../rls/lib/named-sql-function-contracts.mjs");
+  const { workflows, commandSemantics } = manifests();
+  const name = "app_rls.b03_request_access_review";
+  const contract = namedFunctionContractFor(name);
+  const sql = readFileSync(contract.definitionLocation, "utf8");
+  const grants = readFileSync("scripts/rls/sql/generated/21-runtime-grants.sql", "utf8");
+  const calls = scanProductionAccess().accesses.filter(a => a.method === "$function:" + name);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(contract.security.runtimeExecuteGrantees, ["app"]);
+  assert.equal(contract.security.publicExecute, "revoked");
+  assert.match(sql, /actor.role NOT IN \('SUPER_ADMIN','PLATFORM_SUPER_ADMIN'\)/);
+  assert.match(sql, /require_recent_mfa_session\(.*changed_at,30\)/);
+  assert.match(sql, /p_id IS NULL AND \(purpose IS DISTINCT FROM 'request-access-read'/);
+  assert.match(sql, /p_id IS NOT NULL AND \(purpose IS DISTINCT FROM 'request-access-update'/);
+  // The owner already inherits these two column grants in the full package.
+  for (const [table, command, columns] of [
+    ["User", "SELECT", ["id", "name"]],
+    ["AuditLog", "INSERT", ["id","userId","orgId","action","entityType","entityId","details","createdAt"]],
+  ]) {
+    assert(grants.split("\n").some(line => line.startsWith("GRANT " + command + " (") &&
+      line.endsWith(' ON TABLE public."' + table + '" TO "mscqr_rls_cert_auth_owner";') &&
+      columns.every(column => line.includes('"' + column + '"'))));
+  }
+  assert.equal(contract.canonicalWorkflowIds.length, 2);
+  for (const [index, id] of contract.canonicalWorkflowIds.entries()) {
+    const owner = workflows.workflows.find(w => w.id === id);
+    assert(id.endsWith(index ? "update-request-access-row" : "list-request-access-rows"));
+    const expected = calls.filter(a => index || a.command === "SELECT");
+    assert.deepEqual(owner.supportingEvidence.map(e => e.accessId).sort(), expected.map(a => a.id).sort());
+    const rules = commandSemantics.rules.filter(r => r.supportingWorkflowIds.includes(id));
+    assert.equal(rules.length, expected.length);
+    for (const a of expected) {
+      const rule = rules.find(r => r.command === a.command && r.tableId === a.tableId);
+      assert.deepEqual(rule.actorClasses, ["platform-admin"]);
+      assert.deepEqual(rule.runtimeIdentities, ["identity-authenticated-app"]);
+      assert.equal(rule.minimumAssurance, "mfa-verified");
+      assert.equal(rule.authorizationBoundary, "named-function");
+      assert.deepEqual(rule.namedFunctionSignatures, [name + "(" + contract.signature + ")"]);
+      assert.deepEqual(rule.allowedColumns, []);
+      assert(contract.security.ownerPolicies.some(([model, cmd]) => model === a.prismaModel && cmd === a.command));
+    }
+  }
+});
+
+test("B02 customer proof operations stay confined to their exact preauth routines", async () => {
+  const { manifests } = await import("../rls/lib/program-inventory.mjs");
+  const { namedFunctionContractFor } = await import("../rls/lib/named-sql-function-contracts.mjs");
+  const { workflows, commandSemantics } = manifests();
+  const live = scanProductionAccess().accesses;
+  for (const [fn, sql] of Object.entries({
+    beginCustomerPasskey: "begin_customer_passkey",
+    finishCustomerPasskey: "finish_customer_passkey",
+    deleteCustomerPasskey: "delete_customer_passkey",
+    claimCustomerOwnership: "claim_customer_ownership",
+    writeVerificationSession: "write_verification_session",
+  })) {
+    const name = "app_public." + sql;
+    const contract = namedFunctionContractFor(name);
+    const calls = live.filter(a => a.function === fn);
+    const owner = workflows.workflows.find(w => w.entryPoint === "internal:" + fn);
+    assert.equal(owner.authorizationBoundaryType, "public-proof-boundary");
+    assert.deepEqual(owner.runtimeIdentities, ["identity-pre-auth-app"]);
+    assert.deepEqual(owner.actorClasses, ["pre-auth-runtime"]);
+    assert.deepEqual(contract.security.runtimeExecuteGrantees, ["preauth"]);
+    assert.equal(contract.security.publicExecute, "revoked");
+    assert.equal(contract.definitionStatus, "production-reviewed");
+    assert.equal(calls.length, contract.tableCommands.length);
+    assert.deepEqual(owner.supportingEvidence.map(e => e.accessId).sort(), calls.map(a => a.id).sort());
+    const rules = commandSemantics.rules.filter(r => r.supportingWorkflowIds.includes(owner.id));
+    assert.equal(rules.length, calls.length);
+    for (const a of calls) {
+      assert.equal(a.method, "$function:" + name);
+      assert(contract.repositoryCallers.includes(a.sourceFile + ":" + fn));
+      const exact = ([model, command]) => model === a.prismaModel && command === a.command;
+      assert(contract.tableCommands.some(exact) && contract.security.ownerPrivileges.some(exact));
+      const r = rules.find(r => r.tableId === a.tableId && r.command === a.command);
+      assert.equal(r.authorizationBoundary, "named-function");
+      assert.deepEqual(r.runtimeIdentities, owner.runtimeIdentities);
+      assert.deepEqual(r.actorClasses, owner.actorClasses);
+      assert.deepEqual(r.allowedColumns, []);
+      assert.deepEqual(r.namedFunctionSignatures, [name + "(" + contract.signature + ")"]);
+      if (r.command === "DELETE") {
+        assert.equal(sql, "delete_customer_passkey");
+        assert.equal(r.hardDeleteSemantics, "actor self-delete");
+      }
+    }
+  }
+});

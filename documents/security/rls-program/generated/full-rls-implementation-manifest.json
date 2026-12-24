@@ -15,20 +15,20 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "8a3189efb82cfa33502cde37e285ef1e9cfff2a5373e916169b71f6b3d1a4dfb",
+  "sourceContractSha256": "58ab15d7a6b69b7e215e56a493f57ce64b674d192d5f5c9d03645baca330a5cf",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
       "path": "documents/security/rls-program/tables.json",
-      "sha256": "bc1fbcd0d9d8da9d03351d8a980e9f134f9602cab54b16b6102bc1ae7de9834a"
+      "sha256": "4fe6058fed66c44c19e6a16217dae91c2e8566f596ea5cf86e06985f7e71531a"
     },
     {
       "path": "documents/security/rls-program/workflows.json",
-      "sha256": "b9357c0979df2cb320db3f14b006e655e5fc0d6fb1f9787aeb689e5889aaac0c"
+      "sha256": "3dc70ac9cf6dfd7eb8f755744e1c86dee13d0ee30c27083e6fbc85a8f6005a73"
     },
     {
       "path": "documents/security/rls-program/command-semantics.json",
-      "sha256": "f0ee46a6f93053276bccda8bd62386ab13a8b57e4aa4c374542c6854f32ac127"
+      "sha256": "d7360485934182cacd8e69d06950ada8317332d8290262677d098d5a9a3deb11"
     },
     {
       "path": "documents/security/rls-program/runtime-identities.json",
@@ -156,7 +156,7 @@
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "f1ab356bac1ded883cc1584a22df6f77aaa2c233795db32d631215e2fe313acb"
+      "sha256": "74c7d141f7e9644232fe1ab2fa821ddefffea447656c3f5977b41802089822b4"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -484,7 +484,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:8a3189efb82cfa33502cde37e285ef1e9cfff2a5373e916169b71f6b3d1a4dfb",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:58ab15d7a6b69b7e215e56a493f57ce64b674d192d5f5c9d03645baca330a5cf",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,
