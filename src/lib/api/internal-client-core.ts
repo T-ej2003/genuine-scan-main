@@ -485,6 +485,8 @@ export function createApiClientCore(): ApiClientCore {
       const requestId = response.headers.get("x-request-id") || response.headers.get("x-correlation-id") || undefined;
       if (requestEpoch !== sessionEpoch || requestScope !== getRequestCoordinatorScope() ||
           (requestRefreshVersion !== null && requestRefreshVersion !== readRefreshVersion())) {
+        // The body belongs to an obsolete session and will never be parsed.
+        void response.body?.cancel().catch(() => undefined);
         pushNetworkLog({ status: response.status, ok: false, error: "Request scope changed" });
         return { success: false, status: 409, code: "REQUEST_SCOPE_CHANGED", error: "Request scope changed; refresh before retrying", unknownOutcome: method !== "GET" && method !== "HEAD", requestId };
       }

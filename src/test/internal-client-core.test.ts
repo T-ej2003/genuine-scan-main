@@ -35,9 +35,11 @@ describe("internal client core HTML error handling", () => {
       .mockResolvedValueOnce(Response.json({ success: true, data: { user: { id: "actor" } } }));
     const pending = auth.getCurrentUser();
     expect((await auth.refreshSession()).success).toBe(true);
-    release(new Response(null, { status: 401 }));
+    const cancel = vi.fn();
+    release(new Response(new ReadableStream({ cancel }), { status: 401 }));
     expect(await pending).toMatchObject({ status: 409, code: "REQUEST_SCOPE_CHANGED" });
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("publishes one authoritative session when concurrent requests refresh the cookies", async () => {
