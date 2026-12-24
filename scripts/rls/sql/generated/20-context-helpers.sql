@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
+    AND source_contract_sha256='33a0713fdfd1030b376d9d867be32480ae0033dda51d1d2d3096c43789ea209a'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:33a0713fdfd1030b376d9d867be32480ae0033dda51d1d2d3096c43789ea209a'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:33a0713fdfd1030b376d9d867be32480ae0033dda51d1d2d3096c43789ea209a')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -93,6 +93,20 @@ CREATE FUNCTION app_rls.actor_scope_valid() RETURNS boolean LANGUAGE sql STABLE 
   END
 $$;
 
+CREATE FUNCTION app_rls.operational_manufacturer_memberships()
+RETURNS TABLE ("licenseeId" text, "orgId" text, "isPrimary" boolean, "updatedAt" timestamp without time zone)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls ROWS 100 AS $fn$
+BEGIN
+  RETURN QUERY
+  SELECT ml."licenseeId",l."orgId",ml."isPrimary",ml."updatedAt"
+  FROM public."ManufacturerLicenseeLink" ml
+  JOIN public."Licensee" l ON l."id"=ml."licenseeId"
+  JOIN public."Organization" o ON o."id"=l."orgId"
+  WHERE ml."manufacturerId"=app_rls.current_user_id()
+    AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+END
+$fn$;
+
 CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
 DECLARE
@@ -156,13 +170,9 @@ BEGIN
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'dashboard access denied: manufacturer scope'; END IF;
     SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"),
-           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(l."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
+           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
       INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
-    FROM public."ManufacturerLicenseeLink" ml
-    JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-    JOIN public."Organization" o ON o."id"=l."orgId"
-    WHERE ml."manufacturerId"=app_rls.current_user_id()
-      AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
        OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
        OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
@@ -274,32 +284,37 @@ BEGIN
       AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
   END IF;
 
-  SELECT count(*) INTO manufacturers
-  FROM public."User" u
-  WHERE u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE
-    AND (
-      (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."id"=app_rls.current_user_id())
-      OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL)
-      OR ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND app_rls.current_licensee_id() IS NOT NULL AND (
-        u."licenseeId"=app_rls.current_licensee_id()
-        OR EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml WHERE ml."manufacturerId"=u."id" AND ml."licenseeId"=app_rls.current_licensee_id())
-      ))
-    );
-
-  SELECT count(*) INTO total_batches
-  FROM public."Batch" b
-  WHERE (
-    (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-      SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-      JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-      JOIN public."Organization" o ON o."id"=l."orgId"
-      WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=b."licenseeId"
-        AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-        AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
-    ))
-    OR (app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND b."licenseeId"=app_rls.current_licensee_id())
-    OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (app_rls.current_licensee_id() IS NULL OR b."licenseeId"=app_rls.current_licensee_id()))
-  );
+  IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+    SELECT count(*) INTO manufacturers
+    FROM public."User" u
+    WHERE u."id"=app_rls.current_user_id()
+      AND u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE;
+    SELECT count(*) INTO total_batches
+    FROM public."Batch" b
+    WHERE b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
+        SELECT 1 FROM public."ManufacturerLicenseeLink" ml
+        JOIN public."Licensee" l ON l."id"=ml."licenseeId"
+        JOIN public."Organization" o ON o."id"=l."orgId"
+        WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=b."licenseeId"
+          AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
+          AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
+      );
+  ELSE
+    SELECT count(*) INTO manufacturers
+    FROM public."User" u
+    WHERE u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE
+      AND (
+        (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL)
+        OR ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND app_rls.current_licensee_id() IS NOT NULL AND (
+          u."licenseeId"=app_rls.current_licensee_id()
+          OR EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml WHERE ml."manufacturerId"=u."id" AND ml."licenseeId"=app_rls.current_licensee_id())
+        ))
+      );
+    SELECT count(*) INTO total_batches
+    FROM public."Batch" b
+    WHERE (app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND b."licenseeId"=app_rls.current_licensee_id())
+       OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (app_rls.current_licensee_id() IS NULL OR b."licenseeId"=app_rls.current_licensee_id()));
+  END IF;
 
   rollup_authoritative:=FALSE;
   SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
@@ -347,6 +362,9 @@ DECLARE
   membership_count bigint;
   primary_count bigint;
   membership_fingerprint text;
+  actor_licensee_linked boolean;
+  actor_organization_linked boolean;
+  selector_linked boolean;
 BEGIN
   IF NOT ((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND app_rls.attributed_request() AND app_rls.current_purpose()='batch-operational-read' AND app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$' AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND app_rls.current_assurance() IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_assurance() IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))))
      OR app_rls.current_user_id() IS NULL OR app_rls.current_role() IS NULL
@@ -388,35 +406,14 @@ BEGIN
        OR app_rls.current_organization_id() IS NOT NULL
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
-    SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId")
-      INTO membership_count,primary_count,membership_fingerprint
-    FROM public."ManufacturerLicenseeLink" ml
-    JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-    JOIN public."Organization" o ON o."id"=l."orgId"
-    WHERE ml."manufacturerId"=app_rls.current_user_id()
-      AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+    SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"),
+           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
-       OR (actor_licensee_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=actor_licensee_id
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
-       OR (actor_organization_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND l."orgId"=actor_organization_id
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
-       OR (selector IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=selector
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
+       OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
+       OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
+       OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
     RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint,route_surface,coalesce(focus_id,'list')));
   END IF;
@@ -441,12 +438,7 @@ BEGIN
     RETURN EXISTS (SELECT 1 FROM public."Batch" b WHERE b."id"=candidate_batch_id AND (
       ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id())
       OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))
     ));
@@ -455,12 +447,7 @@ BEGIN
   FROM public."Batch" f WHERE f."id"=focus_id AND (
     ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND f."licenseeId"=app_rls.current_licensee_id())
     OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND f."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=f."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=f."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))
   );
@@ -538,12 +525,7 @@ BEGIN
   LEFT JOIN public."Batch" parent_b ON parent_b."id"=b."parentBatchId"
   LEFT JOIN public."Batch" root_b ON root_b."id"=b."rootBatchId"
   WHERE (focus_batch_id IS NULL AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))))
      OR (focus_batch_id IS NOT NULL AND b."licenseeId"=focus_licensee_id
@@ -601,12 +583,7 @@ BEGIN
   END IF;
   RETURN QUERY SELECT count(*) FROM public."Batch" b
   WHERE (focus_batch_id IS NULL AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))))
      OR (focus_batch_id IS NOT NULL AND b."licenseeId"=focus_licensee_id
@@ -675,24 +652,14 @@ BEGIN
   IF focus_id IS NULL THEN
     SELECT count(*) INTO allowed_count FROM public."Batch" b
     WHERE b."id"=ANY(batch_ids) AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 )));
   ELSE
     WITH focus AS MATERIALIZED (
       SELECT f."licenseeId",coalesce(f."rootBatchId",f."parentBatchId",f."id") AS source_id
       FROM public."Batch" f WHERE f."id"=focus_id AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND f."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND f."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=f."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=f."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 )))
     )
@@ -800,6 +767,7 @@ GRANT EXECUTE ON FUNCTION app_rls.current_assurance() TO "mscqr_rls_cert_auth_ow
 GRANT EXECUTE ON FUNCTION app_rls.current_request_id() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.current_purpose() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.attributed_request() TO "mscqr_rls_cert_auth_owner";
+GRANT EXECUTE ON FUNCTION app_rls.operational_manufacturer_memberships() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_scope_fingerprint(text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.authorize_dashboard_snapshot(text,text,text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_snapshot_scope(text,text,text) TO "mscqr_rls_cert_auth_owner";

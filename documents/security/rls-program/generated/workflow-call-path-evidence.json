@@ -14688,16 +14688,76 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-21963d38bf67d876",
-          "source": "backend/src/services/printerAgentSessionService.ts:1175",
+          "accessId": "access-3709857e602ef149",
+          "source": "backend/src/services/printerAgentSessionService.ts:1188",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-2d031fd0d32cfd98",
-          "source": "backend/src/services/printerAgentSessionService.ts:1157",
+          "accessId": "access-caea6a3c4578cc85",
+          "source": "backend/src/services/printerAgentSessionService.ts:1170",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
+        },
+        {
+          "accessId": "access-00eb76498099f030",
+          "source": "backend/src/services/printerAgentSessionService.ts:1105",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-24e53ae83c62fbeb",
+          "source": "backend/src/services/printerAgentSessionService.ts:991",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-77af5a98f84bf056",
+          "source": "backend/src/services/printerAgentSessionService.ts:1161",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-371001da569f3200",
+          "source": "backend/src/services/printerAgentSessionService.ts:1165",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-b4aaf59d3a7f35d0",
+          "source": "backend/src/services/printerAgentSessionService.ts:1127",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-860850ed4b5cbe93",
+          "source": "backend/src/services/printerAgentSessionService.ts:1137",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "findUnique"
+        },
+        {
+          "accessId": "access-f1a9317ca65cb700",
+          "source": "backend/src/services/printerAgentSessionService.ts:1075",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "updateMany"
+        },
+        {
+          "accessId": "access-668057d22c18151f",
+          "source": "backend/src/services/printerAgentSessionService.ts:1201",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "update"
+        },
+        {
+          "accessId": "access-d650aa758f41188f",
+          "source": "backend/src/services/printerAgentSessionService.ts:1176",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "updateMany"
+        },
+        {
+          "accessId": "access-732c0643aa65746f",
+          "source": "backend/src/services/printerAgentSessionService.ts:1110",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "findUnique"
         },
         {
           "accessId": "access-31780b4eb03d8b33",
@@ -14706,74 +14766,14 @@
           "method": "update"
         },
         {
-          "accessId": "access-4fa1dcf25acbcfaf",
-          "source": "backend/src/services/printerAgentSessionService.ts:978",
+          "accessId": "access-8e39a729ad0640aa",
+          "source": "backend/src/services/printerAgentSessionService.ts:1087",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-6c13b87e0a8b2c7a",
-          "source": "backend/src/services/printerAgentSessionService.ts:1148",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-6e0bf2eb08b727dc",
-          "source": "backend/src/services/printerAgentSessionService.ts:1152",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-6f22664043594c9c",
-          "source": "backend/src/services/printerAgentSessionService.ts:1114",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-a57d38f3cb99de58",
-          "source": "backend/src/services/printerAgentSessionService.ts:1124",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
-        },
-        {
-          "accessId": "access-a5d6af6c91491ba5",
-          "source": "backend/src/services/printerAgentSessionService.ts:1062",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
-        },
-        {
-          "accessId": "access-b4bbcc92e37ad910",
-          "source": "backend/src/services/printerAgentSessionService.ts:1188",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-be9fe2320cec9055",
-          "source": "backend/src/services/printerAgentSessionService.ts:1163",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
-        },
-        {
-          "accessId": "access-c2d85bdb7092483b",
-          "source": "backend/src/services/printerAgentSessionService.ts:1097",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
-        },
-        {
-          "accessId": "access-c4ac07164079e925",
-          "source": "backend/src/services/printerAgentSessionService.ts:1079",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-ee2239ffb3240c5d",
-          "source": "backend/src/services/printerAgentSessionService.ts:1074",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
-        },
-        {
-          "accessId": "access-f8cbdbf089aaa89d",
-          "source": "backend/src/services/printerAgentSessionService.ts:1184",
+          "accessId": "access-14a96036820246bd",
+          "source": "backend/src/services/printerAgentSessionService.ts:1197",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         }

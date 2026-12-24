@@ -9,6 +9,8 @@ const mockModule = (name, exportsValue) => {
 };
 
 let auditListener;
+let checks = 0;
+let gate;
 let printListener;
 let releaseInitial;
 const initial = new Promise((resolve) => { releaseInitial = resolve; });
@@ -19,8 +21,13 @@ mockModule("services/printJobRealtimeService.js", {
   canUserReceivePrintJobEvent: require("../dist/services/printJobRealtimeService").canUserReceivePrintJobEvent,
 });
 mockModule("services/dashboardSnapshotService.js", {
+  matchesDashboardAuditScope: (req, id) => req.user.role === "MANUFACTURER" || id === req.user.licenseeId,
   getDashboardSnapshot: () => snapshot,
-  canDeliverDashboardAuditDelta: async (req, licenseeId) => req.user.licenseeId === licenseeId,
+  canDeliverDashboardAuditDelta: async (req, licenseeId) => {
+    checks++;
+    await gate;
+    return req.user.licenseeId === licenseeId;
+  },
 });
 const { dashboardEvents } = require("../dist/controllers/eventsController");
 
@@ -54,7 +61,11 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   assert(!writes.join("").includes('"reason":"personal_activity"'), "activity with no actor is never personal");
   await auditListener({ licenseeId: "tenant-a", userId: "manufacturer-b", entityType: "Batch", action: "ALLOCATED" });
   assert(!writes.join("").includes('"reason":"personal_activity"'), "another manufacturer's action is never personal");
-  await auditListener({ licenseeId: "tenant-a", userId: req.user.userId, action: "AUDIT_LOGS_READ" });
+  const beforeReads = checks;
+  for (const action of ["AUDIT_LOGS_READ", "DASHBOARD_SNAPSHOT_READ"]) {
+    await auditListener({ licenseeId: "tenant-a", userId: req.user.userId, action });
+  }
+  assert.equal(checks, beforeReads, "reads excluded from personal activity need no delivery check");
   assert(!writes.join("").includes('"reason":"personal_activity"'), "activity reads cannot trigger their own refresh");
   await auditListener({ licenseeId: "tenant-a", userId: req.user.userId, entityType: "Batch", action: "ALLOCATED" });
   assert(writes.join("").includes('"reason":"personal_activity"'), "personal activity triggers an authenticated re-read");
@@ -64,10 +75,46 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   assert(writes.join("").includes('"type":"audit.delta"'));
   const deltas = () => writes.filter((chunk) => chunk.includes('"type":"audit.delta"')).length;
   req.user.role = "ORG_ADMIN";
+  await auditListener({ id: "read-event", licenseeId: "tenant-a", action: "AUDIT_LOGS_READ" });
+  assert(writes.join("").includes("read-event"), "admin audit records are never collapsed");
   const beforeOrgAdmin = deltas();
   await auditListener({ id: "audit-org", licenseeId: "tenant-a", entityType: "Batch", action: "ALLOCATED" });
   assert.equal(deltas(), beforeOrgAdmin + 1, "organization admins must receive governed audit deltas");
+  let release;
+  gate = new Promise(resolve => { release = resolve; });
+  checks = 0;
+  const burst = Array.from({ length: 10 }, (_, index) =>
+    auditListener({ id: "ordered-" + index, licenseeId: "tenant-a", action: "ALLOCATED" }));
+  for (let i = 0; i < 100; i++) await auditListener({ licenseeId: "tenant-b" });
+  assert(auditListener, "foreign events must not exhaust the tenant queue");
+  release();
+  await Promise.all(burst);
+  assert.equal(checks, 10);
+  assert.deepEqual(writes.join("").match(/ordered-\d+/g), burst.map((_, i) => "ordered-" + i));
+
+  req.user.role = "MANUFACTURER";
+  gate = new Promise(resolve => { release = resolve; });
+  checks = 0;
+  const refresh = (licenseeId = "tenant-a") => auditListener({ licenseeId, action: "ALLOCATED", entityType: "Batch" });
+  const starting = count();
+  const pending = Array.from({ length: 100 }, () => refresh());
+  const denied = refresh("tenant-b");
+  const trailing = refresh();
+  const concurrent = checks;
+  release();
+  await Promise.all([...pending, denied, trailing]);
+  assert.equal(concurrent, 1);
+  assert.equal(checks, 4, "only adjacent pending manufacturer signals can coalesce");
+  assert.equal(count(), starting + 3);
+
+  gate = new Promise(resolve => { release = resolve; });
+  checks = 0;
+  const closing = [refresh(), refresh()];
   res.end();
+  release();
+  await Promise.all(closing);
+  assert.equal(checks, 1);
+  assert.equal(count(), starting + 3);
   assert.equal(auditListener, null);
   assert.equal(printListener, null);
 
@@ -84,6 +131,18 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   releaseInitial({ totalQRCodes: 1, activeLicensees: 1, manufacturers: 1, totalBatches: 1, qr: {} });
   await foreignRunning;
   assert(!foreignWrites.join("").includes('"reason":"initial_race"'), "foreign tenant activity must not dirty the initial snapshot");
+  foreignRes.writableNeedDrain = true;
+  await auditListener({ licenseeId: "tenant-a" });
+  assert.equal(auditListener, null, "a blocked client must reconnect");
   foreignRes.end();
+  gate = new Promise(resolve => { release = resolve; });
+  await dashboardEvents({ user: { licenseeId: "tenant-a", role: "LICENSEE_ADMIN" } }, foreignRes);
+  assert.equal(auditListener, null);
+  foreignRes.writableNeedDrain = false;
+  await dashboardEvents({ user: { licenseeId: "tenant-a", role: "LICENSEE_ADMIN" } }, foreignRes);
+  const overflow = Array.from({ length: 34 }, (_, i) => auditListener({ id: i, licenseeId: "tenant-a" }));
+  assert.equal(auditListener, null, "a saturated queue must close");
+  release();
+  await Promise.all(overflow);
   console.log("dashboard event stream tests passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

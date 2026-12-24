@@ -795,3 +795,21 @@ test("human manifests are present and parseable", () => {
   assert.equal(JSON.parse(fs.readFileSync(operatorBoundariesPath, "utf8")).boundaries.length, 29);
   assert(fs.readFileSync(operatorAdministrationReviewPath, "utf8").includes("Break-glass lifecycle"));
 });
+
+test("legacy printer progress evidence remains exact and blocked behind the active connector boundary", () => {
+  const sourceFile = "backend/src/services/printerAgentSessionService.ts";
+  const workflow = manifests().workflows.workflows.find(item =>
+    item.id === "workflow-internal-backend-src-services-printer-agent-session-service-ts-handle-trusted-session-progress-message");
+  assert.equal(workflow.currentCompatibilityStatus, "blocked-until-context-and-policy-proof");
+  const accesses = scanProductionAccess().accesses.filter(item =>
+    item.sourceFile === sourceFile && item.function === "handleTrustedSessionProgressMessage");
+  assert.equal(accesses.length, workflow.supportingEvidence.length);
+  for (const access of accesses) {
+    assert(workflow.commandsPerTable.some(rule => rule.tableId === access.tableId && rule.commands.includes(access.command)));
+    assert(workflow.supportingEvidence.some(item => item.accessId === access.id &&
+      item.source === sourceFile + ":" + access.line && item.method === access.method));
+  }
+  const socket = fs.readFileSync("backend/src/services/printerAgentSessionSocket.ts", "utf8");
+  assert.match(socket, /import\s*\{[^}]*handleTrustedSessionProgressMessage[^}]*\}\s*from "\.\/printerAgentSessionBoundaryService"/);
+  assert.doesNotMatch(socket, /from "\.\/printerAgentSessionService"/);
+});

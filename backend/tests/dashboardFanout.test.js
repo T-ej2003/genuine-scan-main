@@ -1,0 +1,108 @@
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { test } = require("node:test");
+const stub = (name, exports) => {
+  const id = require.resolve("../dist/services/" + name);
+  require.cache[id] = { id, filename: id, loaded: true, exports };
+};
+const streams = new Set();
+let active = 0, peak = 0, calls = 0;
+stub("auditService", { onAuditLog: cb => { streams.add(cb); return () => streams.delete(cb); } });
+stub("printJobRealtimeService", { onPrintJobRealtimeEvent: () => () => {} });
+stub("dashboardSnapshotService", {
+  getDashboardSnapshot: async () => ({ qr: {} }),
+  matchesDashboardAuditScope: (req, tenant) => !req.selected || req.selected === tenant, // Unselected manufacturer can have multiple linked tenants.
+  canDeliverDashboardAuditDelta: async (req, tenant) => {
+    calls++;
+    req.admittedAt = calls;
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return req.allowed && req.user.licenseeId === tenant;
+  },
+});
+const { dashboardEvents } = require("../dist/controllers/eventsController");
+async function connect(i) {
+  const req = { allowed: true, user: { role: "MANUFACTURER_ADMIN", userId: String(i), licenseeId: String(i % 4) } };
+  const res = new EventEmitter();
+  res.setHeader = () => {};
+  res.end = () => res.emit("close");
+  res.refreshes = 0;
+  res.write = chunk => { if (chunk.includes("summary.refresh")) res.refreshes++; return true; };
+  await dashboardEvents(req, res);
+  return { req, res };
+}
+const broadcast = event => Promise.all(Array.from(streams, cb => cb(event)));
+test("independent Dashboard streams bound scope checks and drop closed or revoked recipients", async () => {
+  for (const size of [1, 10, 50, 100, 520]) {
+    const clients = await Promise.all(Array.from({ length: size }, (_, i) => connect(i)));
+    try {
+      peak = calls = 0;
+      await broadcast({ licenseeId: "0", entityType: "Support", action: "UPDATE", userId: "other" });
+      const irrelevant = calls;
+      peak = calls = 0;
+      const signal = { licenseeId: "0", entityType: "Batch", action: "ALLOCATED" };
+      const pending = broadcast(signal);
+      if (size > 1) {
+        clients.at(-1).res.end();
+        clients[0].req.allowed = false;
+      }
+      await pending;
+      console.log({ size, irrelevant, calls, peak });
+      assert.equal(irrelevant, 0);
+      assert(peak <= 2);
+      assert.equal(active, 0);
+      assert.equal(calls, size > 2 ? size - 1 : size);
+      clients.forEach(({res}, i) => assert.equal(res.refreshes, Number(i % 4 === 0 && (i > 0 || size === 1))));
+      clients[0].req.allowed = true;
+      await broadcast({ licenseeId: "0", entityType: "Support", userId: "0", action: "UPDATE" });
+      assert.equal(clients[0].res.refreshes, size === 1 ? 2 : 1);
+      clients[0].res.writableNeedDrain = true;
+      await broadcast(signal);
+      clients.push(await connect(0));
+      await broadcast(signal);
+      assert.equal(clients.at(-1).res.refreshes, 1);
+    } finally {
+      clients.forEach(({res}) => res.end());
+      assert.equal(streams.size, 0);
+    }
+  }
+});
+
+test("overflow closes the excess stream and queued work observes revocation", async () => {
+  const clients = await Promise.all(Array.from({ length: 523 }, (_, i) => connect(i)));
+  try {
+    calls = peak = 0;
+    const pending = broadcast({ licenseeId: "0", entityType: "Batch", action: "ALLOCATED" });
+    assert.equal(peak, 2);
+    assert.equal(streams.size, 522);
+    clients[4].req.allowed = false;
+    clients[8].res.end();
+    await pending;
+    assert.equal(calls, 521);
+    assert.equal(active, 0);
+    assert.equal(clients[4].res.refreshes, 0);
+    assert.equal(clients[8].res.refreshes, 0);
+    assert.equal(clients[12].res.refreshes, 1);
+  } finally {
+    clients.forEach(({res}) => res.end());
+    assert.equal(streams.size, 0);
+  }
+});
+
+test("a quiet tenant need not drain a busy tenant's backlog first", async () => {
+  const clients = await Promise.all(Array.from({ length: 50 }, (_, i) => connect(i * 4)));
+  clients.push(await connect(1));
+  try {
+    calls = peak = 0;
+    for (const { req } of clients) req.selected = req.user.licenseeId;
+    await Promise.all(["0", "1"].map(licenseeId =>
+      broadcast({ licenseeId, entityType: "Batch", action: "ALLOCATED" })));
+    assert.equal(calls, clients.length);
+    assert.equal(peak, 2);
+    assert(clients.at(-1).req.admittedAt <= 4);
+    assert(clients.every(({ res }) => res.refreshes === 1));
+  } finally {
+    clients.forEach(({ res }) => res.end());
+  }
+});

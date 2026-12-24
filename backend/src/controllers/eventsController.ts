@@ -5,14 +5,23 @@ import { DASHBOARD_ACTIVITY_READ_ACTIONS } from "../services/auditLogQueryServic
 import { isManufacturerRole } from "../services/manufacturerScopeService";
 import { onAuditLog } from "../services/auditService";
 import { canUserReceivePrintJobEvent, onPrintJobRealtimeEvent } from "../services/printJobRealtimeService";
-import { canDeliverDashboardAuditDelta, getDashboardSnapshot } from "../services/dashboardSnapshotService";
+import { canDeliverDashboardAuditDelta, getDashboardSnapshot, matchesDashboardAuditScope } from "../services/dashboardSnapshotService";
 import { closeSseAtTokenExpiry, writeSseRealtimeEnvelope } from "../utils/realtime";
+
+// Keep audit delivery from submitting one simultaneous transaction per stream.
+// Rotate event tenants, retaining FIFO within each tenant. Routing never grants access.
+type Waiter = (admitted: boolean) => void;
+const waiting = new Map<unknown, Set<Waiter>>();
+let queued = 0;
+let checking = 0;
+const statsEntities = new Set(["QRCode", "QRRange", "Batch", "PrintJob", "PrintItem", "QrAllocationRequest", "Licensee", "Manufacturer"]);
 
 /**
  * SSE stream for dashboard updates.
  * Browser sessions use secure cookies, so EventSource connects without query tokens.
  */
 export const dashboardEvents = async (req: AuthRequest, res: Response) => {
+  let cleanup: (() => void) | undefined;
   try {
     if (!req.user) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
@@ -28,15 +37,66 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
     let ready = false;
     let changedWhileLoading = false;
     const closeExpiry = closeSseAtTokenExpiry(req, res, "dashboard");
-    const offAudit = onAuditLog(async (log) => {
+    type Audit = Parameters<Parameters<typeof onAuditLog>[0]>[0];
+    const pending: Audit[] = [];
+    let draining = false;
+    const unavailable = () => {
+      if (closed) return true;
+      if (!res.writableNeedDrain && !res.writableEnded && !res.destroyed) return false;
+      cleanup?.();
+      if (!res.writableEnded && !res.destroyed) res.end();
+      return true;
+    };
+    let cancelWait: (() => void) | undefined;
+    const authorized = async (licenseeId: unknown) => {
+      if (checking < 2) checking++;
+      else {
+        if (queued >= 520) {
+          cleanup?.();
+          res.end();
+          return false;
+        }
+        const admitted = await new Promise<boolean>(resolve => {
+          const queue = waiting.get(licenseeId) ?? new Set<Waiter>();
+          queue.add(resolve);
+          waiting.set(licenseeId, queue);
+          queued++;
+          cancelWait = () => {
+            if (!queue.delete(resolve)) return;
+            queued--;
+            if (!queue.size) waiting.delete(licenseeId);
+            resolve(false);
+          };
+        });
+        cancelWait = undefined;
+        if (!admitted) return false;
+      }
       try {
-        if (closed) return;
-        if (!await canDeliverDashboardAuditDelta(req, log.licenseeId) || closed) return;
-        const personalActivity = req.user?.userId && isManufacturerRole(req.user.role) &&
-          log.licenseeId === req.user.licenseeId && log.userId === req.user.userId && !DASHBOARD_ACTIVITY_READ_ACTIONS.includes(log.action);
+        return !unavailable() && await canDeliverDashboardAuditDelta(req, licenseeId);
+      } finally {
+        const head = waiting.entries().next();
+        if (head.done) checking--;
+        else {
+          const [tenant, queue] = head.value;
+          const next = queue.values().next().value!;
+          queue.delete(next);
+          queued--;
+          waiting.delete(tenant);
+          if (queue.size) waiting.set(tenant, queue);
+          next(true);
+        }
+      }
+    };
+    const personal = (log: Audit) => Boolean(req.user?.userId && isManufacturerRole(req.user.role) &&
+      log.licenseeId === req.user.licenseeId && log.userId === req.user.userId);
+    const deliver = async (log: Audit) => {
+      try {
+        if (!await authorized(log.licenseeId) || unavailable()) return;
+        const personalActivity = personal(log);
         if (!ready) { changedWhileLoading = true; return; }
         if (req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.PLATFORM_SUPER_ADMIN || req.user!.role === UserRole.LICENSEE_ADMIN || req.user!.role === UserRole.ORG_ADMIN) {
           writeSseRealtimeEnvelope(res, { channel: "dashboard", type: "audit.delta", payload: { log } });
+          if (unavailable()) return;
         }
         writeSseRealtimeEnvelope(res, {
           channel: "dashboard", type: "summary.refresh",
@@ -45,9 +105,34 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       } catch {
         // A single audit event must not terminate the stream.
       }
+    };
+    const offAudit = onAuditLog(async (log) => {
+      if (!matchesDashboardAuditScope(req, log.licenseeId) || unavailable()) return;
+      // These reads change no counters and are excluded from manufacturer activity.
+      if (isManufacturerRole(req.user!.role) && DASHBOARD_ACTIVITY_READ_ACTIONS.includes(log.action)) return;
+      // Mirrors Dashboard.scheduleSummaryRefresh. Personal activity can affect any entity.
+      if (isManufacturerRole(req.user!.role) && !personal(log) &&
+          (log.action === "EXPORT_QR_CODES" || !statsEntities.has(log.entityType))) return;
+      // Only manufacturers receive refresh hints without individual audit deltas.
+      const tail = pending.at(-1);
+      if (tail && isManufacturerRole(req.user!.role) && tail.licenseeId === log.licenseeId &&
+          tail.userId === log.userId && tail.action === log.action && tail.entityType === log.entityType) return;
+      if (pending.length >= 32) {
+        cleanup?.();
+        res.end();
+        return;
+      }
+      pending.push(log);
+      if (draining) return;
+      draining = true;
+      try {
+        while (pending.length && !unavailable()) await deliver(pending.shift());
+      } finally {
+        draining = false;
+      }
     });
     const offPrintJob = onPrintJobRealtimeEvent((event) => {
-      if (closed || !canUserReceivePrintJobEvent(req, event)) return;
+      if (unavailable() || !canUserReceivePrintJobEvent(req, event)) return;
       if (!ready) { changedWhileLoading = true; return; }
       writeSseRealtimeEnvelope(res, {
         channel: "dashboard", type: "summary.refresh",
@@ -55,9 +140,11 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       });
     });
     let keepAlive: ReturnType<typeof setInterval> | null = null;
-    const cleanup = () => {
+    cleanup = () => {
       if (closed) return;
       closed = true;
+      pending.length = 0;
+      cancelWait?.();
       if (keepAlive) clearInterval(keepAlive);
       closeExpiry();
       offAudit();
@@ -67,7 +154,7 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
 
     // Send initial payload
     const initial = await getDashboardSnapshot(req);
-    if (closed) return;
+    if (unavailable()) return;
     writeSseRealtimeEnvelope(res, {
       channel: "dashboard",
       type: "snapshot",
@@ -90,9 +177,10 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
 
     // Keepalive ping (prevents proxies killing connection)
     keepAlive = setInterval(() => {
-      res.write(": ping\n\n");
+      if (!unavailable()) res.write(": ping\n\n");
     }, 25000);
   } catch (err) {
+    cleanup?.();
     console.error("dashboardEvents error:", err);
     if (res.headersSent) return res.end();
     return res.status(500).end();

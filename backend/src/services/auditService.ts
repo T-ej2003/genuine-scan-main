@@ -27,7 +27,11 @@ export type TransactionalAuditLogInput = Omit<AuditLogInput, "userId" | "orgId" 
 
 type Listener = (log: any) => void;
 
-const listeners = new Set<Listener>();
+// A replay is new only to subscriptions opened since the last delivery.
+// Retain IDs once per process, never the event payload or a subscriber reference.
+const listeners = new Map<number, Listener>();
+let subscriptionId = 0;
+const delivered = new Map<string, { through: number; expires: number }>();
 const AUDIT_LOG_CHANNEL = "mscqr:realtime:audit-log";
 let auditChannelReady = false;
 
@@ -39,22 +43,37 @@ export const onAuditLog = (cb: Listener) => {
       emitAuditLog(payload.log);
     });
   }
-  // A live subscriber sees each durable audit ID once, including outbox replay.
-  // FIFO expiry is amortized O(1) and exceeds the maximum two-day outbox lifetime.
-  const seen = new Map<string, number>();
-  const listener: Listener = (log) => {
-    const now = Date.now();
-    for (const [id, expires] of seen) { if (expires > now) break; seen.delete(id); }
-    if (seen.has(log.id)) return;
-    seen.set(log.id, now + 172_800_000);
-    cb(log);
+  const id = ++subscriptionId;
+  listeners.set(id, cb);
+  return () => {
+    const removed = listeners.delete(id);
+    if (!listeners.size) delivered.clear();
+    return removed;
   };
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 };
 
 const emitAuditLog = (log: any) => {
-  for (const cb of listeners) cb(log);
+  if (!listeners.size) return;
+  const now = Date.now();
+  for (const [id, entry] of delivered) {
+    if (entry.expires > now) break;
+    delivered.delete(id);
+  }
+  const previous = delivered.get(log.id)?.through ?? 0;
+  const through = subscriptionId;
+  if (previous === through) return;
+  // Renew only when a new subscriber can see this durable ID.
+  delivered.delete(log.id);
+  delivered.set(log.id, { through, expires: now + 172_800_000 });
+  for (const [id, cb] of listeners) {
+    if (id <= previous || id > through) continue;
+    try {
+      const result: unknown = cb(log);
+      if (result instanceof Promise) void result.catch(() => console.warn("Audit stream listener failed"));
+    } catch {
+      console.warn("Audit stream listener failed");
+    }
+  }
 };
 
 // Outbox consumption already inserts the audit row; these actions have no trace

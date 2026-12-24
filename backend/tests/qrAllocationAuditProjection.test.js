@@ -166,3 +166,49 @@ test('QR rollback names the exact IP-attributed audit function signatures', () =
     assert(sql.includes(`DROP FUNCTION IF EXISTS app_rls.${signature};`));
   }
 });
+
+test('audit replay only reaches subscriptions opened since the original delivery', () => {
+  const first = [], second = [];
+  const receive = () => subscriber({ origin: 'other-instance', log: { id: 'replayed' } });
+  const stopRejected = onAuditLog(async () => { throw new Error("aborted"); });
+  const stopBroken = onAuditLog(() => { throw new Error("closed stream"); });
+  const stopFirst = onAuditLog(log => first.push(log.id));
+  receive();
+  const stopSecond = onAuditLog(log => second.push(log.id));
+  try {
+    receive();
+    receive();
+    assert.deepEqual(first, ['replayed']);
+    assert.deepEqual(second, ['replayed']);
+  } finally {
+    stopRejected();
+    stopBroken();
+    stopFirst();
+    stopSecond();
+  }
+  receive();
+  assert.equal(first.length + second.length, 2);
+});
+
+test('out-of-order audit IDs expire independently and unsubscribe clears replay state', (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const seen = [];
+  const listen = () => onAuditLog(log => seen.push(log.id));
+  const send = id => subscriber({ origin: 'other-instance', log: { id } });
+  const stop = listen();
+  try {
+    send('newer');
+    now++;
+    send('older');
+    now = 48 * 60 * 60 * 1000;
+    send('older');
+    send('newer');
+    assert.deepEqual(seen, ['newer', 'older', 'newer']);
+  } finally { stop(); }
+  const reconnect = listen();
+  try {
+    send('older');
+    assert.equal(seen.length, 4);
+  } finally { reconnect(); }
+});
