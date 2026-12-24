@@ -440,6 +440,10 @@ test("bounded read-family batch is scoped, evidenced, and fail closed", () => {
     mutate(candidateBatch, candidateFamilies, candidateWorkflows);
     assert.throws(() => validateContextBoundaryReadBatch(candidateBatch, candidateFamilies, candidateWorkflows, commandSemantics, tables), pattern);
   };
+  const alertSuccessor = plan => plan.families.find(item => item.id === "family-account-and-security-mutations-tracepolicycontroller-7ae08dc626");
+  reject((_, plan) => { alertSuccessor(plan).automationEligibility = "implemented"; }, /policy alert successor must stay blocked/);
+  reject((_, plan) => { alertSuccessor(plan).actorClasses.push("platform-admin"); }, /deep-equal/);
+  reject((_, plan) => { alertSuccessor(plan).readWriteCommandRuleIds.pop(); }, /deep-equal/);
   reject((candidate) => { candidate.actualChanges.productionFiles = 13; }, /production-file limit/);
   reject((candidate) => { candidate.actualChanges.testFiles = 13; }, /test-file limit/);
   reject((candidate) => { candidate.actualChanges.netProductionTestChangedLines = 3001; }, /changed-line limit/);

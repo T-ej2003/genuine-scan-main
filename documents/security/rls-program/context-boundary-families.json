@@ -18,7 +18,7 @@
     "backend/prisma/schema.prisma"
   ],
   "workflowCount": 327,
-  "familyCount": 207,
+  "familyCount": 208,
   "baselineImplementedWorkflowIds": [
     "workflow-http-backend-src-controllers-audit-controller-ts-export-logs-csv",
     "workflow-http-backend-src-controllers-audit-controller-ts-get-fraud-reports",
@@ -1749,75 +1749,6 @@
       "postgresqlCertificationStatus": [
         "pending"
       ],
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-simple-tenant-scoped-reads-tracepolicycontroller-c2ecdef3b3",
-      "category": "simple tenant-scoped reads",
-      "workflowIds": [
-        "workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "http"
-      ],
-      "controllerFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
-      ],
-      "serviceFiles": [],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-policy-alert"
-      ],
-      "actorClasses": [
-        "licensee-admin"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-policy-alert-select-72caff430120"
-      ],
-      "tenantScopeModel": [
-        "PolicyAlert.licenseeId must equal the active LICENSEE_ADMIN or ORG_ADMIN actor's database-verified canonical licensee. Platform and manufacturer actors are denied on this route."
-      ],
-      "lifecycleStateRequirements": [],
-      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, install canonical context once and move bounded count/list/enrichment reads into one explicit-projection transaction service.",
-      "testStrategy": "Exercise own/foreign/blank scope, assurance, filter narrowing, shared transaction/snapshot, explicit projection, redaction and global-client rejection.",
-      "riskLevel": "low",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "approvedBoundaryIds": [
-        "policy-alert-actor-ceiling-v1"
-      ],
-      "blockers": [
-        {
-          "code": "alert-runtime-contract-pending",
-          "reason": "The current route lacks recent MFA, fixed purpose, request attribution, date/keyset bounds, transaction-client-only access, explicit select, and same-snapshot count/list; platform role currently reaches a blank-scope fallback.",
-          "remediation": "Implement only the exact actor, scope, assurance, projection, lifecycle, concurrency and attribution contract in a focused runtime batch, then complete disposable PostgreSQL certification.",
-          "id": "blocker-family-simple-tenant-scoped-reads-tracepolicycontroller-c2ecdef3b3-alert-runtime-contract-pending"
-        }
-      ],
-      "implementationStatus": "blocked",
       "changeSizeGuard": {
         "maximumProductionFiles": 15,
         "maximumTestFiles": 10,
@@ -3700,10 +3631,18 @@
       "serviceFiles": [
         "backend/src/services/analyticsService.ts"
       ],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
       "protectedTables": [
         "table-batch",
-        "table-scan-metrics-hourly-rollup"
+        "table-licensee",
+        "table-organization",
+        "table-qr-scan-log",
+        "table-refresh-token",
+        "table-scan-metrics-hourly-rollup",
+        "table-security-policy",
+        "table-user"
       ],
       "actorClasses": [
         "authenticated-user"
@@ -3726,10 +3665,17 @@
       ],
       "readWriteCommandRuleIds": [
         "command-batch-select-947abfc5229f",
-        "command-scan-metrics-hourly-rollup-select-947abfc5229f"
+        "command-licensee-select-947abfc5229f",
+        "command-organization-select-947abfc5229f",
+        "command-qr-scan-log-select-947abfc5229f",
+        "command-refresh-token-select-947abfc5229f",
+        "command-scan-metrics-hourly-rollup-select-947abfc5229f",
+        "command-security-policy-select-947abfc5229f",
+        "command-user-select-947abfc5229f"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.b03_read_batch_sla(text,integer,text) only. Returns a bounded batch SLA snapshot with governed scope and the authoritative rollup or scan fallback. No direct table authority."
       ],
       "lifecycleStateRequirements": [
         {
@@ -3751,6 +3697,78 @@
             "releasedAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qr-scan-log-select-947abfc5229f",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-947abfc5229f",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-security-policy-select-947abfc5229f",
+          "columns": [
+            "autoBlockEnabled"
+          ],
+          "allowed": [
+            "autoBlockEnabled=false",
+            "autoBlockEnabled=true"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-947abfc5229f",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
         }
       ],
       "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
@@ -3761,6 +3779,12 @@
       "automationEligibility": "blocked",
       "governingBoundaryIds": [],
       "blockers": [
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-batch-qr-lifecycle-analyticsservice-3f369364d7-named-function-prerequisite"
+        },
         {
           "code": "unresolved-boundary",
           "reason": "The workflow authorization-boundary type is unresolved.",
@@ -9034,12 +9058,15 @@
       ],
       "protectedTables": [
         "table-batch",
+        "table-customer-trust-credential",
         "table-licensee",
         "table-manufacturer-licensee-link",
         "table-organization",
         "table-qrcode",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-verification-decision",
+        "table-verification-evidence-snapshot"
       ],
       "actorClasses": [
         "authenticated-user"
@@ -9064,6 +9091,7 @@
       "readWriteCommandRuleIds": [
         "command-batch-select-09bee6b02908",
         "command-batch-select-4665f36d3770",
+        "command-customer-trust-credential-select-4665f36d3770",
         "command-licensee-select-09bee6b02908",
         "command-licensee-select-4665f36d3770",
         "command-licensee-select-9f84458ff74b",
@@ -9099,12 +9127,15 @@
         "command-user-select-4665f36d3770",
         "command-user-select-9f84458ff74b",
         "command-user-select-d7467666b39b",
-        "command-user-select-f893036bac33"
+        "command-user-select-f893036bac33",
+        "command-verification-decision-select-4665f36d3770",
+        "command-verification-evidence-snapshot-select-4665f36d3770"
       ],
       "tenantScopeModel": [
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.qr_read_codes(text,text,text,text,text,text,integer,integer) only. Verifies the database session capability and derives live platform, licensee, or manufacturer-linked scope before one fixed QR operation; selectors never establish authority. No direct table authority.",
         "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
         "tenant-root boundary from tables.json; empty or forged context is denied."
       ],
@@ -9146,6 +9177,22 @@
             "lifecycleState=VOIDED",
             "releasedAt=NULL",
             "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-trust-credential-select-4665f36d3770",
+          "columns": [
+            "reviewState",
+            "revokedAt"
+          ],
+          "allowed": [
+            "reviewState=UNREVIEWED",
+            "reviewState=VERIFIED",
+            "reviewState=DISPUTED",
+            "reviewState=REVOKED",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
         },
@@ -9628,6 +9675,18 @@
             "status=INVITED",
             "status=ACTIVE",
             "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-verification-decision-select-4665f36d3770",
+          "columns": [
+            "replacementStatus"
+          ],
+          "allowed": [
+            "replacementStatus=NONE",
+            "replacementStatus=ACTIVE_REPLACEMENT",
+            "replacementStatus=REPLACED_LABEL"
           ],
           "forbidden": []
         }
@@ -10529,6 +10588,208 @@
       }
     },
     {
+      "id": "family-batch-qr-lifecycle-repositoryfunctions-83ff727b3c",
+      "category": "batch/QR lifecycle",
+      "workflowIds": [
+        "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/qrLogController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-batch",
+        "table-licensee",
+        "table-manufacturer-licensee-link",
+        "table-organization",
+        "table-qr-scan-log",
+        "table-qrcode",
+        "table-refresh-token",
+        "table-user"
+      ],
+      "actorClasses": [
+        "authenticated-user"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "password-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-batch-select-54c31d8e3c1b",
+        "command-licensee-select-54c31d8e3c1b",
+        "command-manufacturer-licensee-link-select-54c31d8e3c1b",
+        "command-organization-select-54c31d8e3c1b",
+        "command-qr-scan-log-select-54c31d8e3c1b",
+        "command-qrcode-select-54c31d8e3c1b",
+        "command-refresh-token-select-54c31d8e3c1b",
+        "command-user-select-54c31d8e3c1b"
+      ],
+      "tenantScopeModel": [
+        "Internal to app_rls.b03_list_scan_logs(text,text,text,text,boolean,timestamp without time zone,timestamp without time zone,integer,integer,text) only. Returns a bounded scan page and count scoped to the live actor and applicable manufacturer batches. No direct table authority."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-54c31d8e3c1b",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qr-scan-log-select-54c31d8e3c1b",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-54c31d8e3c1b",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-54c31d8e3c1b",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-54c31d8e3c1b",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "high",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-batch-qr-lifecycle-repositoryfunctions-83ff727b3c-named-function-prerequisite"
+        },
+        {
+          "code": "unresolved-boundary",
+          "reason": "The workflow authorization-boundary type is unresolved.",
+          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
+          "id": "blocker-family-batch-qr-lifecycle-repositoryfunctions-83ff727b3c-unresolved-boundary"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-batch-qr-lifecycle-repositoryfunctions-83ff727b3c-unverified-execution-path"
+        },
+        {
+          "code": "unverified-root-call-chain",
+          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
+          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
+          "id": "blocker-family-batch-qr-lifecycle-repositoryfunctions-83ff727b3c-unverified-root-call-chain"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
       "id": "family-batch-qr-lifecycle-samplescanpolicyservice-4d072613a1",
       "category": "batch/QR lifecycle",
       "workflowIds": [
@@ -10862,136 +11123,6 @@
           "reason": "The internal function is not linked to one verified root transaction in the manifest.",
           "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
           "id": "blocker-family-batch-qr-lifecycle-scaninsightservice-36af328144-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-batch-qr-lifecycle-scanlogreportingservice-9a15c0000b",
-      "category": "batch/QR lifecycle",
-      "workflowIds": [
-        "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [
-        "backend/src/services/scanLogReportingService.ts"
-      ],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-batch",
-        "table-licensee",
-        "table-qrcode"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-batch-select-54c31d8e3c1b",
-        "command-licensee-select-54c31d8e3c1b",
-        "command-qrcode-select-54c31d8e3c1b"
-      ],
-      "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-batch-select-54c31d8e3c1b",
-          "columns": [
-            "lifecycleState",
-            "releasedAt"
-          ],
-          "allowed": [
-            "lifecycleState=DRAFT",
-            "lifecycleState=CODES_GENERATED",
-            "lifecycleState=PRINT_ACKNOWLEDGED",
-            "lifecycleState=PRINT_CONFIRMED",
-            "lifecycleState=SAMPLE_VERIFIED",
-            "lifecycleState=RELEASED",
-            "lifecycleState=FAILED",
-            "lifecycleState=VOIDED",
-            "releasedAt=NULL",
-            "releasedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-qrcode-select-54c31d8e3c1b",
-          "columns": [
-            "status",
-            "tokenExpiresAt"
-          ],
-          "allowed": [
-            "status=DORMANT",
-            "status=ACTIVE",
-            "status=ALLOCATED",
-            "status=ACTIVATED",
-            "status=PRINTED",
-            "status=REDEEMED",
-            "status=BLOCKED",
-            "status=SCANNED",
-            "tokenExpiresAt=NULL",
-            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        }
-      ],
-      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "high",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-batch-qr-lifecycle-scanlogreportingservice-9a15c0000b-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-batch-qr-lifecycle-scanlogreportingservice-9a15c0000b-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-batch-qr-lifecycle-scanlogreportingservice-9a15c0000b-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-batch-qr-lifecycle-scanlogreportingservice-9a15c0000b-unverified-root-call-chain"
         }
       ],
       "implementationStatus": "blocked",
@@ -11533,6 +11664,9 @@
         "table-batch",
         "table-licensee",
         "table-organization",
+        "table-print-audit-event",
+        "table-print-item",
+        "table-print-session",
         "table-qr-scan-log",
         "table-qrcode",
         "table-replacement-chain",
@@ -11557,6 +11691,9 @@
         "command-batch-select-13870f96bb48",
         "command-licensee-select-13870f96bb48",
         "command-organization-select-13870f96bb48",
+        "command-print-audit-event-select-13870f96bb48",
+        "command-print-item-select-13870f96bb48",
+        "command-print-session-select-13870f96bb48",
         "command-qr-scan-log-insert-13870f96bb48",
         "command-qr-scan-log-select-13870f96bb48",
         "command-qrcode-select-13870f96bb48",
@@ -11569,6 +11706,7 @@
         "command-verification-evidence-snapshot-insert-13870f96bb48"
       ],
       "tenantScopeModel": [
+        "Internal to app_public.verify_raw_qr(text,timestamp without time zone,text,text,text,text) or app_public.verify_signed_qr(text,text,text,text,text,text,integer,text,timestamp without time zone,timestamp without time zone,timestamp without time zone,text,text,text,text) only. Executes one exact anonymous hostile-input operation under the pre-auth runtime, stages row-local targets, derives tenant and lifecycle scope from protected rows, and returns an explicit customer-safe projection. No direct table authority.",
         "One exact validated public proof or artifact authorizes at most one resource through the approved named function; caller tenant/role fields and blank scope are never authority."
       ],
       "lifecycleStateRequirements": [
@@ -11589,6 +11727,58 @@
             "lifecycleState=VOIDED",
             "releasedAt=NULL",
             "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-print-item-select-13870f96bb48",
+          "columns": [
+            "pipelineState",
+            "printConfirmedAt",
+            "state"
+          ],
+          "allowed": [
+            "pipelineState=QUEUED",
+            "pipelineState=PREFLIGHT_OK",
+            "pipelineState=SENT_TO_PRINTER",
+            "pipelineState=PRINTER_ACKNOWLEDGED",
+            "pipelineState=PRINT_CONFIRMED",
+            "pipelineState=LOCKED",
+            "pipelineState=PAUSED",
+            "pipelineState=RESUME_PENDING",
+            "pipelineState=RETRY_WAITING",
+            "pipelineState=STOPPING",
+            "pipelineState=STOPPED",
+            "pipelineState=FAILED",
+            "pipelineState=NEEDS_OPERATOR_ACTION",
+            "printConfirmedAt=NULL",
+            "printConfirmedAt=SERVER_TIMESTAMP_SET",
+            "state=RESERVED",
+            "state=ISSUED",
+            "state=AGENT_ACKED",
+            "state=PRINT_CONFIRMED",
+            "state=CLOSED",
+            "state=FROZEN",
+            "state=FAILED",
+            "state=CANCELLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-print-session-select-13870f96bb48",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=ACTIVE",
+            "status=PAUSED",
+            "status=RESUME_PENDING",
+            "status=RETRY_WAITING",
+            "status=STOPPING",
+            "status=STOPPED",
+            "status=FAILED",
+            "status=COMPLETED",
+            "status=CANCELLED"
           ],
           "forbidden": []
         },
@@ -20585,139 +20775,6 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-authenticatedrepositories-8303b65b26",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-update-request-access-row"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-request-access"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-request-access-select-25ef39c253dd",
-        "command-request-access-update-25ef39c253dd"
-      ],
-      "tenantScopeModel": [
-        "approved-special-boundary boundary from tables.json; empty or forged context is denied."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-request-access-select-25ef39c253dd",
-          "columns": [
-            "acknowledgementEmailDeliveryStatus",
-            "adminEmailDeliveryStatus",
-            "status"
-          ],
-          "allowed": [
-            "acknowledgementEmailDeliveryStatus=NULL",
-            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "adminEmailDeliveryStatus=NULL",
-            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "status=NULL",
-            "status=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-request-access-update-25ef39c253dd",
-          "columns": [
-            "acknowledgementEmailDeliveryStatus",
-            "adminEmailDeliveryStatus",
-            "status"
-          ],
-          "allowed": [
-            "acknowledgementEmailDeliveryStatus=NULL",
-            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "adminEmailDeliveryStatus=NULL",
-            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "status=NULL",
-            "status=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-account-and-security-mutations-authenticatedrepositories-8303b65b26-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
       "id": "family-account-and-security-mutations-authenticatedrepositories-97dd5c4158",
       "category": "account and security mutations",
       "workflowIds": [
@@ -21239,7 +21296,6 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-get-customer-trust-credential",
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-customer-trust-credentials",
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-customer-web-authn-credential-rows",
-        "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-request-access-rows",
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-support-issue-rows",
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-load-customer-web-authn-challenge-row",
         "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-load-customer-web-authn-credential-row",
@@ -21262,7 +21318,6 @@
         "table-incident",
         "table-licensee",
         "table-ownership-transfer",
-        "table-request-access",
         "table-support-issue-report"
       ],
       "actorClasses": [
@@ -21294,7 +21349,6 @@
         "command-incident-select-5966ae6fe6ec",
         "command-licensee-select-bf81eba5b4e6",
         "command-ownership-transfer-select-7b1c01d1018f",
-        "command-request-access-select-105135bf8d65",
         "command-support-issue-report-select-2e29190e8179",
         "command-support-issue-report-select-a4b8b917730e",
         "command-support-issue-report-select-ff849701895f"
@@ -21302,7 +21356,6 @@
       "tenantScopeModel": [
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
         "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
         "table-customer-trust-credential row must join through table-qrcode on qrCodeId=id; no alternative parent.",
         "table-ownership-transfer row must join through table-ownership on ownershipId=id; no alternative parent."
@@ -21428,23 +21481,6 @@
             "status=ACCEPTED",
             "status=CANCELLED",
             "status=EXPIRED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-request-access-select-105135bf8d65",
-          "columns": [
-            "acknowledgementEmailDeliveryStatus",
-            "adminEmailDeliveryStatus",
-            "status"
-          ],
-          "allowed": [
-            "acknowledgementEmailDeliveryStatus=NULL",
-            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "adminEmailDeliveryStatus=NULL",
-            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
-            "status=NULL",
-            "status=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
         },
@@ -22509,6 +22545,8 @@
       ],
       "protectedTables": [
         "table-compliance-pack-job",
+        "table-licensee",
+        "table-organization",
         "table-refresh-token",
         "table-user"
       ],
@@ -22533,10 +22571,13 @@
       ],
       "readWriteCommandRuleIds": [
         "command-compliance-pack-job-select-4ef0f20c1c1d",
+        "command-licensee-select-4ef0f20c1c1d",
+        "command-organization-select-4ef0f20c1c1d",
         "command-refresh-token-select-4ef0f20c1c1d",
         "command-user-select-4ef0f20c1c1d"
       ],
       "tenantScopeModel": [
+        "Internal to app_rls.c03_list_compliance_pack_jobs(text,text,text,integer,integer) only. Returns bounded job summaries and count from an active selected licensee after live platform MFA capability verification. No direct table authority.",
         "One active database-validated licensee is mandatory; status and time filters only narrow it."
       ],
       "lifecycleStateRequirements": [
@@ -23004,8 +23045,10 @@
       ],
       "protectedTables": [
         "table-audit-log",
+        "table-batch",
         "table-licensee",
         "table-organization",
+        "table-qrcode",
         "table-refresh-token",
         "table-security-event-outbox",
         "table-sensitive-action-approval",
@@ -23034,8 +23077,11 @@
       ],
       "readWriteCommandRuleIds": [
         "command-audit-log-insert-61ec61c55ab7",
+        "command-batch-select-61ec61c55ab7",
         "command-licensee-select-61ec61c55ab7",
         "command-organization-select-61ec61c55ab7",
+        "command-qrcode-select-61ec61c55ab7",
+        "command-qrcode-update-61ec61c55ab7",
         "command-refresh-token-select-61ec61c55ab7",
         "command-security-event-outbox-insert-61ec61c55ab7",
         "command-sensitive-action-approval-select-61ec61c55ab7",
@@ -23045,11 +23091,74 @@
       "tenantScopeModel": [
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_approve_sensitive_action_approval(text,text) only. Locks a pending unexpired same-licensee approval, enforces fresh MFA and maker-checker separation, then records approval and evidence atomically. Only a live platform MFA checker distinct from the requester may execute a pending, unexpired QR_BLOCK or BATCH_BLOCK for the exact approval tenant and target. No direct table authority.",
         "approved-system boundary from tables.json; empty or forged context is denied.",
         "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
         "tenant-root boundary from tables.json; empty or forged context is denied."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-61ec61c55ab7",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-61ec61c55ab7",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-update-61ec61c55ab7",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
         {
           "commandRuleId": "command-refresh-token-select-61ec61c55ab7",
           "columns": [
@@ -23456,6 +23565,7 @@
         "command-audit-log-insert-a198ed0c9e59",
         "command-audit-log-select-09c07527ac12",
         "command-evidence-retention-job-insert-49a4199740a8",
+        "command-evidence-retention-job-select-49a4199740a8",
         "command-evidence-retention-policy-insert-09c07527ac12",
         "command-evidence-retention-policy-insert-163331bc4356",
         "command-evidence-retention-policy-insert-49a4199740a8",
@@ -23498,6 +23608,7 @@
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_run_retention_lifecycle(text,text) only. Implements only the non-destructive preview operation; APPLY remains fail-closed pending its separately reviewed maker-checker executor. No direct table authority.",
         "approved-system boundary from tables.json; empty or forged context is denied.",
         "table-incident-evidence row must join through table-incident on incidentId=id; no alternative parent.",
         "table-incident-handoff row must join through table-incident on incidentId=id; no alternative parent.",
@@ -23660,6 +23771,19 @@
           "forbidden": [
             "CLIENT_SELECTED_INITIAL_STATE"
           ]
+        },
+        {
+          "commandRuleId": "command-evidence-retention-job-select-49a4199740a8",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=RUNNING",
+            "status=COMPLETED",
+            "status=FAILED",
+            "status=PREVIEW"
+          ],
+          "forbidden": []
         },
         {
           "commandRuleId": "command-evidence-retention-policy-insert-09c07527ac12",
@@ -24402,6 +24526,7 @@
         "table-incident",
         "table-incident-event",
         "table-incident-evidence",
+        "table-incident-evidence-fingerprint",
         "table-licensee",
         "table-organization",
         "table-refresh-token",
@@ -24431,6 +24556,7 @@
       ],
       "readWriteCommandRuleIds": [
         "command-incident-event-select-f4f64ec488cd",
+        "command-incident-evidence-fingerprint-select-f4f64ec488cd",
         "command-incident-evidence-select-f4f64ec488cd",
         "command-incident-select-f4f64ec488cd",
         "command-licensee-select-f4f64ec488cd",
@@ -24442,6 +24568,7 @@
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_build_incident_evidence_audit_snapshot(text) only. Builds one stable same-tenant incident evidence snapshot under the authenticated capability. No direct table authority.",
         "table-incident-event row must join through table-incident on incidentId=id; no alternative parent.",
         "table-incident-evidence row must join through table-incident on incidentId=id; no alternative parent.",
         "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
@@ -24745,6 +24872,327 @@
       }
     },
     {
+      "id": "family-account-and-security-mutations-c03incidentrepository-6890b8296b",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/irIncidentController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
+      ],
+      "protectedTables": [
+        "table-batch",
+        "table-incident",
+        "table-incident-event",
+        "table-licensee",
+        "table-qr-scan-log",
+        "table-qrcode",
+        "table-refresh-token",
+        "table-user"
+      ],
+      "actorClasses": [
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-batch-select-0c71149cc376",
+        "command-batch-update-0c71149cc376",
+        "command-incident-event-insert-0c71149cc376",
+        "command-incident-select-0c71149cc376",
+        "command-licensee-select-0c71149cc376",
+        "command-licensee-update-0c71149cc376",
+        "command-qr-scan-log-select-0c71149cc376",
+        "command-qrcode-select-0c71149cc376",
+        "command-qrcode-update-0c71149cc376",
+        "command-refresh-token-select-0c71149cc376",
+        "command-refresh-token-update-0c71149cc376",
+        "command-user-select-0c71149cc376",
+        "command-user-update-0c71149cc376"
+      ],
+      "tenantScopeModel": [
+        "Internal to app_rls.c03_apply_ir_incident_action(text,jsonb) only. Applies an allowlisted IR containment action only within the incident tenant and preserves scoped revocation and attributed events. No direct table authority."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-0c71149cc376",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-batch-update-0c71149cc376",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "CODES_GENERATED"
+          ],
+          "forbidden": [
+            "RELEASED",
+            "FAILED",
+            "VOIDED"
+          ]
+        },
+        {
+          "commandRuleId": "command-incident-select-0c71149cc376",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qr-scan-log-select-0c71149cc376",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-0c71149cc376",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-update-0c71149cc376",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-0c71149cc376",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-update-0c71149cc376",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-user-select-0c71149cc376",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-update-0c71149cc376",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "mutation-concurrency-proof",
+          "reason": "The mutation lacks family-level database concurrency and replay proof.",
+          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
+          "id": "blocker-family-account-and-security-mutations-c03incidentrepository-6890b8296b-mutation-concurrency-proof"
+        },
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-c03incidentrepository-6890b8296b-named-function-prerequisite"
+        },
+        {
+          "code": "unresolved-boundary",
+          "reason": "The workflow authorization-boundary type is unresolved.",
+          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
+          "id": "blocker-family-account-and-security-mutations-c03incidentrepository-6890b8296b-unresolved-boundary"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-c03incidentrepository-6890b8296b-unverified-execution-path"
+        },
+        {
+          "code": "unverified-root-call-chain",
+          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
+          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
+          "id": "blocker-family-account-and-security-mutations-c03incidentrepository-6890b8296b-unverified-root-call-chain"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
       "id": "family-account-and-security-mutations-c03incidentrepository-6a244ce2a7",
       "category": "account and security mutations",
       "workflowIds": [
@@ -24763,15 +25211,19 @@
         "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "protectedTables": [
+        "table-batch",
+        "table-customer-trust-credential",
         "table-incident",
         "table-incident-communication",
         "table-incident-event",
         "table-incident-evidence",
         "table-licensee",
         "table-organization",
+        "table-qr-scan-log",
         "table-qrcode",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-verification-decision"
       ],
       "actorClasses": [
         "licensee-admin",
@@ -24796,6 +25248,8 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
+        "command-batch-select-014c0efef350",
+        "command-customer-trust-credential-select-014c0efef350",
         "command-incident-communication-select-6eee5a614bdd",
         "command-incident-event-select-6eee5a614bdd",
         "command-incident-evidence-select-6eee5a614bdd",
@@ -24810,17 +25264,21 @@
         "command-organization-select-0bcd76b880ad",
         "command-organization-select-6eee5a614bdd",
         "command-organization-select-9776db8c0d80",
+        "command-qr-scan-log-select-014c0efef350",
+        "command-qrcode-select-014c0efef350",
         "command-qrcode-select-0bcd76b880ad",
         "command-qrcode-select-9776db8c0d80",
         "command-refresh-token-select-014c0efef350",
         "command-refresh-token-select-6eee5a614bdd",
         "command-user-select-014c0efef350",
-        "command-user-select-6eee5a614bdd"
+        "command-user-select-6eee5a614bdd",
+        "command-verification-decision-select-014c0efef350"
       ],
       "tenantScopeModel": [
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_list_incidents(jsonb,integer,integer) only. Returns one bounded page and total from the capability-derived active tenant or authorized global IR scope. No direct table authority.",
         "table-incident-communication row must join through table-incident on incidentId=id; no alternative parent.",
         "table-incident-event row must join through table-incident on incidentId=id; no alternative parent.",
         "table-incident-evidence row must join through table-incident on incidentId=id; no alternative parent.",
@@ -24828,6 +25286,42 @@
         "tenant-root boundary from tables.json; empty or forged context is denied."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-014c0efef350",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-trust-credential-select-014c0efef350",
+          "columns": [
+            "reviewState",
+            "revokedAt"
+          ],
+          "allowed": [
+            "reviewState=UNREVIEWED",
+            "reviewState=VERIFIED",
+            "reviewState=DISPUTED",
+            "reviewState=REVOKED",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-incident-communication-select-6eee5a614bdd",
           "columns": [
@@ -24906,6 +25400,43 @@
             "status=CLOSED",
             "status=REOPENED",
             "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qr-scan-log-select-014c0efef350",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-014c0efef350",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
         },
@@ -25034,6 +25565,18 @@
             "status=INVITED",
             "status=ACTIVE",
             "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-verification-decision-select-014c0efef350",
+          "columns": [
+            "replacementStatus"
+          ],
+          "allowed": [
+            "replacementStatus=NONE",
+            "replacementStatus=ACTIVE_REPLACEMENT",
+            "replacementStatus=REPLACED_LABEL"
           ],
           "forbidden": []
         }
@@ -26480,246 +27023,6 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-incidentactionsservice-24f0c4d66e",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [
-        "backend/src/services/ir/incidentActionsService.ts"
-      ],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-batch",
-        "table-incident",
-        "table-licensee",
-        "table-qrcode",
-        "table-refresh-token",
-        "table-user"
-      ],
-      "actorClasses": [
-        "licensee-admin",
-        "operator",
-        "platform-admin"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-batch-update-0c71149cc376",
-        "command-incident-select-0c71149cc376",
-        "command-licensee-update-0c71149cc376",
-        "command-qrcode-update-0c71149cc376",
-        "command-refresh-token-update-0c71149cc376",
-        "command-user-select-0c71149cc376",
-        "command-user-update-0c71149cc376"
-      ],
-      "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "Every non-NULL orgId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "table-refresh-token row must join through table-user on userId=id; no alternative parent."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-batch-update-0c71149cc376",
-          "columns": [
-            "lifecycleState",
-            "releasedAt"
-          ],
-          "allowed": [
-            "CODES_GENERATED"
-          ],
-          "forbidden": [
-            "RELEASED",
-            "FAILED",
-            "VOIDED"
-          ]
-        },
-        {
-          "commandRuleId": "command-incident-select-0c71149cc376",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=NEW",
-            "status=TRIAGED",
-            "status=TRIAGE",
-            "status=INVESTIGATING",
-            "status=CONTAINMENT",
-            "status=ERADICATION",
-            "status=RECOVERY",
-            "status=AWAITING_CUSTOMER",
-            "status=AWAITING_LICENSEE",
-            "status=MITIGATED",
-            "status=RESOLVED",
-            "status=CLOSED",
-            "status=REOPENED",
-            "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-qrcode-update-0c71149cc376",
-          "columns": [
-            "status",
-            "tokenExpiresAt"
-          ],
-          "allowed": [
-            "status=DORMANT",
-            "status=ACTIVE",
-            "status=ALLOCATED",
-            "status=ACTIVATED",
-            "status=PRINTED",
-            "status=REDEEMED",
-            "status=BLOCKED",
-            "status=SCANNED",
-            "tokenExpiresAt=NULL",
-            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-refresh-token-update-0c71149cc376",
-          "columns": [
-            "expiresAt",
-            "lastUsedAt",
-            "revokedAt",
-            "sessionCapabilityExpiresAt",
-            "sessionCapabilityLastUsedAt",
-            "sessionCapabilityRevokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityExpiresAt=NULL",
-            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityLastUsedAt=NULL",
-            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityRevokedAt=NULL",
-            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-user-select-0c71149cc376",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-update-0c71149cc376",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-account-and-security-mutations-incidentactionsservice-24f0c4d66e-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
       "id": "family-account-and-security-mutations-incidentcontroller-bb78168596",
       "category": "account and security mutations",
       "workflowIds": [
@@ -27815,10 +28118,11 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-irincidentcontroller-8e3a00cc95",
+      "id": "family-account-and-security-mutations-irincidentcontroller-9f8755d7a8",
       "category": "account and security mutations",
       "workflowIds": [
-        "workflow-http-backend-src-controllers-ir-incident-controller-ts-create-ir-incident"
+        "workflow-http-backend-src-controllers-ir-incident-controller-ts-create-ir-incident",
+        "workflow-http-backend-src-controllers-ir-incident-controller-ts-review-ir-incident-customer-trust"
       ],
       "reclassifiedFromFamilyIds": [],
       "executionSurfaces": [
@@ -27828,10 +28132,21 @@
         "backend/src/controllers/irIncidentController.ts"
       ],
       "serviceFiles": [],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
+      ],
       "protectedTables": [
+        "table-customer-trust-credential",
         "table-incident",
-        "table-qrcode"
+        "table-incident-event",
+        "table-incident-handoff",
+        "table-licensee",
+        "table-organization",
+        "table-qrcode",
+        "table-refresh-token",
+        "table-support-ticket",
+        "table-support-ticket-message",
+        "table-user"
       ],
       "actorClasses": [
         "platform-admin"
@@ -27853,13 +28168,114 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
+        "command-customer-trust-credential-select-870a0f430208",
+        "command-customer-trust-credential-update-870a0f430208",
+        "command-incident-event-insert-406cf9b66a58",
+        "command-incident-event-insert-870a0f430208",
+        "command-incident-handoff-insert-406cf9b66a58",
+        "command-incident-handoff-select-406cf9b66a58",
+        "command-incident-handoff-update-406cf9b66a58",
         "command-incident-insert-406cf9b66a58",
-        "command-qrcode-select-406cf9b66a58"
+        "command-incident-select-406cf9b66a58",
+        "command-incident-select-870a0f430208",
+        "command-licensee-select-406cf9b66a58",
+        "command-licensee-select-870a0f430208",
+        "command-organization-select-406cf9b66a58",
+        "command-organization-select-870a0f430208",
+        "command-qrcode-select-406cf9b66a58",
+        "command-refresh-token-select-406cf9b66a58",
+        "command-refresh-token-select-870a0f430208",
+        "command-support-ticket-insert-406cf9b66a58",
+        "command-support-ticket-message-insert-406cf9b66a58",
+        "command-support-ticket-select-406cf9b66a58",
+        "command-support-ticket-update-406cf9b66a58",
+        "command-user-select-406cf9b66a58",
+        "command-user-select-870a0f430208"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_create_ir_incident(jsonb) only. Creates one platform IR incident, with the exact QR tenant when present, and initializes its established workflow records atomically. No direct table authority.",
+        "Internal to app_rls.c03_review_ir_customer_trust(text,text,text,text) only. Records a customer trust decision on an exact credential belonging to the authorized incident QR. No direct table authority."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-customer-trust-credential-select-870a0f430208",
+          "columns": [
+            "reviewState",
+            "revokedAt"
+          ],
+          "allowed": [
+            "reviewState=UNREVIEWED",
+            "reviewState=VERIFIED",
+            "reviewState=DISPUTED",
+            "reviewState=REVOKED",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-trust-credential-update-870a0f430208",
+          "columns": [
+            "reviewState",
+            "revokedAt"
+          ],
+          "allowed": [
+            "reviewState=UNREVIEWED",
+            "reviewState=VERIFIED",
+            "reviewState=DISPUTED",
+            "reviewState=REVOKED",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-incident-handoff-insert-406cf9b66a58",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-incident-handoff-select-406cf9b66a58",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE",
+            "currentStage=REVIEW",
+            "currentStage=CONTAINMENT",
+            "currentStage=DOCUMENTATION",
+            "currentStage=RESOLUTION",
+            "currentStage=COMPLETE"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-handoff-update-406cf9b66a58",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE",
+            "currentStage=REVIEW",
+            "currentStage=CONTAINMENT",
+            "currentStage=DOCUMENTATION",
+            "currentStage=RESOLUTION",
+            "currentStage=COMPLETE"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
         {
           "commandRuleId": "command-incident-insert-406cf9b66a58",
           "columns": [
@@ -27871,6 +28287,52 @@
           "forbidden": [
             "CLIENT_SELECTED_INITIAL_STATE"
           ]
+        },
+        {
+          "commandRuleId": "command-incident-select-406cf9b66a58",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-select-870a0f430208",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
         },
         {
           "commandRuleId": "command-qrcode-select-406cf9b66a58",
@@ -27891,6 +28353,136 @@
             "tokenExpiresAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-406cf9b66a58",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-870a0f430208",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-insert-406cf9b66a58",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-support-ticket-select-406cf9b66a58",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-update-406cf9b66a58",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-user-select-406cf9b66a58",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-870a0f430208",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
         }
       ],
       "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
@@ -27905,25 +28497,25 @@
           "code": "mutation-concurrency-proof",
           "reason": "The mutation lacks family-level database concurrency and replay proof.",
           "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-8e3a00cc95-mutation-concurrency-proof"
+          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-9f8755d7a8-mutation-concurrency-proof"
         },
         {
           "code": "named-function-prerequisite",
           "reason": "At least one command rule requires a named function boundary.",
           "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-8e3a00cc95-named-function-prerequisite"
+          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-9f8755d7a8-named-function-prerequisite"
         },
         {
           "code": "unreviewed-scope",
           "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
           "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-8e3a00cc95-unreviewed-scope"
+          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-9f8755d7a8-unreviewed-scope"
         },
         {
           "code": "unverified-execution-path",
           "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
           "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-8e3a00cc95-unverified-execution-path"
+          "id": "blocker-family-account-and-security-mutations-irincidentcontroller-9f8755d7a8-unverified-execution-path"
         }
       ],
       "implementationStatus": "blocked",
@@ -27940,7 +28532,6 @@
         "workflow-http-backend-src-controllers-ir-incident-controller-ts-add-ir-incident-event",
         "workflow-http-backend-src-controllers-ir-incident-controller-ts-get-ir-incident",
         "workflow-http-backend-src-controllers-ir-incident-controller-ts-list-ir-incidents",
-        "workflow-http-backend-src-controllers-ir-incident-controller-ts-review-ir-incident-customer-trust",
         "workflow-http-backend-src-controllers-ir-incident-controller-ts-send-ir-incident-communication"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -27976,7 +28567,6 @@
       ],
       "readWriteCommandRuleIds": [
         "command-incident-select-7db7d24917f6",
-        "command-incident-select-870a0f430208",
         "command-incident-select-a82269aceabf",
         "command-incident-select-b5a5aa6959be",
         "command-incident-select-ff41ff8a7c43"
@@ -27987,29 +28577,6 @@
       "lifecycleStateRequirements": [
         {
           "commandRuleId": "command-incident-select-7db7d24917f6",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=NEW",
-            "status=TRIAGED",
-            "status=TRIAGE",
-            "status=INVESTIGATING",
-            "status=CONTAINMENT",
-            "status=ERADICATION",
-            "status=RECOVERY",
-            "status=AWAITING_CUSTOMER",
-            "status=AWAITING_LICENSEE",
-            "status=MITIGATED",
-            "status=RESOLVED",
-            "status=CLOSED",
-            "status=REOPENED",
-            "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-incident-select-870a0f430208",
           "columns": [
             "status"
           ],
@@ -30654,6 +31221,258 @@
           "reason": "The internal function is not linked to one verified root transaction in the manifest.",
           "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
           "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-f915829e29-unverified-root-call-chain"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-publicintakecontroller-0e99ca89c4",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-update-request-access-row"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "http"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/publicIntakeController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-request-access",
+        "table-user"
+      ],
+      "actorClasses": [
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-25ef39c253dd",
+        "command-request-access-select-25ef39c253dd",
+        "command-request-access-update-25ef39c253dd",
+        "command-user-select-25ef39c253dd"
+      ],
+      "tenantScopeModel": [
+        "patchRequestAccessRecord only via app_rls.b03_request_access_review(text,integer,integer,text,text,boolean,text,boolean,text). Live platform administrator, recent MFA, request-access-update with one exact record ID, a reviewed mutation and REQUEST_ACCESS_UPDATED attribution. No direct table access."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-request-access-select-25ef39c253dd",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "adminEmailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "adminEmailDeliveryStatus=NULL",
+            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-request-access-update-25ef39c253dd",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "adminEmailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "adminEmailDeliveryStatus=NULL",
+            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-user-select-25ef39c253dd",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "mutation-concurrency-proof",
+          "reason": "The mutation lacks family-level database concurrency and replay proof.",
+          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
+          "id": "blocker-family-account-and-security-mutations-publicintakecontroller-0e99ca89c4-mutation-concurrency-proof"
+        },
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-publicintakecontroller-0e99ca89c4-named-function-prerequisite"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-publicintakecontroller-0e99ca89c4-unverified-execution-path"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-publicintakecontroller-3ec483132d",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-request-access-rows"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "http"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/publicIntakeController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-request-access",
+        "table-user"
+      ],
+      "actorClasses": [
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-request-access-select-105135bf8d65",
+        "command-user-select-105135bf8d65"
+      ],
+      "tenantScopeModel": [
+        "listRequestAccessRecords only via app_rls.b03_request_access_review(text,integer,integer,text,text,boolean,text,boolean,text). Live platform administrator, recent MFA, request-access-read with no record ID or write inputs, maximum 100 records. No direct table access."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-request-access-select-105135bf8d65",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "adminEmailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "adminEmailDeliveryStatus=NULL",
+            "adminEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-105135bf8d65",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-publicintakecontroller-3ec483132d-named-function-prerequisite"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-publicintakecontroller-3ec483132d-unverified-execution-path"
         }
       ],
       "implementationStatus": "blocked",
@@ -33973,9 +34792,17 @@
       "serviceFiles": [
         "backend/src/services/soarService.ts"
       ],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
+      ],
       "protectedTables": [
-        "table-incident"
+        "table-batch",
+        "table-incident",
+        "table-licensee",
+        "table-organization",
+        "table-qrcode",
+        "table-refresh-token",
+        "table-user"
       ],
       "actorClasses": [
         "licensee-admin",
@@ -34000,12 +34827,39 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
-        "command-incident-select-33bbab7a0533"
+        "command-batch-select-33bbab7a0533",
+        "command-incident-select-33bbab7a0533",
+        "command-licensee-select-33bbab7a0533",
+        "command-organization-select-33bbab7a0533",
+        "command-qrcode-select-33bbab7a0533",
+        "command-refresh-token-select-33bbab7a0533",
+        "command-user-select-33bbab7a0533"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.c03_plan_ir_auto_containment(text,integer,integer,integer,boolean) only. Evaluates the existing automatic containment thresholds in one capability-bound IR incident tenant. No direct table authority."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-33bbab7a0533",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-incident-select-33bbab7a0533",
           "columns": [
@@ -34026,6 +34880,70 @@
             "status=CLOSED",
             "status=REOPENED",
             "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-33bbab7a0533",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-33bbab7a0533",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-33bbab7a0533",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
           ],
           "forbidden": []
         }
@@ -34077,110 +34995,7 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-supportissuecontroller-386402382c",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "http"
-      ],
-      "controllerFiles": [
-        "backend/src/controllers/supportIssueController.ts"
-      ],
-      "serviceFiles": [],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-support-issue-report"
-      ],
-      "actorClasses": [
-        "licensee-admin",
-        "operator",
-        "platform-admin"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-support-issue-report-insert-dce81923177e"
-      ],
-      "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-support-issue-report-insert-dce81923177e",
-          "columns": [
-            "acknowledgementEmailDeliveryStatus",
-            "emailDeliveryStatus",
-            "status"
-          ],
-          "allowed": [
-            "acknowledgementEmailDeliveryStatus=\"NOT_ATTEMPTED\"",
-            "emailDeliveryStatus=\"NOT_ATTEMPTED\"",
-            "status=\"OPEN\""
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-386402382c-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-386402382c-named-function-prerequisite"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-386402382c-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-386402382c-unverified-execution-path"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-account-and-security-mutations-supportissuecontroller-ee6ee0f26b",
+      "id": "family-account-and-security-mutations-supportissuecontroller-cf3b26ee15",
       "category": "account and security mutations",
       "workflowIds": [
         "workflow-http-backend-src-controllers-support-issue-controller-ts-respond-to-support-issue-report"
@@ -34193,9 +35008,16 @@
         "backend/src/controllers/supportIssueController.ts"
       ],
       "serviceFiles": [],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
       "protectedTables": [
-        "table-support-issue-report"
+        "table-audit-log-outbox",
+        "table-licensee",
+        "table-notification",
+        "table-refresh-token",
+        "table-support-issue-report",
+        "table-user"
       ],
       "actorClasses": [
         "platform-admin"
@@ -34217,13 +35039,99 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
+        "command-audit-log-outbox-insert-1bd34336ac0d",
+        "command-licensee-select-1bd34336ac0d",
+        "command-notification-insert-1bd34336ac0d",
+        "command-notification-select-1bd34336ac0d",
+        "command-notification-update-1bd34336ac0d",
+        "command-refresh-token-select-1bd34336ac0d",
         "command-support-issue-report-select-1bd34336ac0d",
-        "command-support-issue-report-update-1bd34336ac0d"
+        "command-support-issue-report-update-1bd34336ac0d",
+        "command-user-select-1bd34336ac0d"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.b03_respond_support_issue_report(text,text,text,text,text) only. Commits one idempotent platform response, audit outbox event and delivery notification atomically. No direct table authority."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-audit-log-outbox-insert-1bd34336ac0d",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-notification-insert-1bd34336ac0d",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-notification-select-1bd34336ac0d",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-notification-update-1bd34336ac0d",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-1bd34336ac0d",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-support-issue-report-select-1bd34336ac0d",
           "columns": [
@@ -34259,6 +35167,24 @@
           "forbidden": [
             "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
           ]
+        },
+        {
+          "commandRuleId": "command-user-select-1bd34336ac0d",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
         }
       ],
       "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
@@ -34273,25 +35199,25 @@
           "code": "mutation-concurrency-proof",
           "reason": "The mutation lacks family-level database concurrency and replay proof.",
           "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-ee6ee0f26b-mutation-concurrency-proof"
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-cf3b26ee15-mutation-concurrency-proof"
         },
         {
           "code": "named-function-prerequisite",
           "reason": "At least one command rule requires a named function boundary.",
           "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-ee6ee0f26b-named-function-prerequisite"
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-cf3b26ee15-named-function-prerequisite"
         },
         {
           "code": "unreviewed-scope",
           "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
           "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-ee6ee0f26b-unreviewed-scope"
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-cf3b26ee15-unreviewed-scope"
         },
         {
           "code": "unverified-execution-path",
           "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
           "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-ee6ee0f26b-unverified-execution-path"
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-cf3b26ee15-unverified-execution-path"
         }
       ],
       "implementationStatus": "blocked",
@@ -34302,11 +35228,10 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-supportissuecontroller-ef3d651dc6",
+      "id": "family-account-and-security-mutations-supportissuecontroller-e1e82132cc",
       "category": "account and security mutations",
       "workflowIds": [
-        "workflow-http-backend-src-controllers-support-issue-controller-ts-list-support-issue-reports",
-        "workflow-http-backend-src-controllers-support-issue-controller-ts-serve-support-issue-screenshot"
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
       ],
       "reclassifiedFromFamilyIds": [],
       "executionSurfaces": [
@@ -34316,9 +35241,18 @@
         "backend/src/controllers/supportIssueController.ts"
       ],
       "serviceFiles": [],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
       "protectedTables": [
-        "table-support-issue-report"
+        "table-audit-log-outbox",
+        "table-licensee",
+        "table-manufacturer-licensee-link",
+        "table-notification",
+        "table-organization",
+        "table-refresh-token",
+        "table-support-issue-report",
+        "table-user"
       ],
       "actorClasses": [
         "licensee-admin",
@@ -34343,13 +35277,268 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
-        "command-support-issue-report-select-3933cbc5a557",
-        "command-support-issue-report-select-9c4ad8bcc0b0"
+        "command-audit-log-outbox-insert-dce81923177e",
+        "command-licensee-select-dce81923177e",
+        "command-manufacturer-licensee-link-select-dce81923177e",
+        "command-notification-insert-dce81923177e",
+        "command-organization-select-dce81923177e",
+        "command-refresh-token-select-dce81923177e",
+        "command-support-issue-report-insert-dce81923177e",
+        "command-user-select-dce81923177e"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-audit-log-outbox-insert-dce81923177e",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-notification-insert-dce81923177e",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-dce81923177e",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-issue-report-insert-dce81923177e",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=\"NOT_ATTEMPTED\"",
+            "emailDeliveryStatus=\"NOT_ATTEMPTED\"",
+            "status=\"OPEN\""
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-user-select-dce81923177e",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "mutation-concurrency-proof",
+          "reason": "The mutation lacks family-level database concurrency and replay proof.",
+          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-e1e82132cc-mutation-concurrency-proof"
+        },
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-e1e82132cc-named-function-prerequisite"
+        },
+        {
+          "code": "unreviewed-scope",
+          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
+          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-e1e82132cc-unreviewed-scope"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-supportissuecontroller-e1e82132cc-unverified-execution-path"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-supportissuecontroller-ef3d651dc6",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-list-support-issue-reports",
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-serve-support-issue-screenshot"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "http"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/supportIssueController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-licensee",
+        "table-manufacturer-licensee-link",
+        "table-organization",
+        "table-refresh-token",
+        "table-support-issue-report",
+        "table-user"
+      ],
+      "actorClasses": [
+        "licensee-admin",
+        "operator",
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified",
+        "password-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-licensee-select-3933cbc5a557",
+        "command-licensee-select-9c4ad8bcc0b0",
+        "command-manufacturer-licensee-link-select-3933cbc5a557",
+        "command-manufacturer-licensee-link-select-9c4ad8bcc0b0",
+        "command-organization-select-3933cbc5a557",
+        "command-organization-select-9c4ad8bcc0b0",
+        "command-refresh-token-select-3933cbc5a557",
+        "command-refresh-token-select-9c4ad8bcc0b0",
+        "command-support-issue-report-select-3933cbc5a557",
+        "command-support-issue-report-select-9c4ad8bcc0b0",
+        "command-user-select-3933cbc5a557",
+        "command-user-select-9c4ad8bcc0b0"
+      ],
+      "tenantScopeModel": [
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.b03_list_support_issue_reports(integer,integer,text,text,text,text) only. Lists bounded reports under live selected actor scope and report ownership. No direct table authority.",
+        "Internal to app_rls.b03_support_issue_screenshot_access(text,text,text,text) only. Returns screenshot metadata only to a live platform actor or the report owner in the selected tenant. No direct table authority."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-refresh-token-select-3933cbc5a557",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-9c4ad8bcc0b0",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-support-issue-report-select-3933cbc5a557",
           "columns": [
@@ -34381,6 +35570,42 @@
             "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
             "status=NULL",
             "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-3933cbc5a557",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-9c4ad8bcc0b0",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
           ],
           "forbidden": []
         }
@@ -34611,7 +35836,7 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-tracepolicycontroller-b22356068e",
+      "id": "family-account-and-security-mutations-tracepolicycontroller-4a22b6c3d3",
       "category": "account and security mutations",
       "workflowIds": [
         "workflow-http-backend-src-controllers-trace-policy-controller-ts-update-policy-config-controller"
@@ -34624,9 +35849,16 @@
         "backend/src/controllers/tracePolicyController.ts"
       ],
       "serviceFiles": [],
-      "repositoryFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
       "protectedTables": [
-        "table-security-policy"
+        "table-audit-log",
+        "table-licensee",
+        "table-organization",
+        "table-refresh-token",
+        "table-security-policy",
+        "table-user"
       ],
       "actorClasses": [
         "licensee-admin",
@@ -34649,13 +35881,46 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
+        "command-audit-log-insert-37d3969770a6",
+        "command-licensee-select-37d3969770a6",
+        "command-organization-select-37d3969770a6",
+        "command-refresh-token-select-37d3969770a6",
         "command-security-policy-insert-37d3969770a6",
-        "command-security-policy-update-37d3969770a6"
+        "command-security-policy-select-37d3969770a6",
+        "command-security-policy-update-37d3969770a6",
+        "command-user-select-37d3969770a6"
       ],
       "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global."
+        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Internal to app_rls.b03_patch_security_policy(text,jsonb,text,text,integer) only. Updates only validated configuration fields in one selected active tenant and commits attributed audit atomically. No direct table authority."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-refresh-token-select-37d3969770a6",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-security-policy-insert-37d3969770a6",
           "columns": [
@@ -34669,6 +35934,17 @@
           ]
         },
         {
+          "commandRuleId": "command-security-policy-select-37d3969770a6",
+          "columns": [
+            "autoBlockEnabled"
+          ],
+          "allowed": [
+            "autoBlockEnabled=false",
+            "autoBlockEnabled=true"
+          ],
+          "forbidden": []
+        },
+        {
           "commandRuleId": "command-security-policy-update-37d3969770a6",
           "columns": [
             "autoBlockEnabled"
@@ -34680,6 +35956,24 @@
           "forbidden": [
             "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
           ]
+        },
+        {
+          "commandRuleId": "command-user-select-37d3969770a6",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
         }
       ],
       "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
@@ -34694,25 +35988,336 @@
           "code": "mutation-concurrency-proof",
           "reason": "The mutation lacks family-level database concurrency and replay proof.",
           "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-b22356068e-mutation-concurrency-proof"
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-4a22b6c3d3-mutation-concurrency-proof"
         },
         {
           "code": "named-function-prerequisite",
           "reason": "At least one command rule requires a named function boundary.",
           "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-b22356068e-named-function-prerequisite"
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-4a22b6c3d3-named-function-prerequisite"
         },
         {
           "code": "unreviewed-scope",
           "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
           "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-b22356068e-unreviewed-scope"
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-4a22b6c3d3-unreviewed-scope"
         },
         {
           "code": "unverified-execution-path",
           "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
           "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-b22356068e-unverified-execution-path"
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-4a22b6c3d3-unverified-execution-path"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-tracepolicycontroller-5fa682ca70",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-http-backend-src-controllers-trace-policy-controller-ts-acknowledge-policy-alert-controller"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "http"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/tracePolicyController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-licensee",
+        "table-notification",
+        "table-organization",
+        "table-policy-alert",
+        "table-refresh-token",
+        "table-user"
+      ],
+      "actorClasses": [
+        "licensee-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-5de5738ca783",
+        "command-licensee-select-5de5738ca783",
+        "command-notification-insert-5de5738ca783",
+        "command-organization-select-5de5738ca783",
+        "command-policy-alert-select-5de5738ca783",
+        "command-policy-alert-update-5de5738ca783",
+        "command-refresh-token-select-5de5738ca783",
+        "command-user-select-5de5738ca783"
+      ],
+      "tenantScopeModel": [
+        "Internal to app_rls.b03_acknowledge_policy_alert(text,text,text,integer) only. Acknowledges a scoped policy alert once, atomically recording its audit and fixed recipient notifications. No direct table authority.",
+        "The exact alert ID must resolve under the active tenant administrator's canonical licensee; platform and manufacturer actors are denied on this route."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-notification-insert-5de5738ca783",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-5de5738ca783",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-5de5738ca783",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "approvedBoundaryIds": [
+        "policy-alert-actor-ceiling-v1"
+      ],
+      "blockers": [
+        {
+          "code": "alert-concurrency-contract-pending",
+          "reason": "The current controller performs a pre-check plus unconditional update, has no database CAS/idempotency record, returns the full row, and writes audit/notifications outside one canonical transaction.",
+          "remediation": "Implement only the exact actor, scope, assurance, projection, lifecycle, concurrency and attribution contract in a focused runtime batch, then complete disposable PostgreSQL certification.",
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-5fa682ca70-alert-concurrency-contract-pending"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-tracepolicycontroller-7ae08dc626",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "http"
+      ],
+      "controllerFiles": [
+        "backend/src/controllers/tracePolicyController.ts"
+      ],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-batch",
+        "table-licensee",
+        "table-organization",
+        "table-policy-alert",
+        "table-qrcode",
+        "table-refresh-token",
+        "table-user"
+      ],
+      "actorClasses": [
+        "licensee-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-batch-select-72caff430120",
+        "command-licensee-select-72caff430120",
+        "command-organization-select-72caff430120",
+        "command-policy-alert-select-72caff430120",
+        "command-qrcode-select-72caff430120",
+        "command-refresh-token-select-72caff430120",
+        "command-user-select-72caff430120"
+      ],
+      "tenantScopeModel": [
+        "Internal to app_rls.b03_list_policy_alerts(text,text,text,boolean,integer,integer,text) only. Returns a filtered policy-alert page with relationship decoration only for its selected rows. No direct table authority.",
+        "PolicyAlert.licenseeId must equal the active LICENSEE_ADMIN or ORG_ADMIN actor's database-verified canonical licensee. Platform and manufacturer actors are denied on this route."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-72caff430120",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-72caff430120",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-72caff430120",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-72caff430120",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "approvedBoundaryIds": [
+        "policy-alert-actor-ceiling-v1"
+      ],
+      "blockers": [
+        {
+          "code": "alert-runtime-contract-pending",
+          "reason": "The current route lacks recent MFA, fixed purpose, request attribution, date/keyset bounds, transaction-client-only access, explicit select, and same-snapshot count/list; platform role currently reaches a blank-scope fallback.",
+          "remediation": "Implement only the exact actor, scope, assurance, projection, lifecycle, concurrency and attribution contract in a focused runtime batch, then complete disposable PostgreSQL certification.",
+          "id": "blocker-family-account-and-security-mutations-tracepolicycontroller-7ae08dc626-alert-runtime-contract-pending"
         }
       ],
       "implementationStatus": "blocked",
@@ -35604,6 +37209,7 @@
       ],
       "protectedTables": [
         "table-incident-handoff",
+        "table-support-issue-report",
         "table-support-ticket"
       ],
       "actorClasses": [
@@ -35619,9 +37225,11 @@
       "canonicalContextKeys": [],
       "readWriteCommandRuleIds": [
         "command-incident-handoff-select-2b72e030edbe",
+        "command-support-issue-report-select-2b72e030edbe",
         "command-support-ticket-select-2b72e030edbe"
       ],
       "tenantScopeModel": [
+        "Internal to app_public.track_support_status(text,text,integer,timestamp without time zone,text) only. Executes one exact anonymous hostile-input operation under the pre-auth runtime, stages row-local targets, derives tenant and lifecycle scope from protected rows, and returns an explicit customer-safe projection. No direct table authority.",
         "One exact validated public proof or artifact authorizes at most one resource through the approved named function; caller tenant/role fields and blank scope are never authority."
       ],
       "lifecycleStateRequirements": [
@@ -35637,6 +37245,23 @@
             "currentStage=DOCUMENTATION",
             "currentStage=RESOLUTION",
             "currentStage=COMPLETE"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-issue-report-select-2b72e030edbe",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "emailDeliveryStatus=NULL",
+            "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
         },
@@ -36938,76 +38563,6 @@
           "reason": "The internal function is not linked to one verified root transaction in the manifest.",
           "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
           "id": "blocker-family-incident-governance-workflows-policyruleengineservice-438bdd13eb-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-incident-governance-workflows-tracepolicycontroller-07820d4e64",
-      "category": "incident/governance workflows",
-      "workflowIds": [
-        "workflow-http-backend-src-controllers-trace-policy-controller-ts-acknowledge-policy-alert-controller"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "http"
-      ],
-      "controllerFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
-      ],
-      "serviceFiles": [],
-      "repositoryFiles": [],
-      "protectedTables": [
-        "table-policy-alert"
-      ],
-      "actorClasses": [
-        "licensee-admin"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-policy-alert-select-5de5738ca783",
-        "command-policy-alert-update-5de5738ca783"
-      ],
-      "tenantScopeModel": [
-        "The exact alert ID must resolve under the active tenant administrator's canonical licensee; platform and manufacturer actors are denied on this route."
-      ],
-      "lifecycleStateRequirements": [],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "medium",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "approvedBoundaryIds": [
-        "policy-alert-actor-ceiling-v1"
-      ],
-      "blockers": [
-        {
-          "code": "alert-concurrency-contract-pending",
-          "reason": "The current controller performs a pre-check plus unconditional update, has no database CAS/idempotency record, returns the full row, and writes audit/notifications outside one canonical transaction.",
-          "remediation": "Implement only the exact actor, scope, assurance, projection, lifecycle, concurrency and attribution contract in a focused runtime batch, then complete disposable PostgreSQL certification.",
-          "id": "blocker-family-incident-governance-workflows-tracepolicycontroller-07820d4e64-alert-concurrency-contract-pending"
         }
       ],
       "implementationStatus": "blocked",

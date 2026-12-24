@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "36d5bdebbdf877df7deef3b43c90a4d4a2e8cd1f7e964563c4f3a2de18e233a5",
+  "sourceContractSha256": "4fc430bdb81cc5c0f1346012793041c116d240ce1a906bdb872bb424acc0829b",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -44,7 +44,7 @@
     },
     {
       "path": "documents/security/rls-program/context-boundary-families.json",
-      "sha256": "a10e50db462ff25fa905a4bc97bb300852cef7d83c7141105a20ab45aae0bc05"
+      "sha256": "da28fcf0acfed71ff90ea605d26d1ab945120bef30cb9838b144d4b98d375544"
     },
     {
       "path": "documents/security/rls-program/workflow-three-session-partition.json",
@@ -484,7 +484,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:36d5bdebbdf877df7deef3b43c90a4d4a2e8cd1f7e964563c4f3a2de18e233a5",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:4fc430bdb81cc5c0f1346012793041c116d240ce1a906bdb872bb424acc0829b",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

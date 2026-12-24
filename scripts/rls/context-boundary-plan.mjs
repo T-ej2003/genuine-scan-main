@@ -496,6 +496,22 @@ export const validateContextBoundaryReadBatch = (batch, familyManifest, workflow
     assert(selected.transactionStrategy?.trim() && selected.testPlan?.length && selected.blockerResolutionEvidence?.length, `${selected.familyId} lacks implementation/test evidence`);
     assert(selected.resultingFamilyIds?.length, `${selected.familyId} lacks resulting families`);
     let resulting = selected.resultingFamilyIds.map((id) => familyById.get(id));
+    // Keep the original read review immutable. The B03 projection is higher risk and remains blocked.
+    if (selected.familyId === "family-simple-tenant-scoped-reads-tracepolicycontroller-9b0e52a827") {
+      assert.deepEqual(selected.resultingFamilyIds, ["family-simple-tenant-scoped-reads-tracepolicycontroller-c2ecdef3b3"]);
+      assert.equal(selected.resolution, "blocked");
+      const successor = familyById.get("family-account-and-security-mutations-tracepolicycontroller-7ae08dc626");
+      assert(successor?.automationEligibility === "blocked" && successor.riskLevel === "critical", "policy alert successor must stay blocked");
+      assert.deepEqual(successor.workflowIds, ["workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller"]);
+      assert.equal(successor.runtimeIdentity, "identity-authenticated-app");
+      assert.deepEqual(successor.approvedBoundaryIds, ["policy-alert-actor-ceiling-v1"]);
+      assert.deepEqual(successor.actorClasses, ["licensee-admin"]);
+      assert.deepEqual(successor.requiredAssurance, ["mfa-verified"]);
+      assert.deepEqual(successor.readWriteCommandRuleIds, ["batch", "licensee", "organization", "policy-alert", "qrcode", "refresh-token", "user"]
+        .map(model => `command-${model}-select-72caff430120`));
+      assert(successor.readWriteCommandRuleIds.every(id => ruleById.get(id)?.command === "SELECT"), "policy alert successor cannot mutate");
+      resulting = [successor];
+    }
     let supersededByFrozenPublicContract = false;
     if (!resulting.every(Boolean) && selected.workflowIds.every((id) => workflowById.get(id).publicReadContractBoundaryId === "public-read-contract-v1")) {
       supersededByFrozenPublicContract = true;
