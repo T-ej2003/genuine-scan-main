@@ -49,6 +49,24 @@ const waitFor = async (condition) => {
   const req = new EventEmitter();
   req.user = { userId: "actor-a", role: UserRole.MANUFACTURER_ADMIN, licenseeId: "licensee-a", orgId: "org-a" };
   req.query = { limit: "8" };
+  // Simulate Node marking ServerResponse destroyed while the first scope read is pending.
+  const abandoned = new EventEmitter();
+  let headers = 0;
+  abandoned.setHeader = () => headers++;
+  abandoned.write = () => true;
+  abandoned.end = () => abandoned.emit("close");
+  const pending = notificationEvents(req, abandoned);
+  abandoned.destroyed = true;
+  abandoned.emit("close");
+  await new Promise(resolve => setImmediate(resolve));
+  if (listener) {
+    abandoned.end();
+    releaseInitial({ notifications: [], unread: 0, total: 0 });
+  }
+  await pending;
+  assert.equal(headers, 0);
+  assert.equal(reads, 0);
+  assert.equal(listener, null);
   const writes = [];
   const res = new EventEmitter();
   res.setHeader = () => undefined;

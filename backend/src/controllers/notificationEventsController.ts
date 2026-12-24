@@ -64,8 +64,10 @@ export const notificationEvents = async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user) return res.status(401).json({ success: false, error: "Not authenticated" });
 
+    if (res.destroyed || res.writableEnded) return;
     const limit = toInt(req.query.limit, 8, 1, 40);
     const accessibleLicenseeIds = await resolveAccessibleLicenseeIdsForUser(req.user);
+    if (res.destroyed || res.writableEnded) return;
     const databaseBoundary = b03BoundaryForRequest(req, "notification-events");
 
     res.setHeader("Content-Type", "text/event-stream");
@@ -157,6 +159,7 @@ export const notificationEvents = async (req: AuthRequest, res: Response) => {
     }, 25_000);
 
   } catch (error) {
+    if (res.destroyed || res.writableEnded) return;
     console.error("notificationEvents error:", error);
     if (res.headersSent) return res.end();
     return res.status(500).end();
