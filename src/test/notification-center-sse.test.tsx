@@ -102,10 +102,38 @@ describe("notification SSE recovery and scope", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it("uses the initial governed stream snapshot without a redundant REST read", async () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useDashboardNotificationCenter("actor-a"), { wrapper });
+    expect(result.current.notificationsLoading).toBe(true);
+    act(() => {
+      onOpen?.();
+      onEvent?.({ kind: "snapshot", notifications: [{ id: "current" }], unread: 1 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.notificationsLoading).toBe(false);
+    expect(result.current.unreadNotifications).toBe(1);
+    expect(apiClient.getNotifications).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("falls back immediately on stream failure and cancels abandoned startup timers", async () => {
+    vi.useFakeTimers();
+    const first = renderHook(() => useDashboardNotificationCenter("actor-a"), { wrapper });
+    first.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(apiClient.getNotifications).not.toHaveBeenCalled();
+    renderHook(() => useDashboardNotificationCenter("actor-a"), { wrapper });
+    await act(async () => { onError?.(); });
+    expect(apiClient.getNotifications).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(apiClient.getNotifications).toHaveBeenCalledOnce();
+  });
+
   it("uses a sparse authoritative read if a connected stream silently stops delivering snapshots", async () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useDashboardNotificationCenter("actor-a"), { wrapper });
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(apiClient.getNotifications).toHaveBeenCalledOnce();
     act(() => {
       onOpen?.();

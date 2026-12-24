@@ -206,9 +206,10 @@ export const createAdminOpsApi = (core: ApiClientCore) => ({
         }
         const payload = envelope?.payload || {};
         if (envelope?.type === "snapshot") {
-          const notifications = Array.isArray(payload.notifications) ? payload.notifications : [];
-          const unread = Number(payload.unread || 0);
-          const total = Number(payload.total || notifications.length);
+          const { notifications, unread } = payload;
+          if (!Array.isArray(notifications) || !Number.isSafeInteger(unread) || unread < 0) return;
+          const total = payload.total ?? notifications.length;
+          if (!Number.isSafeInteger(total) || total < 0) return;
           onEvent({
             kind: "snapshot",
             notifications,
