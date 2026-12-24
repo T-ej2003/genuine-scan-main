@@ -48,7 +48,8 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       return true;
     };
     let cancelWait: (() => void) | undefined;
-    const authorized = async (licenseeId: unknown) => {
+    const authorized = async (batch: Audit[]) => {
+      const { licenseeId } = batch[0];
       if (checking < 2) checking++;
       else {
         if (queued >= 520) {
@@ -72,7 +73,12 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
         if (!admitted) return false;
       }
       try {
-        return !unavailable() && await canDeliverDashboardAuditDelta(req, licenseeId);
+        if (unavailable()) return false;
+        // Freeze this stream's same-tenant hints before checking. Later arrivals need a new check.
+        if (isManufacturerRole(req.user!.role)) {
+          while (pending.length && pending[0].licenseeId === licenseeId) batch.push(pending.shift()!);
+        }
+        return await canDeliverDashboardAuditDelta(req, licenseeId);
       } finally {
         const head = waiting.entries().next();
         if (head.done) checking--;
@@ -91,17 +97,20 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       log.licenseeId === req.user.licenseeId && log.userId === req.user.userId);
     const deliver = async (log: Audit) => {
       try {
-        if (!await authorized(log.licenseeId) || unavailable()) return;
-        const personalActivity = personal(log);
+        const batch = [log];
+        if (!await authorized(batch) || unavailable()) return;
         if (!ready) { changedWhileLoading = true; return; }
         if (req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.PLATFORM_SUPER_ADMIN || req.user!.role === UserRole.LICENSEE_ADMIN || req.user!.role === UserRole.ORG_ADMIN) {
           writeSseRealtimeEnvelope(res, { channel: "dashboard", type: "audit.delta", payload: { log } });
           if (unavailable()) return;
         }
-        writeSseRealtimeEnvelope(res, {
-          channel: "dashboard", type: "summary.refresh",
-          payload: { reason: personalActivity ? "personal_activity" : "audit", entityType: log.entityType, action: log.action },
-        });
+        for (const hint of batch) {
+          if (unavailable()) return;
+          writeSseRealtimeEnvelope(res, {
+            channel: "dashboard", type: "summary.refresh",
+            payload: { reason: personal(hint) ? "personal_activity" : "audit", entityType: hint.entityType, action: hint.action },
+          });
+        }
       } catch {
         // A single audit event must not terminate the stream.
       }

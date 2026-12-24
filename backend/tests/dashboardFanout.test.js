@@ -106,3 +106,21 @@ test("a quiet tenant need not drain a busy tenant's backlog first", async () => 
     clients.forEach(({ res }) => res.end());
   }
 });
+
+test("only manufacturer hints already waiting for the same tenant share a fresh check", async () => {
+  const clients = await Promise.all([0, 4, 8, 12].map(connect));
+  try {
+    calls = peak = 0;
+    const event = (entityType, licenseeId = "0") => broadcast({ licenseeId, entityType, action: "UPDATE" });
+    const work = [event("Batch"), event("PrintJob"), event("QRCode", "1")];
+    clients[3].req.allowed = false;
+    await Promise.all(work);
+    // Two active streams need a new check for the second signal. Two waiting
+    // streams can check both together. Each foreign scope still gets checked.
+    assert.equal(calls, 10);
+    assert.deepEqual(clients.map(({ res }) => res.refreshes), [2, 2, 2, 0]);
+    assert.equal(active, 0);
+  } finally {
+    clients.forEach(({ res }) => res.end());
+  }
+});
