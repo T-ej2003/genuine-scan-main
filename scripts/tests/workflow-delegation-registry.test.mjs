@@ -226,3 +226,17 @@ test("the shared request review routine keeps GET read-only and PATCH MFA-bound 
     }
   }
 });
+
+test("retired licensee export has a denial contract and no live directory access", async () => {
+  const { deniedLicenseeExport, manifests, routeEvidenceFor } = await import("../rls/lib/program-inventory.mjs");
+  const workflow = manifests().workflows.workflows.find(item => item.entryPoint === "http:exportLicenseesCsv");
+  const routes = routeEvidenceFor("exportLicenseesCsv").registrations;
+  const denial = 'export const exportLicenseesCsv = (_req: AuthRequest, res: Response) => res.status(403).json({ success: false, error: "Licensee export is not permitted" });';
+  const retired = deniedLicenseeExport(workflow, denial, routes);
+  assert.deepEqual(retired.supportingEvidence, []);
+  assert.deepEqual(retired.currentDirectPrismaUsage, []);
+  assert.throws(() => deniedLicenseeExport(workflow, denial.replace("403", "200"), routes));
+  assert.throws(() => deniedLicenseeExport(workflow, denial.replace("res.status", "readLicenseeDirectory() || res.status"), routes));
+  assert.throws(() => deniedLicenseeExport(workflow, denial, []));
+  assert.throws(() => deniedLicenseeExport({ ...workflow, platformReadExecutionBoundary: "direct" }, denial, routes));
+});

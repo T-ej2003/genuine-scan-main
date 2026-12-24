@@ -2806,6 +2806,31 @@ const applyRuntimeImplementationAuthority = (workflowManifest) => {
   };
 };
 
+// A prohibited route survives as a negative contract, never as a delegated SELECT.
+const licenseeExportId = "workflow-http-backend-src-controllers-licensee-controller-ts-export-licensees-csv";
+export const deniedLicenseeExport = (previous, source, registrations) => {
+  assert.equal(previous?.id, licenseeExportId);
+  assert.equal(previous.implementationStatus, "inventory-only");
+  assert.equal(previous.platformReadExecutionBoundary, "none");
+  assert.equal(previous.platformReadScopeClass, "prohibited-platform-read");
+  assert.deepEqual(previous.commandsPerTable, [{ tableId: "table-licensee", commands: ["SELECT"] }]);
+  assert.deepEqual(registrations?.map(({ method, route, guards }) => ({ method, route, guards })), [
+    { method: "GET", route: "/licensees/export", guards: ["authenticate", "requirePlatformAdmin"] },
+  ]);
+  const ts = require("typescript");
+  const file = ts.createSourceFile("licenseeController.ts", source, ts.ScriptTarget.Latest, true);
+  assert.equal(file.parseDiagnostics.length, 0);
+  const declarations = file.statements.filter(statement => ts.isVariableStatement(statement) &&
+    statement.declarationList.declarations.some(d => d.name.getText(file) === "exportLicenseesCsv"));
+  assert.equal(declarations.length, 1);
+  const printer = ts.createPrinter({ removeComments: true });
+  const expected = ts.createSourceFile("deny.ts", `export const exportLicenseesCsv = (_req: AuthRequest, res: Response) =>
+    res.status(403).json({ success: false, error: "Licensee export is not permitted" });`, ts.ScriptTarget.Latest, true);
+  assert.equal(printer.printNode(ts.EmitHint.Unspecified, declarations[0], file),
+    printer.printNode(ts.EmitHint.Unspecified, expected.statements[0], expected), "licensee export must deny without directory access");
+  return { ...previous, currentDirectPrismaUsage: [], supportingEvidence: [] };
+};
+
 export const buildWorkflowManifest = () => {
   const delegations = validateWorkflowDelegations({ repoRoot });
   const scan = scanProductionAccess();
@@ -2867,6 +2892,11 @@ export const buildWorkflowManifest = () => {
       supportingEvidence: accesses.map((access) => ({ accessId: access.id, source: `${access.sourceFile}:${access.line}`, registration: access.registrationEvidence, method: access.method })),
     };
   }).sort((a, b) => a.id.localeCompare(b.id));
+  assert(!workflows.some(workflow => workflow.id === licenseeExportId), "prohibited export acquired protected access");
+  workflows.push(deniedLicenseeExport(previous.get(licenseeExportId),
+    fs.readFileSync(path.join(repoRoot, "backend/src/controllers/licenseeController.ts"), "utf8"),
+    routeEvidenceFor("exportLicenseesCsv")?.registrations));
+  workflows.sort((a, b) => a.id.localeCompare(b.id));
   const unregisteredPotentiallyDeadAccesses = scan.unregisteredAccesses.map(({ clientKind: _clientKind, ...access }) => access);
   const result = { schemaVersion: 1, groupingRule: "One workflow per execution surface, canonical source file, and containing function; repeated table calls within that function remain one functional workflow.", generatedEvidence: { productionAccessSites: scan.accesses.length, testPathsExcluded: ["backend/tests", "scripts/tests"], registrations: scan.registrations, unregisteredPotentiallyDeadAccesses, unregisteredFiles: scan.unregisteredFiles }, workflows };
   const tableManifest = readJson(tableManifestPath);
