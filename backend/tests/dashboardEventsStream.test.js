@@ -27,7 +27,7 @@ mockModule("services/dashboardSnapshotService.js", {
   canDeliverDashboardAuditDelta: async (req, licenseeId) => {
     checks++;
     await gate;
-    return req.user.licenseeId === licenseeId;
+    return !req.revoked && req.user.licenseeId === licenseeId;
   },
 });
 const { dashboardEvents } = require("../dist/controllers/eventsController");
@@ -43,19 +43,33 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   res.end = () => res.emit("close");
   const running = dashboardEvents(req, res);
   assert(printListener && auditListener, "subscriptions must be established before the initial snapshot read");
-  printListener({ licenseeId: "tenant-a", batchId: "batch-a", type: "print_job.created" });
+  await printListener({ licenseeId: "tenant-a", batchId: "batch-a", type: "print_job.created" });
   releaseInitial({ totalQRCodes: 1, activeLicensees: 1, manufacturers: 1, totalBatches: 1, qr: {} });
   await running;
   assert(writes.join("").includes('"reason":"initial_race"'), "a committed change during initial load must cause refresh");
 
   const count = () => writes.filter((chunk) => chunk.includes('"type":"summary.refresh"')).length;
   const before = count();
-  printListener({ licenseeId: "tenant-b", batchId: "batch-b", type: "print_job.created" });
+  await printListener({ licenseeId: "tenant-b", batchId: "batch-b", type: "print_job.created" });
   assert.equal(count(), before, "other tenant print events must be filtered");
-  printListener({ licenseeId: "tenant-a", batchId: "batch-a", type: "print_job.created" });
+  await printListener({ licenseeId: "tenant-a", batchId: "batch-a", type: "print_job.created" });
   assert.equal(count(), before + 1);
+  assert(!writes.join("").includes("batch-a"), "refresh hints do not need a batch identifier");
+  const print = () => printListener({ licenseeId: "tenant-a", type: "print_job.created" });
+  let grant;
+  gate = new Promise(resolve => { grant = resolve; });
+  const burstStart = checks;
+  const printing = Array.from({ length: 100 }, print);
+  req.revoked = true;
+  grant();
+  await Promise.all(printing);
+  assert.equal(checks - burstStart, 2, "one active and one trailing governed refresh");
+  assert.equal(count(), before + 1, "revocation during a pending check denies both hints");
+  assert(!writes.join("").includes("audit.delta"), "print hints are never durable audit deltas");
+  req.revoked = false;
+  gate = undefined;
   req.user.role = "MANUFACTURER";
-  printListener({ manufacturerId: "manufacturer-b", licenseeId: "tenant-a", type: "print_job.created" });
+  await printListener({ manufacturerId: "manufacturer-b", licenseeId: "tenant-a", type: "print_job.created" });
   assert.equal(count(), before + 1, "a linked brand alone must not deliver another manufacturer's print signal");
   await auditListener({ id: "audit-a", licenseeId: "tenant-a", entityType: "Batch", action: "ALLOCATED", details: { private: "audit-detail" } });
   assert.equal(count(), before + 2);

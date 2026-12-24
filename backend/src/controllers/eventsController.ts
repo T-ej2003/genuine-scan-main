@@ -20,6 +20,7 @@ type Admission = {
   batch: Audit[];
   result: Promise<boolean | null>;
 };
+const printHint = Symbol("dashboard print invalidation");
 const admissions = new WeakMap<object, Map<string, Admission>>();
 let queued = 0;
 let checking = 0;
@@ -134,7 +135,7 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
         const batch = [log];
         if (!await authorized(batch) || unavailable()) return;
         if (!ready) { changedWhileLoading = true; return; }
-        if (req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.PLATFORM_SUPER_ADMIN || req.user!.role === UserRole.LICENSEE_ADMIN || req.user!.role === UserRole.ORG_ADMIN) {
+        if (!log[printHint] && (req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.PLATFORM_SUPER_ADMIN || req.user!.role === UserRole.LICENSEE_ADMIN || req.user!.role === UserRole.ORG_ADMIN)) {
           writeSseRealtimeEnvelope(res, { channel: "dashboard", type: "audit.delta", payload: { log } });
           if (unavailable()) return;
         }
@@ -142,24 +143,20 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
           if (unavailable()) return;
           writeSseRealtimeEnvelope(res, {
             channel: "dashboard", type: "summary.refresh",
-            payload: { reason: personal(hint) ? "personal_activity" : "audit", entityType: hint.entityType, action: hint.action },
+            payload: hint[printHint] ? { reason: "print_job" } : { reason: personal(hint) ? "personal_activity" : "audit", entityType: hint.entityType, action: hint.action },
           });
         }
       } catch {
         // A single audit event must not terminate the stream.
       }
     };
-    const offAudit = onAuditLog(async (log) => {
-      if (!matchesDashboardAuditScope(req, log.licenseeId) || unavailable()) return;
-      // These reads change no counters and are excluded from manufacturer activity.
-      if (isManufacturerRole(req.user!.role) && DASHBOARD_ACTIVITY_READ_ACTIONS.includes(log.action)) return;
-      // Mirrors Dashboard.scheduleSummaryRefresh. Personal activity can affect any entity.
-      if (isManufacturerRole(req.user!.role) && !personal(log) &&
-          (log.action === "EXPORT_QR_CODES" || !statsEntities.has(log.entityType))) return;
-      // Only manufacturers receive refresh hints without individual audit deltas.
+    const enqueue = async (log: Audit) => {
       const tail = pending.at(-1);
-      if (tail && isManufacturerRole(req.user!.role) && tail.licenseeId === log.licenseeId &&
-          personal(tail) === personal(log) && tail.action === log.action && tail.entityType === log.entityType) return;
+      if (tail && tail.licenseeId === log.licenseeId) {
+        if (tail[printHint] && log[printHint]) return;
+        if (!tail[printHint] && !log[printHint] && isManufacturerRole(req.user!.role) &&
+            personal(tail) === personal(log) && tail.action === log.action && tail.entityType === log.entityType) return;
+      }
       if (pending.length >= 32) {
         cleanup?.();
         res.end();
@@ -173,14 +170,22 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       } finally {
         draining = false;
       }
+    };
+    const offAudit = onAuditLog(async (log) => {
+      if (!matchesDashboardAuditScope(req, log.licenseeId) || unavailable()) return;
+      // These reads change no counters and are excluded from manufacturer activity.
+      if (isManufacturerRole(req.user!.role) && DASHBOARD_ACTIVITY_READ_ACTIONS.includes(log.action)) return;
+      // Mirrors Dashboard.scheduleSummaryRefresh. Personal activity can affect any entity.
+      if (isManufacturerRole(req.user!.role) && !personal(log) &&
+          (log.action === "EXPORT_QR_CODES" || !statsEntities.has(log.entityType))) return;
+      return enqueue(log);
     }, dashboardAuditRoutingKey(req));
     const offPrintJob = onPrintJobRealtimeEvent((event) => {
-      if (unavailable() || !canUserReceivePrintJobEvent(req, event)) return;
-      if (!ready) { changedWhileLoading = true; return; }
-      writeSseRealtimeEnvelope(res, {
-        channel: "dashboard", type: "summary.refresh",
-        payload: { reason: "print_job", type: event.type, batchId: event.batchId },
-      });
+      if (unavailable() || !canUserReceivePrintJobEvent(req, event) ||
+          !matchesDashboardAuditScope(req, event.licenseeId)) return;
+      // The Dashboard only needs an invalidation. Recheck membership at admission
+      // and never retain a printing payload or forward it as an audit record.
+      return enqueue({ [printHint]: true, licenseeId: event.licenseeId });
     });
     let keepAlive: ReturnType<typeof setInterval> | null = null;
     cleanup = () => {
