@@ -18,11 +18,8 @@ import { SeoController } from "@/components/seo/SeoController";
 import { MutationEventBridge, queryClient } from "@/lib/query-client";
 import { clientSecurityScope } from "@/lib/api/request-coordinator";
 
-const ManufacturerPrinterRuntimeProvider = lazy(() =>
-  import("@/features/printing/manufacturer-printer-runtime").then(({ ManufacturerPrinterRuntimeProvider }) => ({
-    default: ManufacturerPrinterRuntimeProvider,
-  })),
-);
+import { overview, printerRuntime } from "@/app/dashboard-route";
+
 const Login = lazy(() => import("@/pages/Login"));
 const AcceptInvite = lazy(() => import("@/pages/AcceptInvite"));
 const VerifyEmail = lazy(() => import("@/pages/VerifyEmail"));
@@ -30,7 +27,6 @@ const ConnectorDownload = lazy(() => import("@/pages/ConnectorDownload"));
 const PrinterSetup = lazy(() => import("@/pages/PrinterSetup"));
 const ForgotPassword = lazy(() => import("@/pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
-const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Licensees = lazy(() => import("@/pages/Licensees"));
 const QRRequests = lazy(() => import("@/pages/QRRequests"));
 const Batches = lazy(() => import("@/pages/Batches"));
@@ -193,6 +189,14 @@ function AppRoutes() {
       renderedScope.current = displayScope;
     }
   }, [location, displayScope, navigationValidationPending]);
+  const preparingDashboard = navigationValidationPending && location.pathname === "/dashboard";
+  React.useEffect(() => {
+    if (!preparingDashboard) return;
+    overview.prepare();
+    if (user?.role === "manufacturer") printerRuntime.prepare();
+  }, [preparingDashboard, user?.role]);
+  const Dashboard = overview.component();
+  const ManufacturerPrinterRuntimeProvider = printerRuntime.component();
   const keepPreviousRoute = navigationValidationPending && renderedScope.current === displayScope;
   if (navigationValidationPending && !keepPreviousRoute) return <LoadingScreen />;
 

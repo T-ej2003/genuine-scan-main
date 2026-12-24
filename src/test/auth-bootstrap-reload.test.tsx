@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
+import { overview, printerRuntime } from "@/app/dashboard-route";
 import apiClient from "@/lib/api-client";
 import { queryClient } from "@/lib/query-client";
 
@@ -113,6 +114,7 @@ vi.mock("@/pages/Batches", async () => {
       useBatches(new URLSearchParams(location.search).get("licenseeId") || undefined, true);
       return React.createElement("div", { "data-testid": "protected-batches-probe", "data-licensee": auth.user?.licenseeId,
         "data-search": location.search }, "Protected batches",
+        React.createElement("button", { onClick: () => navigate("/dashboard") }, "Overview"),
         React.createElement("button", { onClick: () => navigate("/batches?licenseeId=B") }, "Switch licensee"));
     },
   };
@@ -224,6 +226,27 @@ describe("auth bootstrap after reload", () => {
     expect(apiClient.refreshSession).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("protected-dashboard-probe")).toBeInTheDocument();
     expect(apiClient.getBatches).not.toHaveBeenCalled();
+  });
+
+  it("prepares Dashboard code without rendering it before navigation validation", async () => {
+    let now = 100_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const prepare = vi.spyOn(overview, "prepare");
+    const printer = vi.spyOn(printerRuntime, "prepare");
+    let finish!: (value: Awaited<ReturnType<typeof apiClient.getCurrentUser>>) => void;
+    vi.mocked(apiClient.getCurrentUser)
+      .mockResolvedValueOnce({ success: true, data: manufacturerUser })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderAt("/batches");
+    await screen.findByTestId("protected-batches-probe");
+    now += 61_000;
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    expect(printer).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId("protected-dashboard-probe")).toBeNull();
+    await act(async () => finish({ success: true, data: manufacturerUser }));
+    await screen.findByTestId("protected-dashboard-probe");
+    expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2);
   });
 
   it("holds the old route and destination queries until navigation validation settles", async () => {

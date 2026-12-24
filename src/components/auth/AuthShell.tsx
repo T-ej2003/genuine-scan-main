@@ -98,7 +98,7 @@ export function AuthShell({ title, description, sideTitle, sideDescription, chil
           </MotionPanel>
 
           <section className="flex items-center">
-            <MotionPanel className={cn("w-full rounded-3xl border p-2 shadow-2xl backdrop-blur-xl", light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[0.04]")}>
+            <div className={cn("w-full rounded-3xl border p-2 shadow-2xl backdrop-blur-xl", light ? "border-slate-200 bg-white" : "border-white/10 bg-white/[0.04]")}>
               <div className={cn("rounded-[1.25rem] border text-mscqr-primary", light ? "border-slate-200 bg-white shadow-xl" : "border-white/10 bg-mscqr-surface/92 shadow-[0_24px_80px_rgba(5,15,30,0.35)]")}>
                 <div className={cn("border-b px-6 py-6 sm:px-8", light ? "border-slate-200" : "border-white/10")}>
                   <BrandLockup
@@ -127,7 +127,7 @@ export function AuthShell({ title, description, sideTitle, sideDescription, chil
                 </div>
                 <div className="px-6 py-6 sm:px-8">{children}</div>
               </div>
-            </MotionPanel>
+            </div>
           </section>
         </div>
       </div>
