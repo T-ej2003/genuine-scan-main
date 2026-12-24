@@ -1019,6 +1019,10 @@ const assuranceForCommand = (workflow, actors, command, table, routeEvidence) =>
   if (actors.includes("operator-admin")) return "operator-approved";
   if (actors.includes("worker") || actors.includes("scheduled-job") || actors.includes("migration")) return "system-verified";
   if (actors.includes("pre-auth-runtime")) return /mfa|webauthn|challenge/.test(workflow.id) ? "mfa-bootstrap" : "none";
+  // Report submission only. Response, ticket administration and privileged actors keep their higher assurance.
+  if (workflow.id === "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report" &&
+      workflow.entryPoint === "http:createSupportIssueReport" && !guards.has("requireRecentAdminMfa") &&
+      !guards.has("requireRecentSensitiveAuth")) return "password-verified";
   if (guards.has("requireRecentSensitiveAuth")) return "step-up-verified";
   if (guards.has("requireRecentAdminMfa")) return "mfa-verified";
   if (command !== "SELECT" && (actors.some((actor) => ["platform-admin", "licensee-admin", "checker"].includes(actor)) || table.primaryCategory === "security-sensitive")) return "mfa-verified";

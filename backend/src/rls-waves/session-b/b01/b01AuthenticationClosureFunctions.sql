@@ -526,10 +526,25 @@ BEGIN
     current_setting('app.user_id',true),p_session_id,current_setting('app.request_id',true)
   );
   PERFORM set_config('app.auth_closure_operation','sensitive-session-read',true);
-  SELECT rt."authenticatedAt",rt."mfaVerifiedAt" INTO session_row
+  SELECT rt."authenticatedAt",rt."mfaVerifiedAt",rt."sessionCapabilityAssurance" INTO session_row
     FROM public."RefreshToken" rt
    WHERE rt.id=p_session_id AND rt."userId"=actor."userId"
      AND rt."revokedAt" IS NULL AND rt."expiresAt">p_checked_at;
+  -- Only the self-profile boundary can use password freshness in place of
+  -- the historical Licensee MFA predicate. Never use a caller-supplied role.
+  IF current_setting('app.purpose',true) = 'account-profile-update' THEN
+    RETURN QUERY SELECT coalesce(FOUND
+      AND session_row."authenticatedAt" BETWEEN p_checked_at-(p_max_password_age_minutes*interval '1 minute') AND p_checked_at
+      AND CASE
+        WHEN actor.role IN ('LICENSEE_ADMIN','MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+          THEN actor."authAssurance"='password-verified' AND session_row."sessionCapabilityAssurance"='PASSWORD'
+        WHEN actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','ORG_ADMIN')
+          THEN actor."authAssurance"='mfa-verified'
+            AND session_row."mfaVerifiedAt" BETWEEN p_checked_at-(p_max_mfa_age_minutes*interval '1 minute') AND p_checked_at
+        ELSE false
+      END, false);
+    RETURN;
+  END IF;
   RETURN QUERY SELECT FOUND
     AND session_row."authenticatedAt">=p_checked_at-(p_max_password_age_minutes*interval '1 minute')
     AND (

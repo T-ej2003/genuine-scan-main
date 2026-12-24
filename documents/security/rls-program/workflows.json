@@ -10181,11 +10181,60 @@
         "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-support-issue-report"
+        "table-support-issue-report",
+        "table-organization",
+        "table-licensee",
+        "table-user",
+        "table-refresh-token",
+        "table-notification",
+        "table-manufacturer-licensee-link",
+        "table-audit-log-outbox"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-support-issue-report",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-notification",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-manufacturer-licensee-link",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-audit-log-outbox",
           "commands": [
             "INSERT"
           ]
@@ -10204,8 +10253,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-f85d14b8435de1ff",
-        "access-bd833a5f8917be8b"
+        "access-bd833a5f8917be8b",
+        "access-1bba69e170e57e3f",
+        "access-21e794a777054157",
+        "access-5c7b5aa8c17dc1f7",
+        "access-e301b0c7eba8e24d",
+        "access-e4ba747259895ecb",
+        "access-ea73108f5313aac9",
+        "access-ff1660a06f3f4ac2"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10218,13 +10273,49 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-f85d14b8435de1ff",
-          "source": "backend/src/controllers/supportIssueController.ts:110",
+          "accessId": "access-bd833a5f8917be8b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "create"
+          "method": "$function:app_rls.b03_create_support_issue_report"
         },
         {
-          "accessId": "access-bd833a5f8917be8b",
+          "accessId": "access-1bba69e170e57e3f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-21e794a777054157",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-5c7b5aa8c17dc1f7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-e301b0c7eba8e24d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-e4ba747259895ecb",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-ea73108f5313aac9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-ff1660a06f3f4ac2",
           "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.b03_create_support_issue_report"
@@ -10232,7 +10323,14 @@
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
-        "command-support-issue-report-insert-dce81923177e"
+        "command-audit-log-outbox-insert-dce81923177e",
+        "command-licensee-select-dce81923177e",
+        "command-manufacturer-licensee-link-select-dce81923177e",
+        "command-notification-insert-dce81923177e",
+        "command-organization-select-dce81923177e",
+        "command-refresh-token-select-dce81923177e",
+        "command-support-issue-report-insert-dce81923177e",
+        "command-user-select-dce81923177e"
       ],
       "commandActorClasses": [
         "licensee-admin",
@@ -10240,7 +10338,8 @@
         "platform-admin"
       ],
       "requiredAssurance": [
-        "mfa-verified"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
         "identity-authenticated-app"

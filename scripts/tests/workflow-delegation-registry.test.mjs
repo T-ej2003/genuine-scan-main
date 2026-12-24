@@ -125,7 +125,7 @@ test("relocated access stays bound to its exact reviewed routine, identity and c
   const accesses = scanProductionAccess().accesses;
   const covered = new Set();
   const internal = commandSemantics.rules.filter(rule => rule.scopeRule.startsWith("Internal to "));
-  assert.equal(internal.length, 107);
+  assert.equal(internal.length, 115);
   for (const rule of internal) {
     const [id] = rule.supportingWorkflowIds;
     const owner = workflows.workflows.find(w => w.id === id);
@@ -158,10 +158,21 @@ test("relocated access stays bound to its exact reviewed routine, identity and c
         assert.equal(rule.approvalClass, "maker-checker-separation");
         assert.equal(rule.requiresApproval, true);
       }
+      if (name === "app_rls.b03_create_support_issue_report") {
+        assert.equal(owner.entryPoint, "http:createSupportIssueReport");
+        assert.deepEqual(rule.minimumAssuranceByActorClass, {
+          operator: "password-verified", "licensee-admin": "password-verified", "platform-admin": "mfa-verified",
+        });
+      }
+      if (name === "app_rls.b03_respond_support_issue_report") {
+        assert.equal(rule.minimumAssurance, "mfa-verified");
+        assert.deepEqual(rule.actorClasses, ["platform-admin"]);
+      }
       covered.add(name);
     }
   }
-  assert.equal(covered.size, 21);
+  assert.equal(covered.size, 22);
+  assert(covered.has("app_rls.b03_create_support_issue_report"));
   for (const name of ["app_rls.c03_apply_ir_incident_action", "app_rls.b03_list_scan_logs", "app_public.verify_raw_qr", "app_public.verify_signed_qr"]) {
     assert(covered.has(name), name);
   }

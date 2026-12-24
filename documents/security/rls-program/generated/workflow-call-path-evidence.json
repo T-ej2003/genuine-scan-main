@@ -2251,13 +2251,49 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-f85d14b8435de1ff",
-          "source": "backend/src/controllers/supportIssueController.ts:110",
+          "accessId": "access-bd833a5f8917be8b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "create"
+          "method": "$function:app_rls.b03_create_support_issue_report"
         },
         {
-          "accessId": "access-bd833a5f8917be8b",
+          "accessId": "access-1bba69e170e57e3f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-21e794a777054157",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-5c7b5aa8c17dc1f7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-e301b0c7eba8e24d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-e4ba747259895ecb",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-ea73108f5313aac9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
+        },
+        {
+          "accessId": "access-ff1660a06f3f4ac2",
           "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.b03_create_support_issue_report"

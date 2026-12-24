@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='4b1be55e628576d9aa3f4422b4a2fdb98e6f4d3249eea957ad47d774348851d6'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:4b1be55e628576d9aa3f4422b4a2fdb98e6f4d3249eea957ad47d774348851d6'
+    AND source_contract_sha256='8a3189efb82cfa33502cde37e285ef1e9cfff2a5373e916169b71f6b3d1a4dfb'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:8a3189efb82cfa33502cde37e285ef1e9cfff2a5373e916169b71f6b3d1a4dfb'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:4b1be55e628576d9aa3f4422b4a2fdb98e6f4d3249eea957ad47d774348851d6')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:8a3189efb82cfa33502cde37e285ef1e9cfff2a5373e916169b71f6b3d1a4dfb')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -2897,10 +2897,25 @@ BEGIN
     current_setting('app.user_id',true),p_session_id,current_setting('app.request_id',true)
   );
   PERFORM set_config('app.auth_closure_operation','sensitive-session-read',true);
-  SELECT rt."authenticatedAt",rt."mfaVerifiedAt" INTO session_row
+  SELECT rt."authenticatedAt",rt."mfaVerifiedAt",rt."sessionCapabilityAssurance" INTO session_row
     FROM public."RefreshToken" rt
    WHERE rt.id=p_session_id AND rt."userId"=actor."userId"
      AND rt."revokedAt" IS NULL AND rt."expiresAt">p_checked_at;
+  -- Only the self-profile boundary can use password freshness in place of
+  -- the historical Licensee MFA predicate. Never use a caller-supplied role.
+  IF current_setting('app.purpose',true) = 'account-profile-update' THEN
+    RETURN QUERY SELECT coalesce(FOUND
+      AND session_row."authenticatedAt" BETWEEN p_checked_at-(p_max_password_age_minutes*interval '1 minute') AND p_checked_at
+      AND CASE
+        WHEN actor.role IN ('LICENSEE_ADMIN','MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+          THEN actor."authAssurance"='password-verified' AND session_row."sessionCapabilityAssurance"='PASSWORD'
+        WHEN actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','ORG_ADMIN')
+          THEN actor."authAssurance"='mfa-verified'
+            AND session_row."mfaVerifiedAt" BETWEEN p_checked_at-(p_max_mfa_age_minutes*interval '1 minute') AND p_checked_at
+        ELSE false
+      END, false);
+    RETURN;
+  END IF;
   RETURN QUERY SELECT FOUND
     AND session_row."authenticatedAt">=p_checked_at-(p_max_password_age_minutes*interval '1 minute')
     AND (

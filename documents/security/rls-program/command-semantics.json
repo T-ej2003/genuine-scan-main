@@ -98778,28 +98778,14 @@
       "runtimeIdentities": [
         "identity-authenticated-app"
       ],
-      "minimumAssurance": "mfa-verified",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "operator": "mfa-verified",
-        "licensee-admin": "mfa-verified",
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
         "platform-admin": "mfa-verified"
       },
-      "scopeRule": "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-      "allowedColumns": [
-        "autoDetected",
-        "description",
-        "issueType",
-        "pageUrl",
-        "priority",
-        "productReference",
-        "publicName",
-        "reporterRole",
-        "respondedAt",
-        "respondedByUserId",
-        "responseMessage",
-        "sourcePath",
-        "title"
-      ],
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
       "protectedColumns": [
         "acknowledgementEmailDeliveryStatus",
         "acknowledgementEmailErrorCode",
@@ -98835,7 +98821,7 @@
       ],
       "withCheckRule": "New row preserves Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "authenticated-security-repository-function",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -98849,16 +98835,22 @@
       ],
       "supportingEvidence": [
         "backend/src/controllers/supportIssueController.ts",
-        "backend/src/routes/index.ts:2230 guards=authenticate,enforceTenantIsolation,requireCsrf"
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
       ],
       "allowScenarios": [
-        "operator or licensee-admin or platform-admin using identity-authenticated-app at mfa-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
       ],
       "confidence": "high",
-      "status": "architecture-resolved"
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
     },
     {
       "id": "command-support-issue-report-select-1bd34336ac0d",
@@ -127021,6 +127013,522 @@
       "status": "architecture-resolved",
       "namedFunctionSignatures": [
         "app_rls.qr_read_codes(text,text,text,text,text,text,integer,integer)"
+      ]
+    },
+    {
+      "id": "command-audit-log-outbox-insert-dce81923177e",
+      "tableId": "table-audit-log-outbox",
+      "command": "INSERT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "claimLeaseExpiresAt",
+        "createdAt",
+        "expiresAt",
+        "id",
+        "payload",
+        "payloadDigest",
+        "status",
+        "updatedAt"
+      ],
+      "allowedLifecycleStates": [
+        "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+        "expiresAt=NULL_OR_SERVER_INITIALIZED",
+        "status=QUEUED"
+      ],
+      "forbiddenLifecycleStates": [
+        "CLIENT_SELECTED_INITIAL_STATE"
+      ],
+      "lifecycleColumns": [
+        "claimLeaseExpiresAt",
+        "expiresAt",
+        "status"
+      ],
+      "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-licensee-select-dce81923177e",
+      "tableId": "table-licensee",
+      "command": "SELECT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "id",
+        "location",
+        "metadata",
+        "orgId",
+        "supportEmail",
+        "supportPhone",
+        "updatedAt"
+      ],
+      "allowedLifecycleStates": [],
+      "forbiddenLifecycleStates": [],
+      "lifecycleColumns": [],
+      "withCheckRule": "not-applicable",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-manufacturer-licensee-link-select-dce81923177e",
+      "tableId": "table-manufacturer-licensee-link",
+      "command": "SELECT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "licenseeId",
+        "manufacturerId",
+        "updatedAt"
+      ],
+      "allowedLifecycleStates": [],
+      "forbiddenLifecycleStates": [],
+      "lifecycleColumns": [],
+      "withCheckRule": "not-applicable",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-notification-insert-dce81923177e",
+      "tableId": "table-notification",
+      "command": "INSERT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "emailedAt",
+        "id",
+        "licenseeId",
+        "orgId",
+        "readAt",
+        "updatedAt",
+        "userId"
+      ],
+      "allowedLifecycleStates": [
+        "readAt=NULL_OR_SERVER_INITIALIZED"
+      ],
+      "forbiddenLifecycleStates": [
+        "CLIENT_SELECTED_INITIAL_STATE"
+      ],
+      "lifecycleColumns": [
+        "readAt"
+      ],
+      "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-organization-select-dce81923177e",
+      "tableId": "table-organization",
+      "command": "SELECT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "id",
+        "updatedAt"
+      ],
+      "allowedLifecycleStates": [],
+      "forbiddenLifecycleStates": [],
+      "lifecycleColumns": [],
+      "withCheckRule": "not-applicable",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-refresh-token-select-dce81923177e",
+      "tableId": "table-refresh-token",
+      "command": "SELECT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "createdIpHash",
+        "createdUserAgent",
+        "expiresAt",
+        "id",
+        "lastUsedAt",
+        "replacedByTokenHash",
+        "revokedAt",
+        "sessionCapabilityExpiresAt",
+        "sessionCapabilityHash",
+        "sessionCapabilityHashVersion",
+        "sessionCapabilityLastUsedAt",
+        "sessionCapabilityRevokedAt",
+        "tokenHash",
+        "userId"
+      ],
+      "allowedLifecycleStates": [
+        "expiresAt=NULL",
+        "expiresAt=SERVER_TIMESTAMP_SET",
+        "lastUsedAt=NULL",
+        "lastUsedAt=SERVER_TIMESTAMP_SET",
+        "revokedAt=NULL",
+        "revokedAt=SERVER_TIMESTAMP_SET",
+        "sessionCapabilityExpiresAt=NULL",
+        "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+        "sessionCapabilityLastUsedAt=NULL",
+        "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+        "sessionCapabilityRevokedAt=NULL",
+        "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+      ],
+      "forbiddenLifecycleStates": [],
+      "lifecycleColumns": [
+        "expiresAt",
+        "lastUsedAt",
+        "revokedAt",
+        "sessionCapabilityExpiresAt",
+        "sessionCapabilityLastUsedAt",
+        "sessionCapabilityRevokedAt"
+      ],
+      "withCheckRule": "not-applicable",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
+      ]
+    },
+    {
+      "id": "command-user-select-dce81923177e",
+      "tableId": "table-user",
+      "command": "SELECT",
+      "actorClasses": [
+        "operator",
+        "licensee-admin",
+        "platform-admin"
+      ],
+      "runtimeIdentities": [
+        "identity-authenticated-app"
+      ],
+      "minimumAssurance": "password-verified",
+      "minimumAssuranceByActorClass": {
+        "operator": "password-verified",
+        "licensee-admin": "password-verified",
+        "platform-admin": "mfa-verified"
+      },
+      "scopeRule": "Internal to app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text) only. Creates a support report, attributed audit outbox and platform web notifications atomically after live capability and tenant-link verification. No direct table authority.",
+      "allowedColumns": [],
+      "protectedColumns": [
+        "createdAt",
+        "deletedAt",
+        "disabledAt",
+        "email",
+        "emailVerifiedAt",
+        "id",
+        "licenseeId",
+        "location",
+        "metadata",
+        "orgId",
+        "passwordHash",
+        "pendingEmail",
+        "pendingEmailRequestedAt",
+        "role",
+        "status",
+        "updatedAt"
+      ],
+      "allowedLifecycleStates": [
+        "deletedAt=NULL",
+        "deletedAt=SERVER_TIMESTAMP_SET",
+        "disabledAt=NULL",
+        "disabledAt=SERVER_TIMESTAMP_SET",
+        "status=INVITED",
+        "status=ACTIVE",
+        "status=DISABLED"
+      ],
+      "forbiddenLifecycleStates": [],
+      "lifecycleColumns": [
+        "deletedAt",
+        "disabledAt",
+        "status"
+      ],
+      "withCheckRule": "not-applicable",
+      "requiresNamedFunction": true,
+      "namedFunctionClass": "exact-reviewed-query-function",
+      "requiresRestrictedWorkerBoundary": false,
+      "requiresAuditEvent": true,
+      "requiresApproval": false,
+      "approvalClass": "none",
+      "authorizationBoundary": "named-function",
+      "hardDeleteSemantics": "not-applicable",
+      "dependentDataBehavior": "not-applicable",
+      "retentionLegalConsequences": "not-applicable",
+      "supportingWorkflowIds": [
+        "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report"
+      ],
+      "supportingEvidence": [
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/routes/index.ts:2374 guards=authenticate,enforceTenantIsolation,requireCsrf",
+        "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"
+      ],
+      "allowScenarios": [
+        "Only the reviewed function may perform this internal operation after its own authority and scope checks."
+      ],
+      "denyScenarios": [
+        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied.",
+        "Direct table access or substitution of a different routine is forbidden."
+      ],
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_rls.b03_create_support_issue_report(text,text,text,text,text,text,boolean,text,text,integer,jsonb,text,text)"
       ]
     }
   ]
