@@ -40,6 +40,11 @@ export const onAuditLog = (cb: Listener) => {
     auditChannelReady = true;
     void subscribeRedisJson(AUDIT_LOG_CHANNEL, (payload) => {
       if (!payload || payload.origin === getRedisInstanceId()) return;
+      // A malformed remote event cannot be deduplicated against a committed audit row.
+      if (typeof payload.log?.id !== "string" || !payload.log.id.trim()) {
+        console.warn("Audit stream received an invalid audit ID");
+        return;
+      }
       emitAuditLog(payload.log);
     });
   }
@@ -50,30 +55,6 @@ export const onAuditLog = (cb: Listener) => {
     if (!listeners.size) delivered.clear();
     return removed;
   };
-};
-
-const emitAuditLog = (log: any) => {
-  if (!listeners.size) return;
-  const now = Date.now();
-  for (const [id, entry] of delivered) {
-    if (entry.expires > now) break;
-    delivered.delete(id);
-  }
-  const previous = delivered.get(log.id)?.through ?? 0;
-  const through = subscriptionId;
-  if (previous === through) return;
-  // Renew only when a new subscriber can see this durable ID.
-  delivered.delete(log.id);
-  delivered.set(log.id, { through, expires: now + 172_800_000 });
-  for (const [id, cb] of listeners) {
-    if (id <= previous || id > through) continue;
-    try {
-      const result: unknown = cb(log);
-      if (result instanceof Promise) void result.catch(() => console.warn("Audit stream listener failed"));
-    } catch {
-      console.warn("Audit stream listener failed");
-    }
-  }
 };
 
 // Outbox consumption already inserts the audit row; these actions have no trace
@@ -339,3 +320,27 @@ export const getAuditLogs = async (opts: {
   const nextCursor = logs.length === opts.limit ? encodeDateCursor(logs[logs.length - 1]) : null;
   return { logs, total, nextCursor };
 };
+
+function emitAuditLog(log: any) {
+  if (!listeners.size) return;
+  const now = Date.now();
+  for (const [id, entry] of delivered) {
+    if (entry.expires > now) break;
+    delivered.delete(id);
+  }
+  const previous = delivered.get(log.id)?.through ?? 0;
+  const through = subscriptionId;
+  if (previous === through) return;
+  // Renew only when a new subscriber can see this durable ID.
+  delivered.delete(log.id);
+  delivered.set(log.id, { through, expires: now + 172_800_000 });
+  for (const [id, cb] of listeners) {
+    if (id <= previous || id > through) continue;
+    try {
+      const result: unknown = cb(log);
+      if (result instanceof Promise) void result.catch(() => console.warn("Audit stream listener failed"));
+    } catch {
+      console.warn("Audit stream listener failed");
+    }
+  }
+}

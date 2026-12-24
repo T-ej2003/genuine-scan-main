@@ -212,3 +212,15 @@ test('out-of-order audit IDs expire independently and unsubscribe clears replay 
     assert.equal(seen.length, 4);
   } finally { reconnect(); }
 });
+
+test('invalid Redis audit IDs cannot occupy replay slots or reach listeners', () => {
+  const seen = [];
+  const stop = onAuditLog(log => seen.push(log.id));
+  try {
+    for (const log of [null, {}, { id: 1 }, { id: ' ' }]) subscriber({ origin: 'other-instance', log });
+    const id = crypto.randomUUID();
+    subscriber({ origin: 'other-instance', log: { id } });
+    subscriber({ origin: 'other-instance', log: { id } });
+    assert.deepEqual(seen, [id]);
+  } finally { stop(); }
+});

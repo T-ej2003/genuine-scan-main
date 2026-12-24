@@ -90,3 +90,16 @@ test("review reports moved, changed and unowned access without inferring permiss
   assert.equal(reviewAccesses([incident], [], []).missing[0].reason, "missing-workflow-binding");
   assert.equal(reviewAccesses([{ ...incident, command: "DELETE" }], [], []).missing[0].reason, "unverified-contract");
 });
+
+test("review treats counts as reads and requires both upsert operations", async () => {
+  const { reviewAccesses } = await import("../rls/lib/access-review.mjs");
+  const site = { id: "unmapped", sourceFile: "backend/src/example.ts", function: "write",
+    executionSurface: "internal", tableId: "table-user", line: 4 };
+  const commands = ["SELECT", "INSERT"];
+  const owner = { id: workflowIdFor(site), supportingEvidence: [], commandsPerTable: [{ tableId: site.tableId, commands }] };
+  const reason = command => reviewAccesses([{ ...site, method: command.toLowerCase(), command }], [owner], []).missing[0].reason;
+  assert.equal(reason("COUNT"), "review-evidence");
+  assert.equal(reason("UPSERT"), "command-conflict");
+  commands.push("UPDATE");
+  assert.equal(reason("UPSERT"), "review-evidence");
+});
