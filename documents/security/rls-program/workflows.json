@@ -18303,8 +18303,8 @@
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-list-request-access-rows",
       "name": "List Request Access Rows",
-      "entryPoint": "internal:reviewRequestAccess",
-      "executionSurface": "internal",
+      "entryPoint": "http:listRequestAccessRecords",
+      "executionSurface": "http",
       "authenticationStage": "authenticated",
       "actorClasses": [
         "platform-admin"
@@ -20136,8 +20136,8 @@
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-authenticated-repositories-ts-update-request-access-row",
       "name": "Update Request Access Row",
-      "entryPoint": "internal:reviewRequestAccess",
-      "executionSurface": "internal",
+      "entryPoint": "http:patchRequestAccessRecord",
+      "executionSurface": "http",
       "authenticationStage": "authenticated",
       "actorClasses": [
         "platform-admin"
@@ -20888,27 +20888,19 @@
       "name": "Begin Customer Passkey",
       "entryPoint": "internal:beginCustomerPasskey",
       "executionSurface": "internal",
-      "authenticationStage": "pre-authentication",
+      "authenticationStage": "authenticated",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "tablesTouched": [
-        "table-audit-log",
         "table-customer-auth-session",
         "table-customer-web-authn-challenge",
-        "table-customer-web-authn-credential",
-        "table-security-event-outbox"
+        "table-customer-web-authn-credential"
       ],
       "commandsPerTable": [
-        {
-          "tableId": "table-audit-log",
-          "commands": [
-            "INSERT"
-          ]
-        },
         {
           "tableId": "table-customer-auth-session",
           "commands": [
@@ -20927,31 +20919,23 @@
           "commands": [
             "SELECT"
           ]
-        },
-        {
-          "tableId": "table-security-event-outbox",
-          "commands": [
-            "INSERT"
-          ]
         }
       ],
-      "tenantScopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority.",
+      "tenantScopeRule": "unresolved; must be approved before implementation",
       "contextRequirements": [
-        "EXECUTE only app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text) through identity-pre-auth-app. Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority."
+        "transaction-local canonical actor context"
       ],
-      "contextRequirementsSource": "human-reviewed",
-      "authorizationBoundaryType": "public-proof-boundary",
+      "contextRequirementsSource": "generated-conservative",
+      "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
-        "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account."
+        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
       ],
       "expectedDeniedScenarios": [
-        "Deny mismatched proof, wrong purpose, foreign authority, direct DML or unrelated credential."
+        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-09cc9cb6aca332e6",
         "access-37817048c1f3a699",
-        "access-3d7b16ae6dd20aaa",
         "access-777ea0af5383a0a7",
         "access-a61234d72d27d86c",
         "access-b3d86b10fa751a59"
@@ -20967,19 +20951,7 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-09cc9cb6aca332e6",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.begin_customer_passkey"
-        },
-        {
           "accessId": "access-37817048c1f3a699",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.begin_customer_passkey"
-        },
-        {
-          "accessId": "access-3d7b16ae6dd20aaa",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:638",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.begin_customer_passkey"
@@ -21004,27 +20976,22 @@
         }
       ],
       "commandRuleIds": [
-        "command-audit-log-insert-3e68cbf53bab",
         "command-customer-auth-session-select-3e68cbf53bab",
         "command-customer-auth-session-update-3e68cbf53bab",
         "command-customer-web-authn-challenge-insert-3e68cbf53bab",
-        "command-customer-web-authn-credential-select-3e68cbf53bab",
-        "command-security-event-outbox-insert-3e68cbf53bab"
+        "command-customer-web-authn-credential-select-3e68cbf53bab"
       ],
       "commandActorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "requiredAssurance": [
-        "none"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "semanticStatus": "mapped",
-      "runtimeImplementedActorClasses": [
-        "pre-auth-runtime"
-      ],
-      "publicReadRequiredAssurance": "none"
+      "semanticStatus": "mapped"
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-cancel-customer-ownership-transfer",
@@ -21180,9 +21147,9 @@
       "name": "Claim Customer Ownership",
       "entryPoint": "internal:claimCustomerOwnership",
       "executionSurface": "internal",
-      "authenticationStage": "pre-authentication",
+      "authenticationStage": "authenticated",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
@@ -21193,9 +21160,6 @@
         "table-customer-auth-session",
         "table-customer-verification-session",
         "table-ownership",
-        "table-print-audit-event",
-        "table-print-item",
-        "table-print-session",
         "table-qrcode",
         "table-security-event-outbox"
       ],
@@ -21234,24 +21198,6 @@
           ]
         },
         {
-          "tableId": "table-print-audit-event",
-          "commands": [
-            "SELECT"
-          ]
-        },
-        {
-          "tableId": "table-print-item",
-          "commands": [
-            "SELECT"
-          ]
-        },
-        {
-          "tableId": "table-print-session",
-          "commands": [
-            "SELECT"
-          ]
-        },
-        {
           "tableId": "table-qrcode",
           "commands": [
             "SELECT"
@@ -21264,28 +21210,25 @@
           ]
         }
       ],
-      "tenantScopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority.",
+      "tenantScopeRule": "unresolved; must be approved before implementation",
       "contextRequirements": [
-        "EXECUTE only app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text) through identity-pre-auth-app. Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority."
+        "transaction-local canonical actor context"
       ],
-      "contextRequirementsSource": "human-reviewed",
-      "authorizationBoundaryType": "public-proof-boundary",
+      "contextRequirementsSource": "generated-conservative",
+      "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
-        "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer."
+        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
       ],
       "expectedDeniedScenarios": [
-        "Deny mismatched proof, wrong purpose, foreign authority, direct DML or unrelated credential."
+        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-1130a21835ab6a73",
         "access-1faf97e36fd840bc",
-        "access-308ef6ed1b78fd1e",
         "access-4eaed034e327de1d",
-        "access-5af05b8d9cfc0bc1",
         "access-7af92113b81943c1",
         "access-8c8ec974219e197d",
-        "access-b459da0062c8f6a8",
         "access-ca9c4e94ddb82f11",
         "access-dfee944f3fb6471f",
         "access-e4d775dd246a2cd5",
@@ -21315,19 +21258,7 @@
           "method": "$function:app_public.claim_customer_ownership"
         },
         {
-          "accessId": "access-308ef6ed1b78fd1e",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.claim_customer_ownership"
-        },
-        {
           "accessId": "access-4eaed034e327de1d",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.claim_customer_ownership"
-        },
-        {
-          "accessId": "access-5af05b8d9cfc0bc1",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.claim_customer_ownership"
@@ -21340,12 +21271,6 @@
         },
         {
           "accessId": "access-8c8ec974219e197d",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.claim_customer_ownership"
-        },
-        {
-          "accessId": "access-b459da0062c8f6a8",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:537",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.claim_customer_ownership"
@@ -21390,26 +21315,20 @@
         "command-ownership-insert-38f72efa4eae",
         "command-ownership-select-38f72efa4eae",
         "command-ownership-update-38f72efa4eae",
-        "command-print-audit-event-select-38f72efa4eae",
-        "command-print-item-select-38f72efa4eae",
-        "command-print-session-select-38f72efa4eae",
         "command-qrcode-select-38f72efa4eae",
         "command-security-event-outbox-insert-38f72efa4eae"
       ],
       "commandActorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "requiredAssurance": [
-        "none"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "semanticStatus": "mapped",
-      "runtimeImplementedActorClasses": [
-        "pre-auth-runtime"
-      ],
-      "publicReadRequiredAssurance": "none"
+      "semanticStatus": "mapped"
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-complete-public-delivery",
@@ -21706,26 +21625,18 @@
       "name": "Delete Customer Passkey",
       "entryPoint": "internal:deleteCustomerPasskey",
       "executionSurface": "internal",
-      "authenticationStage": "pre-authentication",
+      "authenticationStage": "authenticated",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "tablesTouched": [
-        "table-audit-log",
         "table-customer-auth-session",
-        "table-customer-web-authn-credential",
-        "table-security-event-outbox"
+        "table-customer-web-authn-credential"
       ],
       "commandsPerTable": [
-        {
-          "tableId": "table-audit-log",
-          "commands": [
-            "INSERT"
-          ]
-        },
         {
           "tableId": "table-customer-auth-session",
           "commands": [
@@ -21738,33 +21649,25 @@
           "commands": [
             "DELETE"
           ]
-        },
-        {
-          "tableId": "table-security-event-outbox",
-          "commands": [
-            "INSERT"
-          ]
         }
       ],
-      "tenantScopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority.",
+      "tenantScopeRule": "unresolved; must be approved before implementation",
       "contextRequirements": [
-        "EXECUTE only app_public.delete_customer_passkey(text,text,timestamp without time zone,text) through identity-pre-auth-app. Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority."
+        "transaction-local canonical actor context"
       ],
-      "contextRequirementsSource": "human-reviewed",
-      "authorizationBoundaryType": "public-proof-boundary",
+      "contextRequirementsSource": "generated-conservative",
+      "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
-        "Only the credential row owned by the customer proven by the live customer capability."
+        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
       ],
       "expectedDeniedScenarios": [
-        "Deny mismatched proof, wrong purpose, foreign authority, direct DML or unrelated credential."
+        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-0a210e2344041055",
         "access-77bc9ad6ca459445",
-        "access-92f6de5b3a4cf85a",
-        "access-a5de3aa46ac3b7a2",
-        "access-aab906832f573172"
+        "access-92f6de5b3a4cf85a"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -21793,68 +21696,43 @@
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.delete_customer_passkey"
-        },
-        {
-          "accessId": "access-a5de3aa46ac3b7a2",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.delete_customer_passkey"
-        },
-        {
-          "accessId": "access-aab906832f573172",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:722",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.delete_customer_passkey"
         }
       ],
       "commandRuleIds": [
-        "command-audit-log-insert-4a2ba2d6f740",
         "command-customer-auth-session-select-4a2ba2d6f740",
         "command-customer-auth-session-update-4a2ba2d6f740",
-        "command-customer-web-authn-credential-delete-4a2ba2d6f740",
-        "command-security-event-outbox-insert-4a2ba2d6f740"
+        "command-customer-web-authn-credential-delete-4a2ba2d6f740"
       ],
       "commandActorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "requiredAssurance": [
-        "none"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "semanticStatus": "mapped",
-      "runtimeImplementedActorClasses": [
-        "pre-auth-runtime"
-      ],
-      "publicReadRequiredAssurance": "none"
+      "semanticStatus": "mapped"
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey",
       "name": "Finish Customer Passkey",
       "entryPoint": "internal:finishCustomerPasskey",
       "executionSurface": "internal",
-      "authenticationStage": "pre-authentication",
+      "authenticationStage": "authenticated",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "tablesTouched": [
-        "table-audit-log",
         "table-customer-auth-session",
         "table-customer-web-authn-challenge",
-        "table-customer-web-authn-credential",
-        "table-security-event-outbox"
+        "table-customer-web-authn-credential"
       ],
       "commandsPerTable": [
-        {
-          "tableId": "table-audit-log",
-          "commands": [
-            "INSERT"
-          ]
-        },
         {
           "tableId": "table-customer-auth-session",
           "commands": [
@@ -21876,25 +21754,19 @@
             "SELECT",
             "UPDATE"
           ]
-        },
-        {
-          "tableId": "table-security-event-outbox",
-          "commands": [
-            "INSERT"
-          ]
         }
       ],
-      "tenantScopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority.",
+      "tenantScopeRule": "unresolved; must be approved before implementation",
       "contextRequirements": [
-        "EXECUTE only app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text) through identity-pre-auth-app. Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority."
+        "transaction-local canonical actor context"
       ],
-      "contextRequirementsSource": "human-reviewed",
-      "authorizationBoundaryType": "public-proof-boundary",
+      "contextRequirementsSource": "generated-conservative",
+      "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
-        "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence."
+        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
       ],
       "expectedDeniedScenarios": [
-        "Deny mismatched proof, wrong purpose, foreign authority, direct DML or unrelated credential."
+        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
@@ -21902,8 +21774,6 @@
         "access-2a2afe7d3d84abf6",
         "access-5ac0d389966b6faa",
         "access-76f371a59eec3484",
-        "access-7f974e0cd5041e30",
-        "access-8f24b4da172cadf7",
         "access-a254cf4a13895fb9",
         "access-a43c7131b19e5d55",
         "access-b9facedd27c16c0f"
@@ -21943,18 +21813,6 @@
           "method": "$function:app_public.finish_customer_passkey"
         },
         {
-          "accessId": "access-7f974e0cd5041e30",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.finish_customer_passkey"
-        },
-        {
-          "accessId": "access-8f24b4da172cadf7",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.finish_customer_passkey"
-        },
-        {
           "accessId": "access-a254cf4a13895fb9",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:690",
           "registration": "reachable-from-registered-entrypoint",
@@ -21974,30 +21832,25 @@
         }
       ],
       "commandRuleIds": [
-        "command-audit-log-insert-590c18d8a5ef",
         "command-customer-auth-session-select-590c18d8a5ef",
         "command-customer-auth-session-update-590c18d8a5ef",
         "command-customer-web-authn-challenge-select-590c18d8a5ef",
         "command-customer-web-authn-challenge-update-590c18d8a5ef",
         "command-customer-web-authn-credential-insert-590c18d8a5ef",
         "command-customer-web-authn-credential-select-590c18d8a5ef",
-        "command-customer-web-authn-credential-update-590c18d8a5ef",
-        "command-security-event-outbox-insert-590c18d8a5ef"
+        "command-customer-web-authn-credential-update-590c18d8a5ef"
       ],
       "commandActorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "requiredAssurance": [
-        "none"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "semanticStatus": "mapped",
-      "runtimeImplementedActorClasses": [
-        "pre-auth-runtime"
-      ],
-      "publicReadRequiredAssurance": "none"
+      "semanticStatus": "mapped"
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-issue-customer-auth-session",
@@ -22623,27 +22476,19 @@
       "name": "Write Verification Session",
       "entryPoint": "internal:writeVerificationSession",
       "executionSurface": "internal",
-      "authenticationStage": "pre-authentication",
+      "authenticationStage": "authenticated",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "tablesTouched": [
-        "table-audit-log",
         "table-customer-auth-session",
         "table-customer-trust-intake",
-        "table-customer-verification-session",
-        "table-security-event-outbox"
+        "table-customer-verification-session"
       ],
       "commandsPerTable": [
-        {
-          "tableId": "table-audit-log",
-          "commands": [
-            "INSERT"
-          ]
-        },
         {
           "tableId": "table-customer-auth-session",
           "commands": [
@@ -22665,36 +22510,28 @@
             "SELECT",
             "UPDATE"
           ]
-        },
-        {
-          "tableId": "table-security-event-outbox",
-          "commands": [
-            "INSERT"
-          ]
         }
       ],
-      "tenantScopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority.",
+      "tenantScopeRule": "unresolved; must be approved before implementation",
       "contextRequirements": [
-        "EXECUTE only app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text) through identity-pre-auth-app. Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority."
+        "transaction-local canonical actor context"
       ],
-      "contextRequirementsSource": "human-reviewed",
-      "authorizationBoundaryType": "public-proof-boundary",
+      "contextRequirementsSource": "generated-conservative",
+      "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
-        "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof."
+        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
       ],
       "expectedDeniedScenarios": [
-        "Deny mismatched proof, wrong purpose, foreign authority, direct DML or unrelated credential."
+        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-0f96b102f5f42d9b",
         "access-46c59fcfdc98d5a9",
         "access-643db3cb67c1ae44",
         "access-6af0bccc540a866a",
         "access-8052402cdfd83952",
         "access-8e13c92ea95fefb2",
         "access-9f48c69fa0b3189a",
-        "access-a7d94ffec95a9f1d",
         "access-f156ee189991d4c3"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
@@ -22707,12 +22544,6 @@
       ],
       "unresolvedDecisions": [],
       "supportingEvidence": [
-        {
-          "accessId": "access-0f96b102f5f42d9b",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.write_verification_session"
-        },
         {
           "accessId": "access-46c59fcfdc98d5a9",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
@@ -22750,12 +22581,6 @@
           "method": "$function:app_public.write_verification_session"
         },
         {
-          "accessId": "access-a7d94ffec95a9f1d",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "$function:app_public.write_verification_session"
-        },
-        {
           "accessId": "access-f156ee189991d4c3",
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:491",
           "registration": "reachable-from-registered-entrypoint",
@@ -22763,30 +22588,25 @@
         }
       ],
       "commandRuleIds": [
-        "command-audit-log-insert-095827605c5c",
         "command-customer-auth-session-select-095827605c5c",
         "command-customer-auth-session-update-095827605c5c",
         "command-customer-trust-intake-insert-095827605c5c",
         "command-customer-trust-intake-select-095827605c5c",
         "command-customer-trust-intake-update-095827605c5c",
         "command-customer-verification-session-select-095827605c5c",
-        "command-customer-verification-session-update-095827605c5c",
-        "command-security-event-outbox-insert-095827605c5c"
+        "command-customer-verification-session-update-095827605c5c"
       ],
       "commandActorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "requiredAssurance": [
-        "none"
+        "mfa-verified",
+        "password-verified"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "semanticStatus": "mapped",
-      "runtimeImplementedActorClasses": [
-        "pre-auth-runtime"
-      ],
-      "publicReadRequiredAssurance": "none"
+      "semanticStatus": "mapped"
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-add-support-ticket-message",

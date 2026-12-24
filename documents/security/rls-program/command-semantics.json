@@ -7809,17 +7809,22 @@
       "tableId": "table-audit-log",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+      "allowedColumns": [
+        "action",
+        "entityId",
+        "entityType",
+        "userId"
+      ],
       "protectedColumns": [
         "createdAt",
         "details",
@@ -7835,7 +7840,7 @@
       "lifecycleColumns": [],
       "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -7848,20 +7853,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-audit-log-insert-3d8df17bed93",
@@ -15948,17 +15949,39 @@
       "tableId": "table-batch",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+      "allowedColumns": [
+        "createdAt",
+        "endCode",
+        "id",
+        "licenseeId",
+        "lifecycleState",
+        "manufacturerId",
+        "metadata",
+        "name",
+        "parentBatchId",
+        "printPackDownloadedAt",
+        "printPackDownloadedByUserId",
+        "printedAt",
+        "releasedAt",
+        "releasedByUserId",
+        "rootBatchId",
+        "sampleScanPolicy",
+        "startCode",
+        "suspendedAt",
+        "suspendedReason",
+        "totalCodes",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "endCode",
@@ -15990,9 +16013,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -16003,20 +16026,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-batch-select-462fa05fe79b",
@@ -20449,17 +20468,28 @@
       "tableId": "table-customer-auth-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "issuedAt",
+        "lastSeenAt",
+        "revokedAt",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -20482,9 +20512,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -20495,37 +20525,44 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-select-38f72efa4eae",
       "tableId": "table-customer-auth-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "issuedAt",
+        "lastSeenAt",
+        "revokedAt",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -20548,9 +20585,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -20561,37 +20598,44 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-select-3e68cbf53bab",
       "tableId": "table-customer-auth-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "issuedAt",
+        "lastSeenAt",
+        "revokedAt",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -20614,9 +20658,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -20627,37 +20671,44 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-select-4a2ba2d6f740",
       "tableId": "table-customer-auth-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.delete_customer_passkey(text,text,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "issuedAt",
+        "lastSeenAt",
+        "revokedAt",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -20680,9 +20731,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -20693,37 +20744,44 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-select-590c18d8a5ef",
       "tableId": "table-customer-auth-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "issuedAt",
+        "lastSeenAt",
+        "revokedAt",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -20746,9 +20804,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -20759,20 +20817,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-select-8517172bd467",
@@ -21370,17 +21424,23 @@
       "tableId": "table-customer-auth-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "customerUserId",
+        "issuedAt",
+        "lastSeenAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -21405,7 +21465,7 @@
       ],
       "withCheckRule": "New row preserves approved-special-boundary boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -21418,37 +21478,39 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-update-38f72efa4eae",
       "tableId": "table-customer-auth-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "customerUserId",
+        "issuedAt",
+        "lastSeenAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -21473,7 +21535,7 @@
       ],
       "withCheckRule": "New row preserves approved-special-boundary boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -21486,37 +21548,39 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-update-3e68cbf53bab",
       "tableId": "table-customer-auth-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "customerUserId",
+        "issuedAt",
+        "lastSeenAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -21541,7 +21605,7 @@
       ],
       "withCheckRule": "New row preserves approved-special-boundary boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -21554,37 +21618,39 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-update-4a2ba2d6f740",
       "tableId": "table-customer-auth-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.delete_customer_passkey(text,text,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "customerUserId",
+        "issuedAt",
+        "lastSeenAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -21609,7 +21675,7 @@
       ],
       "withCheckRule": "New row preserves approved-special-boundary boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -21622,37 +21688,39 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-update-590c18d8a5ef",
       "tableId": "table-customer-auth-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "authProvider",
+        "authStrength",
+        "customerUserId",
+        "issuedAt",
+        "lastSeenAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -21677,7 +21745,7 @@
       ],
       "withCheckRule": "New row preserves approved-special-boundary boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -21690,20 +21758,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-auth-session-update-8517172bd467",
@@ -23591,17 +23655,33 @@
       "tableId": "table-customer-trust-intake",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent.",
+      "allowedColumns": [
+        "answers",
+        "listingUrl",
+        "notes",
+        "orderReference",
+        "ownershipIntent",
+        "packagingConcern",
+        "platformName",
+        "purchaseChannel",
+        "purchaseCity",
+        "purchaseCountry",
+        "purchaseDate",
+        "scanReason",
+        "sellerName",
+        "sourceCategory",
+        "storeName"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -23622,7 +23702,7 @@
       ],
       "withCheckRule": "New row preserves table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -23635,20 +23715,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-trust-intake-insert-23d63d7fc847",
@@ -23731,17 +23807,39 @@
       "tableId": "table-customer-trust-intake",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent.",
+      "allowedColumns": [
+        "answers",
+        "createdAt",
+        "customerUserId",
+        "id",
+        "listingUrl",
+        "notes",
+        "orderReference",
+        "ownershipIntent",
+        "packagingConcern",
+        "packagingState",
+        "platformName",
+        "purchaseChannel",
+        "purchaseCity",
+        "purchaseCountry",
+        "purchaseDate",
+        "scanReason",
+        "sellerName",
+        "sessionId",
+        "sourceCategory",
+        "storeName",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -23761,9 +23859,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -23774,37 +23872,49 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-trust-intake-update-095827605c5c",
       "tableId": "table-customer-trust-intake",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent.",
+      "allowedColumns": [
+        "answers",
+        "listingUrl",
+        "notes",
+        "orderReference",
+        "ownershipIntent",
+        "packagingConcern",
+        "platformName",
+        "purchaseChannel",
+        "purchaseCity",
+        "purchaseCountry",
+        "purchaseDate",
+        "scanReason",
+        "sellerName",
+        "sourceCategory",
+        "storeName"
+      ],
       "protectedColumns": [
         "createdAt",
         "customerEmail",
@@ -23826,7 +23936,7 @@
       ],
       "withCheckRule": "New row preserves table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -23839,20 +23949,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-trust-intake-update-23d63d7fc847",
@@ -24097,17 +24203,33 @@
       "tableId": "table-customer-verification-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent.",
+      "allowedColumns": [
+        "authState",
+        "code",
+        "createdAt",
+        "customerUserId",
+        "entryMethod",
+        "expiresAt",
+        "id",
+        "intakeCompletedAt",
+        "proofBindingExpiresAt",
+        "proofBindingIssuedAt",
+        "proofBindingReplayEpoch",
+        "qrCodeId",
+        "revealedAt",
+        "updatedAt",
+        "verificationDecisionId"
+      ],
       "protectedColumns": [
         "authState",
         "code",
@@ -24138,9 +24260,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -24151,20 +24273,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-verification-session-select-23d63d7fc847",
@@ -24257,17 +24375,33 @@
       "tableId": "table-customer-verification-session",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent.",
+      "allowedColumns": [
+        "authState",
+        "code",
+        "createdAt",
+        "customerUserId",
+        "entryMethod",
+        "expiresAt",
+        "id",
+        "intakeCompletedAt",
+        "proofBindingExpiresAt",
+        "proofBindingIssuedAt",
+        "proofBindingReplayEpoch",
+        "qrCodeId",
+        "revealedAt",
+        "updatedAt",
+        "verificationDecisionId"
+      ],
       "protectedColumns": [
         "authState",
         "code",
@@ -24298,9 +24432,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -24311,20 +24445,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-verification-session-select-ce4cb92a27ec",
@@ -24606,17 +24736,24 @@
       "tableId": "table-customer-verification-session",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent.",
+      "allowedColumns": [
+        "entryMethod",
+        "intakeCompletedAt",
+        "proofBindingIssuedAt",
+        "proofBindingReplayEpoch",
+        "qrCodeId",
+        "revealedAt"
+      ],
       "protectedColumns": [
         "authState",
         "code",
@@ -24649,7 +24786,7 @@
       ],
       "withCheckRule": "New row preserves table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -24662,20 +24799,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-verification-session-update-3b389163521f",
@@ -24967,17 +25100,21 @@
       "tableId": "table-customer-web-authn-challenge",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "origin",
+        "purpose",
+        "rpId"
+      ],
       "protectedColumns": [
         "challengeHash",
         "consumedAt",
@@ -25004,7 +25141,7 @@
       ],
       "withCheckRule": "New row preserves customerUserId must equal trusted actor context; administrator access is command-specific and audited. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -25017,20 +25154,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-challenge-select-141d65782411",
@@ -25112,17 +25245,26 @@
       "tableId": "table-customer-web-authn-challenge",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "consumedAt",
+        "createdAt",
+        "customerUserId",
+        "expiresAt",
+        "id",
+        "origin",
+        "purpose",
+        "rpId"
+      ],
       "protectedColumns": [
         "challengeHash",
         "consumedAt",
@@ -25149,9 +25291,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -25162,20 +25304,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-challenge-select-d7bda2899696",
@@ -25329,17 +25467,21 @@
       "tableId": "table-customer-web-authn-challenge",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "origin",
+        "purpose",
+        "rpId"
+      ],
       "protectedColumns": [
         "challengeHash",
         "consumedAt",
@@ -25368,7 +25510,7 @@
       ],
       "withCheckRule": "New row preserves customerUserId must equal trusted actor context; administrator access is command-specific and audited. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -25381,36 +25523,32 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-delete-4a2ba2d6f740",
       "tableId": "table-customer-web-authn-credential",
       "command": "DELETE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.delete_customer_passkey(text,text,timestamp without time zone,text). No direct table authority.",
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
       "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
@@ -25435,7 +25573,7 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -25448,20 +25586,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs DELETE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs DELETE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-delete-83e6997c31fe",
@@ -25585,17 +25719,21 @@
       "tableId": "table-customer-web-authn-credential",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "counter",
+        "label",
+        "transports"
+      ],
       "protectedColumns": [
         "createdAt",
         "credentialId",
@@ -25618,7 +25756,7 @@
       ],
       "withCheckRule": "New row preserves customerUserId must equal trusted actor context; administrator access is command-specific and audited. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -25631,20 +25769,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-insert-8e27d126beea",
@@ -25717,17 +25851,26 @@
       "tableId": "table-customer-web-authn-credential",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "counter",
+        "createdAt",
+        "customerUserId",
+        "id",
+        "label",
+        "lastUsedAt",
+        "transports",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "credentialId",
@@ -25749,9 +25892,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -25762,37 +25905,42 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-select-590c18d8a5ef",
       "tableId": "table-customer-web-authn-credential",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "counter",
+        "createdAt",
+        "customerUserId",
+        "id",
+        "label",
+        "lastUsedAt",
+        "transports",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "createdAt",
         "credentialId",
@@ -25814,9 +25962,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -25827,20 +25975,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-select-8e27d126beea",
@@ -26197,17 +26341,21 @@
       "tableId": "table-customer-web-authn-credential",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "mfa-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "mfa-verified"
       },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
+      "allowedColumns": [
+        "counter",
+        "label",
+        "transports"
+      ],
       "protectedColumns": [
         "createdAt",
         "credentialId",
@@ -26231,7 +26379,7 @@
       ],
       "withCheckRule": "New row preserves customerUserId must equal trusted actor context; administrator access is command-specific and audited. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -26244,20 +26392,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-customer-web-authn-credential-update-6a3da9bc0fae",
@@ -52181,17 +52325,21 @@
       "tableId": "table-ownership",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent.",
+      "allowedColumns": [
+        "claimSource",
+        "claimedAt",
+        "linkedAt"
+      ],
       "protectedColumns": [
         "deviceTokenHash",
         "id",
@@ -52205,7 +52353,7 @@
       "lifecycleColumns": [],
       "withCheckRule": "New row preserves table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -52218,20 +52366,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-ownership-insert-cd5f988a249b",
@@ -52358,17 +52502,27 @@
       "tableId": "table-ownership",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent.",
+      "allowedColumns": [
+        "claimSource",
+        "claimedAt",
+        "deviceTokenHash",
+        "id",
+        "ipHash",
+        "linkedAt",
+        "qrCodeId",
+        "userAgentHash",
+        "userId"
+      ],
       "protectedColumns": [
         "deviceTokenHash",
         "id",
@@ -52382,9 +52536,9 @@
       "lifecycleColumns": [],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -52395,20 +52549,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-ownership-select-5319259f0191",
@@ -54484,17 +54634,21 @@
       "tableId": "table-ownership",
       "command": "UPDATE",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent.",
+      "allowedColumns": [
+        "claimSource",
+        "claimedAt",
+        "linkedAt"
+      ],
       "protectedColumns": [
         "deviceTokenHash",
         "id",
@@ -54508,7 +54662,7 @@
       "lifecycleColumns": [],
       "withCheckRule": "New row preserves table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -54521,20 +54675,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-ownership-update-82bbcc635a97",
@@ -72505,17 +72655,50 @@
       "tableId": "table-qrcode",
       "command": "SELECT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+      "allowedColumns": [
+        "batchId",
+        "blockedAt",
+        "code",
+        "createdAt",
+        "customerVerifiableAt",
+        "displayCode",
+        "id",
+        "issuanceMode",
+        "lastScanDevice",
+        "lastScanIp",
+        "lastScanUserAgent",
+        "lastSignedVerificationAt",
+        "lastSignedVerificationDeviceHash",
+        "lastSignedVerificationIpHash",
+        "licenseeId",
+        "printJobId",
+        "printedAt",
+        "printedByUserId",
+        "redeemedAt",
+        "redeemedDeviceFingerprint",
+        "replayEpoch",
+        "scanCount",
+        "scannedAt",
+        "signedFirstSeenAt",
+        "status",
+        "tokenExpiresAt",
+        "tokenHash",
+        "tokenIssuedAt",
+        "tokenNonce",
+        "underInvestigationAt",
+        "underInvestigationReason",
+        "updatedAt"
+      ],
       "protectedColumns": [
         "code",
         "createdAt",
@@ -72551,9 +72734,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
+      "requiresAuditEvent": false,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -72564,20 +72747,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-qrcode-select-3f4ee414827b",
@@ -94784,17 +94963,32 @@
       "tableId": "table-security-event-outbox",
       "command": "INSERT",
       "actorClasses": [
-        "pre-auth-runtime"
+        "authenticated-user"
       ],
       "runtimeIdentities": [
-        "identity-pre-auth-app"
+        "identity-authenticated-app"
       ],
-      "minimumAssurance": "none",
+      "minimumAssurance": "password-verified",
       "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
+        "authenticated-user": "password-verified"
       },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
+      "scopeRule": "approved-system boundary from tables.json; empty or forged context is denied.",
+      "allowedColumns": [
+        "attempts",
+        "claimedAt",
+        "eventType",
+        "idempotencyKey",
+        "initiatingUserId",
+        "jobType",
+        "lastError",
+        "licenseeId",
+        "manufacturerId",
+        "nextAttemptAt",
+        "organizationId",
+        "requestId",
+        "sentAt",
+        "sinkEventId"
+      ],
       "protectedColumns": [
         "claimLeaseExpiresAt",
         "createdAt",
@@ -94820,7 +95014,7 @@
       ],
       "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
+      "namedFunctionClass": "exact-reviewed-query-function",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -94833,20 +95027,16 @@
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
       ],
       "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "authenticated-user using identity-authenticated-app at password-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
       ],
       "denyScenarios": [
         "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
       ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
+      "confidence": "medium",
+      "status": "architecture-resolved"
     },
     {
       "id": "command-security-event-outbox-insert-3d8df17bed93",
@@ -127528,731 +127718,6 @@
       "status": "architecture-resolved",
       "namedFunctionSignatures": [
         "app_rls.b03_request_access_review(text,integer,integer,text,text,boolean,text,boolean,text)"
-      ]
-    },
-    {
-      "id": "command-audit-log-insert-3e68cbf53bab",
-      "tableId": "table-audit-log",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "createdAt",
-        "details",
-        "id",
-        "ipAddress",
-        "ipHash",
-        "licenseeId",
-        "orgId",
-        "userAgent"
-      ],
-      "allowedLifecycleStates": [],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [],
-      "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-security-event-outbox-insert-3e68cbf53bab",
-      "tableId": "table-security-event-outbox",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the bounded LOGIN challenge or ENROLLMENT / STEP_UP with the customer's live session and matching account. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "claimLeaseExpiresAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "payload",
-        "payloadDigest",
-        "status",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-        "expiresAt=NULL_OR_SERVER_INITIALIZED",
-        "status=QUEUED"
-      ],
-      "forbiddenLifecycleStates": [
-        "CLIENT_SELECTED_INITIAL_STATE"
-      ],
-      "lifecycleColumns": [
-        "claimLeaseExpiresAt",
-        "expiresAt",
-        "status"
-      ],
-      "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-print-audit-event-select-38f72efa4eae",
-      "tableId": "table-print-audit-event",
-      "command": "SELECT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "batchId",
-        "createdAt",
-        "id",
-        "metadata"
-      ],
-      "allowedLifecycleStates": [],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [],
-      "withCheckRule": "not-applicable",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-print-item-select-38f72efa4eae",
-      "tableId": "table-print-item",
-      "command": "SELECT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "code",
-        "confirmationEvidence",
-        "createdAt",
-        "currentRenderTokenHash",
-        "dispatchMetadata",
-        "id",
-        "pipelineState",
-        "printConfirmedAt",
-        "printSessionId",
-        "state",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "pipelineState=QUEUED",
-        "pipelineState=PREFLIGHT_OK",
-        "pipelineState=SENT_TO_PRINTER",
-        "pipelineState=PRINTER_ACKNOWLEDGED",
-        "pipelineState=PRINT_CONFIRMED",
-        "pipelineState=LOCKED",
-        "pipelineState=PAUSED",
-        "pipelineState=RESUME_PENDING",
-        "pipelineState=RETRY_WAITING",
-        "pipelineState=STOPPING",
-        "pipelineState=STOPPED",
-        "pipelineState=FAILED",
-        "pipelineState=NEEDS_OPERATOR_ACTION",
-        "printConfirmedAt=NULL",
-        "printConfirmedAt=SERVER_TIMESTAMP_SET",
-        "state=RESERVED",
-        "state=ISSUED",
-        "state=AGENT_ACKED",
-        "state=PRINT_CONFIRMED",
-        "state=CLOSED",
-        "state=FROZEN",
-        "state=FAILED",
-        "state=CANCELLED"
-      ],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [
-        "pipelineState",
-        "printConfirmedAt",
-        "state"
-      ],
-      "withCheckRule": "not-applicable",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-print-session-select-38f72efa4eae",
-      "tableId": "table-print-session",
-      "command": "SELECT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the product bound to the unexpired verification session proof plus customer or device evidence. Linking requires the authenticated customer. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "createdAt",
-        "id",
-        "printJobId",
-        "status",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "status=ACTIVE",
-        "status=PAUSED",
-        "status=RESUME_PENDING",
-        "status=RETRY_WAITING",
-        "status=STOPPING",
-        "status=STOPPED",
-        "status=FAILED",
-        "status=COMPLETED",
-        "status=CANCELLED"
-      ],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [
-        "status"
-      ],
-      "withCheckRule": "not-applicable",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs SELECT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-audit-log-insert-4a2ba2d6f740",
-      "tableId": "table-audit-log",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.delete_customer_passkey(text,text,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "createdAt",
-        "details",
-        "id",
-        "ipAddress",
-        "ipHash",
-        "licenseeId",
-        "orgId",
-        "userAgent"
-      ],
-      "allowedLifecycleStates": [],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [],
-      "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-security-event-outbox-insert-4a2ba2d6f740",
-      "tableId": "table-security-event-outbox",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only the credential row owned by the customer proven by the live customer capability. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.delete_customer_passkey(text,text,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "claimLeaseExpiresAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "payload",
-        "payloadDigest",
-        "status",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-        "expiresAt=NULL_OR_SERVER_INITIALIZED",
-        "status=QUEUED"
-      ],
-      "forbiddenLifecycleStates": [
-        "CLIENT_SELECTED_INITIAL_STATE"
-      ],
-      "lifecycleColumns": [
-        "claimLeaseExpiresAt",
-        "expiresAt",
-        "status"
-      ],
-      "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-audit-log-insert-590c18d8a5ef",
-      "tableId": "table-audit-log",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "createdAt",
-        "details",
-        "id",
-        "ipAddress",
-        "ipHash",
-        "licenseeId",
-        "orgId",
-        "userAgent"
-      ],
-      "allowedLifecycleStates": [],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [],
-      "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-security-event-outbox-insert-590c18d8a5ef",
-      "tableId": "table-security-event-outbox",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only a validated WebAuthn result with the matching purpose, unexpired one-use challenge and bound customer evidence. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "claimLeaseExpiresAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "payload",
-        "payloadDigest",
-        "status",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-        "expiresAt=NULL_OR_SERVER_INITIALIZED",
-        "status=QUEUED"
-      ],
-      "forbiddenLifecycleStates": [
-        "CLIENT_SELECTED_INITIAL_STATE"
-      ],
-      "lifecycleColumns": [
-        "claimLeaseExpiresAt",
-        "expiresAt",
-        "status"
-      ],
-      "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-audit-log-insert-095827605c5c",
-      "tableId": "table-audit-log",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "createdAt",
-        "details",
-        "id",
-        "ipAddress",
-        "ipHash",
-        "licenseeId",
-        "orgId",
-        "userAgent"
-      ],
-      "allowedLifecycleStates": [],
-      "forbiddenLifecycleStates": [],
-      "lifecycleColumns": [],
-      "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
-      ]
-    },
-    {
-      "id": "command-security-event-outbox-insert-095827605c5c",
-      "tableId": "table-security-event-outbox",
-      "command": "INSERT",
-      "actorClasses": [
-        "pre-auth-runtime"
-      ],
-      "runtimeIdentities": [
-        "identity-pre-auth-app"
-      ],
-      "minimumAssurance": "none",
-      "minimumAssuranceByActorClass": {
-        "pre-auth-runtime": "none"
-      },
-      "scopeRule": "Only INTAKE or REVEAL with the live customer capability and the matching unexpired verification session proof. Resolve scope from verified records only. No business role or tenant input is authority. Internal only to app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text). No direct table authority.",
-      "allowedColumns": [],
-      "protectedColumns": [
-        "claimLeaseExpiresAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "payload",
-        "payloadDigest",
-        "status",
-        "updatedAt"
-      ],
-      "allowedLifecycleStates": [
-        "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-        "expiresAt=NULL_OR_SERVER_INITIALIZED",
-        "status=QUEUED"
-      ],
-      "forbiddenLifecycleStates": [
-        "CLIENT_SELECTED_INITIAL_STATE"
-      ],
-      "lifecycleColumns": [
-        "claimLeaseExpiresAt",
-        "expiresAt",
-        "status"
-      ],
-      "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
-      "requiresNamedFunction": true,
-      "namedFunctionClass": "narrow-pre-auth-security-definer",
-      "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": true,
-      "requiresApproval": false,
-      "approvalClass": "none",
-      "authorizationBoundary": "named-function",
-      "hardDeleteSemantics": "not-applicable",
-      "dependentDataBehavior": "not-applicable",
-      "retentionLegalConsequences": "not-applicable",
-      "supportingWorkflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
-      ],
-      "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts",
-        "backend/src/rls-waves/session-b/b02/publicVerificationFunctions.sql"
-      ],
-      "allowScenarios": [
-        "pre-auth-runtime using identity-pre-auth-app at none performs INSERT within the recorded scope, column set, lifecycle, and boundary."
-      ],
-      "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
-      ],
-      "confidence": "high",
-      "status": "architecture-resolved",
-      "namedFunctionSignatures": [
-        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
       ]
     }
   ]

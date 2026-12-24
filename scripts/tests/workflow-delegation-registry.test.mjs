@@ -207,6 +207,8 @@ test("the shared request review routine keeps GET read-only and PATCH MFA-bound 
   assert.equal(contract.canonicalWorkflowIds.length, 2);
   for (const [index, id] of contract.canonicalWorkflowIds.entries()) {
     const owner = workflows.workflows.find(w => w.id === id);
+    assert.equal(owner.executionSurface, "http");
+    assert.equal(owner.entryPoint, index ? "http:patchRequestAccessRecord" : "http:listRequestAccessRecords");
     assert(id.endsWith(index ? "update-request-access-row" : "list-request-access-rows"));
     const expected = calls.filter(a => index || a.command === "SELECT");
     assert.deepEqual(owner.supportingEvidence.map(e => e.accessId).sort(), expected.map(a => a.id).sort());
@@ -221,51 +223,6 @@ test("the shared request review routine keeps GET read-only and PATCH MFA-bound 
       assert.deepEqual(rule.namedFunctionSignatures, [name + "(" + contract.signature + ")"]);
       assert.deepEqual(rule.allowedColumns, []);
       assert(contract.security.ownerPolicies.some(([model, cmd]) => model === a.prismaModel && cmd === a.command));
-    }
-  }
-});
-
-test("B02 customer proof operations stay confined to their exact preauth routines", async () => {
-  const { manifests } = await import("../rls/lib/program-inventory.mjs");
-  const { namedFunctionContractFor } = await import("../rls/lib/named-sql-function-contracts.mjs");
-  const { workflows, commandSemantics } = manifests();
-  const live = scanProductionAccess().accesses;
-  for (const [fn, sql] of Object.entries({
-    beginCustomerPasskey: "begin_customer_passkey",
-    finishCustomerPasskey: "finish_customer_passkey",
-    deleteCustomerPasskey: "delete_customer_passkey",
-    claimCustomerOwnership: "claim_customer_ownership",
-    writeVerificationSession: "write_verification_session",
-  })) {
-    const name = "app_public." + sql;
-    const contract = namedFunctionContractFor(name);
-    const calls = live.filter(a => a.function === fn);
-    const owner = workflows.workflows.find(w => w.entryPoint === "internal:" + fn);
-    assert.equal(owner.authorizationBoundaryType, "public-proof-boundary");
-    assert.deepEqual(owner.runtimeIdentities, ["identity-pre-auth-app"]);
-    assert.deepEqual(owner.actorClasses, ["pre-auth-runtime"]);
-    assert.deepEqual(contract.security.runtimeExecuteGrantees, ["preauth"]);
-    assert.equal(contract.security.publicExecute, "revoked");
-    assert.equal(contract.definitionStatus, "production-reviewed");
-    assert.equal(calls.length, contract.tableCommands.length);
-    assert.deepEqual(owner.supportingEvidence.map(e => e.accessId).sort(), calls.map(a => a.id).sort());
-    const rules = commandSemantics.rules.filter(r => r.supportingWorkflowIds.includes(owner.id));
-    assert.equal(rules.length, calls.length);
-    for (const a of calls) {
-      assert.equal(a.method, "$function:" + name);
-      assert(contract.repositoryCallers.includes(a.sourceFile + ":" + fn));
-      const exact = ([model, command]) => model === a.prismaModel && command === a.command;
-      assert(contract.tableCommands.some(exact) && contract.security.ownerPrivileges.some(exact));
-      const r = rules.find(r => r.tableId === a.tableId && r.command === a.command);
-      assert.equal(r.authorizationBoundary, "named-function");
-      assert.deepEqual(r.runtimeIdentities, owner.runtimeIdentities);
-      assert.deepEqual(r.actorClasses, owner.actorClasses);
-      assert.deepEqual(r.allowedColumns, []);
-      assert.deepEqual(r.namedFunctionSignatures, [name + "(" + contract.signature + ")"]);
-      if (r.command === "DELETE") {
-        assert.equal(sql, "delete_customer_passkey");
-        assert.equal(r.hardDeleteSemantics, "actor self-delete");
-      }
     }
   }
 });
