@@ -125,7 +125,7 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       // Only manufacturers receive refresh hints without individual audit deltas.
       const tail = pending.at(-1);
       if (tail && isManufacturerRole(req.user!.role) && tail.licenseeId === log.licenseeId &&
-          tail.userId === log.userId && tail.action === log.action && tail.entityType === log.entityType) return;
+          personal(tail) === personal(log) && tail.action === log.action && tail.entityType === log.entityType) return;
       if (pending.length >= 32) {
         cleanup?.();
         res.end();

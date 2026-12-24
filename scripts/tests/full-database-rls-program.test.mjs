@@ -813,3 +813,22 @@ test("legacy printer progress evidence remains exact and blocked behind the acti
   assert.match(socket, /import\s*\{[^}]*handleTrustedSessionProgressMessage[^}]*\}\s*from "\.\/printerAgentSessionBoundaryService"/);
   assert.doesNotMatch(socket, /from "\.\/printerAgentSessionService"/);
 });
+
+test("moved print reservation reads retain their exact operation, evidence and blocked authority", () => {
+  const sourceFile = "backend/src/services/printReservationService.ts";
+  const owners = manifests().workflows.workflows;
+  const accesses = scanProductionAccess().accesses.filter(x => x.sourceFile === sourceFile &&
+    ["countBlockedQrCodesForPrint", "countReservableQrCodesForPrint", "selectReservableQrCodesForPrint"].includes(x.function));
+  assert.equal(new Set(accesses.map(x => x.function)).size, 3);
+  for (const access of accesses) {
+    const matches = owners.filter(w => w.supportingEvidence.some(e =>
+      e.accessId === access.id && e.source === sourceFile + ":" + access.line && e.method === access.method));
+    assert.equal(matches.length, 1);
+    const [owner] = matches;
+    assert.equal(owner.entryPoint, "internal:" + access.function);
+    assert.equal(owner.currentCompatibilityStatus, "blocked-until-context-and-policy-proof");
+    assert.equal(access.command, "SELECT");
+    assert(owner.commandsPerTable.some(t => t.tableId === access.tableId && t.commands.includes(access.command)));
+    assert.deepEqual(owner.runtimeIdentities, ["identity-authenticated-app"]);
+  }
+});

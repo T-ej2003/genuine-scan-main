@@ -124,3 +124,23 @@ test("only manufacturer hints already waiting for the same tenant share a fresh 
     clients.forEach(({ res }) => res.end());
   }
 });
+
+test("a burst from different actors cannot evict a manufacturer stream with equivalent refreshes", async () => {
+  const { res } = await connect(0);
+  try {
+    calls = peak = 0;
+    const signal = userId => broadcast({ licenseeId: "0", entityType: "Batch", action: "UPDATE", userId });
+    const first = signal("other");
+    const queued = Array.from({ length: 100 }, (_, i) => signal(String(i + 1)));
+    queued.push(signal("0"));
+    await Promise.all([first, ...queued]);
+    assert.equal(streams.size, 1);
+    assert.equal(calls, 2);
+    assert.equal(res.refreshes, 3); // In flight, trailing counter refresh, personal activity
+    await signal("other");
+    assert.equal(calls, 3);
+    assert.equal(res.refreshes, 4);
+  } finally {
+    res.end();
+  }
+});

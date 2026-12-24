@@ -6993,8 +6993,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-4da5d912ad6cbcce",
-        "access-a78093f1a70ab254"
+        "access-a44f3c2899b37772",
+        "access-728f09e92c5d89b3"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -7007,14 +7007,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-4da5d912ad6cbcce",
-          "source": "backend/src/controllers/irIncidentController.ts:672",
+          "accessId": "access-a44f3c2899b37772",
+          "source": "backend/src/controllers/irIncidentController.ts:461",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-a78093f1a70ab254",
-          "source": "backend/src/controllers/irIncidentController.ts:684",
+          "accessId": "access-728f09e92c5d89b3",
+          "source": "backend/src/controllers/irIncidentController.ts:473",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -29103,8 +29103,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-0508e1fd4dc8c060",
-        "access-adc8d04cc598f030"
+        "access-22fe2effe96dddfd",
+        "access-d47d3f13ec94343e"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -29117,14 +29117,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-0508e1fd4dc8c060",
-          "source": "backend/src/services/auditService.ts:158",
+          "accessId": "access-22fe2effe96dddfd",
+          "source": "backend/src/services/auditService.ts:185",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-adc8d04cc598f030",
-          "source": "backend/src/services/auditService.ts:149",
+          "accessId": "access-d47d3f13ec94343e",
+          "source": "backend/src/services/auditService.ts:176",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         }
@@ -29185,7 +29185,7 @@
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-7728b98c277fd744",
-        "access-b2b0ee0c078c794c"
+        "access-6d2ee819be9b06ee"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -29204,8 +29204,8 @@
           "method": "count"
         },
         {
-          "accessId": "access-b2b0ee0c078c794c",
-          "source": "backend/src/services/auditService.ts:284",
+          "accessId": "access-6d2ee819be9b06ee",
+          "source": "backend/src/services/auditService.ts:311",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -29300,7 +29300,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-784d4ad69eaa4ece"
+        "access-252ba360d1fc9afa"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -29313,8 +29313,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-784d4ad69eaa4ece",
-          "source": "backend/src/services/auditService.ts:82",
+          "accessId": "access-252ba360d1fc9afa",
+          "source": "backend/src/services/auditService.ts:109",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -32367,9 +32367,9 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1af73ec44eda2de6",
-        "access-31ebb055ae4e55c0",
-        "access-c3b6dcfd2f7a36fc"
+        "access-a8be7b693a35f5e6",
+        "access-0aaded72729c4f83",
+        "access-b0dcce7f1b2222ba"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -32382,20 +32382,20 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1af73ec44eda2de6",
-          "source": "backend/src/services/batchAllocationService.ts:272",
+          "accessId": "access-a8be7b693a35f5e6",
+          "source": "backend/src/services/batchAllocationService.ts:285",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-31ebb055ae4e55c0",
-          "source": "backend/src/services/batchAllocationService.ts:236",
+          "accessId": "access-0aaded72729c4f83",
+          "source": "backend/src/services/batchAllocationService.ts:249",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
-          "accessId": "access-c3b6dcfd2f7a36fc",
-          "source": "backend/src/services/batchAllocationService.ts:263",
+          "accessId": "access-b0dcce7f1b2222ba",
+          "source": "backend/src/services/batchAllocationService.ts:276",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -34846,7 +34846,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-9c6dcb4f063d53c8"
+        "access-8d62006219c52715"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -34859,8 +34859,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-9c6dcb4f063d53c8",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:365",
+          "accessId": "access-8d62006219c52715",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:384",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -34939,9 +34939,9 @@
       "currentDirectPrismaUsage": [
         "access-0ca4b01a236de737",
         "access-4fad32b5220cc270",
-        "access-6ad5c9cc2ea012f2",
+        "access-c9bd3ec7f588af6b",
         "access-7d90d5313d04867a",
-        "access-92650c104052496a",
+        "access-8b24d9d1d7b0b294",
         "access-c19f00a82798ca0b"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
@@ -34967,8 +34967,8 @@
           "method": "count"
         },
         {
-          "accessId": "access-6ad5c9cc2ea012f2",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:198",
+          "accessId": "access-c9bd3ec7f588af6b",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:215",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
@@ -34979,8 +34979,8 @@
           "method": "count"
         },
         {
-          "accessId": "access-92650c104052496a",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:183",
+          "accessId": "access-8b24d9d1d7b0b294",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:200",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
@@ -42027,10 +42027,10 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-4b4a9128564dba67",
-        "access-928e883cf24e1af4",
-        "access-b50105a9b4f92749",
-        "access-dc4307952e7bda06"
+        "access-409a893233e6cb1e",
+        "access-1903f5dea8ec0db1",
+        "access-1ab3d06957fb0f5f",
+        "access-0123650fee612d1a"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -42043,26 +42043,26 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-4b4a9128564dba67",
-          "source": "backend/src/services/printReservationService.ts:226",
+          "accessId": "access-409a893233e6cb1e",
+          "source": "backend/src/services/printReservationService.ts:247",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-928e883cf24e1af4",
-          "source": "backend/src/services/printReservationService.ts:226",
+          "accessId": "access-1903f5dea8ec0db1",
+          "source": "backend/src/services/printReservationService.ts:247",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-b50105a9b4f92749",
-          "source": "backend/src/services/printReservationService.ts:226",
+          "accessId": "access-1ab3d06957fb0f5f",
+          "source": "backend/src/services/printReservationService.ts:247",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-dc4307952e7bda06",
-          "source": "backend/src/services/printReservationService.ts:226",
+          "accessId": "access-0123650fee612d1a",
+          "source": "backend/src/services/printReservationService.ts:247",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         }
@@ -42142,10 +42142,10 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1dc1b55eb144189b",
-        "access-23a6398811a6f7f5",
-        "access-36fbf7ad5fe71226",
-        "access-7adbe84a2b888429"
+        "access-80a5a74573695909",
+        "access-193da01b8c4a41d6",
+        "access-ac1577412ea972a4",
+        "access-d43d02e3ab1c962c"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -42158,26 +42158,26 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1dc1b55eb144189b",
-          "source": "backend/src/services/printReservationService.ts:203",
+          "accessId": "access-80a5a74573695909",
+          "source": "backend/src/services/printReservationService.ts:224",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-23a6398811a6f7f5",
-          "source": "backend/src/services/printReservationService.ts:203",
+          "accessId": "access-193da01b8c4a41d6",
+          "source": "backend/src/services/printReservationService.ts:224",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-36fbf7ad5fe71226",
-          "source": "backend/src/services/printReservationService.ts:203",
+          "accessId": "access-ac1577412ea972a4",
+          "source": "backend/src/services/printReservationService.ts:224",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-7adbe84a2b888429",
-          "source": "backend/src/services/printReservationService.ts:203",
+          "accessId": "access-d43d02e3ab1c962c",
+          "source": "backend/src/services/printReservationService.ts:224",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         }
@@ -42257,10 +42257,10 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-9cddebe2904b40fa",
-        "access-b8e5171991fa2b1f",
-        "access-e9a8e0cf28aa06f3",
-        "access-ec3692878bf0e321"
+        "access-e5153487c48bd4a5",
+        "access-7e0f1a511cb515a8",
+        "access-ddffdca901fb613a",
+        "access-85da985d6e0fbb01"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -42273,26 +42273,26 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-9cddebe2904b40fa",
-          "source": "backend/src/services/printReservationService.ts:260",
+          "accessId": "access-e5153487c48bd4a5",
+          "source": "backend/src/services/printReservationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-b8e5171991fa2b1f",
-          "source": "backend/src/services/printReservationService.ts:260",
+          "accessId": "access-7e0f1a511cb515a8",
+          "source": "backend/src/services/printReservationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-e9a8e0cf28aa06f3",
-          "source": "backend/src/services/printReservationService.ts:260",
+          "accessId": "access-ddffdca901fb613a",
+          "source": "backend/src/services/printReservationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-ec3692878bf0e321",
-          "source": "backend/src/services/printReservationService.ts:260",
+          "accessId": "access-85da985d6e0fbb01",
+          "source": "backend/src/services/printReservationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         }
@@ -42827,10 +42827,10 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-06911efa1e30fd1d",
-        "access-4f5efeb0aca4c430",
-        "access-c08bf6308776712b",
-        "access-e4d8b1c40c734782"
+        "access-1a09a8fc7ec5cf94",
+        "access-45e9d49b3dfc23f2",
+        "access-221c2ed8415f08e0",
+        "access-5395b8b5be7a1fd1"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -42843,26 +42843,26 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-06911efa1e30fd1d",
-          "source": "backend/src/services/printReservationService.ts:172",
+          "accessId": "access-1a09a8fc7ec5cf94",
+          "source": "backend/src/services/printReservationService.ts:193",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-4f5efeb0aca4c430",
-          "source": "backend/src/services/printReservationService.ts:172",
+          "accessId": "access-45e9d49b3dfc23f2",
+          "source": "backend/src/services/printReservationService.ts:193",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-c08bf6308776712b",
-          "source": "backend/src/services/printReservationService.ts:172",
+          "accessId": "access-221c2ed8415f08e0",
+          "source": "backend/src/services/printReservationService.ts:193",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         },
         {
-          "accessId": "access-e4d8b1c40c734782",
-          "source": "backend/src/services/printReservationService.ts:172",
+          "accessId": "access-5395b8b5be7a1fd1",
+          "source": "backend/src/services/printReservationService.ts:193",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$queryRaw"
         }
@@ -43075,12 +43075,12 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-075a4e4567c681c1",
-        "access-24c63b574bd32abb",
-        "access-68512c852f51adb9",
-        "access-81b11d03c7dbcd07",
-        "access-8fe1ae8aaec9a783",
-        "access-f254ea602dd5ae53"
+        "access-93ff86b1b0604c65",
+        "access-c1993c1454a1e35b",
+        "access-1c57c03afde076b9",
+        "access-7402062f00de5163",
+        "access-985c614fa2b8b7ed",
+        "access-662490b63b772163"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43093,38 +43093,38 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-075a4e4567c681c1",
-          "source": "backend/src/services/printerAgentSessionService.ts:881",
+          "accessId": "access-93ff86b1b0604c65",
+          "source": "backend/src/services/printerAgentSessionService.ts:894",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-24c63b574bd32abb",
-          "source": "backend/src/services/printerAgentSessionService.ts:888",
+          "accessId": "access-c1993c1454a1e35b",
+          "source": "backend/src/services/printerAgentSessionService.ts:901",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-68512c852f51adb9",
-          "source": "backend/src/services/printerAgentSessionService.ts:746",
+          "accessId": "access-1c57c03afde076b9",
+          "source": "backend/src/services/printerAgentSessionService.ts:759",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-81b11d03c7dbcd07",
-          "source": "backend/src/services/printerAgentSessionService.ts:788",
+          "accessId": "access-7402062f00de5163",
+          "source": "backend/src/services/printerAgentSessionService.ts:801",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-8fe1ae8aaec9a783",
-          "source": "backend/src/services/printerAgentSessionService.ts:776",
+          "accessId": "access-985c614fa2b8b7ed",
+          "source": "backend/src/services/printerAgentSessionService.ts:789",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-f254ea602dd5ae53",
-          "source": "backend/src/services/printerAgentSessionService.ts:815",
+          "accessId": "access-662490b63b772163",
+          "source": "backend/src/services/printerAgentSessionService.ts:828",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -43186,8 +43186,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-69e3c6537e228b21",
-        "access-a44d11b9925e9764"
+        "access-88271e5f3515b4ae",
+        "access-22b0fce1b040f65a"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43200,14 +43200,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-69e3c6537e228b21",
-          "source": "backend/src/services/printerAgentSessionService.ts:551",
+          "accessId": "access-88271e5f3515b4ae",
+          "source": "backend/src/services/printerAgentSessionService.ts:564",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-a44d11b9925e9764",
-          "source": "backend/src/services/printerAgentSessionService.ts:539",
+          "accessId": "access-22b0fce1b040f65a",
+          "source": "backend/src/services/printerAgentSessionService.ts:552",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         }
@@ -43465,8 +43465,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-4a48c657739e8542",
-        "access-722c58d28c648007"
+        "access-9d6acf55b40ad94f",
+        "access-769e9a3ebd8a9842"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43479,14 +43479,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-4a48c657739e8542",
-          "source": "backend/src/services/printerAgentSessionService.ts:561",
+          "accessId": "access-9d6acf55b40ad94f",
+          "source": "backend/src/services/printerAgentSessionService.ts:574",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-722c58d28c648007",
-          "source": "backend/src/services/printerAgentSessionService.ts:565",
+          "accessId": "access-769e9a3ebd8a9842",
+          "source": "backend/src/services/printerAgentSessionService.ts:578",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -43543,7 +43543,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-a29ac3f7b46a796c"
+        "access-67fbbc97b6e3eae4"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43556,8 +43556,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-a29ac3f7b46a796c",
-          "source": "backend/src/services/printerAgentSessionService.ts:948",
+          "accessId": "access-67fbbc97b6e3eae4",
+          "source": "backend/src/services/printerAgentSessionService.ts:961",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -43614,8 +43614,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-7214697fc1247ba2",
-        "access-845e9821110f6a71"
+        "access-e1f4823e76f57d0c",
+        "access-847c22d7fd9fa15d"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43628,14 +43628,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-7214697fc1247ba2",
-          "source": "backend/src/services/printerAgentSessionService.ts:302",
+          "accessId": "access-e1f4823e76f57d0c",
+          "source": "backend/src/services/printerAgentSessionService.ts:313",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-845e9821110f6a71",
-          "source": "backend/src/services/printerAgentSessionService.ts:289",
+          "accessId": "access-847c22d7fd9fa15d",
+          "source": "backend/src/services/printerAgentSessionService.ts:300",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         }
@@ -43692,7 +43692,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-a430fe678f35e167"
+        "access-95032fd1fdaa071d"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43705,8 +43705,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-a430fe678f35e167",
-          "source": "backend/src/services/printerAgentSessionService.ts:602",
+          "accessId": "access-95032fd1fdaa071d",
+          "source": "backend/src/services/printerAgentSessionService.ts:615",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         }
@@ -43786,13 +43786,13 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1bc0abf3aa44b71a",
-        "access-48841a493b58fc65",
-        "access-917bb089cd343dde",
-        "access-c6f26dbb46e7ed75",
-        "access-cd671cafe026efe1",
-        "access-d80ddb34ed7ce70f",
-        "access-efbc63b68387419e"
+        "access-e621ad63df6f06be",
+        "access-a466858778a75e85",
+        "access-3c65e65cff1cd121",
+        "access-dc8bbc1aca22dcac",
+        "access-ed9627503d9123c8",
+        "access-de93bdfa47bc4ea3",
+        "access-8fa39bfbe3e96a1f"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43805,44 +43805,44 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1bc0abf3aa44b71a",
-          "source": "backend/src/services/printerAgentSessionService.ts:645",
+          "accessId": "access-e621ad63df6f06be",
+          "source": "backend/src/services/printerAgentSessionService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
-          "accessId": "access-48841a493b58fc65",
-          "source": "backend/src/services/printerAgentSessionService.ts:673",
+          "accessId": "access-a466858778a75e85",
+          "source": "backend/src/services/printerAgentSessionService.ts:686",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-917bb089cd343dde",
-          "source": "backend/src/services/printerAgentSessionService.ts:631",
+          "accessId": "access-3c65e65cff1cd121",
+          "source": "backend/src/services/printerAgentSessionService.ts:644",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-c6f26dbb46e7ed75",
-          "source": "backend/src/services/printerAgentSessionService.ts:683",
+          "accessId": "access-dc8bbc1aca22dcac",
+          "source": "backend/src/services/printerAgentSessionService.ts:696",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-cd671cafe026efe1",
-          "source": "backend/src/services/printerAgentSessionService.ts:705",
+          "accessId": "access-ed9627503d9123c8",
+          "source": "backend/src/services/printerAgentSessionService.ts:718",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-d80ddb34ed7ce70f",
-          "source": "backend/src/services/printerAgentSessionService.ts:641",
+          "accessId": "access-de93bdfa47bc4ea3",
+          "source": "backend/src/services/printerAgentSessionService.ts:654",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-efbc63b68387419e",
-          "source": "backend/src/services/printerAgentSessionService.ts:700",
+          "accessId": "access-8fa39bfbe3e96a1f",
+          "source": "backend/src/services/printerAgentSessionService.ts:713",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         }
@@ -43912,7 +43912,7 @@
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-3e1f55c2432bf0ed",
-        "access-9e4a4ea1999a63d9"
+        "access-85f45430d135a263"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43931,8 +43931,8 @@
           "method": "findFirst"
         },
         {
-          "accessId": "access-9e4a4ea1999a63d9",
-          "source": "backend/src/services/printerAgentSessionService.ts:382",
+          "accessId": "access-85f45430d135a263",
+          "source": "backend/src/services/printerAgentSessionService.ts:393",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -44262,11 +44262,11 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-10f8df83ef18214e",
-        "access-177dd276f7fbea16",
-        "access-ba686fc199f08acd",
-        "access-cc5627307344a3f7",
-        "access-cdcebd63745fd1bf"
+        "access-18f87bfae1c47725",
+        "access-b7e6fd88c4eabd12",
+        "access-cf502a6666790d9d",
+        "access-65b306e1295187c8",
+        "access-f089083559e1bfe0"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44279,32 +44279,32 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-10f8df83ef18214e",
-          "source": "backend/src/services/printerRegistryService.ts:801",
+          "accessId": "access-18f87bfae1c47725",
+          "source": "backend/src/services/printerRegistryService.ts:846",
           "registration": "reachable-from-registered-entrypoint",
           "method": "delete"
         },
         {
-          "accessId": "access-177dd276f7fbea16",
-          "source": "backend/src/services/printerRegistryService.ts:824",
+          "accessId": "access-b7e6fd88c4eabd12",
+          "source": "backend/src/services/printerRegistryService.ts:869",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-ba686fc199f08acd",
-          "source": "backend/src/services/printerRegistryService.ts:836",
+          "accessId": "access-cf502a6666790d9d",
+          "source": "backend/src/services/printerRegistryService.ts:881",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-cc5627307344a3f7",
-          "source": "backend/src/services/printerRegistryService.ts:805",
+          "accessId": "access-65b306e1295187c8",
+          "source": "backend/src/services/printerRegistryService.ts:850",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
-          "accessId": "access-cdcebd63745fd1bf",
-          "source": "backend/src/services/printerRegistryService.ts:786",
+          "accessId": "access-f089083559e1bfe0",
+          "source": "backend/src/services/printerRegistryService.ts:831",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -44363,7 +44363,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-19acc44f5b8876a9"
+        "access-ef1ac02987ee7607"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44376,8 +44376,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-19acc44f5b8876a9",
-          "source": "backend/src/services/printerRegistryService.ts:598",
+          "accessId": "access-ef1ac02987ee7607",
+          "source": "backend/src/services/printerRegistryService.ts:643",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -44433,7 +44433,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-fadd2160adc17bd4"
+        "access-2f5c316802507ac0"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44446,8 +44446,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-fadd2160adc17bd4",
-          "source": "backend/src/services/printerRegistryService.ts:536",
+          "accessId": "access-2f5c316802507ac0",
+          "source": "backend/src/services/printerRegistryService.ts:581",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -44592,15 +44592,15 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-022fc059bd86466d",
-        "access-1414ce79abe918ba",
-        "access-3da221364e1fad2d",
-        "access-4ee942480c45a9b0",
-        "access-6453f5f98d29dacf",
-        "access-7752a42db6eb18e5",
-        "access-7a4204d1688c7fb9",
-        "access-a24d704c852f9f34",
-        "access-d819e8814c946b4f"
+        "access-e27cdc35568a8ebb",
+        "access-9cf49e6dcaf5cc55",
+        "access-664a29a9ab07f2d8",
+        "access-72052d263d093956",
+        "access-a91a79aff12e6d32",
+        "access-579d6f3bd5391abf",
+        "access-8c530ef3741af09d",
+        "access-375a78429c196c37",
+        "access-12d01b7d2c17014e"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44613,56 +44613,56 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-022fc059bd86466d",
-          "source": "backend/src/services/printerRegistryService.ts:1030",
+          "accessId": "access-e27cdc35568a8ebb",
+          "source": "backend/src/services/printerRegistryService.ts:1075",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-1414ce79abe918ba",
-          "source": "backend/src/services/printerRegistryService.ts:935",
+          "accessId": "access-9cf49e6dcaf5cc55",
+          "source": "backend/src/services/printerRegistryService.ts:980",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-3da221364e1fad2d",
-          "source": "backend/src/services/printerRegistryService.ts:999",
+          "accessId": "access-664a29a9ab07f2d8",
+          "source": "backend/src/services/printerRegistryService.ts:1044",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-4ee942480c45a9b0",
-          "source": "backend/src/services/printerRegistryService.ts:912",
+          "accessId": "access-72052d263d093956",
+          "source": "backend/src/services/printerRegistryService.ts:957",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-6453f5f98d29dacf",
-          "source": "backend/src/services/printerRegistryService.ts:870",
+          "accessId": "access-a91a79aff12e6d32",
+          "source": "backend/src/services/printerRegistryService.ts:915",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-7752a42db6eb18e5",
-          "source": "backend/src/services/printerRegistryService.ts:975",
+          "accessId": "access-579d6f3bd5391abf",
+          "source": "backend/src/services/printerRegistryService.ts:1020",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-7a4204d1688c7fb9",
-          "source": "backend/src/services/printerRegistryService.ts:852",
+          "accessId": "access-8c530ef3741af09d",
+          "source": "backend/src/services/printerRegistryService.ts:897",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-a24d704c852f9f34",
-          "source": "backend/src/services/printerRegistryService.ts:892",
+          "accessId": "access-375a78429c196c37",
+          "source": "backend/src/services/printerRegistryService.ts:937",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-d819e8814c946b4f",
-          "source": "backend/src/services/printerRegistryService.ts:952",
+          "accessId": "access-12d01b7d2c17014e",
+          "source": "backend/src/services/printerRegistryService.ts:997",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         }
@@ -44720,9 +44720,9 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-5a29437b71da54e4",
-        "access-af7ca6b4aa5e5d87",
-        "access-bfc2cd6f4a1a2945"
+        "access-6f3e5e01270a7bf5",
+        "access-8e1888422afd1e04",
+        "access-9d069634bf109e66"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44735,20 +44735,20 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-5a29437b71da54e4",
-          "source": "backend/src/services/printerRegistryService.ts:737",
+          "accessId": "access-6f3e5e01270a7bf5",
+          "source": "backend/src/services/printerRegistryService.ts:782",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-af7ca6b4aa5e5d87",
-          "source": "backend/src/services/printerRegistryService.ts:751",
+          "accessId": "access-8e1888422afd1e04",
+          "source": "backend/src/services/printerRegistryService.ts:796",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-bfc2cd6f4a1a2945",
-          "source": "backend/src/services/printerRegistryService.ts:640",
+          "accessId": "access-9d069634bf109e66",
+          "source": "backend/src/services/printerRegistryService.ts:685",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
