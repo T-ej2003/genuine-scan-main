@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b'
+    AND source_contract_sha256='463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -107,7 +107,7 @@ BEGIN
 END
 $fn$;
 
-CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+CREATE FUNCTION app_rls.dashboard_verified_scope(requested_licensee_id text, OUT fingerprint text, OUT selected_org text) RETURNS record
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
 DECLARE
   selector text := NULLIF(btrim(requested_licensee_id),'');
@@ -161,7 +161,7 @@ BEGIN
          WHERE o."id"=app_rls.current_organization_id() AND o."isActive"=TRUE
        )
     THEN RAISE EXCEPTION 'dashboard access denied: tenant live organization'; END IF;
-    RETURN md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id()));
+    fingerprint := md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id())); RETURN;
   END IF;
 
   IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
@@ -170,15 +170,16 @@ BEGIN
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'dashboard access denied: manufacturer scope'; END IF;
     SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"),
-           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
-      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
+           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector),
+           min(ml."orgId") FILTER (WHERE ml."licenseeId"=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked,selected_org
     FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
        OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
        OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
        OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'dashboard access denied'; END IF;
-    RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint));
+    fingerprint := md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint)); RETURN;
   END IF;
 
   IF app_rls.current_manufacturer_id() IS NOT NULL OR app_rls.current_organization_id() IS NOT NULL
@@ -188,7 +189,14 @@ BEGIN
        WHERE l."id"=selector AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
      ))
   THEN RAISE EXCEPTION 'dashboard access denied: platform scope'; END IF;
-  RETURN md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global')));
+  fingerprint := md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global'))); RETURN;
+END
+$function$;
+
+CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
+BEGIN
+  RETURN (SELECT s.fingerprint FROM app_rls.dashboard_verified_scope(requested_licensee_id) s);
 END
 $function$;
 
@@ -201,7 +209,10 @@ BEGIN
   IF audit_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR route_surface NOT IN ('GET /api/dashboard/stats','GET /api/events/dashboard')
   THEN RAISE EXCEPTION 'dashboard access denied: request attribution'; END IF;
-  fingerprint := app_rls.dashboard_scope_fingerprint(requested_licensee_id);
+  -- Derive the selected manufacturer's audit organization from the same live membership rows.
+  SELECT s.fingerprint,coalesce(s.selected_org,audit_organization_id)
+    INTO STRICT fingerprint,audit_organization_id
+    FROM app_rls.dashboard_verified_scope(requested_licensee_id) s;
   IF app_rls.current_licensee_id() IS NOT NULL AND audit_organization_id IS NULL THEN
     SELECT l."orgId" INTO audit_organization_id
     FROM public."Licensee" l JOIN public."Organization" o ON o."id"=l."orgId"
@@ -769,6 +780,7 @@ GRANT EXECUTE ON FUNCTION app_rls.current_request_id() TO "mscqr_rls_cert_auth_o
 GRANT EXECUTE ON FUNCTION app_rls.current_purpose() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.attributed_request() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.operational_manufacturer_memberships() TO "mscqr_rls_cert_auth_owner";
+GRANT EXECUTE ON FUNCTION app_rls.dashboard_verified_scope(text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_scope_fingerprint(text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.authorize_dashboard_snapshot(text,text,text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_snapshot_scope(text,text,text) TO "mscqr_rls_cert_auth_owner";

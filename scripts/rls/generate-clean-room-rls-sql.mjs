@@ -493,6 +493,7 @@ const operationalReadInternalSignatures = [
   "app_rls.current_purpose()",
   "app_rls.attributed_request()",
   "app_rls.operational_manufacturer_memberships()",
+  "app_rls.dashboard_verified_scope(text)",
   "app_rls.dashboard_scope_fingerprint(text)",
   "app_rls.authorize_dashboard_snapshot(text,text,text)",
   "app_rls.dashboard_snapshot_scope(text,text,text)",
@@ -1066,7 +1067,7 @@ BEGIN
 END
 $fn$;
 
-CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+CREATE FUNCTION app_rls.dashboard_verified_scope(requested_licensee_id text, OUT fingerprint text, OUT selected_org text) RETURNS record
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
 DECLARE
   selector text := NULLIF(btrim(requested_licensee_id),'');
@@ -1120,7 +1121,7 @@ BEGIN
          WHERE o.${q("id")}=app_rls.current_organization_id() AND o.${q("isActive")}=TRUE
        )
     THEN RAISE EXCEPTION 'dashboard access denied: tenant live organization'; END IF;
-    RETURN md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id()));
+    fingerprint := md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id())); RETURN;
   END IF;
 
   IF ${manufacturerRoles} THEN
@@ -1129,15 +1130,16 @@ BEGIN
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'dashboard access denied: manufacturer scope'; END IF;
     SELECT count(*),count(*) FILTER (WHERE ml.${q("isPrimary")}),string_agg(ml.${q("licenseeId")}||':'||ml.${q("isPrimary")}::text||':'||extract(epoch FROM ml.${q("updatedAt")})::text,',' ORDER BY ml.${q("licenseeId")}),
-           bool_or(ml.${q("licenseeId")}=actor_licensee_id),bool_or(ml.${q("orgId")}=actor_organization_id),bool_or(ml.${q("licenseeId")}=selector)
-      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
+           bool_or(ml.${q("licenseeId")}=actor_licensee_id),bool_or(ml.${q("orgId")}=actor_organization_id),bool_or(ml.${q("licenseeId")}=selector),
+           min(ml.${q("orgId")}) FILTER (WHERE ml.${q("licenseeId")}=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked,selected_org
     FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
        OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
        OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
        OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'dashboard access denied'; END IF;
-    RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint));
+    fingerprint := md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint)); RETURN;
   END IF;
 
   IF app_rls.current_manufacturer_id() IS NOT NULL OR app_rls.current_organization_id() IS NOT NULL
@@ -1147,7 +1149,14 @@ BEGIN
        WHERE l.${q("id")}=selector AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
      ))
   THEN RAISE EXCEPTION 'dashboard access denied: platform scope'; END IF;
-  RETURN md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global')));
+  fingerprint := md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global'))); RETURN;
+END
+$function$;
+
+CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
+BEGIN
+  RETURN (SELECT s.fingerprint FROM app_rls.dashboard_verified_scope(requested_licensee_id) s);
 END
 $function$;
 
@@ -1160,7 +1169,10 @@ BEGIN
   IF audit_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR route_surface NOT IN ('GET /api/dashboard/stats','GET /api/events/dashboard')
   THEN RAISE EXCEPTION 'dashboard access denied: request attribution'; END IF;
-  fingerprint := app_rls.dashboard_scope_fingerprint(requested_licensee_id);
+  -- Derive the selected manufacturer's audit organization from the same live membership rows.
+  SELECT s.fingerprint,coalesce(s.selected_org,audit_organization_id)
+    INTO STRICT fingerprint,audit_organization_id
+    FROM app_rls.dashboard_verified_scope(requested_licensee_id) s;
   IF app_rls.current_licensee_id() IS NOT NULL AND audit_organization_id IS NULL THEN
     SELECT l.${q("orgId")} INTO audit_organization_id
     FROM public.${q("Licensee")} l JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
@@ -2441,6 +2453,7 @@ const expectedRoutineIdentities = [
   ["app_rls", "current_role", ""],
   ["app_rls", "current_user_id", ""],
   ["app_rls", "operational_manufacturer_memberships", ""],
+  ["app_rls", "dashboard_verified_scope", "requested_licensee_id text, OUT fingerprint text, OUT selected_org text"],
   ["app_rls", "dashboard_scope_fingerprint", "requested_licensee_id text"],
   ["app_rls", "dashboard_snapshot_data", "audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text"],
   ["app_rls", "dashboard_snapshot_scope", "audit_id text, requested_licensee_id text, route_surface text"],
