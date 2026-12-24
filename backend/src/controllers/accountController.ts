@@ -127,13 +127,6 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
     });
   } catch (e) {
     if (e instanceof Error && e.message === "STEP_UP_REQUIRED") {
-      if (req.user?.role === "LICENSEE_ADMIN") {
-        return res.status(403).json({
-          success: false,
-          code: "ACCOUNT_ASSURANCE_UNAVAILABLE",
-          error: "This account cannot complete the required verification under the current sign-in policy.",
-        });
-      }
       return stepUpRequired(res, {
         message: "Recent authentication is required",
         method: getSensitiveActionStepUpMethod(req.user!.role),
