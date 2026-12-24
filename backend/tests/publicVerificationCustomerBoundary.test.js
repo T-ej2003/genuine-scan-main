@@ -37,7 +37,9 @@ assert.match(feedbackHandlers, /sessionProofHash:\s*hashToken\(sessionProof\)/);
 assert.match(feedbackHandlers, /submitPublicIncident[\s\S]+?sessionId,[\s\S]+?sessionProofHash/);
 assert.match(authHandlers, /readCustomerVerifyDatabaseSession\(req\.customerDatabaseCapability\)/);
 assert.doesNotMatch(authHandlers, /revokeCustomerVerifyDatabaseSession\([^)]*\)\.catch/);
-assert(frontend.includes('codeParam ? `/verify/${encodeURIComponent(codeParam)}` : "/verify"'));
+assert.equal(frontend.split("const canonicalCode = normalizeVerifyCode(nextResult.code || nextSession.code || codeParam);").length - 1, 2);
+assert(frontend.includes('canonicalCode ? `/verify/${encodeURIComponent(canonicalCode)}` : "/verify"'));
+assert.match(frontend, /token \|\| !canonicalCode\s+\? `\/verify\?\$\{params\.toString\(\)\}`\s+: `\/verify\/\$\{encodeURIComponent\(canonicalCode\)\}/);
 assert.doesNotMatch(frontend, /params\.set\("t",\s*token\)/);
 
 assert.match(support, /verifiedCode:\s*data\.verificationCode/);
