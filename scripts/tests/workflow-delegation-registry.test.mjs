@@ -1,3 +1,4 @@
+import { namedFunctionContractFor } from "../rls/lib/named-sql-function-contracts.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { missingWorkflowDiagnostic, repoRoot, scanProductionAccess, workflowIdFor } from "../rls/lib/program-inventory.mjs";
@@ -239,4 +240,22 @@ test("retired licensee export has a denial contract and no live directory access
   assert.throws(() => deniedLicenseeExport(workflow, denial.replace("res.status", "readLicenseeDirectory() || res.status"), routes));
   assert.throws(() => deniedLicenseeExport(workflow, denial, []));
   assert.throws(() => deniedLicenseeExport({ ...workflow, platformReadExecutionBoundary: "direct" }, denial, routes));
+});
+
+test("privileged ticket reads cannot inherit the historical single-licensee controller delegation", () => {
+  const { accesses, unregisteredAccesses } = scanProductionAccess();
+  for (const [legacy, routine] of [["listSupportTicketRows", "b03_list_support_tickets"], ["loadSupportTicketRow", "b03_get_support_ticket"]]) {
+    const inactive = row => row.sourceFile.endsWith("/b02/authenticatedRepositories.ts") && row.function === legacy;
+    assert(!accesses.some(inactive));
+    const previous = unregisteredAccesses.find(inactive);
+    assert(previous);
+    assert.equal(resolveWorkflowDelegation(previous), null);
+    const name = "app_rls." + routine;
+    const reads = accesses.filter(row => row.method === "$function:" + name);
+    assert(reads.some(row => row.tableId === "table-support-ticket" && row.command === "SELECT"));
+    for (const read of reads) {
+      assert.equal(resolveWorkflowDelegation(read), null);
+      assert.deepEqual(namedFunctionContractFor(name).canonicalWorkflowIds, [workflowIdFor(read)]);
+    }
+  }
 });

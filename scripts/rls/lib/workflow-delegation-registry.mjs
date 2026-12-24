@@ -146,16 +146,8 @@ export const WORKFLOW_DELEGATIONS = Object.freeze([
     canonical: { executionSurface: "http", sourceFile: "backend/src/controllers/publicIntakeController.ts", function: "submitPublicSupportIssue" },
     reason: "The public intake controller owns support requests; the B02 repository supplies its exact public SQL mutation.",
   },
-  {
-    delegated: { executionSurface: "internal", sourceFile: "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts", function: "listSupportTicketRows" },
-    canonical: { executionSurface: "http", sourceFile: "backend/src/controllers/supportController.ts", function: "listSupportTickets" },
-    reason: "The registered controller owns support-ticket listing; the B02 repository supplies its scoped transaction reads.",
-  },
-  {
-    delegated: { executionSurface: "internal", sourceFile: "backend/src/rls-waves/session-b/b02/authenticatedRepositories.ts", function: "loadSupportTicketRow" },
-    canonical: { executionSurface: "http", sourceFile: "backend/src/controllers/supportController.ts", function: "getSupportTicket" },
-    reason: "The registered controller owns support-ticket detail; the B02 repository supplies its scoped transaction read.",
-  },
+  // B03 ticket reads own their privileged SQL workflows. The inactive B02
+  // repositories cannot delegate tenant-only authority to these controllers.
   {
     delegated: { executionSurface: "internal", sourceFile: "backend/src/services/auditCsvExportService.ts", function: "readAuditCsvExport" },
     canonical: { executionSurface: "http", sourceFile: "backend/src/controllers/auditController.ts", function: "exportLogsCsv" },
