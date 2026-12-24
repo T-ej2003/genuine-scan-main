@@ -12,6 +12,15 @@ import { closeSseAtTokenExpiry, writeSseRealtimeEnvelope } from "../utils/realti
 // Rotate event tenants, retaining FIFO within each tenant. Routing never grants access.
 type Waiter = (admitted: boolean) => void;
 const waiting = new Map<unknown, Set<Waiter>>();
+// Identical tabs may join a pending admission only before its live check.
+// Event object identity excludes replay. Never retain a resolved authorization.
+type Audit = Parameters<Parameters<typeof onAuditLog>[0]>[0];
+type Admission = {
+  capability: string;
+  batch: Audit[];
+  result: Promise<boolean | null>;
+};
+const admissions = new WeakMap<object, Map<string, Admission>>();
 let queued = 0;
 let checking = 0;
 const statsEntities = new Set(["QRCode", "QRRange", "Batch", "PrintJob", "PrintItem", "QrAllocationRequest", "Licensee", "Manufacturer"]);
@@ -37,7 +46,6 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
     let ready = false;
     let changedWhileLoading = false;
     const closeExpiry = closeSseAtTokenExpiry(req, res, "dashboard");
-    type Audit = Parameters<Parameters<typeof onAuditLog>[0]>[0];
     const pending: Audit[] = [];
     let draining = false;
     const unavailable = () => {
@@ -48,7 +56,7 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       return true;
     };
     let cancelWait: (() => void) | undefined;
-    const authorized = async (batch: Audit[]) => {
+    const authorize = async (batch: Audit[], dequeue?: () => void) => {
       const { licenseeId } = batch[0];
       if (checking < 2) checking++;
       else {
@@ -70,10 +78,11 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
           };
         });
         cancelWait = undefined;
-        if (!admitted) return false;
+        dequeue?.();
+        if (!admitted) return null;
       }
       try {
-        if (unavailable()) return false;
+        if (unavailable()) return null;
         // Freeze this stream's same-tenant hints before checking. Later arrivals need a new check.
         if (isManufacturerRole(req.user!.role)) {
           while (pending.length && pending[0].licenseeId === licenseeId) batch.push(pending.shift()!);
@@ -92,6 +101,31 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
           next(true);
         }
       }
+    };
+    const authorized = async (batch: Audit[]) => {
+      const actor = req.user!;
+      if (checking < 2 || !isManufacturerRole(actor.role) || actor.sessionStage !== "ACTIVE" ||
+          !actor.userId || !actor.sessionId || !req.databaseSessionCapability) return authorize(batch);
+
+      const event = batch[0];
+      const key = JSON.stringify([actor.userId, actor.sessionId, actor.role, actor.authAssurance,
+        actor.licenseeId, actor.orgId, actor.scopeVersion]);
+      const group = admissions.get(event) ?? new Map<string, Admission>();
+      const prior = group.get(key);
+      if (prior && prior.capability !== req.databaseSessionCapability) return authorize(batch);
+      if (prior) {
+        const allowed = await prior.result;
+        if (unavailable()) return false;
+        if (allowed === null) return authorize(batch); // first tab disconnected in queue
+        // Consume only this tab's identical prefix frozen before admission.
+        while (pending.length && pending[0] === prior.batch[batch.length]) batch.push(pending.shift()!);
+        return allowed;
+      }
+      if (queued >= 520) return authorize(batch);
+      admissions.set(event, group);
+      const result = authorize(batch, () => group.delete(key));
+      group.set(key, { batch, result, capability: req.databaseSessionCapability });
+      return result;
     };
     const personal = (log: Audit) => Boolean(req.user?.userId && isManufacturerRole(req.user.role) &&
       log.licenseeId === req.user.licenseeId && log.userId === req.user.userId);

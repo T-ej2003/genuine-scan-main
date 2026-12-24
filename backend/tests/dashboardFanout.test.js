@@ -145,3 +145,34 @@ test("a burst from different actors cannot evict a manufacturer stream with equi
     res.end();
   }
 });
+
+test("only queued copies of the identical event and manufacturer session share admission", async () => {
+  const clients = await Promise.all([4, 8, 0, 0, 0, 12].map(connect));
+  const [, , leader, tab, rotated, other] = clients;
+  for (const client of [leader, tab, rotated, other]) {
+    Object.assign(client.req.user, { sessionId: "same", sessionStage: "ACTIVE", authAssurance: "PASSWORD" });
+    client.req.databaseSessionCapability = "x".repeat(43);
+  }
+  rotated.req.databaseSessionCapability = "y".repeat(43);
+  const event = () => ({ licenseeId: "0", entityType: "Batch", action: "UPDATE" });
+  try {
+    calls = peak = 0;
+    await Promise.all([broadcast(event()), broadcast({ ...event(), entityType: "PrintJob" })]);
+    assert.equal(calls, 7); // two admitted twice, one pair, rotated session, other actor
+    assert.ok(clients.every(c => c.res.refreshes === 2));
+    assert.equal(peak, 2);
+    leader.req.allowed = tab.req.allowed = false;
+    await broadcast(event());
+    assert.equal(tab.res.refreshes, 2);
+    assert.equal(other.res.refreshes, 3);
+    leader.req.allowed = tab.req.allowed = true;
+    const inFlight = broadcast(event());
+    leader.res.end();
+    await inFlight;
+    assert.equal(leader.res.refreshes, 2);
+    assert.equal(tab.res.refreshes, 3);
+    assert.equal(active, 0);
+  } finally {
+    clients.forEach(c => c.res.end());
+  }
+});
