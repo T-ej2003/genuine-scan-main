@@ -67,3 +67,21 @@ test("Startex QR scoped repositories retain their exact registered HTTP owner", 
   const telemetry = scanProductionAccess().accesses.filter(access => access.sourceFile === "backend/src/controllers/telemetryController.ts");
   assert(!telemetry.some(access => ["captureRouteTransitionMetric", "getRouteTransitionSummary"].includes(access.function)), "retired telemetry must not retain database access");
 });
+
+test("review reports moved, changed and unowned access without inferring permission", async () => {
+  const { reviewAccesses } = await import("../rls/lib/access-review.mjs");
+  const access = { id: "new", sourceFile: "backend/src/example.ts", line: 8, function: "read",
+    executionSurface: "internal", method: "findMany", tableId: "table-user", command: "SELECT" };
+  const owner = { id: workflowIdFor(access), commandsPerTable: [{ tableId: access.tableId, commands: ["SELECT"] }],
+    supportingEvidence: [{ accessId: "old", source: access.sourceFile + ":7", method: access.method }] };
+  const review = reviewAccesses([access, { ...access, id: "write", command: "UPDATE", method: "update" },
+    { ...access, id: "orphan", function: "unregistered" }], [owner], []);
+  assert.deepEqual(review.missing.map(a => a.reason), ["review-evidence", "command-conflict", "unknown-owner"]);
+  assert.deepEqual(review.stale.map(a => a.accessId), ["old"]);
+  assert.equal(owner.supportingEvidence[0].accessId, "old");
+  const incident = { ...access, sourceFile: "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts",
+    function: "applyIrIncidentActionInTransaction", method: "$function:app_rls.c03_apply_ir_incident_action",
+    prismaModel: "User", command: "UPDATE" };
+  assert.equal(reviewAccesses([incident], [], []).missing[0].reason, "missing-workflow-binding");
+  assert.equal(reviewAccesses([{ ...incident, command: "DELETE" }], [], []).missing[0].reason, "unverified-contract");
+});
