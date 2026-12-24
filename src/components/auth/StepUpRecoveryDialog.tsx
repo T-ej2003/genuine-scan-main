@@ -15,6 +15,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import apiClient from "@/lib/api-client";
 import { isWebAuthnSupported, startAdminWebAuthnAuthentication } from "@/lib/webauthn";
+import { resolveStepUpMethod } from "@/lib/step-up-policy";
 import type { StepUpMethod } from "@/types";
 
 type StepUpEventDetail = {
@@ -31,6 +32,11 @@ const defaultMessageForMethod = (method: StepUpMethod) =>
     : "Confirm your current password to continue with this sensitive action.";
 
 export function StepUpRecoveryDialog() {
+  const { user } = useAuth();
+  return <SessionStepUpDialog key={JSON.stringify([user?.id, user?.auth?.sessionId, user?.rawRole, user?.licenseeId, resolveStepUpMethod(user)])} />;
+}
+
+function SessionStepUpDialog() {
   const { refresh, user } = useAuth();
   const { toast } = useToast();
 
@@ -43,18 +49,26 @@ export function StepUpRecoveryDialog() {
   const [mfaBackupCode, setMfaBackupCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const isAdminUser = user?.role === "super_admin" || user?.role === "licensee_admin";
+  const allowedMethod = resolveStepUpMethod(user);
   const adminCanUseWebAuthn =
     stepUpMethod === "ADMIN_MFA" &&
-    isAdminUser &&
+    allowedMethod === "ADMIN_MFA" &&
     isWebAuthnSupported() &&
     Boolean(user?.auth?.availableMfaMethods?.includes("WEBAUTHN"));
-  const fallbackStepUpMethod: StepUpMethod = isAdminUser ? "ADMIN_MFA" : "PASSWORD_REAUTH";
 
   useEffect(() => {
     const onStepUpRequired = (event: Event) => {
-      const detail = ((event as CustomEvent<StepUpEventDetail>).detail || {}) as StepUpEventDetail;
-      const method = detail.stepUpMethod || fallbackStepUpMethod;
+      const detail = (event as CustomEvent<StepUpEventDetail>).detail;
+      const method = detail && typeof detail === "object" && !Array.isArray(detail)
+        ? resolveStepUpMethod(user, detail.stepUpMethod) : null;
+      if (!method) {
+        setOpen(false);
+        setCurrentPassword("");
+        setMfaAuthenticatorCode("");
+        setMfaBackupCode("");
+        toast({ title: "Verification unavailable", description: "Sign in again to verify your account.", variant: "destructive" });
+        return;
+      }
       setStepUpMethod(method);
       setMessage(detail.message || defaultMessageForMethod(method));
       setCurrentPassword("");
@@ -66,7 +80,7 @@ export function StepUpRecoveryDialog() {
 
     window.addEventListener("auth:step-up-required", onStepUpRequired as EventListener);
     return () => window.removeEventListener("auth:step-up-required", onStepUpRequired as EventListener);
-  }, [fallbackStepUpMethod]);
+  }, [user, toast]);
 
   const title = useMemo(
     () => (stepUpMethod === "ADMIN_MFA" ? "Confirm Admin Verification" : "Confirm Your Password"),
@@ -85,6 +99,7 @@ export function StepUpRecoveryDialog() {
   };
 
   const submit = async () => {
+    if (stepUpMethod !== allowedMethod) return;
     const adminCode =
       adminMfaInputMode === "backup"
         ? mfaBackupCode.trim().toUpperCase()
@@ -118,6 +133,7 @@ export function StepUpRecoveryDialog() {
   };
 
   const submitWebAuthn = async () => {
+    if (!adminCanUseWebAuthn) return;
     setSubmitting(true);
     try {
       const beginResponse = await apiClient.beginAdminWebAuthnChallenge();
@@ -149,7 +165,7 @@ export function StepUpRecoveryDialog() {
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleClose}>
+    <Dialog open={open && stepUpMethod === allowedMethod} onOpenChange={handleClose}>
       <DialogContent className="max-w-md rounded-2xl p-6">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

@@ -573,10 +573,9 @@ export function createApiClientCore(): ApiClientCore {
           emitStepUpRequired({
             endpoint,
             method,
-            stepUpMethod:
-              responseData && typeof responseData === "object" && typeof (responseData as any).stepUpMethod === "string"
-                ? ((responseData as any).stepUpMethod as "ADMIN_MFA" | "PASSWORD_REAUTH")
-                : null,
+            stepUpMethod: responseData === undefined ? undefined :
+              responseData && typeof responseData === "object" && !Array.isArray(responseData)
+                ? Reflect.get(responseData, "stepUpMethod") : null,
             message,
           });
         }
