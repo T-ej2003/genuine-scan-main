@@ -40,9 +40,14 @@ test("existing delegations retain their canonical identities and missing-workflo
     ["auditCsvExportService.ts", "readAuditCsvExport", "workflow-http-backend-src-controllers-audit-controller-ts-export-logs-csv"],
     ["auditLogQueryService.ts", "queryAuditLogs", "workflow-http-backend-src-controllers-audit-controller-ts-get-logs"],
     ["fraudReportQueryService.ts", "queryFraudReports", "workflow-http-backend-src-controllers-audit-controller-ts-get-fraud-reports"],
-    ["analyticsService.ts", "loadRiskPolicy", "workflow-internal-backend-src-services-analytics-service-ts-get-risk-analytics"],
+    ["riskAnalyticsRepository.ts", "readRiskAnalyticsSnapshot", "workflow-internal-backend-src-services-analytics-service-ts-get-risk-analytics"],
   ]) {
     const access = scan.accesses.find((item) => item.sourceFile.endsWith(sourceFile) && item.function === functionName);
+    assert(access, `Missing scanned access for ${sourceFile}:${functionName}`);
+    if (functionName === "readRiskAnalyticsSnapshot") {
+      assert.equal(access.method, "$function:app_rls.risk_analytics_snapshot");
+      assert.equal(resolveWorkflowDelegation(access).delegated.sourceFile, "backend/src/rls-waves/session-c/c02/riskAnalyticsRepository.ts");
+    }
     assert.equal(workflowIdFor(resolveWorkflowDelegation(access).canonical), expected);
   }
   const refresh = WORKFLOW_DELEGATIONS.find((entry) => entry.delegated.sourceFile.endsWith("refreshTokenService.ts") && entry.delegated.function === "revoke");
