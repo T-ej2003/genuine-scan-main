@@ -4403,7 +4403,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-c689b1a6597cffa6"
+        "access-31de2743c2f2d7fd"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -4416,8 +4416,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-c689b1a6597cffa6",
-          "source": "scripts/run-system-integration.mjs:312",
+          "accessId": "access-31de2743c2f2d7fd",
+          "source": "scripts/run-system-integration.mjs:321",
           "registration": "registered-entrypoint",
           "method": "findFirst"
         }
@@ -6647,21 +6647,83 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/irIncidentController.ts"
+        "backend/src/controllers/irIncidentController.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "tablesTouched": [
         "table-incident",
-        "table-qrcode"
+        "table-qrcode",
+        "table-licensee",
+        "table-support-ticket-message",
+        "table-incident-handoff",
+        "table-organization",
+        "table-incident-event",
+        "table-refresh-token",
+        "table-support-ticket",
+        "table-user"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-incident",
           "commands": [
-            "INSERT"
+            "INSERT",
+            "SELECT"
           ]
         },
         {
           "tableId": "table-qrcode",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-support-ticket-message",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-incident-handoff",
+          "commands": [
+            "UPDATE",
+            "SELECT",
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-incident-event",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-support-ticket",
+          "commands": [
+            "INSERT",
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
           "commands": [
             "SELECT"
           ]
@@ -6680,8 +6742,21 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-87967423ff70ee6b",
-        "access-faf10e66d535b357"
+        "access-2db0674c99ea58c1",
+        "access-db34340739ba2a5e",
+        "access-09e1db0aa1a81352",
+        "access-18f35c61fff716e8",
+        "access-439b4d458960dd1d",
+        "access-6967ec1dc36e4397",
+        "access-6fd092ace96fd2ed",
+        "access-7b031afb9c4bdae4",
+        "access-98fdbdc89619b05c",
+        "access-9fdc84724cdfe840",
+        "access-a879eac0d227f16b",
+        "access-b5761c8990a546dd",
+        "access-bd5a5a25dc5ebff1",
+        "access-bd96c5dd68984bef",
+        "access-ff0464e868171648"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -6694,22 +6769,113 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-87967423ff70ee6b",
-          "source": "backend/src/controllers/irIncidentController.ts:248",
+          "accessId": "access-2db0674c99ea58c1",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "create"
+          "method": "$function:app_rls.c03_create_ir_incident"
         },
         {
-          "accessId": "access-faf10e66d535b357",
-          "source": "backend/src/controllers/irIncidentController.ts:234",
+          "accessId": "access-db34340739ba2a5e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-09e1db0aa1a81352",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-18f35c61fff716e8",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-439b4d458960dd1d",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-6967ec1dc36e4397",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-6fd092ace96fd2ed",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-7b031afb9c4bdae4",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-98fdbdc89619b05c",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-9fdc84724cdfe840",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-a879eac0d227f16b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-b5761c8990a546dd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-bd5a5a25dc5ebff1",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-bd96c5dd68984bef",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-ff0464e868171648",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
+        "command-incident-event-insert-406cf9b66a58",
+        "command-incident-handoff-insert-406cf9b66a58",
+        "command-incident-handoff-select-406cf9b66a58",
+        "command-incident-handoff-update-406cf9b66a58",
         "command-incident-insert-406cf9b66a58",
-        "command-qrcode-select-406cf9b66a58"
+        "command-incident-select-406cf9b66a58",
+        "command-licensee-select-406cf9b66a58",
+        "command-organization-select-406cf9b66a58",
+        "command-qrcode-select-406cf9b66a58",
+        "command-refresh-token-select-406cf9b66a58",
+        "command-support-ticket-insert-406cf9b66a58",
+        "command-support-ticket-message-insert-406cf9b66a58",
+        "command-support-ticket-select-406cf9b66a58",
+        "command-support-ticket-update-406cf9b66a58",
+        "command-user-select-406cf9b66a58"
       ],
       "commandActorClasses": [
         "platform-admin"
@@ -7048,14 +7214,58 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/irIncidentController.ts"
+        "backend/src/controllers/irIncidentController.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "tablesTouched": [
-        "table-incident"
+        "table-incident",
+        "table-organization",
+        "table-refresh-token",
+        "table-customer-trust-credential",
+        "table-incident-event",
+        "table-licensee",
+        "table-user"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-incident",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-customer-trust-credential",
+          "commands": [
+            "SELECT",
+            "UPDATE"
+          ]
+        },
+        {
+          "tableId": "table-incident-event",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
           "commands": [
             "SELECT"
           ]
@@ -7074,7 +7284,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-392ebb0ed70a18d2"
+        "access-d531aa0462f3288b",
+        "access-06c4083947b50364",
+        "access-0f42098c2c352941",
+        "access-145c2d73cef436de",
+        "access-8c8577e28e48a87b",
+        "access-c678c324b018b913",
+        "access-e2b4f8e34678d9d3",
+        "access-eb5d26bc2640b23e"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -7087,15 +7304,64 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-392ebb0ed70a18d2",
-          "source": "backend/src/controllers/irIncidentController.ts:573",
+          "accessId": "access-d531aa0462f3288b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-06c4083947b50364",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-0f42098c2c352941",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-145c2d73cef436de",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-8c8577e28e48a87b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-c678c324b018b913",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-e2b4f8e34678d9d3",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-eb5d26bc2640b23e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
-        "command-incident-select-870a0f430208"
+        "command-customer-trust-credential-select-870a0f430208",
+        "command-customer-trust-credential-update-870a0f430208",
+        "command-incident-event-insert-870a0f430208",
+        "command-incident-select-870a0f430208",
+        "command-licensee-select-870a0f430208",
+        "command-organization-select-870a0f430208",
+        "command-refresh-token-select-870a0f430208",
+        "command-user-select-870a0f430208"
       ],
       "commandActorClasses": [
         "platform-admin"
@@ -7375,7 +7641,8 @@
         "access-f4c6efc670cce5c8",
         "access-f5226093ce221c8c",
         "access-f8e045c7cd42ca55",
-        "access-fd8acc04cb5f64a3"
+        "access-fd8acc04cb5f64a3",
+        "access-90636ca83ac7fb7f"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -7842,6 +8109,12 @@
           "source": "backend/src/rls-waves/session-c/c01/administrationRepository.ts:48",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.session_c_create_user"
+        },
+        {
+          "accessId": "access-90636ca83ac7fb7f",
+          "source": "backend/src/rls-waves/session-c/c01/administrationRepository.ts:46",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.session_c_delete_licensee"
         }
       ],
       "commandRuleIds": [
@@ -9904,7 +10177,8 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
         "table-support-issue-report"
@@ -9930,7 +10204,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-f85d14b8435de1ff"
+        "access-f85d14b8435de1ff",
+        "access-bd833a5f8917be8b"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -9947,6 +10222,12 @@
           "source": "backend/src/controllers/supportIssueController.ts:110",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
+        },
+        {
+          "accessId": "access-bd833a5f8917be8b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
@@ -9978,14 +10259,50 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-support-issue-report"
+        "table-support-issue-report",
+        "table-licensee",
+        "table-organization",
+        "table-refresh-token",
+        "table-manufacturer-licensee-link",
+        "table-user"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-support-issue-report",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-manufacturer-licensee-link",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
           "commands": [
             "SELECT"
           ]
@@ -10004,8 +10321,12 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-b27005db50abb06d",
-        "access-e0955bfa0dbaae31"
+        "access-2c65b8b440797cd5",
+        "access-2d06a3d861a7f5f6",
+        "access-6f4f11c07fe59503",
+        "access-717e090d01866cd4",
+        "access-79b17a49c59c0db5",
+        "access-e53384367629b96a"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10018,21 +10339,50 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-b27005db50abb06d",
-          "source": "backend/src/controllers/supportIssueController.ts:216",
+          "accessId": "access-2c65b8b440797cd5",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.b03_list_support_issue_reports"
         },
         {
-          "accessId": "access-e0955bfa0dbaae31",
-          "source": "backend/src/controllers/supportIssueController.ts:205",
+          "accessId": "access-2d06a3d861a7f5f6",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-6f4f11c07fe59503",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-717e090d01866cd4",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-79b17a49c59c0db5",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-e53384367629b96a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
-        "command-support-issue-report-select-9c4ad8bcc0b0"
+        "command-licensee-select-9c4ad8bcc0b0",
+        "command-manufacturer-licensee-link-select-9c4ad8bcc0b0",
+        "command-organization-select-9c4ad8bcc0b0",
+        "command-refresh-token-select-9c4ad8bcc0b0",
+        "command-support-issue-report-select-9c4ad8bcc0b0",
+        "command-user-select-9c4ad8bcc0b0"
       ],
       "commandActorClasses": [
         "licensee-admin",
@@ -10058,10 +10408,16 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-support-issue-report"
+        "table-support-issue-report",
+        "table-user",
+        "table-notification",
+        "table-licensee",
+        "table-refresh-token",
+        "table-audit-log-outbox"
       ],
       "commandsPerTable": [
         {
@@ -10069,6 +10425,38 @@
           "commands": [
             "SELECT",
             "UPDATE"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-notification",
+          "commands": [
+            "INSERT",
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-audit-log-outbox",
+          "commands": [
+            "INSERT"
           ]
         }
       ],
@@ -10085,8 +10473,15 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-0482ebfd5f0eb360",
-        "access-307f979ee589d353"
+        "access-17ecd7b7e31e3970",
+        "access-18c4d589e90015fa",
+        "access-4de253161be05398",
+        "access-6070a37ebaf95cd9",
+        "access-79bf3e2e94792df9",
+        "access-8ca6e76854c4e09a",
+        "access-a2fd8b529a077389",
+        "access-b2390ec1ec1f469e",
+        "access-e7cfbda7a5dd01d0"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10099,22 +10494,71 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-0482ebfd5f0eb360",
-          "source": "backend/src/controllers/supportIssueController.ts:260",
+          "accessId": "access-17ecd7b7e31e3970",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.b03_respond_support_issue_report"
         },
         {
-          "accessId": "access-307f979ee589d353",
-          "source": "backend/src/controllers/supportIssueController.ts:285",
+          "accessId": "access-18c4d589e90015fa",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-4de253161be05398",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-6070a37ebaf95cd9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-79bf3e2e94792df9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-8ca6e76854c4e09a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-a2fd8b529a077389",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-b2390ec1ec1f469e",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-e7cfbda7a5dd01d0",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
+        "command-audit-log-outbox-insert-1bd34336ac0d",
+        "command-licensee-select-1bd34336ac0d",
+        "command-notification-insert-1bd34336ac0d",
+        "command-notification-select-1bd34336ac0d",
+        "command-notification-update-1bd34336ac0d",
+        "command-refresh-token-select-1bd34336ac0d",
         "command-support-issue-report-select-1bd34336ac0d",
-        "command-support-issue-report-update-1bd34336ac0d"
+        "command-support-issue-report-update-1bd34336ac0d",
+        "command-user-select-1bd34336ac0d"
       ],
       "commandActorClasses": [
         "platform-admin"
@@ -10139,14 +10583,50 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-support-issue-report"
+        "table-support-issue-report",
+        "table-licensee",
+        "table-organization",
+        "table-refresh-token",
+        "table-user",
+        "table-manufacturer-licensee-link"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-support-issue-report",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-manufacturer-licensee-link",
           "commands": [
             "SELECT"
           ]
@@ -10165,7 +10645,12 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-2a247ecabf1fc5e2"
+        "access-7d09000489b96cf1",
+        "access-48541ed820ca9772",
+        "access-5961d815acd724ee",
+        "access-5969d7ff13919566",
+        "access-85ce015c3393b674",
+        "access-90264eb1785ea00f"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10178,15 +10663,50 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-2a247ecabf1fc5e2",
-          "source": "backend/src/controllers/supportIssueController.ts:378",
+          "accessId": "access-7d09000489b96cf1",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findFirst"
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-48541ed820ca9772",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-5961d815acd724ee",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-5969d7ff13919566",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-85ce015c3393b674",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-90264eb1785ea00f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
-        "command-support-issue-report-select-3933cbc5a557"
+        "command-licensee-select-3933cbc5a557",
+        "command-manufacturer-licensee-link-select-3933cbc5a557",
+        "command-organization-select-3933cbc5a557",
+        "command-refresh-token-select-3933cbc5a557",
+        "command-support-issue-report-select-3933cbc5a557",
+        "command-user-select-3933cbc5a557"
       ],
       "commandActorClasses": [
         "licensee-admin",
@@ -10212,10 +10732,17 @@
         "licensee-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-policy-alert"
+        "table-policy-alert",
+        "table-licensee",
+        "table-refresh-token",
+        "table-audit-log",
+        "table-user",
+        "table-organization",
+        "table-notification"
       ],
       "commandsPerTable": [
         {
@@ -10223,6 +10750,42 @@
           "commands": [
             "SELECT",
             "UPDATE"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-audit-log",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-notification",
+          "commands": [
+            "INSERT"
           ]
         }
       ],
@@ -10251,8 +10814,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-3600d8039296e7ac",
-        "access-77f8da454fc3882d"
+        "access-2c670787abe259b1",
+        "access-93ed37e7164f2a7d",
+        "access-01ba9f6dd3b8eb14",
+        "access-6551eeb2012e80e2",
+        "access-88787518c0bae6b0",
+        "access-c158b9736c55163d",
+        "access-e137dc92aa798cef",
+        "access-f753e8fa3333cb70"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10265,22 +10834,64 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-3600d8039296e7ac",
-          "source": "backend/src/controllers/tracePolicyController.ts:318",
+          "accessId": "access-2c670787abe259b1",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
         },
         {
-          "accessId": "access-77f8da454fc3882d",
-          "source": "backend/src/controllers/tracePolicyController.ts:307",
+          "accessId": "access-93ed37e7164f2a7d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findFirst"
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-01ba9f6dd3b8eb14",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-6551eeb2012e80e2",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-88787518c0bae6b0",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-c158b9736c55163d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-e137dc92aa798cef",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-f753e8fa3333cb70",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
         }
       ],
       "contextRequirementsSource": "human-reviewed",
       "commandRuleIds": [
+        "command-audit-log-insert-5de5738ca783",
+        "command-licensee-select-5de5738ca783",
+        "command-notification-insert-5de5738ca783",
+        "command-organization-select-5de5738ca783",
         "command-policy-alert-select-5de5738ca783",
-        "command-policy-alert-update-5de5738ca783"
+        "command-policy-alert-update-5de5738ca783",
+        "command-refresh-token-select-5de5738ca783",
+        "command-user-select-5de5738ca783"
       ],
       "commandActorClasses": [
         "licensee-admin"
@@ -10342,14 +10953,57 @@
         "licensee-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-policy-alert"
+        "table-policy-alert",
+        "table-batch",
+        "table-qrcode",
+        "table-user",
+        "table-organization",
+        "table-licensee",
+        "table-refresh-token"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-policy-alert",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-batch",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
           "commands": [
             "SELECT"
           ]
@@ -10380,8 +11034,13 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-9aba912d4d4e84ac",
-        "access-cda286a36221c918"
+        "access-70eb164a6751b4c8",
+        "access-3c7b80295e09709a",
+        "access-6f9920154b7b11ba",
+        "access-78071a591674e767",
+        "access-9c9e82d872376b37",
+        "access-a0e2fb900f4c78da",
+        "access-bdc5e8c113be9316"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10394,21 +11053,57 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-9aba912d4d4e84ac",
-          "source": "backend/src/controllers/tracePolicyController.ts:278",
+          "accessId": "access-70eb164a6751b4c8",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.b03_list_policy_alerts"
         },
         {
-          "accessId": "access-cda286a36221c918",
-          "source": "backend/src/controllers/tracePolicyController.ts:266",
+          "accessId": "access-3c7b80295e09709a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-6f9920154b7b11ba",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-78071a591674e767",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-9c9e82d872376b37",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-a0e2fb900f4c78da",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-bdc5e8c113be9316",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
         }
       ],
       "contextRequirementsSource": "human-reviewed",
       "commandRuleIds": [
-        "command-policy-alert-select-72caff430120"
+        "command-batch-select-72caff430120",
+        "command-licensee-select-72caff430120",
+        "command-organization-select-72caff430120",
+        "command-policy-alert-select-72caff430120",
+        "command-qrcode-select-72caff430120",
+        "command-refresh-token-select-72caff430120",
+        "command-user-select-72caff430120"
       ],
       "commandActorClasses": [
         "licensee-admin"
@@ -10473,17 +11168,54 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
-        "table-security-policy"
+        "table-security-policy",
+        "table-audit-log",
+        "table-refresh-token",
+        "table-licensee",
+        "table-organization",
+        "table-user"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-security-policy",
           "commands": [
             "INSERT",
-            "UPDATE"
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-audit-log",
+          "commands": [
+            "INSERT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
           ]
         }
       ],
@@ -10500,7 +11232,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-cc65fa8e36dcd281"
+        "access-57fd8988206fa179",
+        "access-e4133139ac9a61b7",
+        "access-1ce9b127ceca3968",
+        "access-22741707da8f159b",
+        "access-450aa3dad2d92536",
+        "access-5c9b47874f551e3b",
+        "access-7a3cd2a535406768",
+        "access-d82d91c66e72b92f"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -10513,16 +11252,64 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-cc65fa8e36dcd281",
-          "source": "backend/src/controllers/tracePolicyController.ts:215",
+          "accessId": "access-57fd8988206fa179",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "upsert"
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-e4133139ac9a61b7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-1ce9b127ceca3968",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-22741707da8f159b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-450aa3dad2d92536",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-5c9b47874f551e3b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-7a3cd2a535406768",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-d82d91c66e72b92f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
+        "command-audit-log-insert-37d3969770a6",
+        "command-licensee-select-37d3969770a6",
+        "command-organization-select-37d3969770a6",
+        "command-refresh-token-select-37d3969770a6",
         "command-security-policy-insert-37d3969770a6",
-        "command-security-policy-update-37d3969770a6"
+        "command-security-policy-select-37d3969770a6",
+        "command-security-policy-update-37d3969770a6",
+        "command-user-select-37d3969770a6"
       ],
       "commandActorClasses": [
         "licensee-admin",
@@ -11095,7 +11882,10 @@
         "table-security-event-outbox",
         "table-user",
         "table-verification-decision",
-        "table-verification-evidence-snapshot"
+        "table-verification-evidence-snapshot",
+        "table-print-session",
+        "table-print-item",
+        "table-print-audit-event"
       ],
       "commandsPerTable": [
         {
@@ -11165,6 +11955,24 @@
           "commands": [
             "INSERT"
           ]
+        },
+        {
+          "tableId": "table-print-session",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-print-item",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-print-audit-event",
+          "commands": [
+            "SELECT"
+          ]
         }
       ],
       "tenantScopeRule": "One exact validated public proof or artifact authorizes at most one resource through the approved named function; caller tenant/role fields and blank scope are never authority.",
@@ -11215,7 +12023,13 @@
         "access-e97016b66ad2f581",
         "access-f6031862dcd4099b",
         "access-f976b8b5563003ac",
-        "access-fef808c8b04e3fb2"
+        "access-fef808c8b04e3fb2",
+        "access-0e97a5d360f0a596",
+        "access-1d2587d7f9a4f6dc",
+        "access-78a4b9f22d494acf",
+        "access-b03d80f0e17c613f",
+        "access-6837abfd2c5a44dc",
+        "access-58fe30217f3c2e10"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -11382,6 +12196,42 @@
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-0e97a5d360f0a596",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-1d2587d7f9a4f6dc",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
+        },
+        {
+          "accessId": "access-78a4b9f22d494acf",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-b03d80f0e17c613f",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
+        },
+        {
+          "accessId": "access-6837abfd2c5a44dc",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-58fe30217f3c2e10",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
         }
       ],
       "contextRequirementsSource": "human-reviewed",
@@ -11390,6 +12240,9 @@
         "command-batch-select-13870f96bb48",
         "command-licensee-select-13870f96bb48",
         "command-organization-select-13870f96bb48",
+        "command-print-audit-event-select-13870f96bb48",
+        "command-print-item-select-13870f96bb48",
+        "command-print-session-select-13870f96bb48",
         "command-qr-scan-log-insert-13870f96bb48",
         "command-qr-scan-log-select-13870f96bb48",
         "command-qrcode-select-13870f96bb48",
@@ -21339,7 +22192,8 @@
       ],
       "tablesTouched": [
         "table-incident-handoff",
-        "table-support-ticket"
+        "table-support-ticket",
+        "table-support-issue-report"
       ],
       "commandsPerTable": [
         {
@@ -21350,6 +22204,12 @@
         },
         {
           "tableId": "table-support-ticket",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-support-issue-report",
           "commands": [
             "SELECT"
           ]
@@ -21380,7 +22240,8 @@
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-441bf08765b322cd",
-        "access-62acd70c1bd0076a"
+        "access-62acd70c1bd0076a",
+        "access-297bfdda3e0610e3"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -21394,19 +22255,26 @@
       "supportingEvidence": [
         {
           "accessId": "access-441bf08765b322cd",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:748",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.track_support_status"
         },
         {
           "accessId": "access-62acd70c1bd0076a",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:748",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.track_support_status"
+        },
+        {
+          "accessId": "access-297bfdda3e0610e3",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.track_support_status"
         }
       ],
       "commandRuleIds": [
         "command-incident-handoff-select-2b72e030edbe",
+        "command-support-issue-report-select-2b72e030edbe",
         "command-support-ticket-select-2b72e030edbe"
       ],
       "commandActorClasses": [
@@ -23702,7 +24570,10 @@
         "table-organization",
         "table-qrcode",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-verification-decision",
+        "table-verification-evidence-snapshot",
+        "table-customer-trust-credential"
       ],
       "commandsPerTable": [
         {
@@ -23747,6 +24618,24 @@
           "commands": [
             "SELECT"
           ]
+        },
+        {
+          "tableId": "table-verification-decision",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-verification-evidence-snapshot",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-customer-trust-credential",
+          "commands": [
+            "SELECT"
+          ]
         }
       ],
       "tenantScopeRule": "unresolved; must be approved before implementation",
@@ -23770,7 +24659,10 @@
         "access-9b0b1728445c750b",
         "access-ab4920b175a0476b",
         "access-c63317171efffdc4",
-        "access-c859dcb2afe3d9fc"
+        "access-c859dcb2afe3d9fc",
+        "access-3c09cf432fd3cef5",
+        "access-63f728d8cb75c8d7",
+        "access-6ddd08cf17eb9134"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -23829,17 +24721,38 @@
           "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-3c09cf432fd3cef5",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-63f728d8cb75c8d7",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-6ddd08cf17eb9134",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
         }
       ],
       "commandRuleIds": [
         "command-batch-select-4665f36d3770",
+        "command-customer-trust-credential-select-4665f36d3770",
         "command-licensee-select-4665f36d3770",
         "command-manufacturer-licensee-link-select-4665f36d3770",
         "command-organization-select-4665f36d3770",
         "command-qrcode-select-4665f36d3770",
         "command-refresh-token-select-4665f36d3770",
         "command-refresh-token-update-4665f36d3770",
-        "command-user-select-4665f36d3770"
+        "command-user-select-4665f36d3770",
+        "command-verification-decision-select-4665f36d3770",
+        "command-verification-evidence-snapshot-select-4665f36d3770"
       ],
       "commandActorClasses": [
         "authenticated-user"
@@ -24316,7 +25229,9 @@
         "table-refresh-token",
         "table-security-event-outbox",
         "table-sensitive-action-approval",
-        "table-user"
+        "table-user",
+        "table-batch",
+        "table-qrcode"
       ],
       "commandsPerTable": [
         {
@@ -24361,6 +25276,19 @@
           "commands": [
             "SELECT"
           ]
+        },
+        {
+          "tableId": "table-batch",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
+          "commands": [
+            "SELECT",
+            "UPDATE"
+          ]
         }
       ],
       "tenantScopeRule": "unresolved; must be approved before implementation",
@@ -24384,7 +25312,10 @@
         "access-81a237b2c453b8e3",
         "access-8940c58a2b028d44",
         "access-cc624e15e3897540",
-        "access-fffb5928f66625bf"
+        "access-fffb5928f66625bf",
+        "access-0be85254c9485929",
+        "access-8077830e90e2a306",
+        "access-b3d28f9fa624fb6c"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -24443,12 +25374,33 @@
           "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-0be85254c9485929",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-8077830e90e2a306",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-b3d28f9fa624fb6c",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
         }
       ],
       "commandRuleIds": [
         "command-audit-log-insert-61ec61c55ab7",
+        "command-batch-select-61ec61c55ab7",
         "command-licensee-select-61ec61c55ab7",
         "command-organization-select-61ec61c55ab7",
+        "command-qrcode-select-61ec61c55ab7",
+        "command-qrcode-update-61ec61c55ab7",
         "command-refresh-token-select-61ec61c55ab7",
         "command-security-event-outbox-insert-61ec61c55ab7",
         "command-sensitive-action-approval-select-61ec61c55ab7",
@@ -25370,7 +26322,8 @@
         "table-licensee",
         "table-organization",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-incident-evidence-fingerprint"
       ],
       "commandsPerTable": [
         {
@@ -25414,6 +26367,12 @@
           "commands": [
             "SELECT"
           ]
+        },
+        {
+          "tableId": "table-incident-evidence-fingerprint",
+          "commands": [
+            "SELECT"
+          ]
         }
       ],
       "tenantScopeRule": "unresolved; must be approved before implementation",
@@ -25436,7 +26395,8 @@
         "access-4c8bf06a854abe15",
         "access-86adc79fce532fcd",
         "access-995ec4a489af2e66",
-        "access-a6b1d3c2ec5b6758"
+        "access-a6b1d3c2ec5b6758",
+        "access-d3420a674842fb25"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -25489,10 +26449,17 @@
           "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:91",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_build_incident_evidence_audit_snapshot"
+        },
+        {
+          "accessId": "access-d3420a674842fb25",
+          "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:91",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_build_incident_evidence_audit_snapshot"
         }
       ],
       "commandRuleIds": [
         "command-incident-event-select-f4f64ec488cd",
+        "command-incident-evidence-fingerprint-select-f4f64ec488cd",
         "command-incident-evidence-select-f4f64ec488cd",
         "command-incident-select-f4f64ec488cd",
         "command-licensee-select-f4f64ec488cd",
@@ -25559,7 +26526,8 @@
         {
           "tableId": "table-evidence-retention-job",
           "commands": [
-            "INSERT"
+            "INSERT",
+            "SELECT"
           ]
         },
         {
@@ -25639,7 +26607,8 @@
         "access-df02063d85cd9ca8",
         "access-f0a6d06e873156c7",
         "access-fb2a3460ddf44bec",
-        "access-fd2b99c0897091dc"
+        "access-fd2b99c0897091dc",
+        "access-c920f3f305f432aa"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -25734,6 +26703,12 @@
           "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:77",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_run_retention_lifecycle"
+        },
+        {
+          "accessId": "access-c920f3f305f432aa",
+          "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:77",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_run_retention_lifecycle"
         }
       ],
       "commandRuleIds": [
@@ -25742,6 +26717,7 @@
         "command-action-idempotency-key-update-49a4199740a8",
         "command-audit-log-insert-49a4199740a8",
         "command-evidence-retention-job-insert-49a4199740a8",
+        "command-evidence-retention-job-select-49a4199740a8",
         "command-evidence-retention-policy-insert-49a4199740a8",
         "command-evidence-retention-policy-select-49a4199740a8",
         "command-incident-evidence-select-49a4199740a8",
@@ -26844,7 +27820,12 @@
         "table-licensee",
         "table-organization",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-customer-trust-credential",
+        "table-qrcode",
+        "table-qr-scan-log",
+        "table-batch",
+        "table-verification-decision"
       ],
       "commandsPerTable": [
         {
@@ -26876,6 +27857,36 @@
           "commands": [
             "SELECT"
           ]
+        },
+        {
+          "tableId": "table-customer-trust-credential",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qr-scan-log",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-batch",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-verification-decision",
+          "commands": [
+            "SELECT"
+          ]
         }
       ],
       "tenantScopeRule": "unresolved; must be approved before implementation",
@@ -26896,7 +27907,12 @@
         "access-308c636394d5be01",
         "access-b94b75e3fcb80377",
         "access-c1b905f768a3d8f6",
-        "access-eb8da1a55384358a"
+        "access-eb8da1a55384358a",
+        "access-017bfb7443410bba",
+        "access-652feecb35872c6e",
+        "access-77874f1904ec2ed7",
+        "access-b5b468a3984b3e78",
+        "access-e835473ddfd472dd"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -26910,41 +27926,76 @@
       "supportingEvidence": [
         {
           "accessId": "access-19e28c33d90cf0fb",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-308c636394d5be01",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-b94b75e3fcb80377",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-c1b905f768a3d8f6",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-eb8da1a55384358a",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-017bfb7443410bba",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-652feecb35872c6e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-77874f1904ec2ed7",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-b5b468a3984b3e78",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-e835473ddfd472dd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         }
       ],
       "commandRuleIds": [
+        "command-batch-select-014c0efef350",
+        "command-customer-trust-credential-select-014c0efef350",
         "command-incident-select-014c0efef350",
         "command-licensee-select-014c0efef350",
         "command-organization-select-014c0efef350",
+        "command-qr-scan-log-select-014c0efef350",
+        "command-qrcode-select-014c0efef350",
         "command-refresh-token-select-014c0efef350",
-        "command-user-select-014c0efef350"
+        "command-user-select-014c0efef350",
+        "command-verification-decision-select-014c0efef350"
       ],
       "commandActorClasses": [
         "licensee-admin",
@@ -28331,11 +29382,18 @@
         "authenticated-user"
       ],
       "canonicalSourceFiles": [
-        "backend/src/services/analyticsService.ts"
+        "backend/src/services/analyticsService.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "tablesTouched": [
         "table-batch",
-        "table-scan-metrics-hourly-rollup"
+        "table-scan-metrics-hourly-rollup",
+        "table-qr-scan-log",
+        "table-organization",
+        "table-refresh-token",
+        "table-user",
+        "table-licensee",
+        "table-security-policy"
       ],
       "commandsPerTable": [
         {
@@ -28346,6 +29404,42 @@
         },
         {
           "tableId": "table-scan-metrics-hourly-rollup",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qr-scan-log",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-security-policy",
           "commands": [
             "SELECT"
           ]
@@ -28364,8 +29458,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-99e3b8933338c76d",
-        "access-deea06678640d2be"
+        "access-21eb1dd3f4c36954",
+        "access-a9e319451c2db13b",
+        "access-0644acd641263801",
+        "access-077c8619360a011d",
+        "access-0bcdc0dd0fbd49f6",
+        "access-3db2d83d2ff3f02c",
+        "access-b8c1d3a575f5e963",
+        "access-c9ce09d6f908ffff"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -28378,22 +29478,64 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-99e3b8933338c76d",
-          "source": "backend/src/services/analyticsService.ts:115",
+          "accessId": "access-21eb1dd3f4c36954",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_read_batch_sla"
         },
         {
-          "accessId": "access-deea06678640d2be",
-          "source": "backend/src/services/analyticsService.ts:148",
+          "accessId": "access-a9e319451c2db13b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "groupBy"
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-0644acd641263801",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-077c8619360a011d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-0bcdc0dd0fbd49f6",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-3db2d83d2ff3f02c",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-b8c1d3a575f5e963",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-c9ce09d6f908ffff",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
         "command-batch-select-947abfc5229f",
-        "command-scan-metrics-hourly-rollup-select-947abfc5229f"
+        "command-licensee-select-947abfc5229f",
+        "command-organization-select-947abfc5229f",
+        "command-qr-scan-log-select-947abfc5229f",
+        "command-refresh-token-select-947abfc5229f",
+        "command-scan-metrics-hourly-rollup-select-947abfc5229f",
+        "command-security-policy-select-947abfc5229f",
+        "command-user-select-947abfc5229f"
       ],
       "commandActorClasses": [
         "authenticated-user"
@@ -29184,7 +30326,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-7728b98c277fd744",
+        "access-c61d34a9c206f8f5",
         "access-6d2ee819be9b06ee"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
@@ -29198,8 +30340,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-7728b98c277fd744",
-          "source": "backend/src/services/auditService.ts:290",
+          "accessId": "access-c61d34a9c206f8f5",
+          "source": "backend/src/services/auditService.ts:317",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -34937,12 +36079,12 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-0ca4b01a236de737",
-        "access-4fad32b5220cc270",
+        "access-81b2d8de2d0cad57",
+        "access-444fdd814e3972e5",
         "access-c9bd3ec7f588af6b",
-        "access-7d90d5313d04867a",
+        "access-486460e58c28111f",
         "access-8b24d9d1d7b0b294",
-        "access-c19f00a82798ca0b"
+        "access-2a894ac42a722e41"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -34955,14 +36097,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-0ca4b01a236de737",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:191",
+          "accessId": "access-81b2d8de2d0cad57",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:208",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
         {
-          "accessId": "access-4fad32b5220cc270",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:206",
+          "accessId": "access-444fdd814e3972e5",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:223",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -34973,8 +36115,8 @@
           "method": "findFirst"
         },
         {
-          "accessId": "access-7d90d5313d04867a",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:184",
+          "accessId": "access-486460e58c28111f",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:201",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -34985,8 +36127,8 @@
           "method": "findUnique"
         },
         {
-          "accessId": "access-c19f00a82798ca0b",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:185",
+          "accessId": "access-2a894ac42a722e41",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:202",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         }
@@ -35060,10 +36202,10 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1351a5d14c10bbb0",
-        "access-5c1b8d9e8705d6fe",
-        "access-65288f3b89b86fa0",
-        "access-b353cc302c75b098"
+        "access-817cdec5d8899453",
+        "access-11cf857c9995b797",
+        "access-c0d7a91cfcf6bdb1",
+        "access-c581a6aa8bb7f381"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -35076,26 +36218,26 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1351a5d14c10bbb0",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:264",
+          "accessId": "access-817cdec5d8899453",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-5c1b8d9e8705d6fe",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:314",
+          "accessId": "access-11cf857c9995b797",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:332",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-65288f3b89b86fa0",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:290",
+          "accessId": "access-c0d7a91cfcf6bdb1",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:308",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-b353cc302c75b098",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:323",
+          "accessId": "access-c581a6aa8bb7f381",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:341",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         }
@@ -35445,7 +36587,9 @@
       "tablesTouched": [
         "table-compliance-pack-job",
         "table-refresh-token",
-        "table-user"
+        "table-user",
+        "table-licensee",
+        "table-organization"
       ],
       "commandsPerTable": [
         {
@@ -35462,6 +36606,18 @@
         },
         {
           "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
           "commands": [
             "SELECT"
           ]
@@ -35488,9 +36644,12 @@
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
         "access-13c0ee805fb91a65",
-        "access-1b8c4367f53c7c6e",
-        "access-409badc604c5c0a3",
-        "access-c945280a0500449f"
+        "access-c945280a0500449f",
+        "access-128de1be2875229d",
+        "access-b0c93453472b219c",
+        "access-db7c6640a5d1aa9b",
+        "access-0b1306f784a0e0a6",
+        "access-b702b3753145cc19"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -35504,32 +36663,52 @@
       "supportingEvidence": [
         {
           "accessId": "access-13c0ee805fb91a65",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:114",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
-        },
-        {
-          "accessId": "access-1b8c4367f53c7c6e",
-          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:81",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
-        },
-        {
-          "accessId": "access-409badc604c5c0a3",
-          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:102",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
         },
         {
           "accessId": "access-c945280a0500449f",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:114",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
+        },
+        {
+          "accessId": "access-128de1be2875229d",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-b0c93453472b219c",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-db7c6640a5d1aa9b",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-0b1306f784a0e0a6",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-b702b3753145cc19",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
         }
       ],
       "contextRequirementsSource": "human-reviewed",
       "commandRuleIds": [
         "command-compliance-pack-job-select-4ef0f20c1c1d",
+        "command-licensee-select-4ef0f20c1c1d",
+        "command-organization-select-4ef0f20c1c1d",
         "command-refresh-token-select-4ef0f20c1c1d",
         "command-user-select-4ef0f20c1c1d"
       ],
@@ -38119,7 +39298,8 @@
         "access-d9f7bc15e6834cd2",
         "access-de27fda974c2dfa1",
         "access-f32cf695726ce16e",
-        "access-ff0dabe66f28cd0e"
+        "access-ff0dabe66f28cd0e",
+        "access-1e6d2cdbf7729348"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -38250,6 +39430,12 @@
           "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:659",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.b03_claim_incident_email_delivery"
+        },
+        {
+          "accessId": "access-1e6d2cdbf7729348",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:699",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_complete_incident_email_delivery"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
@@ -38284,29 +39470,52 @@
     {
       "id": "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action",
       "name": "Apply Containment Action",
-      "entryPoint": "internal:applyContainmentAction",
+      "entryPoint": "internal:applyIrIncidentActionInTransaction",
       "executionSurface": "internal",
       "authenticationStage": "authenticated",
       "actorClasses": [
-        "licensee-admin",
-        "operator",
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/services/ir/incidentActionsService.ts"
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts",
+        "backend/src/controllers/irIncidentController.ts"
       ],
       "tablesTouched": [
-        "table-batch",
-        "table-incident",
+        "table-user",
         "table-licensee",
+        "table-batch",
         "table-qrcode",
+        "table-incident",
+        "table-incident-event",
         "table-refresh-token",
-        "table-user"
+        "table-qr-scan-log"
       ],
       "commandsPerTable": [
         {
+          "tableId": "table-user",
+          "commands": [
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
           "tableId": "table-batch",
           "commands": [
+            "UPDATE",
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
+          "commands": [
+            "SELECT",
             "UPDATE"
           ]
         },
@@ -38317,34 +39526,29 @@
           ]
         },
         {
-          "tableId": "table-licensee",
+          "tableId": "table-incident-event",
           "commands": [
-            "UPDATE"
-          ]
-        },
-        {
-          "tableId": "table-qrcode",
-          "commands": [
-            "UPDATE"
+            "INSERT"
           ]
         },
         {
           "tableId": "table-refresh-token",
           "commands": [
+            "SELECT",
             "UPDATE"
           ]
         },
         {
-          "tableId": "table-user",
+          "tableId": "table-qr-scan-log",
           "commands": [
-            "SELECT",
-            "UPDATE"
+            "SELECT"
           ]
         }
       ],
-      "tenantScopeRule": "unresolved; must be approved before implementation",
+      "tenantScopeRule": "Applies an allowlisted IR containment action only within the incident tenant and preserves scoped revocation and attributed events.",
       "contextRequirements": [
-        "transaction-local canonical actor context"
+        "live unscoped platform MFA session and bound incident tenant; every resource selector must match scope",
+        "ir-incident-action in the resource-bound C03 transaction, with platform MFA and audit attribution"
       ],
       "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
@@ -38355,18 +39559,19 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-02a11be8c7fb2048",
-        "access-3dbd15da467cc93e",
-        "access-4fc008473e7082c0",
-        "access-5472346c3502d0a5",
-        "access-5569c059e3c9ef96",
-        "access-66ba81fbe721f98c",
-        "access-6b64dbdb27336155",
-        "access-72600bc06f5749b7",
-        "access-741d93a89b527c07",
-        "access-801164758021e957",
-        "access-bfac864524d94c9e",
-        "access-f5381590f718e0cd"
+        "access-010a5d1a0034031e",
+        "access-0fe6b485925e5972",
+        "access-1a9814824c2c4c55",
+        "access-3bcf7fa2e3b7cfc3",
+        "access-3e980d6a62a76b61",
+        "access-7be787f241d40af6",
+        "access-80315f6587aee925",
+        "access-817e87d270ec94e7",
+        "access-8691ce7ad76b78e5",
+        "access-b224db9d7ad2e4b2",
+        "access-b46e595bd90720ec",
+        "access-f12b2d964cd796cd",
+        "access-fa710c5bdbd77e12"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -38379,96 +39584,105 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-02a11be8c7fb2048",
-          "source": "backend/src/services/ir/incidentActionsService.ts:209",
+          "accessId": "access-010a5d1a0034031e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-3dbd15da467cc93e",
-          "source": "backend/src/services/ir/incidentActionsService.ts:146",
+          "accessId": "access-0fe6b485925e5972",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-4fc008473e7082c0",
-          "source": "backend/src/services/ir/incidentActionsService.ts:273",
+          "accessId": "access-1a9814824c2c4c55",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-5472346c3502d0a5",
-          "source": "backend/src/services/ir/incidentActionsService.ts:125",
+          "accessId": "access-3bcf7fa2e3b7cfc3",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-5569c059e3c9ef96",
-          "source": "backend/src/services/ir/incidentActionsService.ts:258",
+          "accessId": "access-3e980d6a62a76b61",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-66ba81fbe721f98c",
-          "source": "backend/src/services/ir/incidentActionsService.ts:182",
+          "accessId": "access-7be787f241d40af6",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-6b64dbdb27336155",
-          "source": "backend/src/services/ir/incidentActionsService.ts:248",
+          "accessId": "access-80315f6587aee925",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-72600bc06f5749b7",
-          "source": "backend/src/services/ir/incidentActionsService.ts:164",
+          "accessId": "access-817e87d270ec94e7",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-741d93a89b527c07",
-          "source": "backend/src/services/ir/incidentActionsService.ts:104",
+          "accessId": "access-8691ce7ad76b78e5",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-801164758021e957",
-          "source": "backend/src/services/ir/incidentActionsService.ts:43",
+          "accessId": "access-b224db9d7ad2e4b2",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-bfac864524d94c9e",
-          "source": "backend/src/services/ir/incidentActionsService.ts:188",
+          "accessId": "access-b46e595bd90720ec",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-f5381590f718e0cd",
-          "source": "backend/src/services/ir/incidentActionsService.ts:240",
+          "accessId": "access-f12b2d964cd796cd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
+        },
+        {
+          "accessId": "access-fa710c5bdbd77e12",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
+        "command-batch-select-0c71149cc376",
         "command-batch-update-0c71149cc376",
+        "command-incident-event-insert-0c71149cc376",
         "command-incident-select-0c71149cc376",
+        "command-licensee-select-0c71149cc376",
         "command-licensee-update-0c71149cc376",
+        "command-qr-scan-log-select-0c71149cc376",
+        "command-qrcode-select-0c71149cc376",
         "command-qrcode-update-0c71149cc376",
+        "command-refresh-token-select-0c71149cc376",
         "command-refresh-token-update-0c71149cc376",
         "command-user-select-0c71149cc376",
         "command-user-update-0c71149cc376"
       ],
       "commandActorClasses": [
-        "licensee-admin",
-        "operator",
         "platform-admin"
       ],
       "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
+        "mfa-verified"
       ],
       "runtimeIdentities": [
         "identity-authenticated-app"
@@ -43911,7 +45125,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-3e1f55c2432bf0ed",
+        "access-f70a284410cb7e9e",
         "access-85f45430d135a263"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
@@ -43925,8 +45139,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-3e1f55c2432bf0ed",
-          "source": "backend/src/services/printerAgentSessionService.ts:471",
+          "accessId": "access-f70a284410cb7e9e",
+          "source": "backend/src/services/printerAgentSessionService.ts:484",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
@@ -43989,7 +45203,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-85c57f57b2d46e1a"
+        "access-f003a93f31fe0ac8"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44002,8 +45216,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-85c57f57b2d46e1a",
-          "source": "backend/src/services/printerConnectionService.ts:632",
+          "accessId": "access-f003a93f31fe0ac8",
+          "source": "backend/src/services/printerConnectionService.ts:669",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -44059,7 +45273,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-e170a16552943d69"
+        "access-8a830016cd99d67d"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44072,8 +45286,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-e170a16552943d69",
-          "source": "backend/src/services/printerConnectionService.ts:653",
+          "accessId": "access-8a830016cd99d67d",
+          "source": "backend/src/services/printerConnectionService.ts:694",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -44138,14 +45352,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1c6690aa24a9ce5f",
-        "access-214e9d1d4943afa0",
-        "access-256d1bcb8b5a7d2e",
-        "access-638a69824b68d5b9",
-        "access-84af7ae2863fee02",
-        "access-9d6f175b717f1db9",
-        "access-dfb8465c2d570cf7",
-        "access-ecdd9fd06d0dd041"
+        "access-bcf18dbf336b135c",
+        "access-844a314d89cad866",
+        "access-33da51dbd7b5822a",
+        "access-0feeb63a83a92f94",
+        "access-d2fffffeb208228e",
+        "access-58c11f9020474e4a",
+        "access-0a13e857b3cad077",
+        "access-c80a5d9f868199ce"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44158,50 +45372,50 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1c6690aa24a9ce5f",
-          "source": "backend/src/services/printerConnectionService.ts:918",
+          "accessId": "access-bcf18dbf336b135c",
+          "source": "backend/src/services/printerConnectionService.ts:970",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-214e9d1d4943afa0",
-          "source": "backend/src/services/printerConnectionService.ts:859",
+          "accessId": "access-844a314d89cad866",
+          "source": "backend/src/services/printerConnectionService.ts:911",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-256d1bcb8b5a7d2e",
-          "source": "backend/src/services/printerConnectionService.ts:1141",
+          "accessId": "access-33da51dbd7b5822a",
+          "source": "backend/src/services/printerConnectionService.ts:1196",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-638a69824b68d5b9",
-          "source": "backend/src/services/printerConnectionService.ts:887",
+          "accessId": "access-0feeb63a83a92f94",
+          "source": "backend/src/services/printerConnectionService.ts:939",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-84af7ae2863fee02",
-          "source": "backend/src/services/printerConnectionService.ts:1108",
+          "accessId": "access-d2fffffeb208228e",
+          "source": "backend/src/services/printerConnectionService.ts:1160",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
-          "accessId": "access-9d6f175b717f1db9",
-          "source": "backend/src/services/printerConnectionService.ts:1048",
+          "accessId": "access-58c11f9020474e4a",
+          "source": "backend/src/services/printerConnectionService.ts:1100",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-dfb8465c2d570cf7",
-          "source": "backend/src/services/printerConnectionService.ts:849",
+          "accessId": "access-0a13e857b3cad077",
+          "source": "backend/src/services/printerConnectionService.ts:901",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-ecdd9fd06d0dd041",
-          "source": "backend/src/services/printerConnectionService.ts:1072",
+          "accessId": "access-c80a5d9f868199ce",
+          "source": "backend/src/services/printerConnectionService.ts:1124",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         }
@@ -44505,9 +45719,9 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1345ca58c8339d67",
-        "access-b490c64d93d22b40",
-        "access-b9fc2c1ca7ecb04b"
+        "access-c06f0dfefc1d299e",
+        "access-16bcb3bbc4c3d535",
+        "access-a89a63bb7d651922"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -44520,20 +45734,20 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1345ca58c8339d67",
-          "source": "backend/src/services/printerRegistryService.ts:405",
+          "accessId": "access-c06f0dfefc1d299e",
+          "source": "backend/src/services/printerRegistryService.ts:450",
           "registration": "reachable-from-registered-entrypoint",
           "method": "upsert"
         },
         {
-          "accessId": "access-b490c64d93d22b40",
-          "source": "backend/src/services/printerRegistryService.ts:459",
+          "accessId": "access-16bcb3bbc4c3d535",
+          "source": "backend/src/services/printerRegistryService.ts:504",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-b9fc2c1ca7ecb04b",
-          "source": "backend/src/services/printerRegistryService.ts:400",
+          "accessId": "access-a89a63bb7d651922",
+          "source": "backend/src/services/printerRegistryService.ts:440",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -45392,23 +46606,53 @@
     {
       "id": "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting",
       "name": "List Scan Logs For Reporting",
-      "entryPoint": "internal:listScanLogsForReporting",
+      "entryPoint": "internal:readScanLogs",
       "executionSurface": "internal",
       "authenticationStage": "authenticated",
       "actorClasses": [
         "authenticated-user"
       ],
       "canonicalSourceFiles": [
-        "backend/src/services/scanLogReportingService.ts"
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/controllers/qrLogController.ts"
       ],
       "tablesTouched": [
+        "table-refresh-token",
+        "table-organization",
         "table-batch",
+        "table-user",
+        "table-qrcode",
         "table-licensee",
-        "table-qrcode"
+        "table-manufacturer-licensee-link",
+        "table-qr-scan-log"
       ],
       "commandsPerTable": [
         {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
           "tableId": "table-batch",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
           "commands": [
             "SELECT"
           ]
@@ -45420,15 +46664,22 @@
           ]
         },
         {
-          "tableId": "table-qrcode",
+          "tableId": "table-manufacturer-licensee-link",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qr-scan-log",
           "commands": [
             "SELECT"
           ]
         }
       ],
-      "tenantScopeRule": "unresolved; must be approved before implementation",
+      "tenantScopeRule": "Returns a bounded scan page and count scoped to the live actor and applicable manufacturer batches.",
       "contextRequirements": [
-        "transaction-local canonical actor context"
+        "live B03 actor and requested tenant where authorized",
+        "scan-log-read in the B03 authenticated transaction with canonical manufacturer or tenant filtering"
       ],
       "authorizationBoundaryType": "unresolved",
       "expectedAllowedScenarios": [
@@ -45439,10 +46690,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-1593ccd14dca4f7d",
-        "access-288c40a9872c7800",
-        "access-2c27149d5ae8c691",
-        "access-32f8cc060d33e85c"
+        "access-373d25eaabeb4224",
+        "access-7d75631bee5b0c4f",
+        "access-9388fff3506263c7",
+        "access-a723aebb15a65687",
+        "access-ca77bfc3d8bdc906",
+        "access-d64b5f118a2b222f",
+        "access-ee4ce89e1d2ddb3c",
+        "access-fa60a437a17cfe51"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -45455,35 +46710,64 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-1593ccd14dca4f7d",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-373d25eaabeb4224",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-288c40a9872c7800",
-          "source": "backend/src/services/scanLogReportingService.ts:233",
+          "accessId": "access-7d75631bee5b0c4f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-2c27149d5ae8c691",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-9388fff3506263c7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-32f8cc060d33e85c",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-a723aebb15a65687",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-ca77bfc3d8bdc906",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-d64b5f118a2b222f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-ee4ce89e1d2ddb3c",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-fa60a437a17cfe51",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
         "command-batch-select-54c31d8e3c1b",
         "command-licensee-select-54c31d8e3c1b",
-        "command-qrcode-select-54c31d8e3c1b"
+        "command-manufacturer-licensee-link-select-54c31d8e3c1b",
+        "command-organization-select-54c31d8e3c1b",
+        "command-qr-scan-log-select-54c31d8e3c1b",
+        "command-qrcode-select-54c31d8e3c1b",
+        "command-refresh-token-select-54c31d8e3c1b",
+        "command-user-select-54c31d8e3c1b"
       ],
       "commandActorClasses": [
         "authenticated-user"
@@ -45590,14 +46874,57 @@
         "platform-admin"
       ],
       "canonicalSourceFiles": [
-        "backend/src/services/soarService.ts"
+        "backend/src/services/soarService.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "tablesTouched": [
-        "table-incident"
+        "table-incident",
+        "table-licensee",
+        "table-batch",
+        "table-refresh-token",
+        "table-organization",
+        "table-qrcode",
+        "table-user"
       ],
       "commandsPerTable": [
         {
           "tableId": "table-incident",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-licensee",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-batch",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-refresh-token",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-organization",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-qrcode",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
+          "tableId": "table-user",
           "commands": [
             "SELECT"
           ]
@@ -45616,9 +46943,13 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-937c9ab6ba2997db",
-        "access-9fb6dc4e34c34660",
-        "access-f64a34e0f6af33b9"
+        "access-e3425c994d278f22",
+        "access-3ba125adb76a81bc",
+        "access-5d3061712aee9362",
+        "access-a5def21c17291eb0",
+        "access-ab03936150c0aa88",
+        "access-ad8942231e74aa84",
+        "access-b09361551288f4ca"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -45631,27 +46962,57 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-937c9ab6ba2997db",
-          "source": "backend/src/services/soarService.ts:90",
+          "accessId": "access-e3425c994d278f22",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         },
         {
-          "accessId": "access-9fb6dc4e34c34660",
-          "source": "backend/src/services/soarService.ts:32",
+          "accessId": "access-3ba125adb76a81bc",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         },
         {
-          "accessId": "access-f64a34e0f6af33b9",
-          "source": "backend/src/services/soarService.ts:115",
+          "accessId": "access-5d3061712aee9362",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-a5def21c17291eb0",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-ab03936150c0aa88",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-ad8942231e74aa84",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-b09361551288f4ca",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         }
       ],
       "contextRequirementsSource": "generated-conservative",
       "commandRuleIds": [
-        "command-incident-select-33bbab7a0533"
+        "command-batch-select-33bbab7a0533",
+        "command-incident-select-33bbab7a0533",
+        "command-licensee-select-33bbab7a0533",
+        "command-organization-select-33bbab7a0533",
+        "command-qrcode-select-33bbab7a0533",
+        "command-refresh-token-select-33bbab7a0533",
+        "command-user-select-33bbab7a0533"
       ],
       "commandActorClasses": [
         "licensee-admin",

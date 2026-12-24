@@ -154,7 +154,18 @@ export const writeJson = (file, value) => {
 };
 export const rel = (file) => path.relative(repoRoot, file).split(path.sep).join("/");
 export const slug = (value) => value.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
-export const workflowIdFor = (workflow) => `workflow-${slug(`${workflow.executionSurface}:${workflow.sourceFile}:${workflow.function}`)}`;
+// 01004ae30 replaced these registered services with capability-bound repositories.
+// Keep their partition IDs. This does not register any access or command.
+const relocatedWorkflowIds = new Map([
+  ["internal:backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:applyIrIncidentActionInTransaction",
+    "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action"],
+  ["internal:backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:readScanLogs",
+    "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting"],
+]);
+export const workflowIdFor = (workflow) => {
+  const key = canonicalWorkflowKey(workflow);
+  return relocatedWorkflowIds.get(key) ?? `workflow-${slug(key)}`;
+};
 export const hashId = (prefix, value) => `${prefix}-${crypto.createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
 
 const stripComments = (value) => value.replace(/\/\/.*$/gm, "");
@@ -836,7 +847,7 @@ export const writeTableOwnershipReview = (tableManifest, graph) => {
 
 const ROUTE_GUARDS = ["authenticate", "requirePlatformAdmin", "requireLicenseeAdmin", "requireAnyAdmin", "requireManufacturer", "requireRecentAdminMfa", "requireRecentSensitiveAuth", "requireCustomerVerifyAuth", "optionalCustomerVerifyAuth", "enforceTenantIsolation", "requireCsrf"];
 let routeEvidenceByHandler;
-const routeEvidenceFor = (functionName) => {
+export const routeEvidenceFor = (functionName) => {
   if (!routeEvidenceByHandler) {
     const ts = require("typescript");
     routeEvidenceByHandler = new Map();

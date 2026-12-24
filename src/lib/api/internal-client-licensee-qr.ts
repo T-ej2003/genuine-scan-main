@@ -57,15 +57,6 @@ export const createLicenseeQrApi = (core: ApiClientCore) => ({
     });
   },
 
-  async exportLicenseesCsv() {
-    const headers: Record<string, string> = {};
-    if (core.getToken()) headers["Authorization"] = `Bearer ${core.getToken()}`;
-
-    const response = await fetch(`${BASE_URL}/licensees/export`, { headers, credentials: "include" });
-    if (!response.ok) throw new Error(`Export failed: HTTP ${response.status}`);
-    return response.blob();
-  },
-
   async allocateQRRange(payload: { licenseeId: string; startNumber: number; endNumber: number }) {
     return core.request("/qr/ranges/allocate", { method: "POST", body: JSON.stringify(payload) });
   },

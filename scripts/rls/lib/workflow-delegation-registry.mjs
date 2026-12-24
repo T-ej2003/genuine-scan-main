@@ -82,11 +82,19 @@ export const WORKFLOW_DELEGATIONS = Object.freeze([
     ["markAllNotificationsRead", "internal", "backend/src/services/notificationService.ts", "markAllNotificationsRead"],
     ["resolveIncidentNotificationScope", "internal", "backend/src/services/notificationService.ts", "notifyIncidentLifecycle"],
     ["claimIncidentEmailDelivery", "internal", "backend/src/services/incidentEmailService.ts", "sendIncidentEmail"],
+    ["acknowledgePolicyAlert", "http", "backend/src/controllers/tracePolicyController.ts", "acknowledgePolicyAlertController"],
+    ["listPolicyAlerts", "http", "backend/src/controllers/tracePolicyController.ts", "getPolicyAlertsController"],
+    ["patchSecurityPolicy", "http", "backend/src/controllers/tracePolicyController.ts", "updatePolicyConfigController"],
+    ["readBatchSla", "internal", "backend/src/services/analyticsService.ts", "getBatchSlaAnalytics"],
+    ["createAuthenticatedSupportIssueReport", "http", "backend/src/controllers/supportIssueController.ts", "createSupportIssueReport"],
+    ["listAuthenticatedSupportIssueReports", "http", "backend/src/controllers/supportIssueController.ts", "listSupportIssueReports"],
+    ["respondToAuthenticatedSupportIssueReport", "http", "backend/src/controllers/supportIssueController.ts", "respondToSupportIssueReport"],
+    ["getAuthenticatedSupportIssueScreenshot", "http", "backend/src/controllers/supportIssueController.ts", "serveSupportIssueScreenshot"],
     ["completeIncidentEmailDelivery", "internal", "backend/src/services/incidentEmailService.ts", "sendIncidentEmail"],
   ].map(([functionName, executionSurface, sourceFile, canonicalFunction]) => ({
     delegated: { executionSurface: "internal", sourceFile: "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts", function: functionName },
     canonical: { executionSurface, sourceFile, function: canonicalFunction },
-    reason: "The registered notification or incident-email workflow owns the operation; B03 supplies its exact authenticated SQL capability.",
+    reason: "The registered authenticated controller or service owns the operation; B03 supplies its exact authenticated SQL capability.",
   })),
   {
     delegated: { executionSurface: "worker", sourceFile: "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts", function: "readAttentionQueueProjection" },
@@ -198,6 +206,15 @@ export const WORKFLOW_DELEGATIONS = Object.freeze([
     canonical: { executionSurface: "scheduled", sourceFile: "backend/src/services/compliancePackService.ts", function: "startCompliancePackScheduler" },
     reason: "The resource wrapper's only named SQL access revalidates compliance-pack job scope; it is implementation evidence for the registered scheduled compliance lifecycle, not a separate workflow.",
   },
+  ...[
+    ["createIrIncidentInTransaction", "http", "backend/src/controllers/irIncidentController.ts", "createIrIncident"],
+    ["reviewIrCustomerTrustInTransaction", "http", "backend/src/controllers/irIncidentController.ts", "reviewIrIncidentCustomerTrust"],
+    ["planIrAutoContainmentInTransaction", "internal", "backend/src/services/soarService.ts", "runIncidentAutoContainment"],
+  ].map(([functionName, executionSurface, sourceFile, canonicalFunction]) => ({
+    delegated: { executionSurface: "internal", sourceFile: "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts", function: functionName },
+    canonical: { executionSurface, sourceFile, function: canonicalFunction },
+    reason: "The C03 repository executes the caller's incident operation inside its existing attributed actor transaction.",
+  })),
   {
     delegated: { executionSurface: "internal", sourceFile: "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts", function: "loadIncidentEvidenceFileInTransaction" },
     canonical: { executionSurface: "http", sourceFile: "backend/src/controllers/incidentController.ts", function: "serveIncidentEvidenceFile" },

@@ -27,8 +27,8 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-c689b1a6597cffa6",
-          "source": "scripts/run-system-integration.mjs:312",
+          "accessId": "access-31de2743c2f2d7fd",
+          "source": "scripts/run-system-integration.mjs:321",
           "registration": "registered-entrypoint",
           "method": "findFirst"
         }
@@ -816,23 +816,102 @@
       "entryPoint": "http:createIrIncident",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/irIncidentController.ts"
+        "backend/src/controllers/irIncidentController.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "registeredRoots": [
         "http:createIrIncident"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-87967423ff70ee6b",
-          "source": "backend/src/controllers/irIncidentController.ts:248",
+          "accessId": "access-2db0674c99ea58c1",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "create"
+          "method": "$function:app_rls.c03_create_ir_incident"
         },
         {
-          "accessId": "access-faf10e66d535b357",
-          "source": "backend/src/controllers/irIncidentController.ts:234",
+          "accessId": "access-db34340739ba2a5e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-09e1db0aa1a81352",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-18f35c61fff716e8",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-439b4d458960dd1d",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-6967ec1dc36e4397",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-6fd092ace96fd2ed",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-7b031afb9c4bdae4",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-98fdbdc89619b05c",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-9fdc84724cdfe840",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-a879eac0d227f16b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-b5761c8990a546dd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-bd5a5a25dc5ebff1",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-bd96c5dd68984bef",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
+        },
+        {
+          "accessId": "access-ff0464e868171648",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:119",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_create_ir_incident"
         }
       ],
       "implementationFamilyId": null,
@@ -970,17 +1049,60 @@
       "entryPoint": "http:reviewIrIncidentCustomerTrust",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/irIncidentController.ts"
+        "backend/src/controllers/irIncidentController.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "registeredRoots": [
         "http:reviewIrIncidentCustomerTrust"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-392ebb0ed70a18d2",
-          "source": "backend/src/controllers/irIncidentController.ts:573",
+          "accessId": "access-d531aa0462f3288b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-06c4083947b50364",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-0f42098c2c352941",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-145c2d73cef436de",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-8c8577e28e48a87b",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-c678c324b018b913",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-e2b4f8e34678d9d3",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
+        },
+        {
+          "accessId": "access-eb5d26bc2640b23e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:111",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_review_ir_customer_trust"
         }
       ],
       "implementationFamilyId": null,
@@ -1484,6 +1606,12 @@
           "source": "backend/src/rls-waves/session-c/c01/administrationRepository.ts:48",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.session_c_create_user"
+        },
+        {
+          "accessId": "access-90636ca83ac7fb7f",
+          "source": "backend/src/rls-waves/session-c/c01/administrationRepository.ts:46",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.session_c_delete_licensee"
         }
       ],
       "implementationFamilyId": null,
@@ -2115,7 +2243,8 @@
       "entryPoint": "http:createSupportIssueReport",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:createSupportIssueReport"
@@ -2126,6 +2255,12 @@
           "source": "backend/src/controllers/supportIssueController.ts:110",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
+        },
+        {
+          "accessId": "access-bd833a5f8917be8b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:829",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_create_support_issue_report"
         }
       ],
       "implementationFamilyId": null,
@@ -2141,23 +2276,48 @@
       "entryPoint": "http:listSupportIssueReports",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:listSupportIssueReports"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-b27005db50abb06d",
-          "source": "backend/src/controllers/supportIssueController.ts:216",
+          "accessId": "access-2c65b8b440797cd5",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.b03_list_support_issue_reports"
         },
         {
-          "accessId": "access-e0955bfa0dbaae31",
-          "source": "backend/src/controllers/supportIssueController.ts:205",
+          "accessId": "access-2d06a3d861a7f5f6",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-6f4f11c07fe59503",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-717e090d01866cd4",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-79b17a49c59c0db5",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
+        },
+        {
+          "accessId": "access-e53384367629b96a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:857",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_support_issue_reports"
         }
       ],
       "implementationFamilyId": null,
@@ -2173,23 +2333,66 @@
       "entryPoint": "http:respondToSupportIssueReport",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:respondToSupportIssueReport"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-0482ebfd5f0eb360",
-          "source": "backend/src/controllers/supportIssueController.ts:260",
+          "accessId": "access-17ecd7b7e31e3970",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.b03_respond_support_issue_report"
         },
         {
-          "accessId": "access-307f979ee589d353",
-          "source": "backend/src/controllers/supportIssueController.ts:285",
+          "accessId": "access-18c4d589e90015fa",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-4de253161be05398",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-6070a37ebaf95cd9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-79bf3e2e94792df9",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-8ca6e76854c4e09a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-a2fd8b529a077389",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-b2390ec1ec1f469e",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
+        },
+        {
+          "accessId": "access-e7cfbda7a5dd01d0",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:898",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_respond_support_issue_report"
         }
       ],
       "implementationFamilyId": null,
@@ -2205,17 +2408,48 @@
       "entryPoint": "http:serveSupportIssueScreenshot",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/supportIssueController.ts"
+        "backend/src/controllers/supportIssueController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:serveSupportIssueScreenshot"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-2a247ecabf1fc5e2",
-          "source": "backend/src/controllers/supportIssueController.ts:378",
+          "accessId": "access-7d09000489b96cf1",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findFirst"
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-48541ed820ca9772",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-5961d815acd724ee",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-5969d7ff13919566",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-85ce015c3393b674",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
+        },
+        {
+          "accessId": "access-90264eb1785ea00f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:878",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_support_issue_screenshot_access"
         }
       ],
       "implementationFamilyId": null,
@@ -2231,23 +2465,60 @@
       "entryPoint": "http:acknowledgePolicyAlertController",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:acknowledgePolicyAlertController"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-3600d8039296e7ac",
-          "source": "backend/src/controllers/tracePolicyController.ts:318",
+          "accessId": "access-2c670787abe259b1",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
         },
         {
-          "accessId": "access-77f8da454fc3882d",
-          "source": "backend/src/controllers/tracePolicyController.ts:307",
+          "accessId": "access-93ed37e7164f2a7d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findFirst"
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-01ba9f6dd3b8eb14",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-6551eeb2012e80e2",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-88787518c0bae6b0",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-c158b9736c55163d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-e137dc92aa798cef",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
+        },
+        {
+          "accessId": "access-f753e8fa3333cb70",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:718",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_acknowledge_policy_alert"
         }
       ],
       "implementationFamilyId": null,
@@ -2263,23 +2534,54 @@
       "entryPoint": "http:getPolicyAlertsController",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:getPolicyAlertsController"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-9aba912d4d4e84ac",
-          "source": "backend/src/controllers/tracePolicyController.ts:278",
+          "accessId": "access-70eb164a6751b4c8",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.b03_list_policy_alerts"
         },
         {
-          "accessId": "access-cda286a36221c918",
-          "source": "backend/src/controllers/tracePolicyController.ts:266",
+          "accessId": "access-3c7b80295e09709a",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-6f9920154b7b11ba",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-78071a591674e767",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-9c9e82d872376b37",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-a0e2fb900f4c78da",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
+        },
+        {
+          "accessId": "access-bdc5e8c113be9316",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:790",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_policy_alerts"
         }
       ],
       "implementationFamilyId": null,
@@ -2295,17 +2597,60 @@
       "entryPoint": "http:updatePolicyConfigController",
       "executionSurface": "http",
       "canonicalSourceFiles": [
-        "backend/src/controllers/tracePolicyController.ts"
+        "backend/src/controllers/tracePolicyController.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "http:updatePolicyConfigController"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-cc65fa8e36dcd281",
-          "source": "backend/src/controllers/tracePolicyController.ts:215",
+          "accessId": "access-57fd8988206fa179",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "upsert"
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-e4133139ac9a61b7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-1ce9b127ceca3968",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-22741707da8f159b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-450aa3dad2d92536",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-5c9b47874f551e3b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-7a3cd2a535406768",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
+        },
+        {
+          "accessId": "access-d82d91c66e72b92f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:731",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_patch_security_policy"
         }
       ],
       "implementationFamilyId": null,
@@ -2654,6 +2999,42 @@
           "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-0e97a5d360f0a596",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-1d2587d7f9a4f6dc",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
+        },
+        {
+          "accessId": "access-78a4b9f22d494acf",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-b03d80f0e17c613f",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
+        },
+        {
+          "accessId": "access-6837abfd2c5a44dc",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:331",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_raw_qr"
+        },
+        {
+          "accessId": "access-58fe30217f3c2e10",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:385",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.verify_signed_qr"
         }
       ],
       "implementationFamilyId": null,
@@ -6538,13 +6919,19 @@
       "productionAccessPath": [
         {
           "accessId": "access-441bf08765b322cd",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:748",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.track_support_status"
         },
         {
           "accessId": "access-62acd70c1bd0076a",
-          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:748",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_public.track_support_status"
+        },
+        {
+          "accessId": "access-297bfdda3e0610e3",
+          "source": "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts:753",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_public.track_support_status"
         }
@@ -7527,6 +7914,24 @@
           "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-3c09cf432fd3cef5",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-63f728d8cb75c8d7",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
+        },
+        {
+          "accessId": "access-6ddd08cf17eb9134",
+          "source": "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts:90",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.qr_read_codes"
         }
       ],
       "implementationFamilyId": null,
@@ -7772,6 +8177,24 @@
         },
         {
           "accessId": "access-fffb5928f66625bf",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-0be85254c9485929",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-8077830e90e2a306",
+          "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_approve_sensitive_action_approval"
+        },
+        {
+          "accessId": "access-b3d28f9fa624fb6c",
           "source": "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts:56",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_approve_sensitive_action_approval"
@@ -8189,6 +8612,12 @@
           "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:91",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_build_incident_evidence_audit_snapshot"
+        },
+        {
+          "accessId": "access-d3420a674842fb25",
+          "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:91",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_build_incident_evidence_audit_snapshot"
         }
       ],
       "implementationFamilyId": null,
@@ -8290,6 +8719,12 @@
         },
         {
           "accessId": "access-fd2b99c0897091dc",
+          "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:77",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_run_retention_lifecycle"
+        },
+        {
+          "accessId": "access-c920f3f305f432aa",
           "source": "backend/src/rls-waves/session-c/c03/c03GovernanceRepository.ts:77",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_run_retention_lifecycle"
@@ -8742,31 +9177,61 @@
       "productionAccessPath": [
         {
           "accessId": "access-19e28c33d90cf0fb",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-308c636394d5be01",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-b94b75e3fcb80377",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-c1b905f768a3d8f6",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         },
         {
           "accessId": "access-eb8da1a55384358a",
-          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:107",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-017bfb7443410bba",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-652feecb35872c6e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-77874f1904ec2ed7",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-b5b468a3984b3e78",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_incidents"
+        },
+        {
+          "accessId": "access-e835473ddfd472dd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:153",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_list_incidents"
         }
@@ -9332,23 +9797,60 @@
       "entryPoint": "internal:getBatchSlaAnalytics",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/services/analyticsService.ts"
+        "backend/src/services/analyticsService.ts",
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "registeredRoots": [
         "internal:getBatchSlaAnalytics"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-99e3b8933338c76d",
-          "source": "backend/src/services/analyticsService.ts:115",
+          "accessId": "access-21eb1dd3f4c36954",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.b03_read_batch_sla"
         },
         {
-          "accessId": "access-deea06678640d2be",
-          "source": "backend/src/services/analyticsService.ts:148",
+          "accessId": "access-a9e319451c2db13b",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "groupBy"
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-0644acd641263801",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-077c8619360a011d",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-0bcdc0dd0fbd49f6",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-3db2d83d2ff3f02c",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-b8c1d3a575f5e963",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
+        },
+        {
+          "accessId": "access-c9ce09d6f908ffff",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:742",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_read_batch_sla"
         }
       ],
       "implementationFamilyId": null,
@@ -9555,8 +10057,8 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-7728b98c277fd744",
-          "source": "backend/src/services/auditService.ts:290",
+          "accessId": "access-c61d34a9c206f8f5",
+          "source": "backend/src/services/auditService.ts:317",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -11645,14 +12147,14 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-0ca4b01a236de737",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:191",
+          "accessId": "access-81b2d8de2d0cad57",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:208",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
         {
-          "accessId": "access-4fad32b5220cc270",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:206",
+          "accessId": "access-444fdd814e3972e5",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:223",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -11663,8 +12165,8 @@
           "method": "findFirst"
         },
         {
-          "accessId": "access-7d90d5313d04867a",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:184",
+          "accessId": "access-486460e58c28111f",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:201",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         },
@@ -11675,8 +12177,8 @@
           "method": "findUnique"
         },
         {
-          "accessId": "access-c19f00a82798ca0b",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:185",
+          "accessId": "access-2a894ac42a722e41",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:202",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
         }
@@ -11701,26 +12203,26 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-1351a5d14c10bbb0",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:264",
+          "accessId": "access-817cdec5d8899453",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:281",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-5c1b8d9e8705d6fe",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:314",
+          "accessId": "access-11cf857c9995b797",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:332",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-65288f3b89b86fa0",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:290",
+          "accessId": "access-c0d7a91cfcf6bdb1",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:308",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-b353cc302c75b098",
-          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:323",
+          "accessId": "access-c581a6aa8bb7f381",
+          "source": "backend/src/services/batchPrintLifecycleReconciliationService.ts:341",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         }
@@ -11864,27 +12366,45 @@
       "productionAccessPath": [
         {
           "accessId": "access-13c0ee805fb91a65",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:114",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
-        },
-        {
-          "accessId": "access-1b8c4367f53c7c6e",
-          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:81",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
-        },
-        {
-          "accessId": "access-409badc604c5c0a3",
-          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:102",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
         },
         {
           "accessId": "access-c945280a0500449f",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:114",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
+        },
+        {
+          "accessId": "access-128de1be2875229d",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-b0c93453472b219c",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-db7c6640a5d1aa9b",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-0b1306f784a0e0a6",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
+        },
+        {
+          "accessId": "access-b702b3753145cc19",
+          "source": "backend/src/rls-waves/session-c/c03/c03CompliancePackRepository.ts:80",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_list_compliance_pack_jobs"
         }
       ],
       "implementationFamilyId": null,
@@ -12734,6 +13254,12 @@
           "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:659",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.b03_claim_incident_email_delivery"
+        },
+        {
+          "accessId": "access-1e6d2cdbf7729348",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:699",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_complete_incident_email_delivery"
         }
       ],
       "implementationFamilyId": null,
@@ -12746,86 +13272,93 @@
       "workflowId": "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action",
       "sessionId": "session-c",
       "waveId": "c-03-governance-policies-incidents-compliance",
-      "entryPoint": "internal:applyContainmentAction",
+      "entryPoint": "internal:applyIrIncidentActionInTransaction",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/services/ir/incidentActionsService.ts"
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts",
+        "backend/src/controllers/irIncidentController.ts"
       ],
       "registeredRoots": [
-        "internal:applyContainmentAction"
+        "internal:applyIrIncidentActionInTransaction"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-02a11be8c7fb2048",
-          "source": "backend/src/services/ir/incidentActionsService.ts:209",
+          "accessId": "access-010a5d1a0034031e",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-3dbd15da467cc93e",
-          "source": "backend/src/services/ir/incidentActionsService.ts:146",
+          "accessId": "access-0fe6b485925e5972",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-4fc008473e7082c0",
-          "source": "backend/src/services/ir/incidentActionsService.ts:273",
+          "accessId": "access-1a9814824c2c4c55",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-5472346c3502d0a5",
-          "source": "backend/src/services/ir/incidentActionsService.ts:125",
+          "accessId": "access-3bcf7fa2e3b7cfc3",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-5569c059e3c9ef96",
-          "source": "backend/src/services/ir/incidentActionsService.ts:258",
+          "accessId": "access-3e980d6a62a76b61",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-66ba81fbe721f98c",
-          "source": "backend/src/services/ir/incidentActionsService.ts:182",
+          "accessId": "access-7be787f241d40af6",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-6b64dbdb27336155",
-          "source": "backend/src/services/ir/incidentActionsService.ts:248",
+          "accessId": "access-80315f6587aee925",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-72600bc06f5749b7",
-          "source": "backend/src/services/ir/incidentActionsService.ts:164",
+          "accessId": "access-817e87d270ec94e7",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-741d93a89b527c07",
-          "source": "backend/src/services/ir/incidentActionsService.ts:104",
+          "accessId": "access-8691ce7ad76b78e5",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "update"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-801164758021e957",
-          "source": "backend/src/services/ir/incidentActionsService.ts:43",
+          "accessId": "access-b224db9d7ad2e4b2",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-bfac864524d94c9e",
-          "source": "backend/src/services/ir/incidentActionsService.ts:188",
+          "accessId": "access-b46e595bd90720ec",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "updateMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         },
         {
-          "accessId": "access-f5381590f718e0cd",
-          "source": "backend/src/services/ir/incidentActionsService.ts:240",
+          "accessId": "access-f12b2d964cd796cd",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
+        },
+        {
+          "accessId": "access-fa710c5bdbd77e12",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:100",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_apply_ir_incident_action"
         }
       ],
       "implementationFamilyId": null,
@@ -14976,8 +15509,8 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-3e1f55c2432bf0ed",
-          "source": "backend/src/services/printerAgentSessionService.ts:471",
+          "accessId": "access-f70a284410cb7e9e",
+          "source": "backend/src/services/printerAgentSessionService.ts:484",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
@@ -15008,8 +15541,8 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-85c57f57b2d46e1a",
-          "source": "backend/src/services/printerConnectionService.ts:632",
+          "accessId": "access-f003a93f31fe0ac8",
+          "source": "backend/src/services/printerConnectionService.ts:669",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -15034,8 +15567,8 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-e170a16552943d69",
-          "source": "backend/src/services/printerConnectionService.ts:653",
+          "accessId": "access-8a830016cd99d67d",
+          "source": "backend/src/services/printerConnectionService.ts:694",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         }
@@ -15060,50 +15593,50 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-1c6690aa24a9ce5f",
-          "source": "backend/src/services/printerConnectionService.ts:918",
+          "accessId": "access-bcf18dbf336b135c",
+          "source": "backend/src/services/printerConnectionService.ts:970",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-214e9d1d4943afa0",
-          "source": "backend/src/services/printerConnectionService.ts:859",
+          "accessId": "access-844a314d89cad866",
+          "source": "backend/src/services/printerConnectionService.ts:911",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findFirst"
         },
         {
-          "accessId": "access-256d1bcb8b5a7d2e",
-          "source": "backend/src/services/printerConnectionService.ts:1141",
+          "accessId": "access-33da51dbd7b5822a",
+          "source": "backend/src/services/printerConnectionService.ts:1196",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-638a69824b68d5b9",
-          "source": "backend/src/services/printerConnectionService.ts:887",
+          "accessId": "access-0feeb63a83a92f94",
+          "source": "backend/src/services/printerConnectionService.ts:939",
           "registration": "reachable-from-registered-entrypoint",
           "method": "create"
         },
         {
-          "accessId": "access-84af7ae2863fee02",
-          "source": "backend/src/services/printerConnectionService.ts:1108",
+          "accessId": "access-d2fffffeb208228e",
+          "source": "backend/src/services/printerConnectionService.ts:1160",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
-          "accessId": "access-9d6f175b717f1db9",
-          "source": "backend/src/services/printerConnectionService.ts:1048",
+          "accessId": "access-58c11f9020474e4a",
+          "source": "backend/src/services/printerConnectionService.ts:1100",
           "registration": "reachable-from-registered-entrypoint",
           "method": "update"
         },
         {
-          "accessId": "access-dfb8465c2d570cf7",
-          "source": "backend/src/services/printerConnectionService.ts:849",
+          "accessId": "access-0a13e857b3cad077",
+          "source": "backend/src/services/printerConnectionService.ts:901",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         },
         {
-          "accessId": "access-ecdd9fd06d0dd041",
-          "source": "backend/src/services/printerConnectionService.ts:1072",
+          "accessId": "access-c80a5d9f868199ce",
+          "source": "backend/src/services/printerConnectionService.ts:1124",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         }
@@ -15230,20 +15763,20 @@
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-1345ca58c8339d67",
-          "source": "backend/src/services/printerRegistryService.ts:405",
+          "accessId": "access-c06f0dfefc1d299e",
+          "source": "backend/src/services/printerRegistryService.ts:450",
           "registration": "reachable-from-registered-entrypoint",
           "method": "upsert"
         },
         {
-          "accessId": "access-b490c64d93d22b40",
-          "source": "backend/src/services/printerRegistryService.ts:459",
+          "accessId": "access-16bcb3bbc4c3d535",
+          "source": "backend/src/services/printerRegistryService.ts:504",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-b9fc2c1ca7ecb04b",
-          "source": "backend/src/services/printerRegistryService.ts:400",
+          "accessId": "access-a89a63bb7d651922",
+          "source": "backend/src/services/printerRegistryService.ts:440",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -15624,38 +16157,63 @@
       "workflowId": "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting",
       "sessionId": "session-a",
       "waveId": "a-03-batch-qr-lifecycle",
-      "entryPoint": "internal:listScanLogsForReporting",
+      "entryPoint": "internal:readScanLogs",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/services/scanLogReportingService.ts"
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+        "backend/src/controllers/qrLogController.ts"
       ],
       "registeredRoots": [
-        "internal:listScanLogsForReporting"
+        "internal:readScanLogs"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-1593ccd14dca4f7d",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-373d25eaabeb4224",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-288c40a9872c7800",
-          "source": "backend/src/services/scanLogReportingService.ts:233",
+          "accessId": "access-7d75631bee5b0c4f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-2c27149d5ae8c691",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-9388fff3506263c7",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
         },
         {
-          "accessId": "access-32f8cc060d33e85c",
-          "source": "backend/src/services/scanLogReportingService.ts:191",
+          "accessId": "access-a723aebb15a65687",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "$queryRaw"
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-ca77bfc3d8bdc906",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-d64b5f118a2b222f",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-ee4ce89e1d2ddb3c",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
+        },
+        {
+          "accessId": "access-fa60a437a17cfe51",
+          "source": "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:765",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.b03_list_scan_logs"
         }
       ],
       "implementationFamilyId": null,
@@ -15704,29 +16262,54 @@
       "entryPoint": "internal:runIncidentAutoContainment",
       "executionSurface": "internal",
       "canonicalSourceFiles": [
-        "backend/src/services/soarService.ts"
+        "backend/src/services/soarService.ts",
+        "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts"
       ],
       "registeredRoots": [
         "internal:runIncidentAutoContainment"
       ],
       "productionAccessPath": [
         {
-          "accessId": "access-937c9ab6ba2997db",
-          "source": "backend/src/services/soarService.ts:90",
+          "accessId": "access-e3425c994d278f22",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         },
         {
-          "accessId": "access-9fb6dc4e34c34660",
-          "source": "backend/src/services/soarService.ts:32",
+          "accessId": "access-3ba125adb76a81bc",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "findUnique"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         },
         {
-          "accessId": "access-f64a34e0f6af33b9",
-          "source": "backend/src/services/soarService.ts:115",
+          "accessId": "access-5d3061712aee9362",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
           "registration": "reachable-from-registered-entrypoint",
-          "method": "count"
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-a5def21c17291eb0",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-ab03936150c0aa88",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-ad8942231e74aa84",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
+        },
+        {
+          "accessId": "access-b09361551288f4ca",
+          "source": "backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:85",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "$function:app_rls.c03_plan_ir_auto_containment"
         }
       ],
       "implementationFamilyId": null,

@@ -103,3 +103,66 @@ test("review treats counts as reads and requires both upsert operations", async 
   commands.push("UPDATE");
   assert.equal(reason("UPSERT"), "review-evidence");
 });
+
+test("authenticated repository operations keep distinct owners and shared IR actions are not delegated to a single caller", () => {
+  const owner = (file, name) => resolveWorkflowDelegation({
+    executionSurface: "internal", sourceFile: "backend/src/rls-waves/" + file, function: name,
+  })?.canonical.function;
+  const b03 = "session-b/b03/repositoryFunctions.ts";
+  const incident = "session-c/c03/c03IncidentRepository.ts";
+  assert.equal(owner(b03, "listPolicyAlerts"), "getPolicyAlertsController");
+  assert.equal(owner(b03, "acknowledgePolicyAlert"), "acknowledgePolicyAlertController");
+  assert.equal(owner(b03, "respondToAuthenticatedSupportIssueReport"), "respondToSupportIssueReport");
+  assert.equal(owner(b03, "claimSupportResponseEmails"), undefined);
+  assert.equal(owner(incident, "planIrAutoContainmentInTransaction"), "runIncidentAutoContainment");
+  assert.equal(owner(incident, "applyIrIncidentActionInTransaction"), undefined);
+});
+
+test("relocated access stays bound to its exact reviewed routine, identity and command", async () => {
+  const { manifests } = await import("../rls/lib/program-inventory.mjs");
+  const { namedFunctionContractFor } = await import("../rls/lib/named-sql-function-contracts.mjs");
+  const { workflows, commandSemantics } = manifests();
+  const accesses = scanProductionAccess().accesses;
+  const covered = new Set();
+  const internal = commandSemantics.rules.filter(rule => rule.scopeRule.startsWith("Internal to "));
+  assert.equal(internal.length, 107);
+  for (const rule of internal) {
+    const [id] = rule.supportingWorkflowIds;
+    const owner = workflows.workflows.find(w => w.id === id);
+    assert(owner.commandRuleIds.includes(rule.id));
+    assert.equal(rule.authorizationBoundary, "named-function");
+    assert.equal(rule.requiresNamedFunction, true);
+    assert.deepEqual(rule.allowedColumns, []);
+    for (const signature of rule.namedFunctionSignatures) {
+      const name = signature.split("(")[0];
+      const contract = namedFunctionContractFor(name);
+      assert.equal(signature, name + "(" + contract.signature + ")");
+      assert.equal(contract.definitionStatus, "production-reviewed");
+      assert.equal(contract.security.publicExecute, "revoked");
+      assert.deepEqual(contract.security.runtimeExecuteGrantees, name.startsWith("app_public.") ? ["preauth"] : ["app"]);
+      assert.deepEqual(rule.runtimeIdentities, name.startsWith("app_public.") ? ["identity-pre-auth-app"] : ["identity-authenticated-app"]);
+      const access = accesses.find(a => a.method === "$function:" + name && a.tableId === rule.tableId &&
+        a.command === rule.command && owner.currentDirectPrismaUsage.includes(a.id));
+      assert(access, signature + " " + rule.id);
+      assert(contract.repositoryCallers.includes(access.sourceFile + ":" + access.function));
+      const exact = ([model, command]) => model === access.prismaModel && command === access.command;
+      assert(contract.tableCommands.some(exact) && contract.security.ownerPrivileges.some(exact));
+      assert.equal(workflowIdFor(resolveWorkflowDelegation(access)?.canonical ?? access), id);
+      if (name === "app_rls.c03_apply_ir_incident_action") {
+        assert.deepEqual(rule.actorClasses, ["platform-admin"]);
+        assert.equal(rule.minimumAssurance, "mfa-verified");
+      }
+      if (name === "app_rls.c03_approve_sensitive_action_approval") {
+        assert.deepEqual(rule.actorClasses, ["checker"]);
+        assert.equal(rule.minimumAssurance, "mfa-verified");
+        assert.equal(rule.approvalClass, "maker-checker-separation");
+        assert.equal(rule.requiresApproval, true);
+      }
+      covered.add(name);
+    }
+  }
+  assert.equal(covered.size, 21);
+  for (const name of ["app_rls.c03_apply_ir_incident_action", "app_rls.b03_list_scan_logs", "app_public.verify_raw_qr", "app_public.verify_signed_qr"]) {
+    assert(covered.has(name), name);
+  }
+});

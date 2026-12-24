@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { TABLE_INVENTORY_BASELINE } from "../rls/lib/table-inventory-baseline.mjs";
-import { buildTableManifest, buildWorkflowManifest, commandSemanticsPath, commandSemanticsReviewPath, decisionManifestPath, identityManifestPath, manufacturerBootstrapBoundaryPath, manifests, objectOwnershipChainPath, objectOwnershipReviewPath, operatorAdministrationReviewPath, operatorBoundariesPath, parseSchema, platformReadScopeBoundaryPath, policyAlertActorCeilingPath, policyDependencyGraphPath, preAuthBoundaryReviewPath, preAuthFunctionsPath, publicReadContractPath, repoRoot, scanProductionAccess, sharedApplyIsBlocked, systemBoundariesPath, tableManifestPath, tableOwnershipReviewPath, validateManufacturerBootstrapBoundary, validateObjectOwnershipChain, validateOperatorBoundaries, validatePlatformReadScopeBoundary, validatePolicyAlertActorCeiling, validatePreAuthFunctions, validateProtectedTransactionClients, validatePublicReadContract, validateRuntimeIdentities, validateWorkerBoundaries, workerBoundariesPath, workerIdentityReviewPath, workflowManifestPath } from "../rls/lib/program-inventory.mjs";
+import { routeEvidenceFor, buildTableManifest, buildWorkflowManifest, commandSemanticsPath, commandSemanticsReviewPath, decisionManifestPath, identityManifestPath, manufacturerBootstrapBoundaryPath, manifests, objectOwnershipChainPath, objectOwnershipReviewPath, operatorAdministrationReviewPath, operatorBoundariesPath, parseSchema, platformReadScopeBoundaryPath, policyAlertActorCeilingPath, policyDependencyGraphPath, preAuthBoundaryReviewPath, preAuthFunctionsPath, publicReadContractPath, repoRoot, scanProductionAccess, sharedApplyIsBlocked, systemBoundariesPath, tableManifestPath, tableOwnershipReviewPath, validateManufacturerBootstrapBoundary, validateObjectOwnershipChain, validateOperatorBoundaries, validatePlatformReadScopeBoundary, validatePolicyAlertActorCeiling, validatePreAuthFunctions, validateProtectedTransactionClients, validatePublicReadContract, validateRuntimeIdentities, validateWorkerBoundaries, workerBoundariesPath, workerIdentityReviewPath, workflowManifestPath } from "../rls/lib/program-inventory.mjs";
 import { EXPECTED_CONTEXT_FAMILY_COUNT, EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT, EXPECTED_WORKFLOW_COUNT } from "../rls/lib/workflow-inventory-baseline.mjs";
 import { buildContextBoundaryPlan, contextBoundaryFamiliesPath, contextBoundaryReadBatchPath, contextBoundaryReportPath, validateContextBoundaryPlan, validateContextBoundaryReadBatch, validateSystemBoundaryContracts } from "../rls/context-boundary-plan.mjs";
 import { validateGeneratedPackage } from "../rls/verify-full-rls-package.mjs";
@@ -58,10 +58,16 @@ test("route authorization evidence is isolated to the exact registered handler",
   const { workflows, commandSemantics } = manifests();
   const workflow = workflows.workflows.find((item) => item.id === "workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller");
   assert.deepEqual(workflow.commandActorClasses, ["licensee-admin"]);
+  const { registrations } = routeEvidenceFor("getPolicyAlertsController");
+  assert.equal(registrations.length, 1);
+  const [route] = registrations;
+  assert.equal(route.route, "/policy/alerts");
+  assert.equal(route.method, "GET");
+  assert.deepEqual(route.guards, ["authenticate", "requireAnyAdmin", "enforceTenantIsolation"]);
   for (const ruleId of workflow.commandRuleIds) {
     const rule = commandSemantics.rules.find((item) => item.id === ruleId);
     assert.deepEqual(rule.actorClasses, ["licensee-admin"]);
-    assert(rule.supportingEvidence.some((item) => item.includes("routes/index.ts:2147") && item.includes("requireAnyAdmin") && item.includes("enforceTenantIsolation")));
+    assert(rule.supportingEvidence.some((item) => item === `${route.source} guards=${route.guards.join(",")}`));
     assert(!rule.supportingEvidence.some((item) => item.includes("requirePlatformAdmin")), `${ruleId} inherited an adjacent route guard`);
   }
 });
@@ -104,7 +110,12 @@ test("implemented protected workflows use only typed transaction clients", () =>
   assert(result.accesses > 0);
   for (const clientKind of ["global-prisma", "transaction-client", "unknown"]) {
     const candidate = structuredClone(scan);
-    candidate.accesses.find((access) => access.sourceFile === "backend/src/services/auditCsvExportService.ts" && !access.method.startsWith("$function:")).clientKind = clientKind;
+    const csv = workflows.workflows.find(item => item.entryPoint === "http:exportLogsCsv");
+    const access = candidate.accesses.find(item => item.id === csv.supportingEvidence[0].accessId);
+    assert.equal(access.method, "$function:app_rls.c02_read_audit_csv");
+    // Model a regression from the governed function back to an unbound ORM read.
+    access.method = "findMany";
+    access.clientKind = clientKind;
     assert.throws(() => validateProtectedTransactionClients(workflows, candidate), new RegExp(`${clientKind}.*CanonicalTransactionClient`));
   }
 });
@@ -486,7 +497,12 @@ test("command semantics mutation guards fail closed", () => {
   rejects((rule) => rule.command === "INSERT" && tableById.get(rule.tableId).tenantKeyColumns.length, (rule) => { rule.protectedColumns = rule.protectedColumns.filter((column) => !tableById.get(rule.tableId).tenantKeyColumns.includes(column)); }, /ownership mutable/);
   rejects((rule) => rule.command === "SELECT" && !rule.publicFunctionId && !rule.namedFunctionSignatures?.length && tableById.get(rule.tableId).primaryCategory === "security-sensitive" && tableById.get(rule.tableId).sensitiveColumns.length, (rule) => { rule.allowedColumns.push(tableById.get(rule.tableId).sensitiveColumns[0]); }, /secret selectable/);
   rejects((rule) => rule.command === "SELECT" && tableById.get(rule.tableId).appendOnly, (rule) => { rule.command = "UPDATE"; rule.authorizationBoundary = "ordinary-rls"; }, /append-only update/);
-  rejects((rule) => rule.actorClasses.includes("licensee-admin") && ["INSERT", "UPDATE"].includes(rule.command) && ["User", "Invite"].includes(tableById.get(rule.tableId).prismaModel), (rule) => { rule.protectedColumns = rule.protectedColumns.filter((column) => column !== "role"); }, /platform role assignable/);
+  // Containment no longer permits a licensee administrator to update users.
+  // Inject both the forbidden actor and a mutable role into a real write rule.
+  rejects(rule => rule.command === "UPDATE" && rule.tableId === "table-user" && rule.protectedColumns.includes("role"), rule => {
+    rule.actorClasses = ["licensee-admin"];
+    rule.protectedColumns = rule.protectedColumns.filter(column => column !== "role");
+  }, /platform role assignable/);
   rejects((rule) => rule.actorClasses.includes("platform-admin"), (rule) => { rule.minimumAssuranceByActorClass["platform-admin"] = "password-verified"; }, /platform MFA missing/);
   rejects((rule) => rule.actorClasses.length > 1, (rule) => { delete rule.minimumAssuranceByActorClass; }, /actor assurance missing/);
   rejects((rule) => rule.requiresNamedFunction && !rule.requiresRestrictedWorkerBoundary, (rule) => { rule.authorizationBoundary = "ordinary-rls"; }, /named function degraded/);

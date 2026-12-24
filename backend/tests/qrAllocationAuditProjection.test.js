@@ -224,3 +224,24 @@ test('invalid Redis audit IDs cannot occupy replay slots or reach listeners', ()
     assert.deepEqual(seen, [id]);
   } finally { stop(); }
 });
+
+test('tenant routing preserves unfiltered consumers, late replay and disconnect ownership', () => {
+  const seen = [];
+  const listen = (label, tenant) => onAuditLog(log => seen.push([label, log.id]), tenant);
+  const send = (id, licenseeId) => subscriber({ origin: 'other-instance', log: { id, licenseeId } });
+  const all = listen('all'), a = listen('a', 't1'), b = listen('b', 't2');
+  try {
+    send('r1', ' T1 ');
+    send('r2', null);
+    send('r3', 't2');
+    a();
+    const next = listen('next', 't1');
+    try {
+      a();
+      send('r1', 't1');
+      send('r1', 't1');
+      assert.deepEqual(seen.filter(([k]) => k === 'all').map(([, id]) => id), ['r1', 'r2', 'r3']);
+      assert.deepEqual(seen.filter(([k]) => k !== 'all'), [['a', 'r1'], ['b', 'r3'], ['next', 'r1']]);
+    } finally { next(); }
+  } finally { all(); a(); b(); }
+});

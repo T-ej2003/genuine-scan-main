@@ -2,7 +2,6 @@ import React from "react";
 import { format } from "date-fns";
 import {
   Building2,
-  Download,
   Edit,
   Link2,
   MoreHorizontal,
@@ -34,7 +33,6 @@ type LicenseesWorkspaceProps = {
   onDismissLatestInviteLink: () => void;
   onRefresh: () => Promise<void> | void;
   loading: boolean;
-  onExportCsv: () => Promise<void> | void;
   onOpenCreateDialog: () => void;
   search: string;
   onSearchChange: (value: string) => void;
@@ -56,7 +54,6 @@ export function LicenseesWorkspace({
   onDismissLatestInviteLink,
   onRefresh,
   loading,
-  onExportCsv,
   onOpenCreateDialog,
   search,
   onSearchChange,
@@ -103,11 +100,6 @@ export function LicenseesWorkspace({
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onRefresh} disabled={loading}>
             Refresh
-          </Button>
-
-          <Button variant="outline" onClick={onExportCsv}>
-            <Download className="mr-2 h-4 w-4" />
-            Export CSV
           </Button>
 
           <Button onClick={onOpenCreateDialog}>

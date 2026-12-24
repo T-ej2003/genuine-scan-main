@@ -279,3 +279,8 @@ export const canDeliverDashboardAuditDelta = async (req: AuthRequest, eventLicen
     return false;
   }
 };
+
+// Only exclude tenants the stream already rejects. Unfiltered manufacturers can gain memberships.
+export const dashboardAuditRoutingKey = (req: AuthRequest) =>
+  req.user && tenantRoles.has(req.user.role) ? req.user.licenseeId :
+    typeof req.query?.licenseeId === "string" ? req.query.licenseeId : null;

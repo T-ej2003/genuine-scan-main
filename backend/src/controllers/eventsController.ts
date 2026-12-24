@@ -5,7 +5,7 @@ import { DASHBOARD_ACTIVITY_READ_ACTIONS } from "../services/auditLogQueryServic
 import { isManufacturerRole } from "../services/manufacturerScopeService";
 import { onAuditLog } from "../services/auditService";
 import { canUserReceivePrintJobEvent, onPrintJobRealtimeEvent } from "../services/printJobRealtimeService";
-import { canDeliverDashboardAuditDelta, getDashboardSnapshot, matchesDashboardAuditScope } from "../services/dashboardSnapshotService";
+import { canDeliverDashboardAuditDelta, getDashboardSnapshot, dashboardAuditRoutingKey, matchesDashboardAuditScope } from "../services/dashboardSnapshotService";
 import { closeSseAtTokenExpiry, writeSseRealtimeEnvelope } from "../utils/realtime";
 
 // Keep audit delivery from submitting one simultaneous transaction per stream.
@@ -139,7 +139,7 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
       } finally {
         draining = false;
       }
-    });
+    }, dashboardAuditRoutingKey(req));
     const offPrintJob = onPrintJobRealtimeEvent((event) => {
       if (unavailable() || !canUserReceivePrintJobEvent(req, event)) return;
       if (!ready) { changedWhileLoading = true; return; }

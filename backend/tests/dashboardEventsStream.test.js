@@ -21,6 +21,7 @@ mockModule("services/printJobRealtimeService.js", {
   canUserReceivePrintJobEvent: require("../dist/services/printJobRealtimeService").canUserReceivePrintJobEvent,
 });
 mockModule("services/dashboardSnapshotService.js", {
+  dashboardAuditRoutingKey: req => req.selected,
   matchesDashboardAuditScope: (req, id) => req.user.role === "MANUFACTURER" || id === req.user.licenseeId,
   getDashboardSnapshot: () => snapshot,
   canDeliverDashboardAuditDelta: async (req, licenseeId) => {

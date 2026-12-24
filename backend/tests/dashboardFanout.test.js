@@ -11,6 +11,7 @@ stub("auditService", { onAuditLog: cb => { streams.add(cb); return () => streams
 stub("printJobRealtimeService", { onPrintJobRealtimeEvent: () => () => {} });
 stub("dashboardSnapshotService", {
   getDashboardSnapshot: async () => ({ qr: {} }),
+  dashboardAuditRoutingKey: req => req.selected,
   matchesDashboardAuditScope: (req, tenant) => !req.selected || req.selected === tenant, // Unselected manufacturer can have multiple linked tenants.
   canDeliverDashboardAuditDelta: async (req, tenant) => {
     calls++;

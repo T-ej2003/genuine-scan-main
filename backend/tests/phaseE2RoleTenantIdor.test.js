@@ -239,10 +239,10 @@ const parseCsv = (text) => {
     const directoryCsv = await request("GET", "/api/licensees/export", null, {
       headers: authHeader(tokens.superAdmin),
     });
-    assert.strictEqual(directoryCsv.status, 200, directoryCsv.text);
-    assert.match(directoryCsv.headers.get("content-type") || "", /text\/csv/i);
-    assert.match(directoryCsv.text, /usersCount,batchesCount,qrCodesCount,latestRangeStart,latestRangeEnd,latestRangeTotal/);
-    assert(directoryCsv.text.includes(ids.licenseeA) && directoryCsv.text.includes(ids.licenseeB));
+    assert.strictEqual(directoryCsv.status, 403, "platform directory access must not authorize bulk export");
+    assert.doesNotMatch(directoryCsv.headers.get("content-type") || "", /text\/csv/i);
+    assertNoLeak(directoryCsv, ids.licenseeA, "platform export denial");
+    assertNoLeak(directoryCsv, ids.licenseeB, "platform export denial");
     assertSafeResponse(directoryCsv, "platform Licensee CSV");
 
     const printJobsA = await request("GET", "/api/manufacturer/print-jobs", null, {

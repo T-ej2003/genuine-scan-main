@@ -27,20 +27,17 @@ export type TransactionalAuditLogInput = Omit<AuditLogInput, "userId" | "orgId" 
 
 type Listener = (log: any) => void;
 
-// A replay is new only to subscriptions opened since the last delivery.
 // Retain IDs once per process, never the event payload or a subscriber reference.
-const listeners = new Map<number, Listener>();
+const listeners = new Map<string, Map<number, Listener>>();
 let subscriptionId = 0;
 const delivered = new Map<string, { through: number; expires: number }>();
 const AUDIT_LOG_CHANNEL = "mscqr:realtime:audit-log";
 let auditChannelReady = false;
-
-export const onAuditLog = (cb: Listener) => {
+export const onAuditLog = (cb: Listener, licenseeId?: string | null) => {
   if (!auditChannelReady) {
     auditChannelReady = true;
     void subscribeRedisJson(AUDIT_LOG_CHANNEL, (payload) => {
       if (!payload || payload.origin === getRedisInstanceId()) return;
-      // A malformed remote event cannot be deduplicated against a committed audit row.
       if (typeof payload.log?.id !== "string" || !payload.log.id.trim()) {
         console.warn("Audit stream received an invalid audit ID");
         return;
@@ -48,12 +45,15 @@ export const onAuditLog = (cb: Listener) => {
       emitAuditLog(payload.log);
     });
   }
+  const key = licenseeId?.trim().toLowerCase() || "";
+  const bucket = listenerBucket(key);
   const id = ++subscriptionId;
-  listeners.set(id, cb);
+  bucket.set(id, cb);
   return () => {
-    const removed = listeners.delete(id);
+    if (!bucket.delete(id)) return false;
+    if (!bucket.size) listeners.delete(key);
     if (!listeners.size) delivered.clear();
-    return removed;
+    return true;
   };
 };
 
@@ -321,6 +321,20 @@ export const getAuditLogs = async (opts: {
   return { logs, total, nextCursor };
 };
 
+function listenerBucket(key: string) {
+  const bucket = listeners.get(key) ?? new Map<number, Listener>();
+  listeners.set(key, bucket);
+  return bucket;
+}
+
+function* matchingListeners(licenseeId: unknown) {
+  const all = listeners.get("");
+  if (all) yield* all;
+  const key = typeof licenseeId === "string" ? licenseeId.trim().toLowerCase() : "";
+  const scoped = key && listeners.get(key);
+  if (scoped) yield* scoped;
+}
+
 function emitAuditLog(log: any) {
   if (!listeners.size) return;
   const now = Date.now();
@@ -334,7 +348,7 @@ function emitAuditLog(log: any) {
   // Renew only when a new subscriber can see this durable ID.
   delivered.delete(log.id);
   delivered.set(log.id, { through, expires: now + 172_800_000 });
-  for (const [id, cb] of listeners) {
+  for (const [id, cb] of matchingListeners(log.licenseeId)) {
     if (id <= previous || id > through) continue;
     try {
       const result: unknown = cb(log);
