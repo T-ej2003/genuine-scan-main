@@ -371,12 +371,28 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const evidence = JSON.parse(fs.readFileSync(path.join(profilePath, "../workflow-evidence-successor.json"), "utf8"));
       assert.equal(evidence.productionAuthorized, false);
       assert.deepEqual(profile.sourceContractSha256, { before: readManifest.sourceContractSha256.after, after: evidence.sourceContractSha256.before });
-      assert.equal(evidence.sourceContractSha256.after, sourceContractSha256);
+      const dashboardPath = path.join(profilePath, "../dashboard-qr-review");
+      const dashboard = JSON.parse(fs.readFileSync(path.join(dashboardPath, "manifest.json"), "utf8"));
+      assert.equal(dashboard.productionAuthorized, false);
+      assert.deepEqual(dashboard.sourceContractSha256, { before: evidence.sourceContractSha256.after, after: sourceContractSha256 });
+      const dashboardChange = (direction) => {
+        const sql = fs.readFileSync(path.join(dashboardPath, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), dashboard.sqlSha256[direction]);
+        return { statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;", sql, "RESET ROLE;"] };
+      };
+      const installDefinition = pkg => pkg.statements[1].trimEnd().replace("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
+      const nextDashboard = dashboardChange("forward"), priorDashboard = dashboardChange("rollback");
       const generatedSql = sqlBackup;
       const sqlFiles = fs.readdirSync(generatedSql).filter(name => name.endsWith(".sql")).sort();
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
-        const restored = fs.readFileSync(path.join(generatedSql, name), "utf8")
+        let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          const parts = restored.split(installDefinition(nextDashboard));
+          assert.equal(parts.length, 2);
+          restored = parts.join(installDefinition(priorDashboard));
+        }
+        restored = restored
           .replaceAll(sourceContractSha256, profile.sourceContractSha256.after);
         assert.equal(crypto.createHash("sha256").update(restored).digest("hex"), evidence.predecessorSqlSha256[name], name);
       }
@@ -387,7 +403,28 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         return { statements: [sql] };
       };
       const forwardProfile = profileChange("forward"), inverseProfile = profileChange("rollback");
-      const profileCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      const dashboardIdentity = "app_rls.dashboard_snapshot_data(audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text)";
+      const dashboardCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      applyRecovery(priorDashboard);
+      const profileCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const profileCandidate = hashProductionRlsCatalogue(profileCatalogue);
+      const withoutDashboardBody = catalogue => {
+        const rows = catalogue.securityRoutines.filter(row => appOnlyRequirementIdentity("routines", row) === dashboardIdentity);
+        assert.equal(rows.length, 1);
+        const [{ definition, body, ...metadata }] = rows;
+        const { routines, ...rest } = hashProductionRlsCatalogue(catalogue);
+        return { ...rest, metadata, routines: routines.filter(row => row.identity !== dashboardIdentity) };
+      };
+      assert.deepEqual(withoutDashboardBody(candidateCatalogue), withoutDashboardBody(profileCatalogue));
+      assert.notDeepEqual(dashboardCandidate.routines, profileCandidate.routines);
+      assert.throws(() => applyRecovery(nextDashboard, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), profileCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextDashboard);
+        assert.deepEqual(await readRecoveryCatalogue(), dashboardCandidate);
+      }
+      applyRecovery(priorDashboard);
+      assert.deepEqual(await readRecoveryCatalogue(), profileCandidate);
       applyRecovery(inverseProfile);
       const membershipCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const membership = hashProductionRlsCatalogue(membershipCatalogue);
@@ -399,7 +436,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         const [{ definition, body, ...metadata }] = rows;
         return metadata;
       };
-      assert.deepEqual(profileMetadata(candidateCatalogue), profileMetadata(membershipCatalogue));
+      assert.deepEqual(profileMetadata(profileCatalogue), profileMetadata(membershipCatalogue));
       assert.notDeepEqual(profileCandidate.routines, membership.routines);
       assert.throws(() => applyRecovery(forwardProfile, "SELECT 1 / 0; COMMIT;"), /division by zero/);
       assert.deepEqual(await readRecoveryCatalogue(), membership);
@@ -642,9 +679,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(profileCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(profileCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [dashboardIdentity],
+      });
       assert.equal(compareAppOnlyRequirements(membershipCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(membership, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [profileIdentity],
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [dashboardIdentity, profileIdentity],
       });
       const readPredecessorCompatibility = compareAppOnlyRequirements(readPredecessorCatalogue, candidateRequirements);
       assert.equal(readPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");

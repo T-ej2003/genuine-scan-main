@@ -1,0 +1,11 @@
+{
+  "productionAuthorized": false,
+  "sourceContractSha256": {
+    "before": "9145687a29c22ee23d4d517e4abc79e6d4cdb31ff0f5674a7fde84b488fd46dc",
+    "after": "2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b"
+  },
+  "sqlSha256": {
+    "forward": "ba9baa4deb324dd3a77bcea4205041524bf8bb393ae50f8ca1a4df25f018f905",
+    "rollback": "5283430dea62ff14b0a646d6581c9638f639ce4274704053a3e811600d7ee8f4"
+  }
+}

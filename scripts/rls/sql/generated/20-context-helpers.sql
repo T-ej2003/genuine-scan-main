@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='9145687a29c22ee23d4d517e4abc79e6d4cdb31ff0f5674a7fde84b488fd46dc'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:9145687a29c22ee23d4d517e4abc79e6d4cdb31ff0f5674a7fde84b488fd46dc'
+    AND source_contract_sha256='2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:9145687a29c22ee23d4d517e4abc79e6d4cdb31ff0f5674a7fde84b488fd46dc')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:2ffca55cedb64dc66d94236a2391284d2857d63d2b29b992245f3bb55cf9b53b')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -292,11 +292,8 @@ BEGIN
     SELECT count(*) INTO total_batches
     FROM public."Batch" b
     WHERE b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-        SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-        JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-        JOIN public."Organization" o ON o."id"=l."orgId"
-        WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=b."licenseeId"
-          AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
+        SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+        WHERE ml."licenseeId"=b."licenseeId"
           AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
       );
   ELSE
@@ -317,34 +314,38 @@ BEGIN
   END IF;
 
   rollup_authoritative:=FALSE;
-  SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
-         count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
-         count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
-         count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
-    INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
-  FROM (
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND qcode."licenseeId"=app_rls.current_licensee_id()
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND EXISTS (
+  IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode
+    WHERE EXISTS (
       SELECT 1 FROM public."Batch" b WHERE b."id"=qcode."batchId" AND b."manufacturerId"=app_rls.current_user_id()
     ) AND EXISTS (
-      SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-      JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-      JOIN public."Organization" o ON o."id"=l."orgId"
-      WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=qcode."licenseeId"
-        AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
+      SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+      WHERE ml."licenseeId"=qcode."licenseeId"
         AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
-    )
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NOT NULL
-      AND qcode."licenseeId"=app_rls.current_licensee_id()
-  ) qcode;
+    );
+  ELSIF app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode;
+  ELSIF app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode
+    WHERE qcode."licenseeId"=app_rls.current_licensee_id();
+  ELSE
+    RAISE EXCEPTION 'dashboard access denied: actor role';
+  END IF;
   IF NOT coalesce(clock_timestamp()<app_rls.operational_read_session_deadline(),FALSE) THEN
     RAISE EXCEPTION 'dashboard access denied: session expired during snapshot';
   END IF;

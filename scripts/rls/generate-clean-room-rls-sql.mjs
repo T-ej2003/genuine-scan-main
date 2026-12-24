@@ -1043,6 +1043,14 @@ ${resetRole}
 UPDATE mscqr_rls_install.state SET phase='runtime-grants-installed' WHERE singleton;
 `;
 
+// Plan only the authorized QR path. A UNION plans all branches including their expanded RLS policies.
+const dashboardQrAggregate = `SELECT count(*),count(*) FILTER (WHERE qcode.${q("status")}='DORMANT'),count(*) FILTER (WHERE qcode.${q("status")}='ACTIVE'),
+           count(*) FILTER (WHERE qcode.${q("status")}='ACTIVATED'),count(*) FILTER (WHERE qcode.${q("status")}='ALLOCATED'),
+           count(*) FILTER (WHERE qcode.${q("status")}='PRINTED'),count(*) FILTER (WHERE qcode.${q("status")}='REDEEMED'),
+           count(*) FILTER (WHERE qcode.${q("status")}='BLOCKED'),count(*) FILTER (WHERE qcode.${q("status")}='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode`;
+
 const dashboardSnapshotFunctionsSql = `
 CREATE FUNCTION app_rls.operational_manufacturer_memberships()
 RETURNS TABLE ("licenseeId" text, "orgId" text, "isPrimary" boolean, "updatedAt" timestamp without time zone)
@@ -1243,11 +1251,8 @@ BEGIN
     SELECT count(*) INTO total_batches
     FROM public.${q("Batch")} b
     WHERE b.${q("manufacturerId")}=app_rls.current_user_id() AND EXISTS (
-        SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-        JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-        JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-        WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=b.${q("licenseeId")}
-          AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
+        SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+        WHERE ml."licenseeId"=b."licenseeId"
           AND (app_rls.current_licensee_id() IS NULL OR ml.${q("licenseeId")}=app_rls.current_licensee_id())
       );
   ELSE
@@ -1268,34 +1273,23 @@ BEGIN
   END IF;
 
   rollup_authoritative:=FALSE;
-  SELECT count(*),count(*) FILTER (WHERE qcode.${q("status")}='DORMANT'),count(*) FILTER (WHERE qcode.${q("status")}='ACTIVE'),
-         count(*) FILTER (WHERE qcode.${q("status")}='ACTIVATED'),count(*) FILTER (WHERE qcode.${q("status")}='ALLOCATED'),
-         count(*) FILTER (WHERE qcode.${q("status")}='PRINTED'),count(*) FILTER (WHERE qcode.${q("status")}='REDEEMED'),
-         count(*) FILTER (WHERE qcode.${q("status")}='BLOCKED'),count(*) FILTER (WHERE qcode.${q("status")}='SCANNED')
-    INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
-  FROM (
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${tenantAdminRoles} AND qcode.${q("licenseeId")}=app_rls.current_licensee_id()
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${manufacturerRoles} AND EXISTS (
+  IF ${manufacturerRoles} THEN
+    ${dashboardQrAggregate}
+    WHERE EXISTS (
       SELECT 1 FROM public.${q("Batch")} b WHERE b.${q("id")}=qcode.${q("batchId")} AND b.${q("manufacturerId")}=app_rls.current_user_id()
     ) AND EXISTS (
-      SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-      JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-      JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-      WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=qcode.${q("licenseeId")}
-        AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-        AND (app_rls.current_licensee_id() IS NULL OR ml.${q("licenseeId")}=app_rls.current_licensee_id())
-    )
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${platformRoles} AND app_rls.current_licensee_id() IS NULL
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${platformRoles} AND app_rls.current_licensee_id() IS NOT NULL
-      AND qcode.${q("licenseeId")}=app_rls.current_licensee_id()
-  ) qcode;
+      SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+      WHERE ml."licenseeId"=qcode."licenseeId"
+        AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
+    );
+  ELSIF ${platformRoles} AND app_rls.current_licensee_id() IS NULL THEN
+    ${dashboardQrAggregate};
+  ELSIF ${tenantAdminRoles} OR ${platformRoles} THEN
+    ${dashboardQrAggregate}
+    WHERE qcode."licenseeId"=app_rls.current_licensee_id();
+  ELSE
+    RAISE EXCEPTION 'dashboard access denied: actor role';
+  END IF;
   IF NOT coalesce(clock_timestamp()<app_rls.operational_read_session_deadline(),FALSE) THEN
     RAISE EXCEPTION 'dashboard access denied: session expired during snapshot';
   END IF;
