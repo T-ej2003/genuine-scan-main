@@ -12,8 +12,19 @@ const snapshot = () => [tableManifestPath, workflowManifestPath, commandSemantic
 
 test("all Prisma models and production access sites are represented exactly and deterministically", () => {
   const before = snapshot();
+  const originalTables = fs.readFileSync(tableManifestPath);
   buildTableManifest();
-  buildWorkflowManifest();
+  const intermediateTables = fs.readFileSync(tableManifestPath);
+  try {
+    buildWorkflowManifest();
+  } catch (error) {
+    // A rejected workflow must not leave the schema-only intermediate as
+    // the package input. Never overwrite a subsequent or concurrent edit.
+    if (fs.readFileSync(tableManifestPath).equals(intermediateTables)) {
+      fs.writeFileSync(tableManifestPath, originalTables);
+    }
+    throw error;
+  }
   assert.deepEqual(snapshot(), before, "generated manifests changed on a second run");
   const { tables, workflows } = manifests();
   const models = parseSchema().map((model) => model.name).sort();
