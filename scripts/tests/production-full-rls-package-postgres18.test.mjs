@@ -448,10 +448,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scopeCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const scopeCandidate = hashProductionRlsCatalogue(scopeCatalogue);
       const ticketIdentities = [
-        "app_rls.b03_add_support_ticket_message(p_ticket_id text,p_message text,p_is_internal boolean, p_created_at timestamp without time zone,p_request_id text)",
-        "app_rls.b03_get_support_ticket(p_ticket_id text,p_request_id text)",
-        "app_rls.b03_list_support_tickets(p_licensee_id text,p_status text,p_priority text,p_search text, p_limit integer,p_offset integer,p_request_id text)",
-        "app_rls.b03_update_support_ticket(p_ticket_id text,p_status text,p_assigned_to_user_id text,p_set_assignee boolean, p_changed_at timestamp without time zone,p_request_id text)",
+        "app_rls.b03_add_support_ticket_message(p_ticket_id text, p_message text, p_is_internal boolean, p_created_at timestamp without time zone, p_request_id text)",
+        "app_rls.b03_get_support_ticket(p_ticket_id text, p_request_id text)",
+        "app_rls.b03_list_support_tickets(p_licensee_id text, p_status text, p_priority text, p_search text, p_limit integer, p_offset integer, p_request_id text)",
+        "app_rls.b03_update_support_ticket(p_ticket_id text, p_status text, p_assigned_to_user_id text, p_set_assignee boolean, p_changed_at timestamp without time zone, p_request_id text)",
       ];
       const withoutTicketBodies = catalogue => {
         const isTicket = identity => ticketIdentities.includes(identity);
