@@ -26,7 +26,7 @@ back the claim without clearing cookies. Logout acknowledges success only
 after the audit and exact session revocation commit.
 
 Login (25/IP and 10/email per 15 minutes), recovery, invitations, MFA,
-password step-up, session administration, support, public verification,
+password step-up, session administration, privileged support, public verification,
 connector and ingress policies are unchanged. Fifty existing sessions can
 renew in a burst. Fifty fresh logins from one IP still exceed the login cap.
 These are limits on attempts, not certified capacity.
@@ -34,3 +34,19 @@ These are limits on attempts, not certified capacity.
 Roll out consistent backend code across replicas. Rollback restores the
 previous shared-network limits. Neither direction needs database changes
 for this patch or a Redis flush.
+
+
+## Ordinary support creation
+
+POST /support/reports previously allowed 20 attempts per 10 minutes per
+bearer or browser user agent. Different cookie sessions therefore shared a
+single allowance even across networks. The route now allows 50 attempts
+per source per 10 minutes (the 25-login cohort with one retry), followed by
+the existing 20-attempt ceiling per opaque bearer or cookie fingerprint.
+Missing credentials use the IP fallback. The network gate bounds new keys
+even if an attacker varies credentials. Only successful authentication can
+establish a principal. The 16 support and 30 protected writes per verified
+actor per 10 minutes remain unchanged, including across rotation. This
+does not alter response permissions, recent admin MFA, tenant isolation,
+CSRF or upload validation. Reverting this patch reinstates the shared
+browser allowance.
