@@ -2,7 +2,7 @@
   "productionAuthorized": false,
   "sourceContractSha256": {
     "before": "9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
-    "after": "cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268"
+    "after": "baf38d040a46fe46eeba59fe6bebb6e12dc2edc26a7afd4983be59774c3aea4b"
   },
   "predecessorSqlSha256": {
     "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",

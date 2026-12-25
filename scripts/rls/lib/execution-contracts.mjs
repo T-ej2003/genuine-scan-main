@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
 import { namedFunctionContractFor, executeOnlyOwners as operations } from "./named-sql-function-contracts.mjs";
 
+// These B01 OTP ceremonies are proof-bound app_auth operations, distinct
+// from both the historical bootstrap registry and the B02 customer routes.
+const activationRoutes = {
+  "app_auth.lookup_invite_activation_challenge": ["verifyInviteActivationController", "resendInviteActivationController"],
+  "app_auth.verify_invite_activation": ["verifyInviteActivationController"],
+  "app_auth.resend_invite_activation": ["resendInviteActivationController"],
+};
 const workers = Object.keys(operations).filter(n => operations[n][0] === "worker");
 export const executorFor = (name, caller) => {
-  if (!Object.hasOwn(operations, name)) return null;
-  const [executor, fn, scope, owner] = operations[name];
+  const activation = Object.hasOwn(activationRoutes, name);
+  if (!activation && !Object.hasOwn(operations, name)) return null;
   const c = namedFunctionContractFor(name);
+  const [executor, fn, scope, owner] = activation
+    ? ["preauth", c.repositoryCallers[0].split(":").at(-1), c.inputAuthority, c.canonicalWorkflowIds[0]]
+    : operations[name];
   assert.deepEqual(c.canonicalWorkflowIds, [owner]);
   assert.equal(c.definitionStatus, "production-reviewed");
   assert.equal(fn, caller.split(":").at(-1));
@@ -25,18 +35,18 @@ export const executorFor = (name, caller) => {
     preauth: ["identity-pre-auth-app", "pre-auth-runtime", "none", "public-proof-boundary"],
     app: ["identity-authenticated-app", "manufacturer", "system-verified", "authenticated-context"],
   }[executor];
-  return { name, routes: publicRoutes[name] ?? [], signature: name + "(" + c.signature + ")", caller, identity, actor, assurance, boundary,
+  return { name, routes: publicRoutes[name] ?? activationRoutes[name] ?? [], signature: name + "(" + c.signature + ")", caller, identity, actor, assurance, boundary,
     scope, inputAuthority: c.inputAuthority, tableCommands: c.tableCommands, definition: c.definitionLocation };
 };
 
 export function validateExecutors(workflows, rules) {
-  const remaining = new Set(Object.keys(operations));
+  const remaining = new Set([...Object.keys(operations), ...Object.keys(activationRoutes)]);
   const workerIds = new Set();
   for (const w of workflows.filter(row => row.executeOnly)) {
     const { name, caller } = w.executeOnly;
     assert(remaining.delete(name), name);
     const contract = executorFor(name, caller);
-    assert.equal(w.id, operations[name][3]);
+    assert.deepEqual(namedFunctionContractFor(name).canonicalWorkflowIds, [w.id]);
     assert.deepEqual(w.executeOnly, contract);
     assert.equal(w.authorizationBoundaryType, contract.boundary);
     assert.deepEqual(w.runtimeIdentities, [contract.identity]);
@@ -85,11 +95,11 @@ export const publicRoutes = {
 
 export function publicExecutionOwners(workflows, rules) {
   validateExecutors(workflows, rules);
-  return Object.keys(publicRoutes).map(name => {
+  return Object.entries({ ...publicRoutes, ...activationRoutes }).map(([name, handlers]) => {
     const owner = workflows.find(w => w.executeOnly?.name === name);
     assert.equal(owner.executeOnly.identity, "identity-pre-auth-app");
     assert.equal(owner.authenticationStage, "pre-authentication");
-    assert.deepEqual(owner.executeOnly.routes, publicRoutes[name]);
+    assert.deepEqual(owner.executeOnly.routes, handlers);
     return owner.id;
   });
 }

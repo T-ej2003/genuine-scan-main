@@ -11497,32 +11497,17 @@
       "tableId": "table-audit-log-outbox",
       "command": "INSERT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "approved-system boundary from tables.json; empty or forged context is denied.",
-      "allowedColumns": [
-        "attempts",
-        "authorityProvenance",
-        "claimedAt",
-        "flushedAuditLogId",
-        "idempotencyKey",
-        "initiatingActorRoleSnapshot",
-        "initiatingUserId",
-        "jobType",
-        "lastError",
-        "licenseeId",
-        "manufacturerId",
-        "nextAttemptAt",
-        "organizationId",
-        "requestId"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "claimLeaseExpiresAt",
         "createdAt",
@@ -11548,7 +11533,7 @@
       ],
       "withCheckRule": "New row preserves approved-system boundary from tables.json; empty or forged context is denied. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -11561,16 +11546,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-audit-log-outbox-insert-d2bcb4b36609",
@@ -35082,24 +35071,17 @@
       "tableId": "table-invite-activation-challenge",
       "command": "INSERT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "mfa-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "mfa-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt"
-      ],
+      "scopeRule": "opaque existing challenge; stored binding fixes destination and account",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35121,7 +35103,7 @@
       ],
       "withCheckRule": "New row preserves table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -35134,16 +35116,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at mfa-verified performs INSERT within the recorded scope, column set, lifecycle, and boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-activation-challenge-insert-93fe5e2f9580",
@@ -35241,29 +35227,17 @@
       "tableId": "table-invite-activation-challenge",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "consumedAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt",
-        "userId"
-      ],
+      "scopeRule": "opaque existing challenge; stored binding fixes destination and account",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35285,9 +35259,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -35298,16 +35272,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-activation-challenge-select-3d8df17bed93",
@@ -35388,29 +35366,17 @@
       "tableId": "table-invite-activation-challenge",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "consumedAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt",
-        "userId"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35432,9 +35398,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -35445,16 +35411,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-activation-challenge-select-d113603cb7d4",
@@ -35557,29 +35527,17 @@
       "tableId": "table-invite-activation-challenge",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "consumedAt",
-        "createdAt",
-        "expiresAt",
-        "id",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt",
-        "userId"
-      ],
+      "scopeRule": "opaque challenge identifier is lookup-only; stored binding is authoritative",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35601,9 +35559,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -35614,40 +35572,37 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-lookup-invite-activation-binding"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "opaque challenge identifier is lookup-only; stored binding is authoritative"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.lookup_invite_activation_challenge(text)"
+      ]
     },
     {
       "id": "command-invite-activation-challenge-update-15d6e7873998",
       "tableId": "table-invite-activation-challenge",
       "command": "UPDATE",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "mfa-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "mfa-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt"
-      ],
+      "scopeRule": "opaque existing challenge; stored binding fixes destination and account",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35671,7 +35626,7 @@
       ],
       "withCheckRule": "New row preserves table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -35684,16 +35639,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-activation-challenge-update-3d8df17bed93",
@@ -35771,24 +35730,17 @@
       "tableId": "table-invite-activation-challenge",
       "command": "UPDATE",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "mfa-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "mfa-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent.",
-      "allowedColumns": [
-        "attemptCount",
-        "codeVerifier",
-        "inviteId",
-        "maxAttempts",
-        "purpose",
-        "supersededAt"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "consumedAt",
         "createdAt",
@@ -35812,7 +35764,7 @@
       ],
       "withCheckRule": "New row preserves table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -35825,16 +35777,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-delete-prohibited",
@@ -35965,28 +35921,17 @@
       "tableId": "table-invite",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite row must join through table-organization on orgId=id; no alternative parent.",
-      "allowedColumns": [
-        "acceptedByUserId",
-        "createdAt",
-        "createdByUserId",
-        "expiresAt",
-        "id",
-        "licenseeId",
-        "manufacturerId",
-        "orgId",
-        "role",
-        "usedAt"
-      ],
+      "scopeRule": "opaque existing challenge; stored binding fixes destination and account",
+      "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
         "email",
@@ -36011,9 +35956,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -36024,16 +35969,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-select-32463a66da3a",
@@ -36286,28 +36235,17 @@
       "tableId": "table-invite",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "table-invite row must join through table-organization on orgId=id; no alternative parent.",
-      "allowedColumns": [
-        "acceptedByUserId",
-        "createdAt",
-        "createdByUserId",
-        "expiresAt",
-        "id",
-        "licenseeId",
-        "manufacturerId",
-        "orgId",
-        "role",
-        "usedAt"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
         "email",
@@ -36332,9 +36270,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -36345,16 +36283,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-invite-select-d113603cb7d4",
@@ -106316,34 +106258,17 @@
       "tableId": "table-user",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-      "allowedColumns": [
-        "createdAt",
-        "deletedAt",
-        "disabledAt",
-        "disabledReason",
-        "failedLoginAttempts",
-        "id",
-        "isActive",
-        "lastLoginAt",
-        "licenseeId",
-        "lockedUntil",
-        "name",
-        "orgId",
-        "role",
-        "status",
-        "updatedAt",
-        "website"
-      ],
+      "scopeRule": "opaque existing challenge; stored binding fixes destination and account",
+      "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
         "deletedAt",
@@ -106379,9 +106304,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -106392,16 +106317,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ]
     },
     {
       "id": "command-user-select-163331bc4356",
@@ -113734,34 +113663,17 @@
       "tableId": "table-user",
       "command": "SELECT",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "password-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "password-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-      "allowedColumns": [
-        "createdAt",
-        "deletedAt",
-        "disabledAt",
-        "disabledReason",
-        "failedLoginAttempts",
-        "id",
-        "isActive",
-        "lastLoginAt",
-        "licenseeId",
-        "lockedUntil",
-        "name",
-        "orgId",
-        "role",
-        "status",
-        "updatedAt",
-        "website"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
         "deletedAt",
@@ -113797,9 +113709,9 @@
       ],
       "withCheckRule": "not-applicable",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
-      "requiresAuditEvent": false,
+      "requiresAuditEvent": true,
       "requiresApproval": false,
       "approvalClass": "none",
       "authorizationBoundary": "named-function",
@@ -113810,16 +113722,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at password-verified performs SELECT within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-user-select-bdf8789ff300",
@@ -117505,25 +117421,17 @@
       "tableId": "table-user",
       "command": "UPDATE",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "minimumAssurance": "mfa-verified",
+      "minimumAssurance": "none",
       "minimumAssuranceByActorClass": {
-        "authenticated-user": "mfa-verified"
+        "pre-auth-runtime": "none"
       },
-      "scopeRule": "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-      "allowedColumns": [
-        "disabledReason",
-        "failedLoginAttempts",
-        "isActive",
-        "lastLoginAt",
-        "lockedUntil",
-        "name",
-        "website"
-      ],
+      "scopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+      "allowedColumns": [],
       "protectedColumns": [
         "createdAt",
         "deletedAt",
@@ -117561,7 +117469,7 @@
       ],
       "withCheckRule": "New row preserves Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global. Ownership, actor, approval, audit-attribution, identity, token/hash, and lifecycle fields come only from trusted server context or the named boundary.",
       "requiresNamedFunction": true,
-      "namedFunctionClass": "exact-reviewed-query-function",
+      "namedFunctionClass": "narrow-pre-auth-security-definer",
       "requiresRestrictedWorkerBoundary": false,
       "requiresAuditEvent": true,
       "requiresApproval": false,
@@ -117574,16 +117482,20 @@
         "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
       ],
       "supportingEvidence": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts",
+        "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
       ],
       "allowScenarios": [
-        "authenticated-user using identity-authenticated-app at mfa-verified performs UPDATE within the recorded scope, column set, lifecycle, and boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "denyScenarios": [
-        "Anonymous, empty-context, foreign-tenant, wrong-actor, lower-assurance, forbidden-state, protected-column, role-elevation, ownership-transfer, or unapproved execution is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
-      "confidence": "medium",
-      "status": "architecture-resolved"
+      "confidence": "high",
+      "status": "architecture-resolved",
+      "namedFunctionSignatures": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ]
     },
     {
       "id": "command-user-update-c39576e741aa",

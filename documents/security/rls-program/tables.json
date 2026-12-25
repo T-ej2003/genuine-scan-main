@@ -8511,7 +8511,6 @@
         {
           "identityId": "identity-authenticated-app",
           "commands": [
-            "INSERT",
             "SELECT",
             "UPDATE"
           ],

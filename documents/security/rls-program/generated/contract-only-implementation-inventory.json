@@ -1,8 +1,44 @@
 {
   "schemaVersion": 2,
-  "workflowCount": 35,
+  "workflowCount": 38,
   "groups": {
     "account and security mutations": [
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-lookup-invite-activation-binding",
+        "familyId": "family-contract-app-auth-lookup-invite-activation-challenge-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-invite-activation-challenge-select-f75afc130026"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary",
+        "familyId": "family-contract-app-auth-resend-invite-activation-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-invite-activation-challenge-insert-15d6e7873998",
+          "command-invite-activation-challenge-select-15d6e7873998",
+          "command-invite-activation-challenge-update-15d6e7873998",
+          "command-invite-select-15d6e7873998",
+          "command-user-select-15d6e7873998"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary",
+        "familyId": "family-contract-app-auth-verify-invite-activation-text-text-timestamp-without-time-zone",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-outbox-insert-bcd7227a1000",
+          "command-invite-activation-challenge-select-bcd7227a1000",
+          "command-invite-activation-challenge-update-bcd7227a1000",
+          "command-invite-select-bcd7227a1000",
+          "command-user-select-bcd7227a1000",
+          "command-user-update-bcd7227a1000"
+        ]
+      },
       {
         "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey",
         "familyId": "family-contract-app-public-begin-customer-passkey-text-text-text-text-text-text-text-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone-text",
@@ -655,6 +691,48 @@
       ],
       "sourceCommandRuleIds": [
         "command-print-item-select-b20e44176ff5"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-auth-lookup-invite-activation-challenge-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-lookup-invite-activation-binding"
+      ],
+      "sourceCommandRuleIds": [
+        "command-invite-activation-challenge-select-f75afc130026"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-auth-resend-invite-activation-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
+      ],
+      "sourceCommandRuleIds": [
+        "command-invite-activation-challenge-insert-15d6e7873998",
+        "command-invite-activation-challenge-select-15d6e7873998",
+        "command-invite-activation-challenge-update-15d6e7873998",
+        "command-invite-select-15d6e7873998",
+        "command-user-select-15d6e7873998"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-auth-verify-invite-activation-text-text-timestamp-without-time-zone",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-outbox-insert-bcd7227a1000",
+        "command-invite-activation-challenge-select-bcd7227a1000",
+        "command-invite-activation-challenge-update-bcd7227a1000",
+        "command-invite-select-bcd7227a1000",
+        "command-user-select-bcd7227a1000",
+        "command-user-update-bcd7227a1000"
       ]
     },
     {

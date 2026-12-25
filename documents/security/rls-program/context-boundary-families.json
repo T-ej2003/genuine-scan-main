@@ -18,7 +18,7 @@
     "backend/prisma/schema.prisma"
   ],
   "workflowCount": 331,
-  "familyCount": 217,
+  "familyCount": 218,
   "baselineImplementedWorkflowIds": [
     "workflow-http-backend-src-controllers-audit-controller-ts-export-logs-csv",
     "workflow-http-backend-src-controllers-audit-controller-ts-get-fraud-reports",
@@ -29306,400 +29306,6 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-preauthrepository-db7f3a8ca5",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-lookup-invite-activation-binding"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
-      ],
-      "protectedTables": [
-        "table-invite-activation-challenge"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-invite-activation-challenge-select-f75afc130026"
-      ],
-      "tenantScopeModel": [
-        "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-invite-activation-challenge-select-f75afc130026",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        }
-      ],
-      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-db7f3a8ca5-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-db7f3a8ca5-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-db7f3a8ca5-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-db7f3a8ca5-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-db7f3a8ca5-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-account-and-security-mutations-preauthrepository-ee2745e5d7",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary",
-        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [
-        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
-      ],
-      "protectedTables": [
-        "table-audit-log-outbox",
-        "table-invite",
-        "table-invite-activation-challenge",
-        "table-user"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-audit-log-outbox-insert-bcd7227a1000",
-        "command-invite-activation-challenge-insert-15d6e7873998",
-        "command-invite-activation-challenge-select-15d6e7873998",
-        "command-invite-activation-challenge-select-bcd7227a1000",
-        "command-invite-activation-challenge-update-15d6e7873998",
-        "command-invite-activation-challenge-update-bcd7227a1000",
-        "command-invite-select-15d6e7873998",
-        "command-invite-select-bcd7227a1000",
-        "command-user-select-15d6e7873998",
-        "command-user-select-bcd7227a1000",
-        "command-user-update-bcd7227a1000"
-      ],
-      "tenantScopeModel": [
-        "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "approved-system boundary from tables.json; empty or forged context is denied.",
-        "table-invite row must join through table-organization on orgId=id; no alternative parent.",
-        "table-invite-activation-challenge row must join through table-user on userId=id; no alternative parent."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-audit-log-outbox-insert-bcd7227a1000",
-          "columns": [
-            "claimLeaseExpiresAt",
-            "expiresAt",
-            "status"
-          ],
-          "allowed": [
-            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-            "expiresAt=NULL_OR_SERVER_INITIALIZED",
-            "status=QUEUED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-invite-activation-challenge-insert-15d6e7873998",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL_OR_SERVER_INITIALIZED",
-            "expiresAt=NULL_OR_SERVER_INITIALIZED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-invite-activation-challenge-select-15d6e7873998",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-invite-activation-challenge-select-bcd7227a1000",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-invite-activation-challenge-update-15d6e7873998",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-invite-activation-challenge-update-bcd7227a1000",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-invite-select-15d6e7873998",
-          "columns": [
-            "expiresAt",
-            "usedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "usedAt=NULL",
-            "usedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-invite-select-bcd7227a1000",
-          "columns": [
-            "expiresAt",
-            "usedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "usedAt=NULL",
-            "usedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-select-15d6e7873998",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-select-bcd7227a1000",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-update-bcd7227a1000",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-account-and-security-mutations-preauthrepository-ee2745e5d7-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
       "id": "family-account-and-security-mutations-publicboundaryrepository-2d79a2fb50",
       "category": "account and security mutations",
       "workflowIds": [
@@ -36233,6 +35839,367 @@
       "governingBoundaryIds": [],
       "blockers": [],
       "implementationStatus": "implemented",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-auth-lookup-invite-activation-challenge-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-lookup-invite-activation-binding"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+      ],
+      "protectedTables": [
+        "table-invite-activation-challenge"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-invite-activation-challenge-select-f75afc130026"
+      ],
+      "tenantScopeModel": [
+        "opaque challenge identifier is lookup-only; stored binding is authoritative"
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-invite-activation-challenge-select-f75afc130026",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "REPEATABLE READ when count/list consistency is required; otherwise one canonical transaction",
+      "expectedReusableHelper": "app_auth.lookup_invite_activation_challenge(text)",
+      "implementationStrategy": "Use only the governing app_auth.lookup_invite_activation_challenge(text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_auth.lookup_invite_activation_challenge(text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-auth-resend-invite-activation-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+      ],
+      "protectedTables": [
+        "table-invite",
+        "table-invite-activation-challenge",
+        "table-user"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-invite-activation-challenge-insert-15d6e7873998",
+        "command-invite-activation-challenge-select-15d6e7873998",
+        "command-invite-activation-challenge-update-15d6e7873998",
+        "command-invite-select-15d6e7873998",
+        "command-user-select-15d6e7873998"
+      ],
+      "tenantScopeModel": [
+        "opaque existing challenge; stored binding fixes destination and account"
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-invite-activation-challenge-insert-15d6e7873998",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-invite-activation-challenge-select-15d6e7873998",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-invite-activation-challenge-update-15d6e7873998",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-invite-select-15d6e7873998",
+          "columns": [
+            "expiresAt",
+            "usedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "usedAt=NULL",
+            "usedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-15d6e7873998",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)",
+      "implementationStrategy": "Use only the governing app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-auth-verify-invite-activation-text-text-timestamp-without-time-zone",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log-outbox",
+        "table-invite",
+        "table-invite-activation-challenge",
+        "table-user"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-outbox-insert-bcd7227a1000",
+        "command-invite-activation-challenge-select-bcd7227a1000",
+        "command-invite-activation-challenge-update-bcd7227a1000",
+        "command-invite-select-bcd7227a1000",
+        "command-user-select-bcd7227a1000",
+        "command-user-update-bcd7227a1000"
+      ],
+      "tenantScopeModel": [
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-audit-log-outbox-insert-bcd7227a1000",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-invite-activation-challenge-select-bcd7227a1000",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-invite-activation-challenge-update-bcd7227a1000",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-invite-select-bcd7227a1000",
+          "columns": [
+            "expiresAt",
+            "usedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "usedAt=NULL",
+            "usedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-bcd7227a1000",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-update-bcd7227a1000",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_auth.verify_invite_activation(text,text[],timestamp without time zone)",
+      "implementationStrategy": "Use only the governing app_auth.verify_invite_activation(text,text[],timestamp without time zone) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_auth.verify_invite_activation(text,text[],timestamp without time zone)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
       "changeSizeGuard": {
         "maximumProductionFiles": 15,
         "maximumTestFiles": 10,

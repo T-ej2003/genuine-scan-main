@@ -3009,6 +3009,12 @@ export const buildWorkflowManifest = (plan) => {
       const owners = bound.filter(r => (r.command === "SELECT") === read).flatMap(r => r.supportingWorkflowIds);
       t[key] = [...new Set([...t[key].filter(id => !replaced.has(id)), ...owners])].sort();
     }
+    if (t.id === "table-invite-activation-challenge") {
+      assert(rules.some(r => r.command === "INSERT" && r.runtimeIdentities.includes("identity-pre-auth-app")));
+      assert(!rules.some(r => r.command === "INSERT" && r.runtimeIdentities.includes("identity-authenticated-app")));
+      const app = t.allowedCommandsByIdentity.find(g => g.identityId === "identity-authenticated-app");
+      app.commands = app.commands.filter(cmd => cmd !== "INSERT");
+    }
     // Intake SELECT now belongs to the proof-bound pre-auth function.
     if (t.id === "table-customer-trust-intake") {
       assert(rules.some(r => r.command === "SELECT" && r.runtimeIdentities.includes("identity-pre-auth-app")));

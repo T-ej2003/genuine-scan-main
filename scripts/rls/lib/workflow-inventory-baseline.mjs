@@ -8,10 +8,10 @@
 // one exact scan projection. The request-access review now has a separate controller
 // family from authenticatedRepositories. Both remain blocked.
 // The historical inventory remains intact. CSP, connector sessions and two
-// support worker operations have distinct owners. Ten EXECUTE-only contracts
-// replace three former family groupings without declaring runtime proof.
+// support worker operations have distinct owners. Thirteen EXECUTE-only contracts
+// replace five former family groupings without declaring runtime proof.
 export const EXPECTED_WORKFLOW_COUNT = 331;
-export const EXPECTED_CONTEXT_FAMILY_COUNT = 217;
+export const EXPECTED_CONTEXT_FAMILY_COUNT = 218;
 // The existing migration-only bootstrap function is now discovered as its own
 // startup call path; it remains contract-only, not an operator table grant.
-export const EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT = 35;
+export const EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT = 38;

@@ -19,7 +19,7 @@ test("equal counts cannot mask omitted owners, command drift or executor changes
   assert.throws(() => verifyReviewedCoverage(workflows, [{ ...moved, command: "ALTER" }, ...accesses.slice(1)]), /authority changed/);
   assert.equal(validateExecutors(workflows, rules).size, 3);
   const owners = workflows.filter(w => w.executeOnly);
-  assert.equal(owners.length, 10);
+  assert.equal(owners.length, 13);
   for (const w of owners) {
     assert.throws(() => validateExecutors(workflows.filter(x => x !== w), rules), /missing reviewed/);
     const rule = rules.find(r => r.supportingWorkflowIds.includes(w.id));

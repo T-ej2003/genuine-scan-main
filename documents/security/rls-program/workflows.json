@@ -17866,9 +17866,9 @@
       "name": "Lookup Invite Activation Binding",
       "entryPoint": "internal:lookupInviteActivationBinding",
       "executionSurface": "internal",
-      "authenticationStage": "authenticated",
+      "authenticationStage": "pre-authentication",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
@@ -17884,17 +17884,18 @@
           ]
         }
       ],
-      "tenantScopeRule": "unresolved; must be approved before implementation",
+      "tenantScopeRule": "opaque challenge identifier is lookup-only; stored binding is authoritative",
       "contextRequirements": [
-        "transaction-local canonical actor context"
+        "Execute only app_auth.lookup_invite_activation_challenge(text)",
+        "opaque challenge identifier is lookup-only; stored binding is authoritative"
       ],
-      "contextRequirementsSource": "generated-conservative",
-      "authorizationBoundaryType": "unresolved",
+      "contextRequirementsSource": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql",
+      "authorizationBoundaryType": "public-proof-boundary",
       "expectedAllowedScenarios": [
-        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
+        "opaque challenge identifier is lookup-only; stored binding is authoritative"
       ],
       "expectedDeniedScenarios": [
-        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
@@ -17921,34 +17922,62 @@
         "command-invite-activation-challenge-select-f75afc130026"
       ],
       "commandActorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "requiredAssurance": [
-        "password-verified"
+        "none"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "semanticStatus": "mapped"
+      "semanticStatus": "mapped",
+      "executeOnly": {
+        "name": "app_auth.lookup_invite_activation_challenge",
+        "routes": [
+          "verifyInviteActivationController",
+          "resendInviteActivationController"
+        ],
+        "signature": "app_auth.lookup_invite_activation_challenge(text)",
+        "caller": "backend/src/rls-waves/session-b/b01/preAuthRepository.ts:lookupInviteActivationBinding",
+        "identity": "identity-pre-auth-app",
+        "actor": "pre-auth-runtime",
+        "assurance": "none",
+        "boundary": "public-proof-boundary",
+        "scope": "opaque challenge identifier is lookup-only; stored binding is authoritative",
+        "inputAuthority": "opaque challenge identifier is lookup-only; stored binding is authoritative",
+        "tableCommands": [
+          [
+            "InviteActivationChallenge",
+            "SELECT"
+          ]
+        ],
+        "definition": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
+      }
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-resend-invite-activation-boundary",
       "name": "Resend Invite Activation Boundary",
       "entryPoint": "internal:resendInviteActivationBoundary",
       "executionSurface": "internal",
-      "authenticationStage": "authenticated",
+      "authenticationStage": "pre-authentication",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
       ],
       "tablesTouched": [
-        "table-invite-activation-challenge",
         "table-invite",
+        "table-invite-activation-challenge",
         "table-user"
       ],
       "commandsPerTable": [
+        {
+          "tableId": "table-invite",
+          "commands": [
+            "SELECT"
+          ]
+        },
         {
           "tableId": "table-invite-activation-challenge",
           "commands": [
@@ -17958,29 +17987,24 @@
           ]
         },
         {
-          "tableId": "table-invite",
-          "commands": [
-            "SELECT"
-          ]
-        },
-        {
           "tableId": "table-user",
           "commands": [
             "SELECT"
           ]
         }
       ],
-      "tenantScopeRule": "unresolved; must be approved before implementation",
+      "tenantScopeRule": "opaque existing challenge; stored binding fixes destination and account",
       "contextRequirements": [
-        "transaction-local canonical actor context"
+        "Execute only app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)",
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
-      "contextRequirementsSource": "generated-conservative",
-      "authorizationBoundaryType": "unresolved",
+      "contextRequirementsSource": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql",
+      "authorizationBoundaryType": "public-proof-boundary",
       "expectedAllowedScenarios": [
-        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
+        "opaque existing challenge; stored binding fixes destination and account"
       ],
       "expectedDeniedScenarios": [
-        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
@@ -18039,33 +18063,69 @@
         "command-user-select-15d6e7873998"
       ],
       "commandActorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
+        "none"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "semanticStatus": "mapped"
+      "semanticStatus": "mapped",
+      "executeOnly": {
+        "name": "app_auth.resend_invite_activation",
+        "routes": [
+          "resendInviteActivationController"
+        ],
+        "signature": "app_auth.resend_invite_activation(text,text,text,timestamp without time zone,timestamp without time zone)",
+        "caller": "backend/src/rls-waves/session-b/b01/preAuthRepository.ts:resendInviteActivationBoundary",
+        "identity": "identity-pre-auth-app",
+        "actor": "pre-auth-runtime",
+        "assurance": "none",
+        "boundary": "public-proof-boundary",
+        "scope": "opaque existing challenge; stored binding fixes destination and account",
+        "inputAuthority": "opaque existing challenge; stored binding fixes destination and account",
+        "tableCommands": [
+          [
+            "InviteActivationChallenge",
+            "SELECT"
+          ],
+          [
+            "InviteActivationChallenge",
+            "UPDATE"
+          ],
+          [
+            "InviteActivationChallenge",
+            "INSERT"
+          ],
+          [
+            "Invite",
+            "SELECT"
+          ],
+          [
+            "User",
+            "SELECT"
+          ]
+        ],
+        "definition": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
+      }
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b01-pre-auth-repository-ts-verify-invite-activation-boundary",
       "name": "Verify Invite Activation Boundary",
       "entryPoint": "internal:verifyInviteActivationBoundary",
       "executionSurface": "internal",
-      "authenticationStage": "authenticated",
+      "authenticationStage": "pre-authentication",
       "actorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "canonicalSourceFiles": [
         "backend/src/rls-waves/session-b/b01/preAuthRepository.ts"
       ],
       "tablesTouched": [
         "table-audit-log-outbox",
-        "table-invite-activation-challenge",
         "table-invite",
+        "table-invite-activation-challenge",
         "table-user"
       ],
       "commandsPerTable": [
@@ -18076,16 +18136,16 @@
           ]
         },
         {
+          "tableId": "table-invite",
+          "commands": [
+            "SELECT"
+          ]
+        },
+        {
           "tableId": "table-invite-activation-challenge",
           "commands": [
             "SELECT",
             "UPDATE"
-          ]
-        },
-        {
-          "tableId": "table-invite",
-          "commands": [
-            "SELECT"
           ]
         },
         {
@@ -18096,17 +18156,18 @@
           ]
         }
       ],
-      "tenantScopeRule": "unresolved; must be approved before implementation",
+      "tenantScopeRule": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
       "contextRequirements": [
-        "transaction-local canonical actor context"
+        "Execute only app_auth.verify_invite_activation(text,text[],timestamp without time zone)",
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
-      "contextRequirementsSource": "generated-conservative",
-      "authorizationBoundaryType": "unresolved",
+      "contextRequirementsSource": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql",
+      "authorizationBoundaryType": "public-proof-boundary",
       "expectedAllowedScenarios": [
-        "Every database command matches one referenced command rule, including its actor, identity, assurance, scope, columns, lifecycle, and special boundary."
+        "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority"
       ],
       "expectedDeniedScenarios": [
-        "Any command without a matching rule, or with foreign scope, missing assurance, protected-column assignment, forbidden lifecycle state, or role elevation is denied."
+        "Invalid proof, wrong executor, foreign scope, replay or direct table access"
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
@@ -18173,16 +18234,56 @@
         "command-user-update-bcd7227a1000"
       ],
       "commandActorClasses": [
-        "authenticated-user"
+        "pre-auth-runtime"
       ],
       "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
+        "none"
       ],
       "runtimeIdentities": [
-        "identity-authenticated-app"
+        "identity-pre-auth-app"
       ],
-      "semanticStatus": "mapped"
+      "semanticStatus": "mapped",
+      "executeOnly": {
+        "name": "app_auth.verify_invite_activation",
+        "routes": [
+          "verifyInviteActivationController"
+        ],
+        "signature": "app_auth.verify_invite_activation(text,text[],timestamp without time zone)",
+        "caller": "backend/src/rls-waves/session-b/b01/preAuthRepository.ts:verifyInviteActivationBoundary",
+        "identity": "identity-pre-auth-app",
+        "actor": "pre-auth-runtime",
+        "assurance": "none",
+        "boundary": "public-proof-boundary",
+        "scope": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+        "inputAuthority": "challenge identifier and versioned verifier candidates; stored user/invite/email binding is authority",
+        "tableCommands": [
+          [
+            "InviteActivationChallenge",
+            "SELECT"
+          ],
+          [
+            "InviteActivationChallenge",
+            "UPDATE"
+          ],
+          [
+            "Invite",
+            "SELECT"
+          ],
+          [
+            "User",
+            "SELECT"
+          ],
+          [
+            "User",
+            "UPDATE"
+          ],
+          [
+            "AuditLogOutbox",
+            "INSERT"
+          ]
+        ],
+        "definition": "backend/src/rls-waves/session-b/b01/b01PreAuthSecurityFunctions.sql"
+      }
     },
     {
       "id": "workflow-internal-backend-src-rls-waves-session-b-b01-session-credential-repository-ts-finalize-refresh-token-rotation",
