@@ -52,7 +52,8 @@ const tokenFromInviteLink = (link) => {
   return token;
 };
 const certifyB01AuditVisibility = (bootstrap, preauth, appUrl) => {
-  const row = (id, payload) => `('${id}','${JSON.stringify(payload).replaceAll("'", "''")}'::jsonb,transaction_timestamp())`;
+  // B03 derives the request UUID from the immutable row id on bare inserts.
+  const row = (payload) => `(gen_random_uuid()::text,'${JSON.stringify(payload).replaceAll("'", "''")}'::jsonb,transaction_timestamp())`;
   const exact = {
     userId: "b01-policy-user", action: "AUTH_REFRESH_MFA_CHALLENGE_REQUIRED",
     entityType: "RefreshToken", entityId: "b01-policy-successor",
@@ -74,7 +75,7 @@ const certifyB01AuditVisibility = (bootstrap, preauth, appUrl) => {
   ];
   psql(bootstrap, `
     INSERT INTO public."AuditLogOutbox" (id,payload,"updatedAt") VALUES
-      ${rows.map((payload, index) => row(`b01-policy-${index}`, payload)).join(",\n")};
+      ${rows.map(row).join(",\n")};
     CREATE OR REPLACE FUNCTION app_auth.b01_audit_visibility_probe(p_user text,p_token text,p_request text,p_operation text)
     RETURNS text[] LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
     BEGIN
@@ -418,4 +419,6 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().finally(async () => {
+  if (enabled && confirmed) await require("../dist/services/redisService").closeRedisConnections();
+}).catch((error) => { console.error(error); process.exitCode = 1; });
