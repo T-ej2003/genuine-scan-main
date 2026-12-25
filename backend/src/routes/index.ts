@@ -1,4 +1,4 @@
-import { browserCredential } from "../middleware/sessionRateLimit";
+import { batchSourceLimiter, batchCredentialLimiter, reportSourceLimiter, reportCredentialLimiter } from "../middleware/sessionRateLimit";
 import { UserRole } from "@prisma/client";
 import { completeConnectorUpgradePairing, createConnectorUpgradePairing, issueVerifiedConnectorMaintenanceEvidence, issueVerifiedPostInstallEvidence, pollConnectorUpgradePairing, readConnectorUpgradePairing, redeemConnectorMaintenanceHandoff, requestConnectorMaintenance } from "../controllers/printerMaintenanceController";
 import { issueConnectorUpgradeChallenge, preflightConnectorUpgradeCertification, verifyConnectorUpgradeProof } from "../controllers/connectorUpgradeDeviceProofController";
@@ -106,7 +106,6 @@ import {
   releaseBatch,
   rotateLegacyPublicCodes,
 } from "../controllers/qrController";
-
 
 import {
   createQrAllocationRequest,
@@ -893,21 +892,6 @@ const adminDirectoryMutationPreAuthRouteLimiter = createSharedRateLimiter({
   handler: createRateLimitJsonHandler("admin.directory.mutation:pre-auth", "Too many admin directory changes. Please wait before retrying."),
 });
 
-const batchSourceLimiter = createPublicIpRateLimiter({
-  scope: "qr.batch-read:ip",
-  windowMs: 10 * 60_000,
-  max: 300, // 25 accounts, three list/map pairs and one retry per read.
-  message: "Too many QR read requests. Please wait before retrying.",
-});
-const batchCredentialLimiter = createPublicActorRateLimiter({
-  scope: "qr.read:pre-auth",
-  windowMs: 10 * 60_000,
-  max: 70,
-  actorResolver: browserCredential,
-  resourceResolver: fromParamFields("id", "licenseeId"),
-  message: "Too many QR read requests. Please wait before retrying.",
-});
-
 const qrReadPreAuthRouteLimiter = createSharedRateLimiter({
   windowMs: 10 * 60 * 1000,
   max: 70,
@@ -994,22 +978,6 @@ const supportReadPreAuthRouteLimiter = createSharedRateLimiter({
   legacyHeaders: false,
   keyGenerator: (req) => buildPublicActorRateLimitKey(req, "support.read:pre-auth", protectedPreAuthActor, composeRequestResolvers(fromParamFields("id", "fileName"))),
   handler: createRateLimitJsonHandler("support.read:pre-auth", "Too many support reads. Please wait before retrying."),
-});
-
-// Bound the source before considering any opaque credential. Only authenticate
-// establishes the actor for the independent support and protected write limits.
-const reportSourceLimiter = createPublicIpRateLimiter({
-  scope: "support.report:ip",
-  windowMs: 10 * 60_000,
-  max: 50, // One report and one retry for each of the 25 shared-IP login cohort.
-  message: "Too many support requests. Please wait before retrying.",
-});
-const reportCredentialLimiter = createPublicActorRateLimiter({
-  scope: "support.report:pre-auth",
-  windowMs: 10 * 60_000,
-  max: 20,
-  actorResolver: browserCredential,
-  message: "Too many support requests. Please wait before retrying.",
 });
 
 const supportMutationPreAuthRouteLimiter = createSharedRateLimiter({
@@ -2405,8 +2373,7 @@ protectedMutationRouter.post(
 protectedReadRouter.get("/support/reports", supportReadPreAuthRouteLimiter, authenticate, requireOpsUser, supportReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, listSupportIssueReports);
 protectedMutationRouter.post(
   "/support/reports",
-  reportSourceLimiter,
-  reportCredentialLimiter,
+  reportSourceLimiter, reportCredentialLimiter,
   authenticate,
   requireOpsUser,
   supportMutationRouteLimiter,

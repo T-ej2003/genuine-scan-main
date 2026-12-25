@@ -1,7 +1,15 @@
 import type { Request, Response } from "express";
 import { ACCESS_TOKEN_COOKIE } from "../services/auth/tokenService";
 import { readCookie } from "../utils/cookies";
-import { composeRequestResolvers, fromAuthorizationBearer, buildPublicActorRateLimitKey, createPublicIpRateLimiter, createSharedRateLimiter } from "./publicRateLimit";
+import {
+  buildPublicActorRateLimitKey,
+  composeRequestResolvers,
+  createPublicActorRateLimiter,
+  createPublicIpRateLimiter,
+  createSharedRateLimiter,
+  fromAuthorizationBearer,
+  fromParamFields,
+} from "./publicRateLimit";
 import { createRateLimitJsonHandler } from "../observability/rateLimitMetrics";
 
 // Admission only. A bounded IP gate must precede this opaque fingerprint.
@@ -64,3 +72,34 @@ export async function checkSessionBudget(
     identities.delete(req);
   }
 }
+
+export const batchSourceLimiter = createPublicIpRateLimiter({
+  scope: "qr.batch-read:ip",
+  windowMs: 10 * 60_000,
+  max: 300, // 25 accounts, three list/map pairs and one retry per read.
+  message: "Too many QR read requests. Please wait before retrying.",
+});
+export const batchCredentialLimiter = createPublicActorRateLimiter({
+  scope: "qr.read:pre-auth",
+  windowMs: 10 * 60_000,
+  max: 70,
+  actorResolver: browserCredential,
+  resourceResolver: fromParamFields("id", "licenseeId"),
+  message: "Too many QR read requests. Please wait before retrying.",
+});
+
+// Bound the source before considering any opaque credential. Only authenticate
+// establishes the actor for the independent support and protected write limits.
+export const reportSourceLimiter = createPublicIpRateLimiter({
+  scope: "support.report:ip",
+  windowMs: 10 * 60_000,
+  max: 50, // One report and one retry for each of the 25 shared-IP login cohort.
+  message: "Too many support requests. Please wait before retrying.",
+});
+export const reportCredentialLimiter = createPublicActorRateLimiter({
+  scope: "support.report:pre-auth",
+  windowMs: 10 * 60_000,
+  max: 20,
+  actorResolver: browserCredential,
+  message: "Too many support requests. Please wait before retrying.",
+});
