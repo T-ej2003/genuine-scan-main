@@ -3227,7 +3227,7 @@ const implementationManifest = {
     columnPrivilegeCells: grants.reduce((sum, grant) => sum + grant.columns.length, 0),
     prismaMigrations: prismaMigrations.length,
     prismaEnums: prismaEnumNames.length,
-    registeredWorkflowCallPaths: registeredCallPathEvidence.workflowCount,
+    registeredWorkflowCallPaths: registeredCallPathEvidence.workflows.length,
     applicationPathCertifiedWorkflows: registeredCallPathEvidence.summary.applicationPathCertified,
   },
   roles: roleNames,

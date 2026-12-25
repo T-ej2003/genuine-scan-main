@@ -1444,12 +1444,12 @@ DECLARE stale record;
 DECLARE candidate record;
 DECLARE current_report record;
 BEGIN
-  IF session_user<>{{WORKER_ROLE}}
+  IF (session_user<>{{WORKER_ROLE}}
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
      OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_batch_size NOT BETWEEN 1 AND 10
-     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60 THEN
+     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-claim',true);
@@ -1509,13 +1509,14 @@ CREATE OR REPLACE FUNCTION app_rls.b03_complete_support_response_email(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
 DECLARE notification record;
 BEGIN
-  IF session_user<>{{WORKER_ROLE}}
+  IF (session_user<>{{WORKER_ROLE}}
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
+     OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_status NOT IN ('SENT','FAILED','UNKNOWN','DRY_RUN')
      OR p_claim_token !~* '^[0-9a-f-]{36}$'
      OR length(coalesce(p_error_code,''))>80
-     OR length(coalesce(p_provider_message_id,''))>191 THEN
+     OR length(coalesce(p_provider_message_id,''))>191) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-complete',true),
@@ -1527,7 +1528,7 @@ BEGIN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   IF notification.data->>'emailState'=p_status THEN RETURN true; END IF;
-  IF notification.data->>'emailState'<>'CLAIMED' THEN
+  IF notification.data->>'emailState' IS DISTINCT FROM 'CLAIMED' THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_support_report_id',notification.data->>'supportReportId',true),

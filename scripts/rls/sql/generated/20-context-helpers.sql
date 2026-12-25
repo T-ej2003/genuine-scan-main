@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc'
+    AND source_contract_sha256='cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -12551,9 +12551,8 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS 
 DECLARE affected integer:=0; now_at timestamp without time zone:=transaction_timestamp();
   job_row record; session_row record; item_row record; job_expired boolean; job_uncertain boolean;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker' OR p_operation NOT IN ('EXPIRE_CONFIRMATIONS','RECONCILE_BATCHES','RECOVER_UNSUBMITTED')
-     OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_limit NOT BETWEEN 1 AND 1000
-  THEN RAISE EXCEPTION 'PRINTING_WORKER_DENIED' USING ERRCODE='42501'; END IF;
+  IF (session_user<>'mscqr_rls_cert_worker' OR p_operation NOT IN ('EXPIRE_CONFIRMATIONS','RECONCILE_BATCHES','RECOVER_UNSUBMITTED')
+     OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_limit NOT BETWEEN 1 AND 1000) IS NOT FALSE THEN RAISE EXCEPTION 'PRINTING_WORKER_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.printing_operation','printing-worker-'||lower(p_operation),true),
           set_config('app.printing_request_id',p_request_id,true);
   IF p_operation='RECOVER_UNSUBMITTED' THEN
@@ -17816,12 +17815,12 @@ DECLARE stale record;
 DECLARE candidate record;
 DECLARE current_report record;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker'
+  IF (session_user<>'mscqr_rls_cert_worker'
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
      OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_batch_size NOT BETWEEN 1 AND 10
-     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60 THEN
+     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-claim',true);
@@ -17881,13 +17880,14 @@ CREATE OR REPLACE FUNCTION app_rls.b03_complete_support_response_email(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
 DECLARE notification record;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker'
+  IF (session_user<>'mscqr_rls_cert_worker'
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
+     OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_status NOT IN ('SENT','FAILED','UNKNOWN','DRY_RUN')
      OR p_claim_token !~* '^[0-9a-f-]{36}$'
      OR length(coalesce(p_error_code,''))>80
-     OR length(coalesce(p_provider_message_id,''))>191 THEN
+     OR length(coalesce(p_provider_message_id,''))>191) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-complete',true),
@@ -17899,7 +17899,7 @@ BEGIN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   IF notification.data->>'emailState'=p_status THEN RETURN true; END IF;
-  IF notification.data->>'emailState'<>'CLAIMED' THEN
+  IF notification.data->>'emailState' IS DISTINCT FROM 'CLAIMED' THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_support_report_id',notification.data->>'supportReportId',true),

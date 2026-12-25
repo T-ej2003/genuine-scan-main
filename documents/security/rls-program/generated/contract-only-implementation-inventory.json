@@ -1,8 +1,82 @@
 {
   "schemaVersion": 2,
-  "workflowCount": 25,
+  "workflowCount": 35,
   "groups": {
     "account and security mutations": [
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey",
+        "familyId": "family-contract-app-public-begin-customer-passkey-text-text-text-text-text-text-text-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-insert-3e68cbf53bab",
+          "command-customer-auth-session-select-3e68cbf53bab",
+          "command-customer-auth-session-update-3e68cbf53bab",
+          "command-customer-web-authn-challenge-insert-3e68cbf53bab",
+          "command-customer-web-authn-credential-select-3e68cbf53bab",
+          "command-security-event-outbox-insert-3e68cbf53bab"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-persist-public-csp-report",
+        "familyId": "family-contract-app-public-capture-csp-report-jsonb-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-security-event-outbox-insert-94b6f1e80974"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership",
+        "familyId": "family-contract-app-public-claim-customer-ownership-text-text-text-text-text-text-boolean-timestamp-without-time-zone-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-insert-38f72efa4eae",
+          "command-batch-select-38f72efa4eae",
+          "command-customer-auth-session-select-38f72efa4eae",
+          "command-customer-auth-session-update-38f72efa4eae",
+          "command-customer-verification-session-select-38f72efa4eae",
+          "command-ownership-insert-38f72efa4eae",
+          "command-ownership-select-38f72efa4eae",
+          "command-ownership-update-38f72efa4eae",
+          "command-print-audit-event-select-38f72efa4eae",
+          "command-print-item-select-38f72efa4eae",
+          "command-print-session-select-38f72efa4eae",
+          "command-qrcode-select-38f72efa4eae",
+          "command-security-event-outbox-insert-38f72efa4eae"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey",
+        "familyId": "family-contract-app-public-delete-customer-passkey-text-text-timestamp-without-time-zone-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-insert-4a2ba2d6f740",
+          "command-customer-auth-session-select-4a2ba2d6f740",
+          "command-customer-auth-session-update-4a2ba2d6f740",
+          "command-customer-web-authn-credential-delete-4a2ba2d6f740",
+          "command-security-event-outbox-insert-4a2ba2d6f740"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey",
+        "familyId": "family-contract-app-public-finish-customer-passkey-text-text-text-jsonb-timestamp-without-time-zone-text",
+        "boundaryClass": "account and security mutations",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-insert-590c18d8a5ef",
+          "command-customer-auth-session-select-590c18d8a5ef",
+          "command-customer-auth-session-update-590c18d8a5ef",
+          "command-customer-web-authn-challenge-select-590c18d8a5ef",
+          "command-customer-web-authn-challenge-update-590c18d8a5ef",
+          "command-customer-web-authn-credential-insert-590c18d8a5ef",
+          "command-customer-web-authn-credential-select-590c18d8a5ef",
+          "command-customer-web-authn-credential-update-590c18d8a5ef",
+          "command-security-event-outbox-insert-590c18d8a5ef"
+        ]
+      },
       {
         "workflowId": "workflow-http-backend-src-controllers-verify-feedback-handlers-ts-submit-product-feedback",
         "familyId": "family-contract-public-fn-submit-product-feedback",
@@ -103,6 +177,23 @@
       }
     ],
     "batch/QR lifecycle": [
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session",
+        "familyId": "family-contract-app-public-write-verification-session-text-text-text-text-jsonb-timestamp-without-time-zone-text",
+        "boundaryClass": "batch/QR lifecycle",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-audit-log-insert-095827605c5c",
+          "command-customer-auth-session-select-095827605c5c",
+          "command-customer-auth-session-update-095827605c5c",
+          "command-customer-trust-intake-insert-095827605c5c",
+          "command-customer-trust-intake-select-095827605c5c",
+          "command-customer-trust-intake-update-095827605c5c",
+          "command-customer-verification-session-select-095827605c5c",
+          "command-customer-verification-session-update-095827605c5c",
+          "command-security-event-outbox-insert-095827605c5c"
+        ]
+      },
       {
         "workflowId": "workflow-internal-backend-src-services-customer-verification-session-service-ts-get-customer-verification-session",
         "familyId": "family-contract-public-fn-read-verification-session",
@@ -292,6 +383,21 @@
     ],
     "print lifecycle": [
       {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session",
+        "familyId": "family-contract-app-rls-printing-connector-session-text-text-text-jsonb",
+        "boundaryClass": "print lifecycle",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-printer-agent-session-insert-9254bf1559b7",
+          "command-printer-agent-session-select-9254bf1559b7",
+          "command-printer-agent-session-update-9254bf1559b7",
+          "command-printer-attestation-insert-9254bf1559b7",
+          "command-printer-attestation-select-9254bf1559b7",
+          "command-printer-registration-select-9254bf1559b7",
+          "command-printer-select-9254bf1559b7"
+        ]
+      },
+      {
         "workflowId": "workflow-internal-backend-src-services-local-agent-claim-service-ts-count-local-agent-claim-items",
         "familyId": "family-contract-system-boundary-local-agent-device-claim",
         "boundaryClass": "print lifecycle",
@@ -385,6 +491,45 @@
           "command-security-event-outbox-select-76e162f16ff9",
           "command-security-event-outbox-update-76e162f16ff9"
         ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-claim-support-response-emails",
+        "familyId": "family-contract-worker-execute-app-rls-b03-claim-support-response-emails",
+        "boundaryClass": "worker/scheduled workflows",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-notification-select-f610bde58ef5",
+          "command-notification-update-f610bde58ef5",
+          "command-support-issue-report-select-f610bde58ef5",
+          "command-support-issue-report-update-f610bde58ef5"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-complete-support-response-email",
+        "familyId": "family-contract-worker-execute-app-rls-b03-complete-support-response-email",
+        "boundaryClass": "worker/scheduled workflows",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-notification-select-dfc5e5a517eb",
+          "command-notification-update-dfc5e5a517eb",
+          "command-support-issue-report-select-dfc5e5a517eb",
+          "command-support-issue-report-update-dfc5e5a517eb"
+        ]
+      },
+      {
+        "workflowId": "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle",
+        "familyId": "family-contract-worker-execute-app-rls-printing-worker-reconcile",
+        "boundaryClass": "worker/scheduled workflows",
+        "implementationStatus": "contract-ready",
+        "sourceCommandRuleIds": [
+          "command-batch-select-5b2808b565eb",
+          "command-batch-update-5b2808b565eb",
+          "command-print-audit-event-insert-5b2808b565eb",
+          "command-print-item-event-insert-5b2808b565eb",
+          "command-print-item-select-5b2808b565eb",
+          "command-print-item-update-5b2808b565eb",
+          "command-print-job-select-5b2808b565eb"
+        ]
       }
     ]
   },
@@ -400,6 +545,25 @@
       "sourceCommandRuleIds": [
         "command-tenant-feature-flag-select-84b23ee1039f",
         "command-tenant-feature-flag-select-c90ec6c2be94"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-write-verification-session-text-text-text-text-jsonb-timestamp-without-time-zone-text",
+      "boundaryClass": "batch/QR lifecycle",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-insert-095827605c5c",
+        "command-customer-auth-session-select-095827605c5c",
+        "command-customer-auth-session-update-095827605c5c",
+        "command-customer-trust-intake-insert-095827605c5c",
+        "command-customer-trust-intake-select-095827605c5c",
+        "command-customer-trust-intake-update-095827605c5c",
+        "command-customer-verification-session-select-095827605c5c",
+        "command-customer-verification-session-update-095827605c5c",
+        "command-security-event-outbox-insert-095827605c5c"
       ]
     },
     {
@@ -466,6 +630,23 @@
       ]
     },
     {
+      "familyId": "family-contract-app-rls-printing-connector-session-text-text-text-jsonb",
+      "boundaryClass": "print lifecycle",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session"
+      ],
+      "sourceCommandRuleIds": [
+        "command-printer-agent-session-insert-9254bf1559b7",
+        "command-printer-agent-session-select-9254bf1559b7",
+        "command-printer-agent-session-update-9254bf1559b7",
+        "command-printer-attestation-insert-9254bf1559b7",
+        "command-printer-attestation-select-9254bf1559b7",
+        "command-printer-registration-select-9254bf1559b7",
+        "command-printer-select-9254bf1559b7"
+      ]
+    },
+    {
       "familyId": "family-contract-system-boundary-local-agent-device-claim",
       "boundaryClass": "print lifecycle",
       "implementationStatus": "contract-ready",
@@ -474,6 +655,90 @@
       ],
       "sourceCommandRuleIds": [
         "command-print-item-select-b20e44176ff5"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-begin-customer-passkey-text-text-text-text-text-text-text-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-insert-3e68cbf53bab",
+        "command-customer-auth-session-select-3e68cbf53bab",
+        "command-customer-auth-session-update-3e68cbf53bab",
+        "command-customer-web-authn-challenge-insert-3e68cbf53bab",
+        "command-customer-web-authn-credential-select-3e68cbf53bab",
+        "command-security-event-outbox-insert-3e68cbf53bab"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-capture-csp-report-jsonb-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-persist-public-csp-report"
+      ],
+      "sourceCommandRuleIds": [
+        "command-security-event-outbox-insert-94b6f1e80974"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-claim-customer-ownership-text-text-text-text-text-text-boolean-timestamp-without-time-zone-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-insert-38f72efa4eae",
+        "command-batch-select-38f72efa4eae",
+        "command-customer-auth-session-select-38f72efa4eae",
+        "command-customer-auth-session-update-38f72efa4eae",
+        "command-customer-verification-session-select-38f72efa4eae",
+        "command-ownership-insert-38f72efa4eae",
+        "command-ownership-select-38f72efa4eae",
+        "command-ownership-update-38f72efa4eae",
+        "command-print-audit-event-select-38f72efa4eae",
+        "command-print-item-select-38f72efa4eae",
+        "command-print-session-select-38f72efa4eae",
+        "command-qrcode-select-38f72efa4eae",
+        "command-security-event-outbox-insert-38f72efa4eae"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-delete-customer-passkey-text-text-timestamp-without-time-zone-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-insert-4a2ba2d6f740",
+        "command-customer-auth-session-select-4a2ba2d6f740",
+        "command-customer-auth-session-update-4a2ba2d6f740",
+        "command-customer-web-authn-credential-delete-4a2ba2d6f740",
+        "command-security-event-outbox-insert-4a2ba2d6f740"
+      ]
+    },
+    {
+      "familyId": "family-contract-app-public-finish-customer-passkey-text-text-text-jsonb-timestamp-without-time-zone-text",
+      "boundaryClass": "account and security mutations",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
+      ],
+      "sourceCommandRuleIds": [
+        "command-audit-log-insert-590c18d8a5ef",
+        "command-customer-auth-session-select-590c18d8a5ef",
+        "command-customer-auth-session-update-590c18d8a5ef",
+        "command-customer-web-authn-challenge-select-590c18d8a5ef",
+        "command-customer-web-authn-challenge-update-590c18d8a5ef",
+        "command-customer-web-authn-credential-insert-590c18d8a5ef",
+        "command-customer-web-authn-credential-select-590c18d8a5ef",
+        "command-customer-web-authn-credential-update-590c18d8a5ef",
+        "command-security-event-outbox-insert-590c18d8a5ef"
       ]
     },
     {
@@ -717,6 +982,51 @@
       "sourceCommandRuleIds": [
         "command-security-event-outbox-select-76e162f16ff9",
         "command-security-event-outbox-update-76e162f16ff9"
+      ]
+    },
+    {
+      "familyId": "family-contract-worker-execute-app-rls-b03-claim-support-response-emails",
+      "boundaryClass": "worker/scheduled workflows",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-claim-support-response-emails"
+      ],
+      "sourceCommandRuleIds": [
+        "command-notification-select-f610bde58ef5",
+        "command-notification-update-f610bde58ef5",
+        "command-support-issue-report-select-f610bde58ef5",
+        "command-support-issue-report-update-f610bde58ef5"
+      ]
+    },
+    {
+      "familyId": "family-contract-worker-execute-app-rls-b03-complete-support-response-email",
+      "boundaryClass": "worker/scheduled workflows",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-complete-support-response-email"
+      ],
+      "sourceCommandRuleIds": [
+        "command-notification-select-dfc5e5a517eb",
+        "command-notification-update-dfc5e5a517eb",
+        "command-support-issue-report-select-dfc5e5a517eb",
+        "command-support-issue-report-update-dfc5e5a517eb"
+      ]
+    },
+    {
+      "familyId": "family-contract-worker-execute-app-rls-printing-worker-reconcile",
+      "boundaryClass": "worker/scheduled workflows",
+      "implementationStatus": "contract-ready",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle"
+      ],
+      "sourceCommandRuleIds": [
+        "command-batch-select-5b2808b565eb",
+        "command-batch-update-5b2808b565eb",
+        "command-print-audit-event-insert-5b2808b565eb",
+        "command-print-item-event-insert-5b2808b565eb",
+        "command-print-item-select-5b2808b565eb",
+        "command-print-item-update-5b2808b565eb",
+        "command-print-job-select-5b2808b565eb"
       ]
     },
     {

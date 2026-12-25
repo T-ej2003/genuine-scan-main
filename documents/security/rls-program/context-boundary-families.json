@@ -17,8 +17,8 @@
     "documents/security/rls-program/ARCHITECTURE.md",
     "backend/prisma/schema.prisma"
   ],
-  "workflowCount": 327,
-  "familyCount": 208,
+  "workflowCount": 331,
+  "familyCount": 217,
   "baselineImplementedWorkflowIds": [
     "workflow-http-backend-src-controllers-audit-controller-ts-export-logs-csv",
     "workflow-http-backend-src-controllers-audit-controller-ts-get-fraud-reports",
@@ -7030,216 +7030,6 @@
       }
     },
     {
-      "id": "family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0",
-      "category": "batch/QR lifecycle",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
-      ],
-      "protectedTables": [
-        "table-customer-auth-session",
-        "table-customer-trust-intake",
-        "table-customer-verification-session"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-customer-auth-session-select-095827605c5c",
-        "command-customer-auth-session-update-095827605c5c",
-        "command-customer-trust-intake-insert-095827605c5c",
-        "command-customer-trust-intake-select-095827605c5c",
-        "command-customer-trust-intake-update-095827605c5c",
-        "command-customer-verification-session-select-095827605c5c",
-        "command-customer-verification-session-update-095827605c5c"
-      ],
-      "tenantScopeModel": [
-        "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
-        "table-customer-trust-intake row must join through table-customer-verification-session on sessionId=id; no alternative parent.",
-        "table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-customer-auth-session-select-095827605c5c",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-update-095827605c5c",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-trust-intake-insert-095827605c5c",
-          "columns": [
-            "packagingState"
-          ],
-          "allowed": [
-            "packagingState=NULL_OR_SERVER_INITIALIZED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-trust-intake-select-095827605c5c",
-          "columns": [
-            "packagingState"
-          ],
-          "allowed": [
-            "packagingState=NULL",
-            "packagingState=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-trust-intake-update-095827605c5c",
-          "columns": [
-            "packagingState"
-          ],
-          "allowed": [
-            "packagingState=NULL",
-            "packagingState=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-verification-session-select-095827605c5c",
-          "columns": [
-            "authState",
-            "expiresAt",
-            "proofBindingExpiresAt"
-          ],
-          "allowed": [
-            "authState=PENDING",
-            "authState=VERIFIED",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "proofBindingExpiresAt=NULL",
-            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-verification-session-update-095827605c5c",
-          "columns": [
-            "authState",
-            "expiresAt",
-            "proofBindingExpiresAt"
-          ],
-          "allowed": [
-            "authState=PENDING",
-            "authState=VERIFIED",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "proofBindingExpiresAt=NULL",
-            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "high",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-batch-qr-lifecycle-publicboundaryrepository-9d575a4fc0-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
       "id": "family-batch-qr-lifecycle-qrcontroller-9f7ace81cd",
       "category": "batch/QR lifecycle",
       "workflowIds": [
@@ -11367,6 +11157,189 @@
       }
     },
     {
+      "id": "family-contract-app-public-write-verification-session-text-text-text-text-jsonb-timestamp-without-time-zone-text",
+      "category": "batch/QR lifecycle",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-customer-auth-session",
+        "table-customer-trust-intake",
+        "table-customer-verification-session",
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-095827605c5c",
+        "command-customer-auth-session-select-095827605c5c",
+        "command-customer-auth-session-update-095827605c5c",
+        "command-customer-trust-intake-insert-095827605c5c",
+        "command-customer-trust-intake-select-095827605c5c",
+        "command-customer-trust-intake-update-095827605c5c",
+        "command-customer-verification-session-select-095827605c5c",
+        "command-customer-verification-session-update-095827605c5c",
+        "command-security-event-outbox-insert-095827605c5c"
+      ],
+      "tenantScopeModel": [
+        "INTAKE or REVEAL only with the bound verification proof and required customer evidence. No printing-state mutation."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-customer-auth-session-select-095827605c5c",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-update-095827605c5c",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-trust-intake-insert-095827605c5c",
+          "columns": [
+            "packagingState"
+          ],
+          "allowed": [
+            "packagingState=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-trust-intake-select-095827605c5c",
+          "columns": [
+            "packagingState"
+          ],
+          "allowed": [
+            "packagingState=NULL",
+            "packagingState=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-trust-intake-update-095827605c5c",
+          "columns": [
+            "packagingState"
+          ],
+          "allowed": [
+            "packagingState=NULL",
+            "packagingState=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-verification-session-select-095827605c5c",
+          "columns": [
+            "authState",
+            "expiresAt",
+            "proofBindingExpiresAt"
+          ],
+          "allowed": [
+            "authState=PENDING",
+            "authState=VERIFIED",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "proofBindingExpiresAt=NULL",
+            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-verification-session-update-095827605c5c",
+          "columns": [
+            "authState",
+            "expiresAt",
+            "proofBindingExpiresAt"
+          ],
+          "allowed": [
+            "authState=PENDING",
+            "authState=VERIFIED",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "proofBindingExpiresAt=NULL",
+            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-security-event-outbox-insert-095827605c5c",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)",
+      "implementationStrategy": "Use only the governing app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "high",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.write_verification_session(text,text,text,text,jsonb,timestamp without time zone,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
       "id": "family-contract-public-fn-read-verification-session",
       "category": "batch/QR lifecycle",
       "workflowIds": [
@@ -11942,6 +11915,179 @@
       ],
       "approvedBoundaryIds": [
         "public-read-contract-v1"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-rls-printing-connector-session-text-text-text-jsonb",
+      "category": "print lifecycle",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-c/c02/printingConnectorSessionRepository.ts"
+      ],
+      "protectedTables": [
+        "table-printer",
+        "table-printer-agent-session",
+        "table-printer-attestation",
+        "table-printer-registration"
+      ],
+      "actorClasses": [
+        "manufacturer"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "system-verified"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-printer-agent-session-insert-9254bf1559b7",
+        "command-printer-agent-session-select-9254bf1559b7",
+        "command-printer-agent-session-update-9254bf1559b7",
+        "command-printer-attestation-insert-9254bf1559b7",
+        "command-printer-attestation-select-9254bf1559b7",
+        "command-printer-registration-select-9254bf1559b7",
+        "command-printer-select-9254bf1559b7"
+      ],
+      "tenantScopeModel": [
+        "OPEN, CHECK, ADVANCE or CLOSE only. Require signed connector evidence, registration, printer binding and the operation-specific session and replay checks."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-printer-agent-session-insert-9254bf1559b7",
+          "columns": [
+            "connectionState",
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "connectionState=\"CONNECTED\"",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "revokedAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-printer-agent-session-select-9254bf1559b7",
+          "columns": [
+            "connectionState",
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "connectionState=NULL",
+            "connectionState=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-printer-agent-session-update-9254bf1559b7",
+          "columns": [
+            "connectionState",
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "connectionState=NULL",
+            "connectionState=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-printer-attestation-insert-9254bf1559b7",
+          "columns": [
+            "expiresAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-printer-attestation-select-9254bf1559b7",
+          "columns": [
+            "expiresAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-printer-registration-select-9254bf1559b7",
+          "columns": [
+            "approvedAt",
+            "revokedAt",
+            "trustStatus"
+          ],
+          "allowed": [
+            "approvedAt=NULL",
+            "approvedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "trustStatus=PENDING",
+            "trustStatus=TRUSTED",
+            "trustStatus=REVOKED",
+            "trustStatus=FAILED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-printer-select-9254bf1559b7",
+          "columns": [
+            "gatewayStatus",
+            "lastValidationStatus",
+            "tlsEnabled"
+          ],
+          "allowed": [
+            "gatewayStatus=NULL",
+            "gatewayStatus=SERVER_TIMESTAMP_SET",
+            "lastValidationStatus=NULL",
+            "lastValidationStatus=SERVER_TIMESTAMP_SET",
+            "tlsEnabled=false",
+            "tlsEnabled=true"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_rls.printing_connector_session(text,text,text,jsonb)",
+      "implementationStrategy": "Use only the governing app_rls.printing_connector_session(text,text,text,jsonb) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "high",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_rls.printing_connector_session(text,text,text,jsonb)"
       ],
       "blockers": [],
       "implementationStatus": "contract-ready",
@@ -15054,250 +15200,6 @@
           "reason": "The internal function is not linked to one verified root transaction in the manifest.",
           "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
           "id": "blocker-family-print-lifecycle-printertestlabelgateservice-f383df5731-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
-      "id": "family-print-lifecycle-printinglifecyclerepository-2848fc959b",
-      "category": "print lifecycle",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [
-        "backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts"
-      ],
-      "protectedTables": [
-        "table-batch",
-        "table-print-item",
-        "table-print-job"
-      ],
-      "actorClasses": [
-        "manufacturer"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-batch-select-5b2808b565eb",
-        "command-batch-update-5b2808b565eb",
-        "command-print-item-select-5b2808b565eb",
-        "command-print-item-update-5b2808b565eb",
-        "command-print-job-select-5b2808b565eb"
-      ],
-      "tenantScopeModel": [
-        "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "table-print-item row must join through table-print-session on printSessionId=id; no alternative parent.",
-        "table-print-job row must join through table-batch on batchId=id; no alternative parent."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-batch-select-5b2808b565eb",
-          "columns": [
-            "lifecycleState",
-            "releasedAt"
-          ],
-          "allowed": [
-            "lifecycleState=DRAFT",
-            "lifecycleState=CODES_GENERATED",
-            "lifecycleState=PRINT_ACKNOWLEDGED",
-            "lifecycleState=PRINT_CONFIRMED",
-            "lifecycleState=SAMPLE_VERIFIED",
-            "lifecycleState=RELEASED",
-            "lifecycleState=FAILED",
-            "lifecycleState=VOIDED",
-            "releasedAt=NULL",
-            "releasedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-batch-update-5b2808b565eb",
-          "columns": [
-            "lifecycleState",
-            "releasedAt"
-          ],
-          "allowed": [
-            "CODES_GENERATED"
-          ],
-          "forbidden": [
-            "RELEASED",
-            "FAILED",
-            "VOIDED"
-          ]
-        },
-        {
-          "commandRuleId": "command-print-item-select-5b2808b565eb",
-          "columns": [
-            "pipelineState",
-            "printConfirmedAt",
-            "state"
-          ],
-          "allowed": [
-            "pipelineState=QUEUED",
-            "pipelineState=PREFLIGHT_OK",
-            "pipelineState=SENT_TO_PRINTER",
-            "pipelineState=PRINTER_ACKNOWLEDGED",
-            "pipelineState=PRINT_CONFIRMED",
-            "pipelineState=LOCKED",
-            "pipelineState=PAUSED",
-            "pipelineState=RESUME_PENDING",
-            "pipelineState=RETRY_WAITING",
-            "pipelineState=STOPPING",
-            "pipelineState=STOPPED",
-            "pipelineState=FAILED",
-            "pipelineState=NEEDS_OPERATOR_ACTION",
-            "printConfirmedAt=NULL",
-            "printConfirmedAt=SERVER_TIMESTAMP_SET",
-            "state=RESERVED",
-            "state=ISSUED",
-            "state=AGENT_ACKED",
-            "state=PRINT_CONFIRMED",
-            "state=CLOSED",
-            "state=FROZEN",
-            "state=FAILED",
-            "state=CANCELLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-print-item-update-5b2808b565eb",
-          "columns": [
-            "pipelineState",
-            "printConfirmedAt",
-            "state"
-          ],
-          "allowed": [
-            "pipelineState=QUEUED",
-            "pipelineState=PREFLIGHT_OK",
-            "pipelineState=SENT_TO_PRINTER",
-            "pipelineState=PRINTER_ACKNOWLEDGED",
-            "pipelineState=PRINT_CONFIRMED",
-            "pipelineState=LOCKED",
-            "pipelineState=PAUSED",
-            "pipelineState=RESUME_PENDING",
-            "pipelineState=RETRY_WAITING",
-            "pipelineState=STOPPING",
-            "pipelineState=STOPPED",
-            "pipelineState=FAILED",
-            "pipelineState=NEEDS_OPERATOR_ACTION",
-            "printConfirmedAt=NULL",
-            "printConfirmedAt=SERVER_TIMESTAMP_SET",
-            "state=RESERVED",
-            "state=ISSUED",
-            "state=AGENT_ACKED",
-            "state=PRINT_CONFIRMED",
-            "state=CLOSED",
-            "state=FROZEN",
-            "state=FAILED",
-            "state=CANCELLED"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-print-job-select-5b2808b565eb",
-          "columns": [
-            "confirmedAt",
-            "pipelineState",
-            "status"
-          ],
-          "allowed": [
-            "confirmedAt=NULL",
-            "confirmedAt=SERVER_TIMESTAMP_SET",
-            "pipelineState=QUEUED",
-            "pipelineState=PREFLIGHT_OK",
-            "pipelineState=SENT_TO_PRINTER",
-            "pipelineState=PRINTER_ACKNOWLEDGED",
-            "pipelineState=PRINT_CONFIRMED",
-            "pipelineState=LOCKED",
-            "pipelineState=PAUSED",
-            "pipelineState=RESUME_PENDING",
-            "pipelineState=RETRY_WAITING",
-            "pipelineState=STOPPING",
-            "pipelineState=STOPPED",
-            "pipelineState=FAILED",
-            "pipelineState=NEEDS_OPERATOR_ACTION",
-            "status=PENDING",
-            "status=SENT",
-            "status=PAUSED",
-            "status=CONFIRMED",
-            "status=PARTIALLY_COMPLETED",
-            "status=FAILED",
-            "status=CANCELLED",
-            "status=STOPPED"
-          ],
-          "forbidden": []
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "high",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-print-lifecycle-printinglifecyclerepository-2848fc959b-unverified-root-call-chain"
         }
       ],
       "implementationStatus": "blocked",
@@ -29798,151 +29700,6 @@
       }
     },
     {
-      "id": "family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa",
-      "category": "account and security mutations",
-      "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
-      ],
-      "reclassifiedFromFamilyIds": [],
-      "executionSurfaces": [
-        "internal"
-      ],
-      "controllerFiles": [],
-      "serviceFiles": [],
-      "repositoryFiles": [
-        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
-      ],
-      "protectedTables": [
-        "table-customer-auth-session",
-        "table-customer-web-authn-credential"
-      ],
-      "actorClasses": [
-        "authenticated-user"
-      ],
-      "pendingActorClasses": [],
-      "pendingActorBlockers": [],
-      "runtimeIdentity": "identity-authenticated-app",
-      "requiredAssurance": [
-        "mfa-verified",
-        "password-verified"
-      ],
-      "canonicalContextKeys": [
-        "app.user_id",
-        "app.role",
-        "app.organization_id",
-        "app.licensee_id",
-        "app.manufacturer_id",
-        "app.auth_assurance",
-        "app.request_id",
-        "app.purpose"
-      ],
-      "readWriteCommandRuleIds": [
-        "command-customer-auth-session-select-4a2ba2d6f740",
-        "command-customer-auth-session-update-4a2ba2d6f740",
-        "command-customer-web-authn-credential-delete-4a2ba2d6f740"
-      ],
-      "tenantScopeModel": [
-        "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
-        "customerUserId must equal trusted actor context; administrator access is command-specific and audited."
-      ],
-      "lifecycleStateRequirements": [
-        {
-          "commandRuleId": "command-customer-auth-session-select-4a2ba2d6f740",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-update-4a2ba2d6f740",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-credential-delete-4a2ba2d6f740",
-          "columns": [
-            "lastUsedAt"
-          ],
-          "allowed": [
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "LEGAL_HOLD_OR_UNSATISFIED_PARENT_LIFECYCLE"
-          ]
-        }
-      ],
-      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
-      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
-      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
-      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
-      "riskLevel": "critical",
-      "automationEligibility": "blocked",
-      "governingBoundaryIds": [],
-      "blockers": [
-        {
-          "code": "mutation-concurrency-proof",
-          "reason": "The mutation lacks family-level database concurrency and replay proof.",
-          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-mutation-concurrency-proof"
-        },
-        {
-          "code": "named-function-prerequisite",
-          "reason": "At least one command rule requires a named function boundary.",
-          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-named-function-prerequisite"
-        },
-        {
-          "code": "unresolved-boundary",
-          "reason": "The workflow authorization-boundary type is unresolved.",
-          "remediation": "Reconcile middleware, actor classes and command rules into one approved boundary type.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-unresolved-boundary"
-        },
-        {
-          "code": "unreviewed-scope",
-          "reason": "The workflow tenant-scope rule remains generated/unreviewed.",
-          "remediation": "Trace the registered caller and record a human-reviewed tenant, actor or bounded platform scope before editing code.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-unreviewed-scope"
-        },
-        {
-          "code": "unverified-execution-path",
-          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
-          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-unverified-execution-path"
-        },
-        {
-          "code": "unverified-root-call-chain",
-          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
-          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
-          "id": "blocker-family-account-and-security-mutations-publicboundaryrepository-14aca1b7aa-unverified-root-call-chain"
-        }
-      ],
-      "implementationStatus": "blocked",
-      "changeSizeGuard": {
-        "maximumProductionFiles": 15,
-        "maximumTestFiles": 10,
-        "maximumNetChangedLines": 2500
-      }
-    },
-    {
       "id": "family-account-and-security-mutations-publicboundaryrepository-2d79a2fb50",
       "category": "account and security mutations",
       "workflowIds": [
@@ -30217,11 +29974,8 @@
       "category": "account and security mutations",
       "workflowIds": [
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-accept-customer-ownership-transfer",
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey",
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-cancel-customer-ownership-transfer",
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership",
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-create-customer-ownership-transfer",
-        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey",
         "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-revoke-customer-auth-session"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -30235,11 +29989,7 @@
       ],
       "protectedTables": [
         "table-audit-log",
-        "table-batch",
         "table-customer-auth-session",
-        "table-customer-verification-session",
-        "table-customer-web-authn-challenge",
-        "table-customer-web-authn-credential",
         "table-ownership",
         "table-ownership-transfer",
         "table-qrcode",
@@ -30267,36 +30017,18 @@
       ],
       "readWriteCommandRuleIds": [
         "command-audit-log-insert-00e1478ce1fb",
-        "command-audit-log-insert-38f72efa4eae",
         "command-audit-log-insert-8517172bd467",
         "command-audit-log-insert-a7758255891a",
         "command-audit-log-insert-d3b8edb9415a",
-        "command-batch-select-38f72efa4eae",
         "command-customer-auth-session-select-00e1478ce1fb",
-        "command-customer-auth-session-select-38f72efa4eae",
-        "command-customer-auth-session-select-3e68cbf53bab",
-        "command-customer-auth-session-select-590c18d8a5ef",
         "command-customer-auth-session-select-8517172bd467",
         "command-customer-auth-session-select-a7758255891a",
         "command-customer-auth-session-select-d3b8edb9415a",
         "command-customer-auth-session-update-00e1478ce1fb",
-        "command-customer-auth-session-update-38f72efa4eae",
-        "command-customer-auth-session-update-3e68cbf53bab",
-        "command-customer-auth-session-update-590c18d8a5ef",
         "command-customer-auth-session-update-8517172bd467",
         "command-customer-auth-session-update-a7758255891a",
         "command-customer-auth-session-update-d3b8edb9415a",
-        "command-customer-verification-session-select-38f72efa4eae",
-        "command-customer-web-authn-challenge-insert-3e68cbf53bab",
-        "command-customer-web-authn-challenge-select-590c18d8a5ef",
-        "command-customer-web-authn-challenge-update-590c18d8a5ef",
-        "command-customer-web-authn-credential-insert-590c18d8a5ef",
-        "command-customer-web-authn-credential-select-3e68cbf53bab",
-        "command-customer-web-authn-credential-select-590c18d8a5ef",
-        "command-customer-web-authn-credential-update-590c18d8a5ef",
-        "command-ownership-insert-38f72efa4eae",
         "command-ownership-select-00e1478ce1fb",
-        "command-ownership-select-38f72efa4eae",
         "command-ownership-select-d3b8edb9415a",
         "command-ownership-transfer-insert-d3b8edb9415a",
         "command-ownership-transfer-select-00e1478ce1fb",
@@ -30305,13 +30037,10 @@
         "command-ownership-transfer-update-8517172bd467",
         "command-ownership-transfer-update-d3b8edb9415a",
         "command-ownership-update-00e1478ce1fb",
-        "command-ownership-update-38f72efa4eae",
         "command-qrcode-select-00e1478ce1fb",
-        "command-qrcode-select-38f72efa4eae",
         "command-qrcode-select-8517172bd467",
         "command-qrcode-select-d3b8edb9415a",
         "command-security-event-outbox-insert-00e1478ce1fb",
-        "command-security-event-outbox-insert-38f72efa4eae",
         "command-security-event-outbox-insert-8517172bd467",
         "command-security-event-outbox-insert-a7758255891a",
         "command-security-event-outbox-insert-d3b8edb9415a"
@@ -30321,76 +30050,12 @@
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "approved-special-boundary boundary from tables.json; empty or forged context is denied.",
         "approved-system boundary from tables.json; empty or forged context is denied.",
-        "customerUserId must equal trusted actor context; administrator access is command-specific and audited.",
-        "table-customer-verification-session row must join through table-verification-decision on verificationDecisionId=id; no alternative parent.",
         "table-ownership row must join through table-qrcode on qrCodeId=id; no alternative parent.",
         "table-ownership-transfer row must join through table-ownership on ownershipId=id; no alternative parent."
       ],
       "lifecycleStateRequirements": [
         {
-          "commandRuleId": "command-batch-select-38f72efa4eae",
-          "columns": [
-            "lifecycleState",
-            "releasedAt"
-          ],
-          "allowed": [
-            "lifecycleState=DRAFT",
-            "lifecycleState=CODES_GENERATED",
-            "lifecycleState=PRINT_ACKNOWLEDGED",
-            "lifecycleState=PRINT_CONFIRMED",
-            "lifecycleState=SAMPLE_VERIFIED",
-            "lifecycleState=RELEASED",
-            "lifecycleState=FAILED",
-            "lifecycleState=VOIDED",
-            "releasedAt=NULL",
-            "releasedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
           "commandRuleId": "command-customer-auth-session-select-00e1478ce1fb",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-select-38f72efa4eae",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-select-3e68cbf53bab",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-select-590c18d8a5ef",
           "columns": [
             "expiresAt",
             "revokedAt"
@@ -30462,54 +30127,6 @@
           ]
         },
         {
-          "commandRuleId": "command-customer-auth-session-update-38f72efa4eae",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-update-3e68cbf53bab",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-auth-session-update-590c18d8a5ef",
-          "columns": [
-            "expiresAt",
-            "revokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
           "commandRuleId": "command-customer-auth-session-update-8517172bd467",
           "columns": [
             "expiresAt",
@@ -30552,114 +30169,6 @@
             "expiresAt=SERVER_TIMESTAMP_SET",
             "revokedAt=NULL",
             "revokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-verification-session-select-38f72efa4eae",
-          "columns": [
-            "authState",
-            "expiresAt",
-            "proofBindingExpiresAt"
-          ],
-          "allowed": [
-            "authState=PENDING",
-            "authState=VERIFIED",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "proofBindingExpiresAt=NULL",
-            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-challenge-insert-3e68cbf53bab",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL_OR_SERVER_INITIALIZED",
-            "expiresAt=NULL_OR_SERVER_INITIALIZED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-challenge-select-590c18d8a5ef",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-challenge-update-590c18d8a5ef",
-          "columns": [
-            "consumedAt",
-            "expiresAt"
-          ],
-          "allowed": [
-            "consumedAt=NULL",
-            "consumedAt=SERVER_TIMESTAMP_SET",
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-credential-insert-590c18d8a5ef",
-          "columns": [
-            "lastUsedAt"
-          ],
-          "allowed": [
-            "lastUsedAt=NULL_OR_SERVER_INITIALIZED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-credential-select-3e68cbf53bab",
-          "columns": [
-            "lastUsedAt"
-          ],
-          "allowed": [
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-credential-select-590c18d8a5ef",
-          "columns": [
-            "lastUsedAt"
-          ],
-          "allowed": [
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-customer-web-authn-credential-update-590c18d8a5ef",
-          "columns": [
-            "lastUsedAt"
-          ],
-          "allowed": [
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": [
             "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
@@ -30786,26 +30295,6 @@
           "forbidden": []
         },
         {
-          "commandRuleId": "command-qrcode-select-38f72efa4eae",
-          "columns": [
-            "status",
-            "tokenExpiresAt"
-          ],
-          "allowed": [
-            "status=DORMANT",
-            "status=ACTIVE",
-            "status=ALLOCATED",
-            "status=ACTIVATED",
-            "status=PRINTED",
-            "status=REDEEMED",
-            "status=BLOCKED",
-            "status=SCANNED",
-            "tokenExpiresAt=NULL",
-            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
           "commandRuleId": "command-qrcode-select-8517172bd467",
           "columns": [
             "status",
@@ -30847,22 +30336,6 @@
         },
         {
           "commandRuleId": "command-security-event-outbox-insert-00e1478ce1fb",
-          "columns": [
-            "claimLeaseExpiresAt",
-            "expiresAt",
-            "status"
-          ],
-          "allowed": [
-            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
-            "expiresAt=NULL_OR_SERVER_INITIALIZED",
-            "status=QUEUED"
-          ],
-          "forbidden": [
-            "CLIENT_SELECTED_INITIAL_STATE"
-          ]
-        },
-        {
-          "commandRuleId": "command-security-event-outbox-insert-38f72efa4eae",
           "columns": [
             "claimLeaseExpiresAt",
             "expiresAt",
@@ -31486,6 +30959,8 @@
       "id": "family-account-and-security-mutations-repositoryfunctions-0db224cc2e",
       "category": "account and security mutations",
       "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-get-support-ticket",
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-list-support-tickets",
         "workflow-internal-backend-src-services-incident-email-service-ts-get-superadmin-alert-emails"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -31500,7 +30975,11 @@
         "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "protectedTables": [
+        "table-incident",
+        "table-incident-handoff",
         "table-refresh-token",
+        "table-support-ticket",
+        "table-support-ticket-message",
         "table-user"
       ],
       "actorClasses": [
@@ -31523,14 +31002,103 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
+        "command-incident-handoff-select-ad0057196aa8",
+        "command-incident-handoff-select-ee02f082243f",
+        "command-incident-select-ad0057196aa8",
+        "command-incident-select-ee02f082243f",
         "command-refresh-token-select-14453c400b30",
-        "command-user-select-14453c400b30"
+        "command-refresh-token-select-ad0057196aa8",
+        "command-refresh-token-select-ee02f082243f",
+        "command-support-ticket-message-select-ad0057196aa8",
+        "command-support-ticket-select-ad0057196aa8",
+        "command-support-ticket-select-ee02f082243f",
+        "command-user-select-14453c400b30",
+        "command-user-select-ad0057196aa8",
+        "command-user-select-ee02f082243f"
       ],
       "tenantScopeModel": [
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
+        "Returns one explicit support-ticket and message projection only to a capability-bound live platform administrator with recent MFA. authenticated capability and recent MFA; ticket ID is selection-only",
+        "Returns one stable bounded support-ticket page only to a capability-bound live platform administrator with recent MFA. authenticated capability and recent MFA; filters only narrow platform scope",
         "table-refresh-token row must join through table-user on userId=id; no alternative parent."
       ],
       "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-incident-handoff-select-ad0057196aa8",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE",
+            "currentStage=REVIEW",
+            "currentStage=CONTAINMENT",
+            "currentStage=DOCUMENTATION",
+            "currentStage=RESOLUTION",
+            "currentStage=COMPLETE"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-handoff-select-ee02f082243f",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE",
+            "currentStage=REVIEW",
+            "currentStage=CONTAINMENT",
+            "currentStage=DOCUMENTATION",
+            "currentStage=RESOLUTION",
+            "currentStage=COMPLETE"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-select-ad0057196aa8",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-select-ee02f082243f",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
         {
           "commandRuleId": "command-refresh-token-select-14453c400b30",
           "columns": [
@@ -31558,7 +31126,123 @@
           "forbidden": []
         },
         {
+          "commandRuleId": "command-refresh-token-select-ad0057196aa8",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-ee02f082243f",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-select-ad0057196aa8",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-select-ee02f082243f",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": []
+        },
+        {
           "commandRuleId": "command-user-select-14453c400b30",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-ad0057196aa8",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-ee02f082243f",
           "columns": [
             "deletedAt",
             "disabledAt",
@@ -31607,6 +31291,216 @@
           "reason": "The internal function is not linked to one verified root transaction in the manifest.",
           "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
           "id": "blocker-family-account-and-security-mutations-repositoryfunctions-0db224cc2e-unverified-root-call-chain"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-repositoryfunctions-1d27141f4b",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-update-support-ticket"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-incident",
+        "table-incident-handoff",
+        "table-refresh-token",
+        "table-support-ticket",
+        "table-support-ticket-message",
+        "table-user"
+      ],
+      "actorClasses": [
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-7d3f7bd15db0",
+        "command-incident-handoff-select-7d3f7bd15db0",
+        "command-incident-select-7d3f7bd15db0",
+        "command-refresh-token-select-7d3f7bd15db0",
+        "command-support-ticket-message-select-7d3f7bd15db0",
+        "command-support-ticket-select-7d3f7bd15db0",
+        "command-support-ticket-update-7d3f7bd15db0",
+        "command-user-select-7d3f7bd15db0"
+      ],
+      "tenantScopeModel": [
+        "Locks and updates one support ticket under live platform capability and recent MFA, then appends audit evidence atomically. authenticated capability and recent MFA; target and assignee IDs are selection-only"
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-incident-handoff-select-7d3f7bd15db0",
+          "columns": [
+            "currentStage"
+          ],
+          "allowed": [
+            "currentStage=INTAKE",
+            "currentStage=REVIEW",
+            "currentStage=CONTAINMENT",
+            "currentStage=DOCUMENTATION",
+            "currentStage=RESOLUTION",
+            "currentStage=COMPLETE"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-incident-select-7d3f7bd15db0",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=NEW",
+            "status=TRIAGED",
+            "status=TRIAGE",
+            "status=INVESTIGATING",
+            "status=CONTAINMENT",
+            "status=ERADICATION",
+            "status=RECOVERY",
+            "status=AWAITING_CUSTOMER",
+            "status=AWAITING_LICENSEE",
+            "status=MITIGATED",
+            "status=RESOLVED",
+            "status=CLOSED",
+            "status=REOPENED",
+            "status=REJECTED_SPAM"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-refresh-token-select-7d3f7bd15db0",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-select-7d3f7bd15db0",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-update-7d3f7bd15db0",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-user-select-7d3f7bd15db0",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "mutation-concurrency-proof",
+          "reason": "The mutation lacks family-level database concurrency and replay proof.",
+          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-1d27141f4b-mutation-concurrency-proof"
+        },
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-1d27141f4b-named-function-prerequisite"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-1d27141f4b-unverified-execution-path"
+        },
+        {
+          "code": "unverified-root-call-chain",
+          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
+          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-1d27141f4b-unverified-root-call-chain"
         }
       ],
       "implementationStatus": "blocked",
@@ -31854,7 +31748,6 @@
       "id": "family-account-and-security-mutations-repositoryfunctions-2ec77cf477",
       "category": "account and security mutations",
       "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-add-support-ticket-message",
         "workflow-internal-backend-src-services-audit-log-outbox-service-ts-queue-audit-log-outbox"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -31869,12 +31762,7 @@
         "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
       ],
       "protectedTables": [
-        "table-audit-log",
-        "table-audit-log-outbox",
-        "table-refresh-token",
-        "table-support-ticket",
-        "table-support-ticket-message",
-        "table-user"
+        "table-audit-log-outbox"
       ],
       "actorClasses": [
         "licensee-admin",
@@ -31899,20 +31787,11 @@
         "app.purpose"
       ],
       "readWriteCommandRuleIds": [
-        "command-audit-log-insert-f1ed7346ea66",
         "command-audit-log-outbox-insert-0c52b3004f35",
-        "command-audit-log-outbox-select-0c52b3004f35",
-        "command-refresh-token-select-f1ed7346ea66",
-        "command-support-ticket-message-insert-f1ed7346ea66",
-        "command-support-ticket-select-f1ed7346ea66",
-        "command-user-select-f1ed7346ea66"
+        "command-audit-log-outbox-select-0c52b3004f35"
       ],
       "tenantScopeModel": [
-        "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "approved-system boundary from tables.json; empty or forged context is denied.",
-        "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
-        "table-support-ticket row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-support-ticket-message row must join through table-support-ticket on ticketId=id; no alternative parent."
+        "approved-system boundary from tables.json; empty or forged context is denied."
       ],
       "lifecycleStateRequirements": [
         {
@@ -31946,64 +31825,6 @@
             "status=QUEUED",
             "status=SENT",
             "status=FAILED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-refresh-token-select-f1ed7346ea66",
-          "columns": [
-            "expiresAt",
-            "lastUsedAt",
-            "revokedAt",
-            "sessionCapabilityExpiresAt",
-            "sessionCapabilityLastUsedAt",
-            "sessionCapabilityRevokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityExpiresAt=NULL",
-            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityLastUsedAt=NULL",
-            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityRevokedAt=NULL",
-            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-support-ticket-select-f1ed7346ea66",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=OPEN",
-            "status=IN_PROGRESS",
-            "status=WAITING_CUSTOMER",
-            "status=RESOLVED",
-            "status=CLOSED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-select-f1ed7346ea66",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
           ],
           "forbidden": []
         }
@@ -32298,7 +32119,6 @@
       "id": "family-account-and-security-mutations-repositoryfunctions-a88df41262",
       "category": "account and security mutations",
       "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-update-support-ticket",
         "workflow-internal-backend-src-services-incident-email-service-ts-send-incident-email"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -32318,11 +32138,8 @@
         "table-incident",
         "table-incident-communication",
         "table-incident-event",
-        "table-incident-handoff",
         "table-manufacturer-licensee-link",
         "table-refresh-token",
-        "table-support-ticket",
-        "table-support-ticket-message",
         "table-user"
       ],
       "actorClasses": [
@@ -32351,22 +32168,14 @@
         "command-action-idempotency-key-insert-ed54399dbe78",
         "command-action-idempotency-key-select-ed54399dbe78",
         "command-action-idempotency-key-update-ed54399dbe78",
-        "command-audit-log-insert-7d3f7bd15db0",
         "command-audit-log-insert-ed54399dbe78",
         "command-incident-communication-insert-ed54399dbe78",
         "command-incident-communication-select-ed54399dbe78",
         "command-incident-communication-update-ed54399dbe78",
         "command-incident-event-insert-ed54399dbe78",
-        "command-incident-handoff-select-7d3f7bd15db0",
-        "command-incident-select-7d3f7bd15db0",
         "command-incident-select-ed54399dbe78",
         "command-manufacturer-licensee-link-select-ed54399dbe78",
-        "command-refresh-token-select-7d3f7bd15db0",
         "command-refresh-token-select-ed54399dbe78",
-        "command-support-ticket-message-select-7d3f7bd15db0",
-        "command-support-ticket-select-7d3f7bd15db0",
-        "command-support-ticket-update-7d3f7bd15db0",
-        "command-user-select-7d3f7bd15db0",
         "command-user-select-ed54399dbe78"
       ],
       "tenantScopeModel": [
@@ -32375,10 +32184,7 @@
         "approved-system boundary from tables.json; empty or forged context is denied.",
         "table-incident-communication row must join through table-incident on incidentId=id; no alternative parent.",
         "table-incident-event row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-incident-handoff row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
-        "table-support-ticket row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-support-ticket-message row must join through table-support-ticket on ticketId=id; no alternative parent."
+        "table-refresh-token row must join through table-user on userId=id; no alternative parent."
       ],
       "lifecycleStateRequirements": [
         {
@@ -32456,44 +32262,6 @@
           ]
         },
         {
-          "commandRuleId": "command-incident-handoff-select-7d3f7bd15db0",
-          "columns": [
-            "currentStage"
-          ],
-          "allowed": [
-            "currentStage=INTAKE",
-            "currentStage=REVIEW",
-            "currentStage=CONTAINMENT",
-            "currentStage=DOCUMENTATION",
-            "currentStage=RESOLUTION",
-            "currentStage=COMPLETE"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-incident-select-7d3f7bd15db0",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=NEW",
-            "status=TRIAGED",
-            "status=TRIAGE",
-            "status=INVESTIGATING",
-            "status=CONTAINMENT",
-            "status=ERADICATION",
-            "status=RECOVERY",
-            "status=AWAITING_CUSTOMER",
-            "status=AWAITING_LICENSEE",
-            "status=MITIGATED",
-            "status=RESOLVED",
-            "status=CLOSED",
-            "status=REOPENED",
-            "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
           "commandRuleId": "command-incident-select-ed54399dbe78",
           "columns": [
             "status"
@@ -32513,32 +32281,6 @@
             "status=CLOSED",
             "status=REOPENED",
             "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-refresh-token-select-7d3f7bd15db0",
-          "columns": [
-            "expiresAt",
-            "lastUsedAt",
-            "revokedAt",
-            "sessionCapabilityExpiresAt",
-            "sessionCapabilityLastUsedAt",
-            "sessionCapabilityRevokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityExpiresAt=NULL",
-            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityLastUsedAt=NULL",
-            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityRevokedAt=NULL",
-            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
           ],
           "forbidden": []
         },
@@ -32565,54 +32307,6 @@
             "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
             "sessionCapabilityRevokedAt=NULL",
             "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-support-ticket-select-7d3f7bd15db0",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=OPEN",
-            "status=IN_PROGRESS",
-            "status=WAITING_CUSTOMER",
-            "status=RESOLVED",
-            "status=CLOSED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-support-ticket-update-7d3f7bd15db0",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=OPEN",
-            "status=IN_PROGRESS",
-            "status=WAITING_CUSTOMER",
-            "status=RESOLVED",
-            "status=CLOSED"
-          ],
-          "forbidden": [
-            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
-          ]
-        },
-        {
-          "commandRuleId": "command-user-select-7d3f7bd15db0",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
           ],
           "forbidden": []
         },
@@ -32847,8 +32541,6 @@
       "id": "family-account-and-security-mutations-repositoryfunctions-b577cf640f",
       "category": "account and security mutations",
       "workflowIds": [
-        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-get-support-ticket",
-        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-list-support-tickets",
         "workflow-internal-backend-src-services-notification-service-ts-notify-incident-lifecycle"
       ],
       "reclassifiedFromFamilyIds": [],
@@ -32865,12 +32557,9 @@
       "protectedTables": [
         "table-batch",
         "table-incident",
-        "table-incident-handoff",
         "table-manufacturer-licensee-link",
         "table-qrcode",
         "table-refresh-token",
-        "table-support-ticket",
-        "table-support-ticket-message",
         "table-user"
       ],
       "actorClasses": [
@@ -32897,30 +32586,16 @@
       ],
       "readWriteCommandRuleIds": [
         "command-batch-select-217b37df4742",
-        "command-incident-handoff-select-ad0057196aa8",
-        "command-incident-handoff-select-ee02f082243f",
         "command-incident-select-217b37df4742",
-        "command-incident-select-ad0057196aa8",
-        "command-incident-select-ee02f082243f",
         "command-manufacturer-licensee-link-select-217b37df4742",
         "command-qrcode-select-217b37df4742",
         "command-refresh-token-select-217b37df4742",
-        "command-refresh-token-select-ad0057196aa8",
-        "command-refresh-token-select-ee02f082243f",
-        "command-support-ticket-message-select-ad0057196aa8",
-        "command-support-ticket-select-ad0057196aa8",
-        "command-support-ticket-select-ee02f082243f",
-        "command-user-select-217b37df4742",
-        "command-user-select-ad0057196aa8",
-        "command-user-select-ee02f082243f"
+        "command-user-select-217b37df4742"
       ],
       "tenantScopeModel": [
         "Every non-NULL licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
         "Every non-NULL orgId/licenseeId must equal trusted transaction tenant context; NULL semantics follow tables.json and never mean global.",
-        "table-incident-handoff row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-refresh-token row must join through table-user on userId=id; no alternative parent.",
-        "table-support-ticket row must join through table-incident on incidentId=id; no alternative parent.",
-        "table-support-ticket-message row must join through table-support-ticket on ticketId=id; no alternative parent."
+        "table-refresh-token row must join through table-user on userId=id; no alternative parent."
       ],
       "lifecycleStateRequirements": [
         {
@@ -32944,83 +32619,7 @@
           "forbidden": []
         },
         {
-          "commandRuleId": "command-incident-handoff-select-ad0057196aa8",
-          "columns": [
-            "currentStage"
-          ],
-          "allowed": [
-            "currentStage=INTAKE",
-            "currentStage=REVIEW",
-            "currentStage=CONTAINMENT",
-            "currentStage=DOCUMENTATION",
-            "currentStage=RESOLUTION",
-            "currentStage=COMPLETE"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-incident-handoff-select-ee02f082243f",
-          "columns": [
-            "currentStage"
-          ],
-          "allowed": [
-            "currentStage=INTAKE",
-            "currentStage=REVIEW",
-            "currentStage=CONTAINMENT",
-            "currentStage=DOCUMENTATION",
-            "currentStage=RESOLUTION",
-            "currentStage=COMPLETE"
-          ],
-          "forbidden": []
-        },
-        {
           "commandRuleId": "command-incident-select-217b37df4742",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=NEW",
-            "status=TRIAGED",
-            "status=TRIAGE",
-            "status=INVESTIGATING",
-            "status=CONTAINMENT",
-            "status=ERADICATION",
-            "status=RECOVERY",
-            "status=AWAITING_CUSTOMER",
-            "status=AWAITING_LICENSEE",
-            "status=MITIGATED",
-            "status=RESOLVED",
-            "status=CLOSED",
-            "status=REOPENED",
-            "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-incident-select-ad0057196aa8",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=NEW",
-            "status=TRIAGED",
-            "status=TRIAGE",
-            "status=INVESTIGATING",
-            "status=CONTAINMENT",
-            "status=ERADICATION",
-            "status=RECOVERY",
-            "status=AWAITING_CUSTOMER",
-            "status=AWAITING_LICENSEE",
-            "status=MITIGATED",
-            "status=RESOLVED",
-            "status=CLOSED",
-            "status=REOPENED",
-            "status=REJECTED_SPAM"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-incident-select-ee02f082243f",
           "columns": [
             "status"
           ],
@@ -33089,123 +32688,7 @@
           "forbidden": []
         },
         {
-          "commandRuleId": "command-refresh-token-select-ad0057196aa8",
-          "columns": [
-            "expiresAt",
-            "lastUsedAt",
-            "revokedAt",
-            "sessionCapabilityExpiresAt",
-            "sessionCapabilityLastUsedAt",
-            "sessionCapabilityRevokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityExpiresAt=NULL",
-            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityLastUsedAt=NULL",
-            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityRevokedAt=NULL",
-            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-refresh-token-select-ee02f082243f",
-          "columns": [
-            "expiresAt",
-            "lastUsedAt",
-            "revokedAt",
-            "sessionCapabilityExpiresAt",
-            "sessionCapabilityLastUsedAt",
-            "sessionCapabilityRevokedAt"
-          ],
-          "allowed": [
-            "expiresAt=NULL",
-            "expiresAt=SERVER_TIMESTAMP_SET",
-            "lastUsedAt=NULL",
-            "lastUsedAt=SERVER_TIMESTAMP_SET",
-            "revokedAt=NULL",
-            "revokedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityExpiresAt=NULL",
-            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityLastUsedAt=NULL",
-            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
-            "sessionCapabilityRevokedAt=NULL",
-            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-support-ticket-select-ad0057196aa8",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=OPEN",
-            "status=IN_PROGRESS",
-            "status=WAITING_CUSTOMER",
-            "status=RESOLVED",
-            "status=CLOSED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-support-ticket-select-ee02f082243f",
-          "columns": [
-            "status"
-          ],
-          "allowed": [
-            "status=OPEN",
-            "status=IN_PROGRESS",
-            "status=WAITING_CUSTOMER",
-            "status=RESOLVED",
-            "status=CLOSED"
-          ],
-          "forbidden": []
-        },
-        {
           "commandRuleId": "command-user-select-217b37df4742",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-select-ad0057196aa8",
-          "columns": [
-            "deletedAt",
-            "disabledAt",
-            "status"
-          ],
-          "allowed": [
-            "deletedAt=NULL",
-            "deletedAt=SERVER_TIMESTAMP_SET",
-            "disabledAt=NULL",
-            "disabledAt=SERVER_TIMESTAMP_SET",
-            "status=INVITED",
-            "status=ACTIVE",
-            "status=DISABLED"
-          ],
-          "forbidden": []
-        },
-        {
-          "commandRuleId": "command-user-select-ee02f082243f",
           "columns": [
             "deletedAt",
             "disabledAt",
@@ -33506,6 +32989,157 @@
           "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
           "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
           "id": "blocker-family-account-and-security-mutations-repositoryfunctions-ca2c1cf888-unverified-execution-path"
+        }
+      ],
+      "implementationStatus": "blocked",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-account-and-security-mutations-repositoryfunctions-d298afc167",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-add-support-ticket-message"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-refresh-token",
+        "table-support-ticket",
+        "table-support-ticket-message",
+        "table-user"
+      ],
+      "actorClasses": [
+        "platform-admin"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-authenticated-app",
+      "requiredAssurance": [
+        "mfa-verified"
+      ],
+      "canonicalContextKeys": [
+        "app.user_id",
+        "app.role",
+        "app.organization_id",
+        "app.licensee_id",
+        "app.manufacturer_id",
+        "app.auth_assurance",
+        "app.request_id",
+        "app.purpose"
+      ],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-f1ed7346ea66",
+        "command-refresh-token-select-f1ed7346ea66",
+        "command-support-ticket-message-insert-f1ed7346ea66",
+        "command-support-ticket-select-f1ed7346ea66",
+        "command-user-select-f1ed7346ea66"
+      ],
+      "tenantScopeModel": [
+        "Appends one bounded support message and matching audit evidence atomically under live platform capability and recent MFA. authenticated capability and recent MFA; ticket ID is selection-only"
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-refresh-token-select-f1ed7346ea66",
+          "columns": [
+            "expiresAt",
+            "lastUsedAt",
+            "revokedAt",
+            "sessionCapabilityExpiresAt",
+            "sessionCapabilityLastUsedAt",
+            "sessionCapabilityRevokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityExpiresAt=NULL",
+            "sessionCapabilityExpiresAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityLastUsedAt=NULL",
+            "sessionCapabilityLastUsedAt=SERVER_TIMESTAMP_SET",
+            "sessionCapabilityRevokedAt=NULL",
+            "sessionCapabilityRevokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-ticket-select-f1ed7346ea66",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=OPEN",
+            "status=IN_PROGRESS",
+            "status=WAITING_CUSTOMER",
+            "status=RESOLVED",
+            "status=CLOSED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-user-select-f1ed7346ea66",
+          "columns": [
+            "deletedAt",
+            "disabledAt",
+            "status"
+          ],
+          "allowed": [
+            "deletedAt=NULL",
+            "deletedAt=SERVER_TIMESTAMP_SET",
+            "disabledAt=NULL",
+            "disabledAt=SERVER_TIMESTAMP_SET",
+            "status=INVITED",
+            "status=ACTIVE",
+            "status=DISABLED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "withCanonicalDbContext plus a transaction-client-only service",
+      "implementationStrategy": "After blocker resolution, move the exact mutation, concurrency guard and immutable attribution into one canonical transaction without changing ownership or lifecycle semantics.",
+      "testStrategy": "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.",
+      "riskLevel": "critical",
+      "automationEligibility": "blocked",
+      "governingBoundaryIds": [],
+      "blockers": [
+        {
+          "code": "mutation-concurrency-proof",
+          "reason": "The mutation lacks family-level database concurrency and replay proof.",
+          "remediation": "Trace lifecycle, immutable columns, idempotency and row-lock/CAS/unique-constraint behavior before implementation.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-d298afc167-mutation-concurrency-proof"
+        },
+        {
+          "code": "named-function-prerequisite",
+          "reason": "At least one command rule requires a named function boundary.",
+          "remediation": "Implement and certify the exact approved function contract before replacing ordinary Prisma access.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-d298afc167-named-function-prerequisite"
+        },
+        {
+          "code": "unverified-execution-path",
+          "reason": "Canonical access sites exist, but protected-query coverage, same-transaction propagation and deterministic testability are not all proven.",
+          "remediation": "Trace middleware, controller, service and repository callers; record the complete query trace and add focused ordering/global-client tests.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-d298afc167-unverified-execution-path"
+        },
+        {
+          "code": "unverified-root-call-chain",
+          "reason": "The internal function is not linked to one verified root transaction in the manifest.",
+          "remediation": "Trace every registered caller and group it with the owning HTTP/system transaction before propagating a transaction client.",
+          "id": "blocker-family-account-and-security-mutations-repositoryfunctions-d298afc167-unverified-root-call-chain"
         }
       ],
       "implementationStatus": "blocked",
@@ -36599,6 +36233,733 @@
       "governingBoundaryIds": [],
       "blockers": [],
       "implementationStatus": "implemented",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-public-begin-customer-passkey-text-text-text-text-text-text-text-text-text-text-timestamp-without-time-zone-timestamp-without-time-zone-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-customer-auth-session",
+        "table-customer-web-authn-challenge",
+        "table-customer-web-authn-credential",
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-3e68cbf53bab",
+        "command-customer-auth-session-select-3e68cbf53bab",
+        "command-customer-auth-session-update-3e68cbf53bab",
+        "command-customer-web-authn-challenge-insert-3e68cbf53bab",
+        "command-customer-web-authn-credential-select-3e68cbf53bab",
+        "command-security-event-outbox-insert-3e68cbf53bab"
+      ],
+      "tenantScopeModel": [
+        "Purpose-bound challenge only. Enrollment and step-up require a live customer session and matching customer."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-customer-auth-session-select-3e68cbf53bab",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-update-3e68cbf53bab",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-challenge-insert-3e68cbf53bab",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-credential-select-3e68cbf53bab",
+          "columns": [
+            "lastUsedAt"
+          ],
+          "allowed": [
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-security-event-outbox-insert-3e68cbf53bab",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)",
+      "implementationStrategy": "Use only the governing app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.begin_customer_passkey(text,text,text,text,text,text,text,text,text,text,timestamp without time zone,timestamp without time zone,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-public-capture-csp-report-jsonb-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-persist-public-csp-report"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-security-event-outbox-insert-94b6f1e80974"
+      ],
+      "tenantScopeModel": [
+        "Validated CSP report into SecurityEventOutbox only. No read or general event writer."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-security-event-outbox-insert-94b6f1e80974",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.capture_csp_report(jsonb,text)",
+      "implementationStrategy": "Use only the governing app_public.capture_csp_report(jsonb,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.capture_csp_report(jsonb,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-public-claim-customer-ownership-text-text-text-text-text-text-boolean-timestamp-without-time-zone-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-batch",
+        "table-customer-auth-session",
+        "table-customer-verification-session",
+        "table-ownership",
+        "table-print-audit-event",
+        "table-print-item",
+        "table-print-session",
+        "table-qrcode",
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-38f72efa4eae",
+        "command-batch-select-38f72efa4eae",
+        "command-customer-auth-session-select-38f72efa4eae",
+        "command-customer-auth-session-update-38f72efa4eae",
+        "command-customer-verification-session-select-38f72efa4eae",
+        "command-ownership-insert-38f72efa4eae",
+        "command-ownership-select-38f72efa4eae",
+        "command-ownership-update-38f72efa4eae",
+        "command-print-audit-event-select-38f72efa4eae",
+        "command-print-item-select-38f72efa4eae",
+        "command-print-session-select-38f72efa4eae",
+        "command-qrcode-select-38f72efa4eae",
+        "command-security-event-outbox-insert-38f72efa4eae"
+      ],
+      "tenantScopeModel": [
+        "Product fixed by live verification proof. Enforce owner, customer or device binding. No caller-selected tenant."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-38f72efa4eae",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-select-38f72efa4eae",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-update-38f72efa4eae",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-verification-session-select-38f72efa4eae",
+          "columns": [
+            "authState",
+            "expiresAt",
+            "proofBindingExpiresAt"
+          ],
+          "allowed": [
+            "authState=PENDING",
+            "authState=VERIFIED",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "proofBindingExpiresAt=NULL",
+            "proofBindingExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-print-item-select-38f72efa4eae",
+          "columns": [
+            "pipelineState",
+            "printConfirmedAt",
+            "state"
+          ],
+          "allowed": [
+            "pipelineState=QUEUED",
+            "pipelineState=PREFLIGHT_OK",
+            "pipelineState=SENT_TO_PRINTER",
+            "pipelineState=PRINTER_ACKNOWLEDGED",
+            "pipelineState=PRINT_CONFIRMED",
+            "pipelineState=LOCKED",
+            "pipelineState=PAUSED",
+            "pipelineState=RESUME_PENDING",
+            "pipelineState=RETRY_WAITING",
+            "pipelineState=STOPPING",
+            "pipelineState=STOPPED",
+            "pipelineState=FAILED",
+            "pipelineState=NEEDS_OPERATOR_ACTION",
+            "printConfirmedAt=NULL",
+            "printConfirmedAt=SERVER_TIMESTAMP_SET",
+            "state=RESERVED",
+            "state=ISSUED",
+            "state=AGENT_ACKED",
+            "state=PRINT_CONFIRMED",
+            "state=CLOSED",
+            "state=FROZEN",
+            "state=FAILED",
+            "state=CANCELLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-print-session-select-38f72efa4eae",
+          "columns": [
+            "status"
+          ],
+          "allowed": [
+            "status=ACTIVE",
+            "status=PAUSED",
+            "status=RESUME_PENDING",
+            "status=RETRY_WAITING",
+            "status=STOPPING",
+            "status=STOPPED",
+            "status=FAILED",
+            "status=COMPLETED",
+            "status=CANCELLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-qrcode-select-38f72efa4eae",
+          "columns": [
+            "status",
+            "tokenExpiresAt"
+          ],
+          "allowed": [
+            "status=DORMANT",
+            "status=ACTIVE",
+            "status=ALLOCATED",
+            "status=ACTIVATED",
+            "status=PRINTED",
+            "status=REDEEMED",
+            "status=BLOCKED",
+            "status=SCANNED",
+            "tokenExpiresAt=NULL",
+            "tokenExpiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-security-event-outbox-insert-38f72efa4eae",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)",
+      "implementationStrategy": "Use only the governing app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.claim_customer_ownership(text,text,text,text,text,text,boolean,timestamp without time zone,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-public-delete-customer-passkey-text-text-timestamp-without-time-zone-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-customer-auth-session",
+        "table-customer-web-authn-credential",
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-4a2ba2d6f740",
+        "command-customer-auth-session-select-4a2ba2d6f740",
+        "command-customer-auth-session-update-4a2ba2d6f740",
+        "command-customer-web-authn-credential-delete-4a2ba2d6f740",
+        "command-security-event-outbox-insert-4a2ba2d6f740"
+      ],
+      "tenantScopeModel": [
+        "Active customer capability and exact owned credential only."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-customer-auth-session-select-4a2ba2d6f740",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-update-4a2ba2d6f740",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-credential-delete-4a2ba2d6f740",
+          "columns": [
+            "lastUsedAt"
+          ],
+          "allowed": [
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "LEGAL_HOLD_OR_UNSATISFIED_PARENT_LIFECYCLE"
+          ]
+        },
+        {
+          "commandRuleId": "command-security-event-outbox-insert-4a2ba2d6f740",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)",
+      "implementationStrategy": "Use only the governing app_public.delete_customer_passkey(text,text,timestamp without time zone,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.delete_customer_passkey(text,text,timestamp without time zone,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-app-public-finish-customer-passkey-text-text-text-jsonb-timestamp-without-time-zone-text",
+      "category": "account and security mutations",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b02/publicBoundaryRepository.ts"
+      ],
+      "protectedTables": [
+        "table-audit-log",
+        "table-customer-auth-session",
+        "table-customer-web-authn-challenge",
+        "table-customer-web-authn-credential",
+        "table-security-event-outbox"
+      ],
+      "actorClasses": [
+        "pre-auth-runtime"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-pre-auth-app",
+      "requiredAssurance": [
+        "none"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-audit-log-insert-590c18d8a5ef",
+        "command-customer-auth-session-select-590c18d8a5ef",
+        "command-customer-auth-session-update-590c18d8a5ef",
+        "command-customer-web-authn-challenge-select-590c18d8a5ef",
+        "command-customer-web-authn-challenge-update-590c18d8a5ef",
+        "command-customer-web-authn-credential-insert-590c18d8a5ef",
+        "command-customer-web-authn-credential-select-590c18d8a5ef",
+        "command-customer-web-authn-credential-update-590c18d8a5ef",
+        "command-security-event-outbox-insert-590c18d8a5ef"
+      ],
+      "tenantScopeModel": [
+        "Verified ceremony, one-use challenge, customer binding and exact matching purpose only."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-customer-auth-session-select-590c18d8a5ef",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-auth-session-update-590c18d8a5ef",
+          "columns": [
+            "expiresAt",
+            "revokedAt"
+          ],
+          "allowed": [
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET",
+            "revokedAt=NULL",
+            "revokedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-challenge-select-590c18d8a5ef",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-challenge-update-590c18d8a5ef",
+          "columns": [
+            "consumedAt",
+            "expiresAt"
+          ],
+          "allowed": [
+            "consumedAt=NULL",
+            "consumedAt=SERVER_TIMESTAMP_SET",
+            "expiresAt=NULL",
+            "expiresAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-credential-insert-590c18d8a5ef",
+          "columns": [
+            "lastUsedAt"
+          ],
+          "allowed": [
+            "lastUsedAt=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-credential-select-590c18d8a5ef",
+          "columns": [
+            "lastUsedAt"
+          ],
+          "allowed": [
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-customer-web-authn-credential-update-590c18d8a5ef",
+          "columns": [
+            "lastUsedAt"
+          ],
+          "allowed": [
+            "lastUsedAt=NULL",
+            "lastUsedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-security-event-outbox-insert-590c18d8a5ef",
+          "columns": [
+            "claimLeaseExpiresAt",
+            "expiresAt",
+            "status"
+          ],
+          "allowed": [
+            "claimLeaseExpiresAt=NULL_OR_SERVER_INITIALIZED",
+            "expiresAt=NULL_OR_SERVER_INITIALIZED",
+            "status=QUEUED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)",
+      "implementationStrategy": "Use only the governing app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text) contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "critical",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "app_public.finish_customer_passkey(text,text[],text,jsonb,timestamp without time zone,text)"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
       "changeSizeGuard": {
         "maximumProductionFiles": 15,
         "maximumTestFiles": 10,
@@ -40193,6 +40554,456 @@
       ],
       "approvedBoundaryIds": [
         "policy-alert-actor-ceiling-v1"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-worker-execute-app-rls-b03-claim-support-response-emails",
+      "category": "worker/scheduled workflows",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-claim-support-response-emails"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-notification",
+        "table-support-issue-report"
+      ],
+      "actorClasses": [
+        "worker"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-worker",
+      "requiredAssurance": [
+        "system-verified"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-notification-select-f610bde58ef5",
+        "command-notification-update-f610bde58ef5",
+        "command-support-issue-report-select-f610bde58ef5",
+        "command-support-issue-report-update-f610bde58ef5"
+      ],
+      "tenantScopeModel": [
+        "SUPPORT_RESPONSE_EMAIL only. Lock at most ten eligible email rows with SKIP LOCKED. Bind the durable response, tenant and reporter. Five attempts, five-minute retry delay. Mark expired 15-minute claims UNKNOWN, never resend them."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-notification-select-f610bde58ef5",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-notification-update-f610bde58ef5",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-support-issue-report-select-f610bde58ef5",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "emailDeliveryStatus=NULL",
+            "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-issue-report-update-f610bde58ef5",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "emailDeliveryStatus=NULL",
+            "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "worker-execute-app_rls.b03_claim_support_response_emails",
+      "implementationStrategy": "Use only the governing worker-execute-app_rls.b03_claim_support_response_emails contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "high",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "worker-execute-app_rls.b03_claim_support_response_emails"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-worker-execute-app-rls-b03-complete-support-response-email",
+      "category": "worker/scheduled workflows",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-complete-support-response-email"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"
+      ],
+      "protectedTables": [
+        "table-notification",
+        "table-support-issue-report"
+      ],
+      "actorClasses": [
+        "worker"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-worker",
+      "requiredAssurance": [
+        "system-verified"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-notification-select-dfc5e5a517eb",
+        "command-notification-update-dfc5e5a517eb",
+        "command-support-issue-report-select-dfc5e5a517eb",
+        "command-support-issue-report-update-dfc5e5a517eb"
+      ],
+      "tenantScopeModel": [
+        "SUPPORT_RESPONSE_EMAIL only. Lock the exact notification and require its durable claim token. Repeat identical completion idempotently. Reject conflicting transitions and retain uncertain delivery."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-notification-select-dfc5e5a517eb",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-notification-update-dfc5e5a517eb",
+          "columns": [
+            "readAt"
+          ],
+          "allowed": [
+            "readAt=NULL",
+            "readAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-support-issue-report-select-dfc5e5a517eb",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "emailDeliveryStatus=NULL",
+            "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-support-issue-report-update-dfc5e5a517eb",
+          "columns": [
+            "acknowledgementEmailDeliveryStatus",
+            "emailDeliveryStatus",
+            "status"
+          ],
+          "allowed": [
+            "acknowledgementEmailDeliveryStatus=NULL",
+            "acknowledgementEmailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "emailDeliveryStatus=NULL",
+            "emailDeliveryStatus=SERVER_TIMESTAMP_SET",
+            "status=NULL",
+            "status=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "worker-execute-app_rls.b03_complete_support_response_email",
+      "implementationStrategy": "Use only the governing worker-execute-app_rls.b03_complete_support_response_email contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "high",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "worker-execute-app_rls.b03_complete_support_response_email"
+      ],
+      "blockers": [],
+      "implementationStatus": "contract-ready",
+      "changeSizeGuard": {
+        "maximumProductionFiles": 15,
+        "maximumTestFiles": 10,
+        "maximumNetChangedLines": 2500
+      }
+    },
+    {
+      "id": "family-contract-worker-execute-app-rls-printing-worker-reconcile",
+      "category": "worker/scheduled workflows",
+      "workflowIds": [
+        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle"
+      ],
+      "reclassifiedFromFamilyIds": [],
+      "executionSurfaces": [
+        "internal"
+      ],
+      "controllerFiles": [],
+      "serviceFiles": [],
+      "repositoryFiles": [
+        "backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts"
+      ],
+      "protectedTables": [
+        "table-batch",
+        "table-print-audit-event",
+        "table-print-item",
+        "table-print-item-event",
+        "table-print-job"
+      ],
+      "actorClasses": [
+        "worker"
+      ],
+      "pendingActorClasses": [],
+      "pendingActorBlockers": [],
+      "runtimeIdentity": "identity-worker",
+      "requiredAssurance": [
+        "system-verified"
+      ],
+      "canonicalContextKeys": [],
+      "readWriteCommandRuleIds": [
+        "command-batch-select-5b2808b565eb",
+        "command-batch-update-5b2808b565eb",
+        "command-print-audit-event-insert-5b2808b565eb",
+        "command-print-item-event-insert-5b2808b565eb",
+        "command-print-item-select-5b2808b565eb",
+        "command-print-item-update-5b2808b565eb",
+        "command-print-job-select-5b2808b565eb"
+      ],
+      "tenantScopeModel": [
+        "Fixed RECOVER_UNSUBMITTED, EXPIRE_CONFIRMATIONS and RECONCILE_BATCHES slices only. Derive tenant and item eligibility from locked durable printing state. Preserve print evidence, recovery fences and audit attribution."
+      ],
+      "lifecycleStateRequirements": [
+        {
+          "commandRuleId": "command-batch-select-5b2808b565eb",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "lifecycleState=DRAFT",
+            "lifecycleState=CODES_GENERATED",
+            "lifecycleState=PRINT_ACKNOWLEDGED",
+            "lifecycleState=PRINT_CONFIRMED",
+            "lifecycleState=SAMPLE_VERIFIED",
+            "lifecycleState=RELEASED",
+            "lifecycleState=FAILED",
+            "lifecycleState=VOIDED",
+            "releasedAt=NULL",
+            "releasedAt=SERVER_TIMESTAMP_SET"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-batch-update-5b2808b565eb",
+          "columns": [
+            "lifecycleState",
+            "releasedAt"
+          ],
+          "allowed": [
+            "CODES_GENERATED"
+          ],
+          "forbidden": [
+            "RELEASED",
+            "FAILED",
+            "VOIDED"
+          ]
+        },
+        {
+          "commandRuleId": "command-print-item-event-insert-5b2808b565eb",
+          "columns": [
+            "nextState",
+            "previousState"
+          ],
+          "allowed": [
+            "nextState=NULL_OR_SERVER_INITIALIZED",
+            "previousState=NULL_OR_SERVER_INITIALIZED"
+          ],
+          "forbidden": [
+            "CLIENT_SELECTED_INITIAL_STATE"
+          ]
+        },
+        {
+          "commandRuleId": "command-print-item-select-5b2808b565eb",
+          "columns": [
+            "pipelineState",
+            "printConfirmedAt",
+            "state"
+          ],
+          "allowed": [
+            "pipelineState=QUEUED",
+            "pipelineState=PREFLIGHT_OK",
+            "pipelineState=SENT_TO_PRINTER",
+            "pipelineState=PRINTER_ACKNOWLEDGED",
+            "pipelineState=PRINT_CONFIRMED",
+            "pipelineState=LOCKED",
+            "pipelineState=PAUSED",
+            "pipelineState=RESUME_PENDING",
+            "pipelineState=RETRY_WAITING",
+            "pipelineState=STOPPING",
+            "pipelineState=STOPPED",
+            "pipelineState=FAILED",
+            "pipelineState=NEEDS_OPERATOR_ACTION",
+            "printConfirmedAt=NULL",
+            "printConfirmedAt=SERVER_TIMESTAMP_SET",
+            "state=RESERVED",
+            "state=ISSUED",
+            "state=AGENT_ACKED",
+            "state=PRINT_CONFIRMED",
+            "state=CLOSED",
+            "state=FROZEN",
+            "state=FAILED",
+            "state=CANCELLED"
+          ],
+          "forbidden": []
+        },
+        {
+          "commandRuleId": "command-print-item-update-5b2808b565eb",
+          "columns": [
+            "pipelineState",
+            "printConfirmedAt",
+            "state"
+          ],
+          "allowed": [
+            "pipelineState=QUEUED",
+            "pipelineState=PREFLIGHT_OK",
+            "pipelineState=SENT_TO_PRINTER",
+            "pipelineState=PRINTER_ACKNOWLEDGED",
+            "pipelineState=PRINT_CONFIRMED",
+            "pipelineState=LOCKED",
+            "pipelineState=PAUSED",
+            "pipelineState=RESUME_PENDING",
+            "pipelineState=RETRY_WAITING",
+            "pipelineState=STOPPING",
+            "pipelineState=STOPPED",
+            "pipelineState=FAILED",
+            "pipelineState=NEEDS_OPERATOR_ACTION",
+            "printConfirmedAt=NULL",
+            "printConfirmedAt=SERVER_TIMESTAMP_SET",
+            "state=RESERVED",
+            "state=ISSUED",
+            "state=AGENT_ACKED",
+            "state=PRINT_CONFIRMED",
+            "state=CLOSED",
+            "state=FROZEN",
+            "state=FAILED",
+            "state=CANCELLED"
+          ],
+          "forbidden": [
+            "ANY_STATE_CHANGE_NOT_ACCEPTED_ATOMICALLY_BY_THE_CANONICAL_SERVICE"
+          ]
+        },
+        {
+          "commandRuleId": "command-print-job-select-5b2808b565eb",
+          "columns": [
+            "confirmedAt",
+            "pipelineState",
+            "status"
+          ],
+          "allowed": [
+            "confirmedAt=NULL",
+            "confirmedAt=SERVER_TIMESTAMP_SET",
+            "pipelineState=QUEUED",
+            "pipelineState=PREFLIGHT_OK",
+            "pipelineState=SENT_TO_PRINTER",
+            "pipelineState=PRINTER_ACKNOWLEDGED",
+            "pipelineState=PRINT_CONFIRMED",
+            "pipelineState=LOCKED",
+            "pipelineState=PAUSED",
+            "pipelineState=RESUME_PENDING",
+            "pipelineState=RETRY_WAITING",
+            "pipelineState=STOPPING",
+            "pipelineState=STOPPED",
+            "pipelineState=FAILED",
+            "pipelineState=NEEDS_OPERATOR_ACTION",
+            "status=PENDING",
+            "status=SENT",
+            "status=PAUSED",
+            "status=CONFIRMED",
+            "status=PARTIALLY_COMPLETED",
+            "status=FAILED",
+            "status=CANCELLED",
+            "status=STOPPED"
+          ],
+          "forbidden": []
+        }
+      ],
+      "transactionIsolationRequirement": "One atomic canonical transaction with database-enforced concurrency",
+      "expectedReusableHelper": "worker-execute-app_rls.printing_worker_reconcile",
+      "implementationStrategy": "Use only the governing worker-execute-app_rls.printing_worker_reconcile contract; do not install ordinary authenticated context.",
+      "testStrategy": "Run the governing boundary's existing contract and mutation tests; PostgreSQL implementation remains separately certified.",
+      "riskLevel": "high",
+      "automationEligibility": "contract-only",
+      "governingBoundaryIds": [
+        "worker-execute-app_rls.printing_worker_reconcile"
       ],
       "blockers": [],
       "implementationStatus": "contract-ready",

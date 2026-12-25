@@ -165,9 +165,9 @@ export const verifyFullRlsPackage = () => {
     repoRoot: root,
   });
   ensure(JSON.stringify(workflowCallPaths) === JSON.stringify(expectedWorkflowCallPaths), "Generated workflow call-path evidence is stale or manually edited");
-  ensure(workflowCallPaths.workflowCount === EXPECTED_WORKFLOW_COUNT && workflowCallPaths.workflows.length === EXPECTED_WORKFLOW_COUNT, "Workflow call-path evidence is not exhaustive");
+  ensure(workflowCallPaths.workflowCount === EXPECTED_WORKFLOW_COUNT && workflowCallPaths.workflows.length + workflowCallPaths.historicalWorkflows.length === EXPECTED_WORKFLOW_COUNT, "Workflow call-path evidence is not exhaustive");
   const summary = validateGeneratedPackage({ manifest, policies, privileges, commandSemantics: readJson("command-semantics.json") });
-  ensure(manifest.counts.registeredWorkflowCallPaths === EXPECTED_WORKFLOW_COUNT && manifest.counts.applicationPathCertifiedWorkflows === workflowCallPaths.summary.applicationPathCertified, "Implementation manifest workflow evidence counts drifted");
+  ensure(manifest.counts.registeredWorkflowCallPaths === workflowCallPaths.workflows.length && manifest.counts.applicationPathCertifiedWorkflows === workflowCallPaths.summary.applicationPathCertified, "Implementation manifest workflow evidence counts drifted");
 
   const sqlNames = fs.readdirSync(sqlRoot).filter((name) => name.endsWith(".sql")).sort();
   ensure(equal(sqlNames, Object.keys(checksums.files).filter((name) => name.endsWith(".sql"))), "Global checksums do not cover every SQL artifact exactly once");
@@ -227,7 +227,7 @@ export const verifyFullRlsPackage = () => {
   const contracts = JSON.parse(readGenerated("contract-only-implementation-inventory.json"));
   const grouped = Object.values(contracts.groups || {}).flat();
   ensure(contracts.workflowCount === EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT && grouped.length === EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT && new Set(grouped.map((entry) => entry.workflowId)).size === EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT, "Contract-only workflow inventory lost or duplicated workflows");
-  return { valid: true, ...summary, deploymentModel: "clean-room-blue-green", registeredWorkflowCallPaths: EXPECTED_WORKFLOW_COUNT, applicationPathCertifiedWorkflows: workflowCallPaths.summary.applicationPathCertified, contractOnlyWorkflows: EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT, executionPhases: execution.phases.length, checksums: Object.keys(checksums.files).length };
+  return { valid: true, ...summary, deploymentModel: "clean-room-blue-green", registeredWorkflowCallPaths: workflowCallPaths.workflows.length, applicationPathCertifiedWorkflows: workflowCallPaths.summary.applicationPathCertified, contractOnlyWorkflows: EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT, executionPhases: execution.phases.length, checksums: Object.keys(checksums.files).length };
 };
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

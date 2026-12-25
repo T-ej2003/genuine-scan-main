@@ -7,8 +7,11 @@
 // two telemetry database paths and two obsolete analytics helpers, and adds
 // one exact scan projection. The request-access review now has a separate controller
 // family from authenticatedRepositories. Both remain blocked.
-export const EXPECTED_WORKFLOW_COUNT = 327;
-export const EXPECTED_CONTEXT_FAMILY_COUNT = 208;
+// The historical inventory remains intact. CSP, connector sessions and two
+// support worker operations have distinct owners. Ten EXECUTE-only contracts
+// replace three former family groupings without declaring runtime proof.
+export const EXPECTED_WORKFLOW_COUNT = 331;
+export const EXPECTED_CONTEXT_FAMILY_COUNT = 217;
 // The existing migration-only bootstrap function is now discovered as its own
 // startup call path; it remains contract-only, not an operator table grant.
-export const EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT = 25;
+export const EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT = 35;

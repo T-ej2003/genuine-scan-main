@@ -1,3 +1,4 @@
+import { verifyRestrictedWorkers } from "./helpers/restricted-worker-probes.mjs";
 import { verifySupportTickets } from "./helpers/support-ticket-probes.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -382,13 +383,23 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const ticketPath = path.join(profilePath, "../support-mfa-review");
       const ticket = JSON.parse(fs.readFileSync(path.join(ticketPath, "manifest.json"), "utf8"));
       assert.equal(ticket.productionAuthorized, false);
-      assert.deepEqual(ticket.sourceContractSha256, { before: scope.sourceContractSha256.after, after: sourceContractSha256 });
-      const ticketChange = direction => {
-        const sql = fs.readFileSync(path.join(ticketPath, direction + ".sql"), "utf8");
-        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), ticket.sqlSha256[direction]);
+      const workerPath = path.join(profilePath, "../worker-guard-review");
+      const workerGuard = JSON.parse(fs.readFileSync(path.join(workerPath, "manifest.json"), "utf8"));
+      assert.equal(workerGuard.productionAuthorized, false);
+      assert.deepEqual(ticket.sourceContractSha256, { before: scope.sourceContractSha256.after, after: workerGuard.sourceContractSha256.before });
+      assert.equal(workerGuard.sourceContractSha256.after, sourceContractSha256);
+      const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
+        const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
         return { statements: [sql] };
       };
       const nextTicket = ticketChange("forward"), priorTicket = ticketChange("rollback");
+      const forwardWorker = ticketChange("forward", workerPath, workerGuard);
+      const inverseWorker = ticketChange("rollback", workerPath, workerGuard);
+      const workerDefinitions = pkg => pkg.statements[0].trim().replaceAll("mscqr_prd_rls_phase2_worker", "mscqr_rls_cert_worker")
+        .split(/\n\n(?=CREATE OR REPLACE FUNCTION app_rls\.)/);
+      assert.equal(workerDefinitions(forwardWorker).length, 3);
+      assert.equal(workerDefinitions(inverseWorker).length, 3);
       const dashboardChange = (direction, directory = dashboardPath, manifest = dashboard) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
@@ -406,6 +417,14 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          for (const [index, definition] of workerDefinitions(forwardWorker).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => workerDefinitions(inverseWorker)[index]);
+          }
+        }
+        const predecessor = restored.replaceAll(sourceContractSha256, workerGuard.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(predecessor).digest("hex"), workerGuard.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           assert.equal(restored.split(nextTicket.statements[0]).length, 2);
           restored = restored.replace(nextTicket.statements[0], () => priorTicket.statements[0]);
@@ -443,7 +462,33 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       // in this disposable initializer, without changing runtime or owner grants.
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
-      const ticketCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
+      const workerCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      verifyGuard();
+      // Release rollback retains both security corrections. Rehearse reverting
+      // the independent scope change with the guards still active.
+      applyRecovery(priorScope);
+      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "rollback ticket guard"));
+      verifyGuard();
+      applyRecovery(nextScope);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      // Historical inverses below are disposable-only, never a release rollback.
+      applyTicket(inverseWorker);
+      const ticketCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const ticketCandidate = hashProductionRlsCatalogue(ticketCatalogue);
+      const workerIdentities = [
+        "app_rls.b03_claim_support_response_emails(p_attempted_at timestamp without time zone, p_batch_size integer)",
+        "app_rls.b03_complete_support_response_email(p_notification_id text, p_claim_token text, p_status text, p_error_code text, p_provider_message_id text)",
+        "app_rls.printing_worker_reconcile(p_operation text, p_request_id text, p_limit integer)",
+      ];
+      assert.throws(() => applyTicket(forwardWorker, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyTicket(forwardWorker);
+        assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      }
+      applyTicket(inverseWorker);
+      assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
       applyTicket(priorTicket);
       const scopeCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const scopeCandidate = hashProductionRlsCatalogue(scopeCatalogue);
@@ -461,7 +506,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         const { routines, ...rest } = hashProductionRlsCatalogue(catalogue);
         return { ...rest, metadata, routines: routines.filter(row => !isTicket(row.identity)) };
       };
-      assert.deepEqual(withoutTicketBodies(candidateCatalogue), withoutTicketBodies(scopeCatalogue));
+      assert.deepEqual(withoutTicketBodies(ticketCatalogue), withoutTicketBodies(scopeCatalogue));
       assert.notDeepEqual(ticketCandidate.routines, scopeCandidate.routines);
       assert.throws(() => applyTicket(nextTicket, "SELECT 1 / 0; COMMIT;"), /division by zero/);
       assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
@@ -762,27 +807,31 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(ticketCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(ticketCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: workerIdentities,
+      });
       assert.deepEqual(classifyProductionRlsCatalogue(scopeCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: ticketIdentities,
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities].sort(),
       });
       assert.equal(compareAppOnlyRequirements(scopeCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(compareAppOnlyRequirements(dashboardCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(dashboardCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities].sort(),
       });
       assert.equal(compareAppOnlyRequirements(profileCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(profileCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
       });
       assert.equal(compareAppOnlyRequirements(membershipCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(membership, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
       });
       const readPredecessorCompatibility = compareAppOnlyRequirements(readPredecessorCatalogue, candidateRequirements);
       assert.equal(readPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(readPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
       assert.deepEqual(classifyProductionRlsCatalogue(readPredecessor, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...workerIdentities, ...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
       });
       const batchRequirements = createAppOnlyRequirements({ ...context, catalogue: readPredecessorCatalogue, packageChecksums });
       const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, batchRequirements);
@@ -2159,17 +2208,20 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         pkg: combinedPackage, cli: path.join(root, "backend/node_modules/prisma/build/index.js") });
       assert.equal(await administratorClient.$transaction(tx => combinedC02Runtime.migrationState(tx, combinedPackage)), true);
       assert.deepEqual(await combinedC02Runtime.verifyCommittedCatalogue({ client: administratorClient, pkg: combinedPackage }), combinedPackage.successorCatalogue);
-      // The fixed historical installer runs against its reviewed grant and policy source.
-      const grantFile = path.join(sqlRoot, "21-runtime-grants.sql");
-      const reviewedB03Grants = run("git", ["show", `${reviewedB03}:scripts/rls/sql/generated/21-runtime-grants.sql`]);
+      // Bind functions, grants and policies to the same frozen revision.
+      // Keep the fixture inside this checkout for the installer's git-show proof.
+      const historicalRoot = fs.mkdtempSync(path.join(root, ".b03-history-"));
       let packageB03;
       try {
-        fs.writeFileSync(grantFile, reviewedB03Grants);
-        fs.writeFileSync(policyFile, reviewedB03Policies);
-        packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor });
+        const directory = "scripts/rls/sql/generated";
+        fs.mkdirSync(path.join(historicalRoot, directory), { recursive: true });
+        for (const name of ["20-context-helpers.sql", "21-runtime-grants.sql", "30-policies.sql"]) {
+          const source = run("git", ["show", reviewedB03 + ":" + directory + "/" + name]);
+          fs.writeFileSync(path.join(historicalRoot, directory, name), source);
+        }
+        packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor, repositoryRoot: historicalRoot });
       } finally {
-        fs.writeFileSync(grantFile, currentGrants);
-        fs.writeFileSync(policyFile, currentPolicySource);
+        fs.rmSync(historicalRoot, { recursive: true, force: true });
       }
       assert.equal(packageB03.mutations.length, 44);
       for (const stage of ["after-temporary-grant", "after-1", "after-22", "after-44"]) {

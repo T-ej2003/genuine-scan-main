@@ -8,12 +8,13 @@ export function verifySupportTickets(execute) {
   const now = "clock_timestamp()::timestamp";
   const cap = "T".repeat(43);
   const digest = createHash("sha256").update(cap).digest("hex");
-  for (const [role, freshness, assurance, allow] of [
+  for (const [role, freshness, assurance, allow, invalid] of [
     ["SUPER_ADMIN", "now()", "ADMIN_MFA", true],
     ["PLATFORM_SUPER_ADMIN", "now()", "ADMIN_MFA", true],
     ["SUPER_ADMIN", "NULL", "ADMIN_MFA", false],
     ["SUPER_ADMIN", "now()-interval '31 minutes'", "ADMIN_MFA", false],
     ["SUPER_ADMIN", "now()", "PASSWORD", false],
+    ...["missing", "revoked", "expired", "false"].map(reason => ["SUPER_ADMIN", "now()", "ADMIN_MFA", false, reason]),
     ...["ORG_ADMIN", "LICENSEE_ADMIN", "MANUFACTURER", "MANUFACTURER_ADMIN", "MANUFACTURER_USER"]
       .map(role => [role, "now()", "ADMIN_MFA", false]),
   ]) {
@@ -27,6 +28,9 @@ export function verifySupportTickets(execute) {
         VALUES ('${ticket}','fixture','DUPLICATE_SCAN','Support','{}','{}',now());
       INSERT INTO public."SupportTicket"(id,"incidentId","referenceCode",subject,"updatedAt")
         VALUES ('${ticket}','${ticket}','TICKET-PROBE','Support',now());
+      ${invalid === "revoked" ? 'UPDATE public."RefreshToken" SET "sessionCapabilityRevokedAt"=now()' :
+        invalid === "expired" ? 'UPDATE public."RefreshToken" SET "sessionCapabilityExpiresAt"=now()' :
+        invalid === "false" ? 'UPDATE public."RefreshToken" SET "sessionCapabilityAssurance"=$$false$$' : "SELECT 1"};
       SET LOCAL SESSION AUTHORIZATION mscqr_prd_rls_phase2_app;`;
     for (const [purpose, call, expected] of [
       ["read", "list_support_tickets('__platform_all__',NULL,NULL,NULL,20,0,'probe')->'tickets'->0->>'id'", ticket],
@@ -35,9 +39,10 @@ export function verifySupportTickets(execute) {
       ["message", `add_support_ticket_message('${ticket}','response',true,${now},'probe')->>'ticketId'`, ticket],
     ]) {
       const run = () => execute(setup + `
-        SELECT count(*) FROM app_auth.require_authenticated_session('${cap}','support-ticket-${purpose}','probe');
+        SELECT count(*) FROM app_auth.require_authenticated_session('${invalid === "missing" ? "" : cap}','support-ticket-${purpose}','probe');
         SELECT app_rls.b03_${call}; ROLLBACK;`);
       if (allow) assert.equal(run(), expected, role + " " + purpose);
+      else if (invalid) assert.throws(run, /AUTH_SESSION_CAPABILITY_DENIED/);
       else assert.throws(run, /B03_(?:SUPPORT_TICKET|AUTHENTICATED_BOUNDARY)_DENIED/);
     }
   }

@@ -1498,6 +1498,52 @@ const operationalContract = ({id,name,signature,returnType,identityArguments,tab
   disposableProbes:[name.startsWith("dashboard_")?"dashboard-snapshot-postgres18":"batch-operational-read-postgres18"],
 });
 
+// These are EXECUTE-only repository calls. The reviewed function owner, never
+// the calling identity, performs the internal table commands.
+export const executeOnlyOwners = {
+  "app_rls.printing_connector_session": ["app", "mutatePrintingConnectorSession",
+    "OPEN, CHECK, ADVANCE or CLOSE only. Require signed connector evidence, registration, printer binding and the operation-specific session and replay checks.",
+    "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session"],
+  "app_rls.b03_claim_support_response_emails": ["worker", "claimSupportResponseEmails",
+    "SUPPORT_RESPONSE_EMAIL only. Lock at most ten eligible email rows with SKIP LOCKED. Bind the durable response, tenant and reporter. Five attempts, five-minute retry delay. Mark expired 15-minute claims UNKNOWN, never resend them.",
+    "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-claim-support-response-emails"],
+  "app_rls.b03_complete_support_response_email": ["worker", "completeSupportResponseEmail",
+    "SUPPORT_RESPONSE_EMAIL only. Lock the exact notification and require its durable claim token. Repeat identical completion idempotently. Reject conflicting transitions and retain uncertain delivery.",
+    "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-complete-support-response-email"],
+  "app_rls.printing_worker_reconcile": ["worker", "reconcilePrintingLifecycle",
+    "Fixed RECOVER_UNSUBMITTED, EXPIRE_CONFIRMATIONS and RECONCILE_BATCHES slices only. Derive tenant and item eligibility from locked durable printing state. Preserve print evidence, recovery fences and audit attribution.",
+    "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle"],
+  "app_public.begin_customer_passkey": ["preauth", "beginCustomerPasskey",
+    "Purpose-bound challenge only. Enrollment and step-up require a live customer session and matching customer.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-begin-customer-passkey"],
+  "app_public.finish_customer_passkey": ["preauth", "finishCustomerPasskey",
+    "Verified ceremony, one-use challenge, customer binding and exact matching purpose only.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-finish-customer-passkey"],
+  "app_public.delete_customer_passkey": ["preauth", "deleteCustomerPasskey",
+    "Active customer capability and exact owned credential only.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-delete-customer-passkey"],
+  "app_public.claim_customer_ownership": ["preauth", "claimCustomerOwnership",
+    "Product fixed by live verification proof. Enforce owner, customer or device binding. No caller-selected tenant.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-claim-customer-ownership"],
+  "app_public.write_verification_session": ["preauth", "writeVerificationSession",
+    "INTAKE or REVEAL only with the bound verification proof and required customer evidence. No printing-state mutation.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-write-verification-session"],
+  "app_public.capture_csp_report": ["preauth", "persistPublicCspReport",
+    "Validated CSP report into SecurityEventOutbox only. No read or general event writer.",
+    "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-persist-public-csp-report"],
+};
+
+// Retain the legacy controller references as provenance, never as execution authority.
+function bindRepositoryOwner(contract) {
+  const key = contract.schema + "." + contract.name;
+  if (!Object.hasOwn(executeOnlyOwners, key)) return contract;
+  const [, method, scope, owner] = executeOnlyOwners[key];
+  const callers = contract.repositoryCallers.filter(caller => caller.endsWith(":" + method));
+  assert.equal(callers.length, 1, key);
+  return { ...contract, predecessorWorkflowIds: contract.canonicalWorkflowIds,
+    canonicalWorkflowIds: [owner], repositoryCallers: callers, inputAuthority: scope };
+}
+
 // A function is production-reviewed only when its deployable definition,
 // contract, rollback and exact table-command evidence live together here.
 export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
@@ -2631,7 +2677,7 @@ export const NAMED_SQL_FUNCTION_CONTRACTS = Object.freeze([
     repositoryCallers: ["backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:finalizeRefreshTokenRotation"],
     inputAuthority: "the claimed successor and same request identity; finalization requires the protected session capability and any required MFA bootstrap challenge before releasing the temporary claim", outputColumns: ["finalized"], disposableProbes: ["b01-refresh-rotation-real-schema"],
   },
-]);
+].map(bindRepositoryOwner));
 
 export const namedFunctionKey = ({ schema, name }) => `${schema}.${name}`;
 

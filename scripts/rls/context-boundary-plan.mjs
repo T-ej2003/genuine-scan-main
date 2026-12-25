@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { manifests, programDir, repoRoot } from "./lib/program-inventory.mjs";
+import { manifests, publishReviewed, programDir, repoRoot } from "./lib/program-inventory.mjs";
 
 export const contextBoundaryFamiliesPath = path.join(programDir, "context-boundary-families.json");
 export const contextBoundaryReportPath = path.join(programDir, "CONTEXT_BOUNDARY_MIGRATION_REPORT.md");
@@ -51,6 +51,7 @@ const sourceKind = (files, segment) => unique(files.filter((file) => file.includ
 const allCommands = (workflow) => unique(workflow.commandsPerTable.flatMap((item) => item.commands));
 
 const governingBoundary = (workflow) => {
+  if (workflow.executeOnly) return workflow.workerBoundaryId || workflow.executeOnly.signature;
   if (workflow.preAuthBoundary?.boundaryMode === "exact-security-definer-function") return workflow.preAuthBoundary.functionId;
   if (workflow.publicReadContractBoundaryId && workflow.publicReadFunctionId) return workflow.publicReadFunctionId;
   if (workflow.workerBoundaryId) return workflow.workerBoundaryId;
@@ -129,7 +130,7 @@ const testStrategy = (category, disposition) => disposition === "contract-only"
     ? "Exercise own/foreign/blank scope, assurance, filter narrowing, shared transaction/snapshot, explicit projection, redaction and global-client rejection."
     : "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.";
 
-const writeReport = (manifest) => {
+const renderReport = (manifest) => {
   const count = (predicate) => manifest.families.filter(predicate).reduce((total, family) => total + family.workflowIds.length, 0);
   const baseline = new Set(manifest.baselineImplementedWorkflowIds);
   const newlyImplemented = manifest.families.filter((family) => family.implementationStatus === "implemented").flatMap((family) => family.workflowIds).filter((id) => !baseline.has(id)).length;
@@ -203,11 +204,11 @@ const writeReport = (manifest) => {
     "No giant repository, service factory, generated application rewrite, policy SQL or database action was introduced.",
     ""
   );
-  fs.writeFileSync(contextBoundaryReportPath, lines.join("\n"));
+  return lines.join("\n");
 };
 
-export const buildContextBoundaryPlan = () => {
-  const { workflows, commandSemantics, tables, workerBoundaries, operatorBoundaries, preAuthFunctions, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract } = manifests();
+export const buildContextBoundaryPlan = (inputs = manifests(), publish = true) => {
+  const { workflows, commandSemantics, tables, workerBoundaries, operatorBoundaries, preAuthFunctions, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract } = inputs;
   const existing = fs.existsSync(contextBoundaryFamiliesPath) ? JSON.parse(fs.readFileSync(contextBoundaryFamiliesPath, "utf8")) : null;
   const baselineImplementedWorkflowIds = existing?.baselineImplementedWorkflowIds || workflows.workflows.filter((workflow) => workflow.contextBoundaryStatus === "implemented").map((workflow) => workflow.id).sort();
   const rules = new Map(commandSemantics.rules.map((rule) => [rule.id, rule]));
@@ -314,8 +315,9 @@ export const buildContextBoundaryPlan = () => {
     families,
   };
   validateContextBoundaryPlan(manifest, workflows, commandSemantics, tables, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract);
-  fs.writeFileSync(contextBoundaryFamiliesPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeReport(manifest);
+  const files = [[contextBoundaryFamiliesPath, manifest], [contextBoundaryReportPath, renderReport(manifest)]];
+  if (!publish) return files;
+  publishReviewed(files);
   return manifest;
 };
 

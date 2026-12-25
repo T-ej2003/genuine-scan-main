@@ -15,20 +15,20 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
+  "sourceContractSha256": "cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
       "path": "documents/security/rls-program/tables.json",
-      "sha256": "6161850004e3174caa784ed3474768409f0ae9d6cdf2aa228337a12ac8df5ee5"
+      "sha256": "2d45e9d06c274465db3018429e694025b68a009b8dee38a6edbfa7bc4df68e68"
     },
     {
       "path": "documents/security/rls-program/workflows.json",
-      "sha256": "64ac1c4ba03ca6fa444c4b14f02146c16ad7ff297509b531af81217c0828f679"
+      "sha256": "5ccbd389baeb5d85252c25d4ec6af6c1ce2e24c3906ce168675c055ed511d80a"
     },
     {
       "path": "documents/security/rls-program/command-semantics.json",
-      "sha256": "c71c8ee8b2fff6e03397b9f9dd5abbf768c906d0e082c051e30170a5a59095c1"
+      "sha256": "79cf5ddc732ac7d6821d04a6f6312c4f34a8e1457dc9457a295fb61ac56cd8f7"
     },
     {
       "path": "documents/security/rls-program/runtime-identities.json",
@@ -44,11 +44,11 @@
     },
     {
       "path": "documents/security/rls-program/context-boundary-families.json",
-      "sha256": "da28fcf0acfed71ff90ea605d26d1ab945120bef30cb9838b144d4b98d375544"
+      "sha256": "f6f668a73c8c77193fdefa48a57d52e35cee3d670684abda4f1a174df988a3af"
     },
     {
       "path": "documents/security/rls-program/workflow-three-session-partition.json",
-      "sha256": "20aa5a165ef0fce5fd89712f540c3cffc89ddf0c44eac93b8d2ed3c66eb28e33"
+      "sha256": "828bd35574b673253d521c8a3878d40d410b021f5252753f7df3014a89eb9deb"
     },
     {
       "path": "backend/prisma/schema.prisma",
@@ -64,7 +64,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
-      "sha256": "46b56f3c761534a1db52da50eac0e154f4a3c89829ecaa24eafbcf38c462519d"
+      "sha256": "50c1b331b4f28653a8bfa1e96435fb71c5654b1e7f6d038e5646d159bba70e23"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingUpgradeNoReplayDefinitions.sql",
@@ -124,11 +124,11 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "2a535ee5b45ca8fb09282df427bbf77eac23b831f3d1278fbca0fbcca86bc267"
+      "sha256": "2bd90a33f7213e737a994d47af29250af5d0ed8905324921281bd745e65657f5"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
-      "sha256": "adff93af77760f7a1068188270cd137319adc44e5f2f33dc3acb9b90b4d840c7"
+      "sha256": "c659a7fda6e916b10e6b67b739cfb273f7702fa7d32191cad5cb77e1449090a2"
     },
     {
       "path": "scripts/rls/certify-clean-room-database.mjs",
@@ -140,11 +140,31 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "64c1d1e8f80dc3ece8e1ce4deda81375c873b672889b780ee47bc4d46d5c0bee"
+      "sha256": "025019dc7d3ec67631891d7c29bcf1d5581a451f4dcb47c389980ce681628751"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
-      "sha256": "37491b168cbf424c703df1dfa4a0bdae5034cb613086f06608f34d036ae45ce7"
+      "sha256": "0a759cfbd563bf4c4665331d64083ee2ee8e3762b39d3f62fbc1df619338d7f7"
+    },
+    {
+      "path": "scripts/rls/lib/execution-contracts.mjs",
+      "sha256": "0fa6b3ce0cfa967a778b96d5250427cc5c8dc77707784d712fd916735aa468b1"
+    },
+    {
+      "path": "scripts/rls/lib/workflow-inventory-baseline.mjs",
+      "sha256": "e8964db839c9d6523492849727f4f33c8acd5603c73b2f60421885685fbd5dc4"
+    },
+    {
+      "path": "scripts/rls/context-boundary-plan.mjs",
+      "sha256": "ea87bac7c4da1e99606c14b2d96f83a7901befe437321f55c7a9030ade3b02e5"
+    },
+    {
+      "path": "scripts/rls/scan-production-access.mjs",
+      "sha256": "3dd91324f527bc49c9f0ef504a44be8523f2578b17d58bd58b5068261ccea936"
+    },
+    {
+      "path": "scripts/rls/generate-workflow-session-partition.mjs",
+      "sha256": "46f223dcf381402e65334b39e2164268fc97157c1628043956cea1b6e3866ebf"
     },
     {
       "path": "scripts/rls/lib/table-inventory-baseline.mjs",
@@ -152,11 +172,11 @@
     },
     {
       "path": "scripts/rls/lib/application-path-certifications.mjs",
-      "sha256": "c8a0c32eb0c83e5da5cd8252e4946a6314c9dc85f6e8729f16c91ad8e49d95ce"
+      "sha256": "e4c16b0101e133a3d60d9e5d069b0c2f1414066a6eec5633619ef7ca13bdf500"
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "74c7d141f7e9644232fe1ab2fa821ddefffea447656c3f5977b41802089822b4"
+      "sha256": "70904b5eb8d9aca4cdbf9a60badd9920c84186b37ecece904f300ffec28a25f6"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -340,7 +360,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql",
-      "sha256": "b922b3c718cf41d8202ad47d50568c87a2d2e19d7fb25a2d50ef0e0c7a7f69d0"
+      "sha256": "f0e1af8bc0cb27011076f834960bd5f97ecfa65aae4083523659dc3b4e896bde"
     },
     {
       "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedRollback.sql",
@@ -482,7 +502,7 @@
     "columnPrivilegeCells": 60,
     "prismaMigrations": 57,
     "prismaEnums": 58,
-    "registeredWorkflowCallPaths": 327,
+    "registeredWorkflowCallPaths": 261,
     "applicationPathCertifiedWorkflows": 11
   },
   "roles": {
@@ -496,7 +516,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:cc9ee18c4f3f83af90f3597410e53086af61fd6956810d29ca1313b97cdcd268",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,
