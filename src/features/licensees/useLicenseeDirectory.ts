@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { saveAs } from "file-saver";
 
 import apiClient from "@/lib/api-client";
 import { classifyApiError } from "@/lib/api/friendly-errors";
@@ -68,19 +67,6 @@ export function useLicenseeDirectory(toast: ToastLike) {
       });
   }, [licensees, search, statusFilter]);
 
-  const exportCsv = async () => {
-    try {
-      const blob = await apiClient.exportLicenseesCsv();
-      saveAs(blob, "licensees.csv");
-    } catch (error: any) {
-      toast({
-        title: "Export failed",
-        description: error?.message || "Could not export",
-        variant: "destructive",
-      });
-    }
-  };
-
   return {
     loading,
     licensees,
@@ -91,6 +77,5 @@ export function useLicenseeDirectory(toast: ToastLike) {
     setStatusFilter,
     filtered,
     load,
-    exportCsv,
   };
 }

@@ -1,20 +1,20 @@
 {
   "schemaVersion": 3,
   "deploymentModel": "clean-room-blue-green",
-  "sourceContractSha256": "577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0",
+  "sourceContractSha256": "ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
       "path": "documents/security/rls-program/tables.json",
-      "sha256": "d0109edeeaecdd08fd2da4f6464aedc129b293901a1496677569a7a170b7bd08"
+      "sha256": "797032f98235a550b88cf8c1ec60e1471bb4cb1aead4317e95849b2471134ea2"
     },
     {
       "path": "documents/security/rls-program/workflows.json",
-      "sha256": "2b1342ba669308991e5d9ea0618d7d583a631e70e1c590529d114b0d13ba9fa1"
+      "sha256": "a6cc40bc4d1428261c82df88dc7a0f8e9cd7b88441af66d4d2275bd3a8c2de7d"
     },
     {
       "path": "documents/security/rls-program/command-semantics.json",
-      "sha256": "8dd43c7038001eff8e112c04c3caf2bfd835925d01b8ea61130fb9eda1b75ca4"
+      "sha256": "33f7fe5272c2bcf634617d04c1f87c9573cad5e61877766b6de5dc9294b4061d"
     },
     {
       "path": "documents/security/rls-program/runtime-identities.json",
@@ -30,11 +30,11 @@
     },
     {
       "path": "documents/security/rls-program/context-boundary-families.json",
-      "sha256": "a10e50db462ff25fa905a4bc97bb300852cef7d83c7141105a20ab45aae0bc05"
+      "sha256": "0414e90a381f353197b6f9af65977c518af4575858cd2120efddd2c28298ec63"
     },
     {
       "path": "documents/security/rls-program/workflow-three-session-partition.json",
-      "sha256": "20aa5a165ef0fce5fd89712f540c3cffc89ddf0c44eac93b8d2ed3c66eb28e33"
+      "sha256": "828bd35574b673253d521c8a3878d40d410b021f5252753f7df3014a89eb9deb"
     },
     {
       "path": "backend/prisma/schema.prisma",
@@ -50,7 +50,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingLifecycle.sql",
-      "sha256": "46b56f3c761534a1db52da50eac0e154f4a3c89829ecaa24eafbcf38c462519d"
+      "sha256": "50c1b331b4f28653a8bfa1e96435fb71c5654b1e7f6d038e5646d159bba70e23"
     },
     {
       "path": "backend/src/rls-waves/session-c/c02/printingUpgradeNoReplayDefinitions.sql",
@@ -110,11 +110,11 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "984d04b246d3e01044ed73250a995dc92149bd2f305b5cd2b972c7f25e2bcb71"
+      "sha256": "2bd90a33f7213e737a994d47af29250af5d0ed8905324921281bd745e65657f5"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
-      "sha256": "adff93af77760f7a1068188270cd137319adc44e5f2f33dc3acb9b90b4d840c7"
+      "sha256": "c659a7fda6e916b10e6b67b739cfb273f7702fa7d32191cad5cb77e1449090a2"
     },
     {
       "path": "scripts/rls/certify-clean-room-database.mjs",
@@ -126,11 +126,31 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "ed5226a8b9903b934f6464c1de05a0e9bce3ef2e9e3130f0471c521ca8352265"
+      "sha256": "025019dc7d3ec67631891d7c29bcf1d5581a451f4dcb47c389980ce681628751"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
-      "sha256": "e7d03124b3504ab7a55c87629da2f255ac16c997eea83533541abef62daa30fb"
+      "sha256": "86ff29fde887b4820324ca4d1fe844b63958cbf8a241b5f08f7120e198c40cea"
+    },
+    {
+      "path": "scripts/rls/lib/execution-contracts.mjs",
+      "sha256": "c61e3c11a7a3d4ec5b76c4fd2cac23d185f5b4e161a72acec22e14a28ef80786"
+    },
+    {
+      "path": "scripts/rls/lib/workflow-inventory-baseline.mjs",
+      "sha256": "e2160c9b4d685e5d3e74b27b6190b535a26928e6419839c1a39a10c30345eb93"
+    },
+    {
+      "path": "scripts/rls/context-boundary-plan.mjs",
+      "sha256": "ea87bac7c4da1e99606c14b2d96f83a7901befe437321f55c7a9030ade3b02e5"
+    },
+    {
+      "path": "scripts/rls/scan-production-access.mjs",
+      "sha256": "3dd91324f527bc49c9f0ef504a44be8523f2578b17d58bd58b5068261ccea936"
+    },
+    {
+      "path": "scripts/rls/generate-workflow-session-partition.mjs",
+      "sha256": "46f223dcf381402e65334b39e2164268fc97157c1628043956cea1b6e3866ebf"
     },
     {
       "path": "scripts/rls/lib/table-inventory-baseline.mjs",
@@ -138,11 +158,11 @@
     },
     {
       "path": "scripts/rls/lib/application-path-certifications.mjs",
-      "sha256": "c8a0c32eb0c83e5da5cd8252e4946a6314c9dc85f6e8729f16c91ad8e49d95ce"
+      "sha256": "e4c16b0101e133a3d60d9e5d069b0c2f1414066a6eec5633619ef7ca13bdf500"
     },
     {
       "path": "scripts/rls/lib/named-sql-function-contracts.mjs",
-      "sha256": "c89ae0d30c86fcece9960d6cfcfcc26d8574a71ecadc861be61e577526fe0904"
+      "sha256": "c7c1ec7664d710d6a7d65a5c0a0017d5b4c1d167edeb6e9c7a6af810a5a29fe7"
     },
     {
       "path": "scripts/rls/lib/restricted-owner-projection-contract.mjs",
@@ -321,6 +341,18 @@
       "sha256": "6c51ba18ca733340ed321b393399b420d6459fa4f4ca8bd243556873497f2168"
     },
     {
+      "path": "scripts/rls/lib/platform-support-contract.mjs",
+      "sha256": "45d96ee53e4decb578fa082d2871cd9799f9db41dd560c252a39bcf5bb004b60"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql",
+      "sha256": "f0e1af8bc0cb27011076f834960bd5f97ecfa65aae4083523659dc3b4e896bde"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedRollback.sql",
+      "sha256": "ffae1dbc9c40f9f7d6b42389d7a0e640d1e006890c20cdab6c1c82ced9179c3f"
+    },
+    {
       "path": "backend/src/rls-waves/session-b/b03/b03OutboxFunctions.sql",
       "sha256": "91b33d92ec75e05f94046d985c4858817c540a0229109715f2b957113c19c6d3"
     },
@@ -430,7 +462,7 @@
     },
     {
       "path": "backend/tests/rls-wave-b/b01/authenticationClosurePostgres18.test.js",
-      "sha256": "a5fb4305cc2453dfdbfe62ba59f417cfd38a1403fd7c3091fd03d04d8625cecf"
+      "sha256": "ec72a5019ad7bed8ef95b94f2f4e131629712e9e639df8239662bd2bf8e3bd19"
     },
     {
       "path": "backend/tests/riskAnalyticsApplicationPathPostgres18.test.js",
@@ -2254,20 +2286,27 @@
       "sourceCommandRuleIds": [
         "command-audit-log-insert-00e1478ce1fb",
         "command-audit-log-insert-07fec99a574c",
+        "command-audit-log-insert-095827605c5c",
         "command-audit-log-insert-09c07527ac12",
         "command-audit-log-insert-0ab7268a79d3",
         "command-audit-log-insert-1103920917c2",
         "command-audit-log-insert-13870f96bb48",
         "command-audit-log-insert-163331bc4356",
         "command-audit-log-insert-1cb20d8a0e56",
+        "command-audit-log-insert-25ef39c253dd",
         "command-audit-log-insert-26d3cb8244ee",
+        "command-audit-log-insert-37d3969770a6",
         "command-audit-log-insert-38f72efa4eae",
         "command-audit-log-insert-3d8df17bed93",
+        "command-audit-log-insert-3e68cbf53bab",
         "command-audit-log-insert-4505936ffe4d",
         "command-audit-log-insert-46fe56c75c2f",
         "command-audit-log-insert-483d52e49c11",
         "command-audit-log-insert-49a4199740a8",
+        "command-audit-log-insert-4a2ba2d6f740",
         "command-audit-log-insert-509547f03abe",
+        "command-audit-log-insert-590c18d8a5ef",
+        "command-audit-log-insert-5de5738ca783",
         "command-audit-log-insert-607f6be81f36",
         "command-audit-log-insert-61ec61c55ab7",
         "command-audit-log-insert-6abf3ac2a400",
@@ -3096,6 +3135,7 @@
         "command-audit-log-outbox-insert-0c52b3004f35",
         "command-audit-log-outbox-insert-0cc304290ce4",
         "command-audit-log-outbox-insert-0ff7267155fe",
+        "command-audit-log-outbox-insert-1bd34336ac0d",
         "command-audit-log-outbox-insert-3863a1acd7c2",
         "command-audit-log-outbox-insert-3b7fc95881bd",
         "command-audit-log-outbox-insert-4108c6f60dce",
@@ -3110,6 +3150,7 @@
         "command-audit-log-outbox-insert-963323294162",
         "command-audit-log-outbox-insert-bcd7227a1000",
         "command-audit-log-outbox-insert-d2bcb4b36609",
+        "command-audit-log-outbox-insert-dce81923177e",
         "command-audit-log-outbox-insert-e1561aa306f2",
         "command-audit-log-outbox-insert-e45d5f48ae3c",
         "command-audit-log-outbox-insert-fc428e90e21a"
@@ -3212,6 +3253,7 @@
         "command-audit-log-outbox-insert-0c52b3004f35",
         "command-audit-log-outbox-insert-0cc304290ce4",
         "command-audit-log-outbox-insert-0ff7267155fe",
+        "command-audit-log-outbox-insert-1bd34336ac0d",
         "command-audit-log-outbox-insert-3863a1acd7c2",
         "command-audit-log-outbox-insert-3b7fc95881bd",
         "command-audit-log-outbox-insert-4108c6f60dce",
@@ -3226,6 +3268,7 @@
         "command-audit-log-outbox-insert-963323294162",
         "command-audit-log-outbox-insert-bcd7227a1000",
         "command-audit-log-outbox-insert-d2bcb4b36609",
+        "command-audit-log-outbox-insert-dce81923177e",
         "command-audit-log-outbox-insert-e1561aa306f2",
         "command-audit-log-outbox-insert-e45d5f48ae3c",
         "command-audit-log-outbox-insert-fc428e90e21a"
@@ -5041,6 +5084,7 @@
         "command-incident-select-2ffe31981acd",
         "command-incident-select-33bbab7a0533",
         "command-incident-select-34fb5ef197af",
+        "command-incident-select-406cf9b66a58",
         "command-incident-select-4456be80d295",
         "command-incident-select-49a4199740a8",
         "command-incident-select-509547f03abe",
@@ -5498,6 +5542,7 @@
       "sourceCommandRuleIds": [
         "command-incident-handoff-select-09c07527ac12",
         "command-incident-handoff-select-2b72e030edbe",
+        "command-incident-handoff-select-406cf9b66a58",
         "command-incident-handoff-select-56e28c0be62e",
         "command-incident-handoff-select-7d3f7bd15db0",
         "command-incident-handoff-select-ad0057196aa8",
@@ -6574,9 +6619,11 @@
         "command-licensee-select-09bee6b02908",
         "command-licensee-select-09c07527ac12",
         "command-licensee-select-0bcd76b880ad",
+        "command-licensee-select-0c71149cc376",
         "command-licensee-select-0cc304290ce4",
         "command-licensee-select-13870f96bb48",
         "command-licensee-select-163331bc4356",
+        "command-licensee-select-1bd34336ac0d",
         "command-licensee-select-1c22858f996b",
         "command-licensee-select-21848ab75e6a",
         "command-licensee-select-22558db54d93",
@@ -6584,19 +6631,25 @@
         "command-licensee-select-287154b75a9d",
         "command-licensee-select-2f6cad6dc441",
         "command-licensee-select-32463a66da3a",
+        "command-licensee-select-33bbab7a0533",
         "command-licensee-select-34fb5ef197af",
+        "command-licensee-select-37d3969770a6",
         "command-licensee-select-3863a1acd7c2",
+        "command-licensee-select-3933cbc5a557",
         "command-licensee-select-3c4dac038050",
         "command-licensee-select-3d8df17bed93",
+        "command-licensee-select-406cf9b66a58",
         "command-licensee-select-408f4c4e1f34",
         "command-licensee-select-4456be80d295",
         "command-licensee-select-4665f36d3770",
         "command-licensee-select-46fe56c75c2f",
         "command-licensee-select-49a4199740a8",
+        "command-licensee-select-4ef0f20c1c1d",
         "command-licensee-select-509547f03abe",
         "command-licensee-select-52a67d111ab1",
         "command-licensee-select-54c31d8e3c1b",
         "command-licensee-select-56e28c0be62e",
+        "command-licensee-select-5de5738ca783",
         "command-licensee-select-606090826f02",
         "command-licensee-select-607f6be81f36",
         "command-licensee-select-61ec61c55ab7",
@@ -6605,21 +6658,25 @@
         "command-licensee-select-6abf3ac2a400",
         "command-licensee-select-6eee5a614bdd",
         "command-licensee-select-70594dbe9cf8",
+        "command-licensee-select-72caff430120",
         "command-licensee-select-7691bd31cd81",
         "command-licensee-select-77a1dff5a8de",
         "command-licensee-select-7b25663aacba",
         "command-licensee-select-7c30e2368afb",
         "command-licensee-select-808a0114622f",
         "command-licensee-select-80b33bbd591a",
+        "command-licensee-select-870a0f430208",
         "command-licensee-select-879433841e62",
         "command-licensee-select-89f99e29294a",
         "command-licensee-select-8e479b46b7db",
         "command-licensee-select-92ebfd6a1d0d",
         "command-licensee-select-93a34abb8d54",
         "command-licensee-select-93fe5e2f9580",
+        "command-licensee-select-947abfc5229f",
         "command-licensee-select-97535583a8fe",
         "command-licensee-select-9776db8c0d80",
         "command-licensee-select-9968bd536990",
+        "command-licensee-select-9c4ad8bcc0b0",
         "command-licensee-select-9edb8f95bb12",
         "command-licensee-select-9f84458ff74b",
         "command-licensee-select-a198ed0c9e59",
@@ -6641,6 +6698,7 @@
         "command-licensee-select-d7467666b39b",
         "command-licensee-select-d7667dca53ff",
         "command-licensee-select-da091789ae59",
+        "command-licensee-select-dce81923177e",
         "command-licensee-select-e3ba477495b1",
         "command-licensee-select-e57dd029ba7a",
         "command-licensee-select-f1b547f804cd",
@@ -7835,17 +7893,24 @@
         "command-organization-select-287154b75a9d",
         "command-organization-select-2f6cad6dc441",
         "command-organization-select-32463a66da3a",
+        "command-organization-select-33bbab7a0533",
         "command-organization-select-34fb5ef197af",
+        "command-organization-select-37d3969770a6",
+        "command-organization-select-3933cbc5a557",
         "command-organization-select-3c4dac038050",
         "command-organization-select-3d8df17bed93",
+        "command-organization-select-406cf9b66a58",
         "command-organization-select-408f4c4e1f34",
         "command-organization-select-4456be80d295",
         "command-organization-select-4665f36d3770",
         "command-organization-select-46fe56c75c2f",
         "command-organization-select-49a4199740a8",
+        "command-organization-select-4ef0f20c1c1d",
         "command-organization-select-509547f03abe",
         "command-organization-select-52a67d111ab1",
+        "command-organization-select-54c31d8e3c1b",
         "command-organization-select-56e28c0be62e",
+        "command-organization-select-5de5738ca783",
         "command-organization-select-607f6be81f36",
         "command-organization-select-61ec61c55ab7",
         "command-organization-select-64db5b4c8f26",
@@ -7853,20 +7918,24 @@
         "command-organization-select-6abf3ac2a400",
         "command-organization-select-6eee5a614bdd",
         "command-organization-select-70594dbe9cf8",
+        "command-organization-select-72caff430120",
         "command-organization-select-7691bd31cd81",
         "command-organization-select-77a1dff5a8de",
         "command-organization-select-7b25663aacba",
         "command-organization-select-7c30e2368afb",
         "command-organization-select-80b33bbd591a",
+        "command-organization-select-870a0f430208",
         "command-organization-select-879433841e62",
         "command-organization-select-89f99e29294a",
         "command-organization-select-8e479b46b7db",
         "command-organization-select-92ebfd6a1d0d",
         "command-organization-select-93a34abb8d54",
         "command-organization-select-93fe5e2f9580",
+        "command-organization-select-947abfc5229f",
         "command-organization-select-97535583a8fe",
         "command-organization-select-9776db8c0d80",
         "command-organization-select-9968bd536990",
+        "command-organization-select-9c4ad8bcc0b0",
         "command-organization-select-9edb8f95bb12",
         "command-organization-select-9f84458ff74b",
         "command-organization-select-a198ed0c9e59",
@@ -7885,6 +7954,7 @@
         "command-organization-select-d7467666b39b",
         "command-organization-select-d7667dca53ff",
         "command-organization-select-da091789ae59",
+        "command-organization-select-dce81923177e",
         "command-organization-select-e3ba477495b1",
         "command-organization-select-f1b547f804cd",
         "command-organization-select-f319d37397c9",
@@ -10232,10 +10302,12 @@
       "certificationStatus": "pending",
       "sourceCommandRuleIds": [
         "command-qrcode-select-00e1478ce1fb",
+        "command-qrcode-select-014c0efef350",
         "command-qrcode-select-07fec99a574c",
         "command-qrcode-select-09bee6b02908",
         "command-qrcode-select-0ab7268a79d3",
         "command-qrcode-select-0bcd76b880ad",
+        "command-qrcode-select-0c71149cc376",
         "command-qrcode-select-1103920917c2",
         "command-qrcode-select-13870f96bb48",
         "command-qrcode-select-217b37df4742",
@@ -10243,6 +10315,7 @@
         "command-qrcode-select-30745b23baf7",
         "command-qrcode-select-32463a66da3a",
         "command-qrcode-select-330d4691bab0",
+        "command-qrcode-select-33bbab7a0533",
         "command-qrcode-select-38f72efa4eae",
         "command-qrcode-select-3f4ee414827b",
         "command-qrcode-select-406cf9b66a58",
@@ -10252,8 +10325,10 @@
         "command-qrcode-select-52a67d111ab1",
         "command-qrcode-select-54c31d8e3c1b",
         "command-qrcode-select-606090826f02",
+        "command-qrcode-select-61ec61c55ab7",
         "command-qrcode-select-6abf3ac2a400",
         "command-qrcode-select-727608c1a123",
+        "command-qrcode-select-72caff430120",
         "command-qrcode-select-73820a95639f",
         "command-qrcode-select-7691bd31cd81",
         "command-qrcode-select-7b25663aacba",
@@ -11120,10 +11195,12 @@
         "command-refresh-token-select-07fec99a574c",
         "command-refresh-token-select-09bee6b02908",
         "command-refresh-token-select-09c07527ac12",
+        "command-refresh-token-select-0c71149cc376",
         "command-refresh-token-select-0ff7267155fe",
         "command-refresh-token-select-14453c400b30",
         "command-refresh-token-select-163331bc4356",
         "command-refresh-token-select-172570ade098",
+        "command-refresh-token-select-1bd34336ac0d",
         "command-refresh-token-select-1c22858f996b",
         "command-refresh-token-select-1e564ffb471c",
         "command-refresh-token-select-217b37df4742",
@@ -11137,12 +11214,16 @@
         "command-refresh-token-select-2ea569f56d27",
         "command-refresh-token-select-2f6cad6dc441",
         "command-refresh-token-select-32463a66da3a",
+        "command-refresh-token-select-33bbab7a0533",
         "command-refresh-token-select-34fb5ef197af",
+        "command-refresh-token-select-37d3969770a6",
         "command-refresh-token-select-3863a1acd7c2",
+        "command-refresh-token-select-3933cbc5a557",
         "command-refresh-token-select-3b7fc95881bd",
         "command-refresh-token-select-3c4dac038050",
         "command-refresh-token-select-3d8df17bed93",
         "command-refresh-token-select-3efb559cbc9f",
+        "command-refresh-token-select-406cf9b66a58",
         "command-refresh-token-select-408f4c4e1f34",
         "command-refresh-token-select-4456be80d295",
         "command-refresh-token-select-4665f36d3770",
@@ -11151,9 +11232,11 @@
         "command-refresh-token-select-4ef0f20c1c1d",
         "command-refresh-token-select-509547f03abe",
         "command-refresh-token-select-52a67d111ab1",
+        "command-refresh-token-select-54c31d8e3c1b",
         "command-refresh-token-select-56821d292ecf",
         "command-refresh-token-select-56e28c0be62e",
         "command-refresh-token-select-5aaba9954791",
+        "command-refresh-token-select-5de5738ca783",
         "command-refresh-token-select-607f6be81f36",
         "command-refresh-token-select-61ec61c55ab7",
         "command-refresh-token-select-64db5b4c8f26",
@@ -11162,6 +11245,7 @@
         "command-refresh-token-select-6abf3ac2a400",
         "command-refresh-token-select-6eee5a614bdd",
         "command-refresh-token-select-70594dbe9cf8",
+        "command-refresh-token-select-72caff430120",
         "command-refresh-token-select-74bf0f0ea905",
         "command-refresh-token-select-7691bd31cd81",
         "command-refresh-token-select-77a1dff5a8de",
@@ -11169,6 +11253,7 @@
         "command-refresh-token-select-7d3f7bd15db0",
         "command-refresh-token-select-80b33bbd591a",
         "command-refresh-token-select-8315eb3f4e8f",
+        "command-refresh-token-select-870a0f430208",
         "command-refresh-token-select-879433841e62",
         "command-refresh-token-select-88695ab116b2",
         "command-refresh-token-select-89f99e29294a",
@@ -11178,9 +11263,11 @@
         "command-refresh-token-select-92ebfd6a1d0d",
         "command-refresh-token-select-93a34abb8d54",
         "command-refresh-token-select-941eec5f5f6e",
+        "command-refresh-token-select-947abfc5229f",
         "command-refresh-token-select-963323294162",
         "command-refresh-token-select-97535583a8fe",
         "command-refresh-token-select-9968bd536990",
+        "command-refresh-token-select-9c4ad8bcc0b0",
         "command-refresh-token-select-9dc9c3a2e4b7",
         "command-refresh-token-select-9edb8f95bb12",
         "command-refresh-token-select-9f84458ff74b",
@@ -11205,6 +11292,7 @@
         "command-refresh-token-select-da091789ae59",
         "command-refresh-token-select-dab6894a62e3",
         "command-refresh-token-select-db29d6bb2094",
+        "command-refresh-token-select-dce81923177e",
         "command-refresh-token-select-e1561aa306f2",
         "command-refresh-token-select-e3ba477495b1",
         "command-refresh-token-select-ed54399dbe78",
@@ -11552,6 +11640,7 @@
       "columns": [],
       "sourceCommandRuleIds": [
         "command-security-event-outbox-insert-00e1478ce1fb",
+        "command-security-event-outbox-insert-095827605c5c",
         "command-security-event-outbox-insert-09c07527ac12",
         "command-security-event-outbox-insert-13870f96bb48",
         "command-security-event-outbox-insert-163331bc4356",
@@ -11559,15 +11648,19 @@
         "command-security-event-outbox-insert-26d3cb8244ee",
         "command-security-event-outbox-insert-38f72efa4eae",
         "command-security-event-outbox-insert-3d8df17bed93",
+        "command-security-event-outbox-insert-3e68cbf53bab",
         "command-security-event-outbox-insert-4505936ffe4d",
         "command-security-event-outbox-insert-46fe56c75c2f",
         "command-security-event-outbox-insert-483d52e49c11",
         "command-security-event-outbox-insert-49a4199740a8",
+        "command-security-event-outbox-insert-4a2ba2d6f740",
+        "command-security-event-outbox-insert-590c18d8a5ef",
         "command-security-event-outbox-insert-607f6be81f36",
         "command-security-event-outbox-insert-61ec61c55ab7",
         "command-security-event-outbox-insert-6abf3ac2a400",
         "command-security-event-outbox-insert-8517172bd467",
         "command-security-event-outbox-insert-92ebfd6a1d0d",
+        "command-security-event-outbox-insert-94b6f1e80974",
         "command-security-event-outbox-insert-9edb8f95bb12",
         "command-security-event-outbox-insert-a198ed0c9e59",
         "command-security-event-outbox-insert-a7758255891a",
@@ -13614,18 +13707,21 @@
         "command-user-select-0c71149cc376",
         "command-user-select-0cc304290ce4",
         "command-user-select-0ff7267155fe",
+        "command-user-select-105135bf8d65",
         "command-user-select-10bb09d50d24",
         "command-user-select-13870f96bb48",
         "command-user-select-14453c400b30",
         "command-user-select-15d6e7873998",
         "command-user-select-163331bc4356",
         "command-user-select-172570ade098",
+        "command-user-select-1bd34336ac0d",
         "command-user-select-1c22858f996b",
         "command-user-select-1e564ffb471c",
         "command-user-select-217b37df4742",
         "command-user-select-21848ab75e6a",
         "command-user-select-22558db54d93",
         "command-user-select-252b09286b28",
+        "command-user-select-25ef39c253dd",
         "command-user-select-26d3cb8244ee",
         "command-user-select-287154b75a9d",
         "command-user-select-2928c8102e59",
@@ -13633,12 +13729,16 @@
         "command-user-select-2ea569f56d27",
         "command-user-select-2f6cad6dc441",
         "command-user-select-32463a66da3a",
+        "command-user-select-33bbab7a0533",
         "command-user-select-34fb5ef197af",
+        "command-user-select-37d3969770a6",
         "command-user-select-3863a1acd7c2",
+        "command-user-select-3933cbc5a557",
         "command-user-select-3b7fc95881bd",
         "command-user-select-3c4dac038050",
         "command-user-select-3d8df17bed93",
         "command-user-select-3efb559cbc9f",
+        "command-user-select-406cf9b66a58",
         "command-user-select-408f4c4e1f34",
         "command-user-select-4108c6f60dce",
         "command-user-select-4456be80d295",
@@ -13649,9 +13749,11 @@
         "command-user-select-4ef0f20c1c1d",
         "command-user-select-509547f03abe",
         "command-user-select-52a67d111ab1",
+        "command-user-select-54c31d8e3c1b",
         "command-user-select-56821d292ecf",
         "command-user-select-56e28c0be62e",
         "command-user-select-5aaba9954791",
+        "command-user-select-5de5738ca783",
         "command-user-select-607f6be81f36",
         "command-user-select-61ec61c55ab7",
         "command-user-select-64db5b4c8f26",
@@ -13660,6 +13762,7 @@
         "command-user-select-6abf3ac2a400",
         "command-user-select-6eee5a614bdd",
         "command-user-select-70594dbe9cf8",
+        "command-user-select-72caff430120",
         "command-user-select-74bf0f0ea905",
         "command-user-select-7691bd31cd81",
         "command-user-select-77a1dff5a8de",
@@ -13668,6 +13771,7 @@
         "command-user-select-80b33bbd591a",
         "command-user-select-8315eb3f4e8f",
         "command-user-select-83c9cafb2978",
+        "command-user-select-870a0f430208",
         "command-user-select-879433841e62",
         "command-user-select-88695ab116b2",
         "command-user-select-89f99e29294a",
@@ -13680,9 +13784,11 @@
         "command-user-select-93a34abb8d54",
         "command-user-select-93fe5e2f9580",
         "command-user-select-941eec5f5f6e",
+        "command-user-select-947abfc5229f",
         "command-user-select-963323294162",
         "command-user-select-97535583a8fe",
         "command-user-select-9968bd536990",
+        "command-user-select-9c4ad8bcc0b0",
         "command-user-select-9dc9c3a2e4b7",
         "command-user-select-9edb8f95bb12",
         "command-user-select-9f84458ff74b",
@@ -13710,6 +13816,7 @@
         "command-user-select-da091789ae59",
         "command-user-select-dab6894a62e3",
         "command-user-select-db29d6bb2094",
+        "command-user-select-dce81923177e",
         "command-user-select-e1561aa306f2",
         "command-user-select-e3ba477495b1",
         "command-user-select-e45d5f48ae3c",
@@ -14251,55 +14358,55 @@
       "key": "owner",
       "name": "mscqr_rls_cert_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "authOwner",
       "name": "mscqr_rls_cert_auth_owner",
       "login": false,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "app",
       "name": "mscqr_rls_cert_app",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "read",
       "name": "mscqr_rls_cert_read",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "preauth",
       "name": "mscqr_rls_cert_preauth",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "worker",
       "name": "mscqr_rls_cert_worker",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "scheduled",
       "name": "mscqr_rls_cert_scheduled",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "operator",
       "name": "mscqr_rls_cert_operator",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     },
     {
       "key": "migration",
       "name": "mscqr_rls_cert_migration",
       "login": true,
-      "marker": "mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0"
+      "marker": "mscqr-full-rls-clean-room:certification:ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
     }
   ]
 }

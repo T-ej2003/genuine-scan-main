@@ -62,7 +62,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const breadcrumbs = getAppBreadcrumbs(location.pathname, user?.role);
   const contextualHelpRoute = getContextualHelpRoute(location.pathname, user?.role);
   const notificationCenter = useDashboardNotificationCenter(user?.id, NOTIFICATION_FETCH_LIMIT);
-  const attentionQueue = useOperationalAttentionQueue(Boolean(user?.id));
+  const attentionQueue = useOperationalAttentionQueue(contextOpen && Boolean(user?.id));
   const printerConnection = useManufacturerPrinterConnection({
     user,
     contextualHelpRoute,

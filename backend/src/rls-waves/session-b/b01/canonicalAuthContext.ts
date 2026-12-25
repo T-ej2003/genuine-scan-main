@@ -111,6 +111,10 @@ export const withDatabaseAuthenticatedSession = <T>(
       if (verified.userId !== expectedUserId || verified.sessionId !== required(claims.sessionId, "an authenticated session ID")) {
         throw new CanonicalAuthDenial();
       }
+      // Reuse query plans for this short hydration transaction only. Each query still checks live state.
+      if (purpose === "auth-session-hydration") {
+        await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
+      }
       const actorStartedAt = performance.now();
       let actor;
       try {

@@ -125,7 +125,12 @@ const assertNoCrossTenantLeak = (response, forbiddenMarker, label) => {
     const unscopedSupportAsAdmin = await request("GET", "/api/support/tickets", null, {
       headers: authHeader(tokens.superAdmin),
     });
-    assertDenied(unscopedSupportAsAdmin, "platform support tickets without a licensee selector");
+    assert.strictEqual(unscopedSupportAsAdmin.status, 400);
+    assert.deepEqual(unscopedSupportAsAdmin.payload, {
+      success: false,
+      error: "Select either platform scope or a single licensee",
+    });
+    assertSafeResponse(unscopedSupportAsAdmin, "missing support selector");
 
     const platformSupportAsAdmin = await request("GET", "/api/support/tickets?scope=platform", null, {
       headers: authHeader(tokens.superAdmin),

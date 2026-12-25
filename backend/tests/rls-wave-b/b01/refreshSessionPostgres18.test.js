@@ -76,7 +76,7 @@ const main = async () => {
     rotateRefreshToken,
   } = require("../../../dist/services/auth/refreshTokenService");
   const { hashRefreshToken, signAccessToken } = require("../../../dist/services/auth/tokenService");
-  const { sealCookieToken } = require("../../../dist/services/auth/cookieTokenProtectionService");
+  const { sealCookieToken, openCookieToken } = require("../../../dist/services/auth/cookieTokenProtectionService");
   const { createAuthenticatedSessionCapability } = require("../../../dist/services/auth/authenticatedSessionCapabilityService");
   const { createAuthRoutes } = require("../../../dist/routes/modules/authRoutes");
   const {
@@ -312,6 +312,28 @@ const main = async () => {
     assert.equal(controllerActive, 1);
     assert.equal(controllerRotated, 1);
 
+    // Successor credentials must not reset the original session's allowance.
+    let latest = controllerSuccess;
+    for (let attempt = 2; attempt <= 7; attempt++) {
+      const cookie = latest.setCookie.match(/aq_refresh=([^;]+)/);
+      assert(cookie);
+      const rawRefreshToken = openCookieToken(decodeURIComponent(cookie[1]), "auth.refresh");
+      assert(rawRefreshToken);
+      latest = await routeRequest({
+        method: "POST", route: "/auth/refresh", requestId: `rotation-budget-${attempt}`, rawRefreshToken,
+      });
+      assert.equal(latest.status, attempt <= 6 ? 200 : 429);
+    }
+    assert.equal(latest.body.scope, "account.refresh:session");
+    assert.equal(latest.setCookie, "");
+    const [afterLimit] = await admin.$queryRaw`
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE revoked_at IS NULL AND session_capability_revoked_at IS NULL
+          AND rotation_request_id IS NULL)::int AS active
+      FROM b01_refresh_wave.refresh_token WHERE user_id='controller-root'
+    `;
+    assert.deepEqual(afterLimit, { total: 7, active: 1 });
+
     for (const role of ["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "MANUFACTURER_USER"]) {
       const id = `no-mfa-${role.toLowerCase()}`;
       await seedActor({ id, role });
@@ -444,6 +466,16 @@ const main = async () => {
     `;
     assert.equal(logoutReason, "LOGOUT");
     assert.equal(logoutOutbox, 1);
+    const duplicate = await routeRequest({
+      method: "POST", route: "/auth/logout", userId: "root-logout", sessionId: "root-logout-current",
+      requestId: "00000000-0000-4000-8000-000000000203",
+    });
+    assert.equal(duplicate.status, 401);
+    const [repeated] = await admin.$queryRaw`
+      SELECT count(*)::int AS writes FROM b01_refresh_wave.app_audit_outbox
+      WHERE request_id='00000000-0000-4000-8000-000000000203'
+    `;
+    assert.equal(repeated.writes, 0);
 
     await seedActor({ id: "root-revoke-all", role: "LICENSEE_ADMIN", mfaEnabled: true });
     await seedToken({

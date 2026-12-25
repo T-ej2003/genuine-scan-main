@@ -26,7 +26,16 @@ const authStateTyped = authState as {
 
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
-    user: authStateTyped.user,
+    user: {
+      ...authStateTyped.user,
+      isActive: true,
+      rawRole: authStateTyped.user.role.toUpperCase(),
+      auth: {
+        sessionStage: "ACTIVE",
+        mfaRequired: authStateTyped.user.role === "super_admin",
+        authAssurance: authStateTyped.user.role === "super_admin" ? "ADMIN_MFA" : "PASSWORD",
+      },
+    },
     refresh: refreshMock,
   }),
 }));

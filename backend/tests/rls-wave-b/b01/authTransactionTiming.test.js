@@ -55,6 +55,27 @@ const run = async () => {
   assert.equal(logged[0].transactionExecutionMs, null);
   assert.equal(typeof logged[1].transactionExecutionMs, "number");
   assert.equal(typeof logged[1].capabilityMs, "number");
+  for (const purpose of ["auth-session-hydration", "auth-session-refresh"]) {
+    const statements = [];
+    const tx = {
+      $executeRaw: async ([sql]) => statements.push(sql),
+      $queryRaw: async ([sql]) => {
+        if (sql.includes("require_authenticated_session")) {
+          statements.push("capability");
+          return [claims];
+        }
+        assert.match(sql, /revalidate_authenticated_actor/);
+        statements.push("revalidated");
+        return []; // Revoked between capability check and revalidation.
+      },
+    };
+    await assert.rejects(withDatabaseAuthenticatedSession(claims, { capability, requestId, purpose },
+      async () => assert.fail("revoked actor reached the callback"),
+      { $transaction: async (run) => run(tx) }));
+    assert.deepEqual(statements, purpose === "auth-session-hydration"
+      ? ["capability", "SET LOCAL plan_cache_mode = force_generic_plan", "revalidated"]
+      : ["capability", "revalidated"]);
+  }
   console.log("auth transaction timing diagnostics tests passed");
 };
 

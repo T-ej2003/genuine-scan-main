@@ -1,3 +1,4 @@
+import { batchSourceLimiter, batchCredentialLimiter, reportSourceLimiter, reportCredentialLimiter } from "../middleware/sessionRateLimit";
 import { UserRole } from "@prisma/client";
 import { completeConnectorUpgradePairing, createConnectorUpgradePairing, issueVerifiedConnectorMaintenanceEvidence, issueVerifiedPostInstallEvidence, pollConnectorUpgradePairing, readConnectorUpgradePairing, redeemConnectorMaintenanceHandoff, requestConnectorMaintenance } from "../controllers/printerMaintenanceController";
 import { issueConnectorUpgradeChallenge, preflightConnectorUpgradeCertification, verifyConnectorUpgradeProof } from "../controllers/connectorUpgradeDeviceProofController";
@@ -105,7 +106,6 @@ import {
   releaseBatch,
   rotateLegacyPublicCodes,
 } from "../controllers/qrController";
-
 
 import {
   createQrAllocationRequest,
@@ -1725,8 +1725,8 @@ protectedMutationRouter.post(
 
 // ==================== BATCHES ====================
 protectedMutationRouter.post("/qr/batches", qrMutationPreAuthRouteLimiter, authenticate, requireLicenseeAdmin, qrMutationRouteLimiter, protectedMutationRouteLimiter, requireRecentAdminMfa, enforceTenantIsolation, requireCsrf, createBatch);
-protectedReadRouter.get("/qr/batches", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatches);
-protectedReadRouter.get("/qr/batches/:id/allocation-map", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatchAllocationMap);
+protectedReadRouter.get("/qr/batches", batchSourceLimiter, batchCredentialLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatches);
+protectedReadRouter.get("/qr/batches/:id/allocation-map", batchSourceLimiter, batchCredentialLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatchAllocationMap);
 protectedReadRouter.get("/qr/batches/:id/validation-evidence", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getPrintValidationEvidence);
 
 protectedMutationRouter.post(
@@ -2373,7 +2373,7 @@ protectedMutationRouter.post(
 protectedReadRouter.get("/support/reports", supportReadPreAuthRouteLimiter, authenticate, requireOpsUser, supportReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, listSupportIssueReports);
 protectedMutationRouter.post(
   "/support/reports",
-  supportMutationPreAuthRouteLimiter,
+  reportSourceLimiter, reportCredentialLimiter,
   authenticate,
   requireOpsUser,
   supportMutationRouteLimiter,
@@ -2548,6 +2548,7 @@ export {
   adminDirectoryReadPreAuthRouteLimiter,
   adminDirectoryMutationPreAuthRouteLimiter,
   qrReadPreAuthRouteLimiter,
+  batchCredentialLimiter,
   qrExportPreAuthRouteLimiter,
   qrMutationPreAuthRouteLimiter,
   qrRequestReadPreAuthRouteLimiter,
@@ -2556,6 +2557,8 @@ export {
   policyMutationPreAuthRouteLimiter,
   supportReadPreAuthRouteLimiter,
   supportMutationPreAuthRouteLimiter,
+  reportSourceLimiter,
+  reportCredentialLimiter,
   incidentReadPreAuthRouteLimiter,
   incidentMutationPreAuthRouteLimiter,
   incidentExportPreAuthRouteLimiter,

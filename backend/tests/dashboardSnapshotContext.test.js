@@ -101,7 +101,7 @@ require.cache[cachePath] = {
 
 const {
   buildDashboardSnapshotBoundary,
-  canDeliverDashboardAuditDelta,
+  canDeliverDashboardAuditDelta, dashboardAuditRoutingKey,
   DashboardSnapshotAccessError,
   getDashboardSnapshot,
 } = require("../dist/services/dashboardSnapshotService");
@@ -235,6 +235,10 @@ const denied = (req) => assert.throws(
     authAssurance: "ADMIN_MFA",
     mfaVerifiedAt: new Date().toISOString(),
   }), { requestId: "dashboard-delta-platform" });
+  assert.equal(dashboardAuditRoutingKey(request()), ids.tenant);
+  assert.equal(dashboardAuditRoutingKey(platformRequest), null);
+  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, query: { licenseeId: ids.foreign } }), ids.foreign);
+  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, user: { role: UserRole.MANUFACTURER, licenseeId: ids.tenant } }), null);
   assert.strictEqual(await canDeliverDashboardAuditDelta(platformRequest, null), true, "global platform SSE preserves null-scope events");
 
   const dataCallsBeforeDeniedScope = calls.data.length;

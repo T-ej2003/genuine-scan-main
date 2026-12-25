@@ -1,0 +1,30 @@
+{
+  "productionAuthorized": false,
+  "sourceContractSha256": {
+    "before": "9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
+    "after": "ce3b674579b5e7c74ee3a7c4f3060b53a7128f7894fa8bc9320f693ccb2581ea"
+  },
+  "predecessorSqlSha256": {
+    "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",
+    "10-roles.sql": "f25af496e764ad7ca5f91e4a33cdb0ba88881b45bb5c31ff489cf305404c7ae5",
+    "11-ownership-grants.sql": "c604363749918ee93722be86df6e68e6e03b3ca1f0e087e69295b61bf2aa8779",
+    "15-migration-preflight.sql": "d39035dad6c9c65067063a9c5d1dfaf9848b4259cd19523db14fcec411e543a1",
+    "20-context-helpers.sql": "44a14ec715b7bdc7e4d394a8001716afa1b2ace1373ffd763f646192253f059e",
+    "21-runtime-grants.sql": "dec2bcaee9f6d3cbd33d58afe3a9870a5e94aaa0e21a7edf5ace45eb604390e5",
+    "22-printing-upgrade.sql": "3be910339773fde2232a2cb28f3f2b9e8951406e954780416c628ed6c9470a98",
+    "30-policies.sql": "738d9cd3be931ce5020be3a315360377f54d3b454fcea6ad71ae21f1c136e0e2",
+    "40-post-apply-verification.sql": "f5dcd3f7905234de4116b7bae0fc56dea37a50f8da732ac3aa3eb00a66e23a45",
+    "50-certification-fixtures.sql": "78df5820fe2178a15078a8f82c5603a21f38b526085d36720c6d39438fa57deb",
+    "90-clean-room-role-cleanup.sql": "303e20ecffe71bc3ab57565a71892a0df860d0f2f1435778227631063f70a5cf",
+    "admin-bootstrap.sql": "5b4c0bcaa258038280d31bf4a85379d504809a04ec9205634ed4fc91494e46fb",
+    "admin-ownership.sql": "a10897614902c090d720464868cdc616d36c4c367cc032de0bdf8007cfcae6be",
+    "clean-room-cleanup.sql": "6e34330ad5addc0cb5918614f98933dd74daa517f5297a460a59c6de16a7c721",
+    "migration.sql": "ea5e0babccc4b268943d4e9ea7b28d0f6b7f1f9136edc7acb1b866082baf9e4a",
+    "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
+    "verification.sql": "aa4791230fb7e1b8f9bd8d26358e462fbc7c59d8dd91993a6bcd848310b7f0f5"
+  },
+  "sqlSha256": {
+    "forward": "9db0c9e80694d58e472a149c4134b62ecced9d6704d4b7fcd8b4d86cd9e4578c",
+    "rollback": "3febc086609f9f31452f73d415c5eccd33f56c7d2c9261959fea81bb5abea5bd"
+  }
+}

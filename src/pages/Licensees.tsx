@@ -34,7 +34,6 @@ export default function Licensees() {
     setStatusFilter,
     filtered,
     load,
-    exportCsv,
   } = useLicenseeDirectory(toast);
 
   const createFlow = useCreateLicenseeFlow({ toast, progress, load, setLicensees });
@@ -465,7 +464,6 @@ export default function Licensees() {
         onDismissLatestInviteLink={clearLatestInviteLink}
         onRefresh={load}
         loading={loading}
-        onExportCsv={exportCsv}
         onOpenCreateDialog={openCreateDialog}
         search={search}
         onSearchChange={setSearch}

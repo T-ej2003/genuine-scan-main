@@ -2,4 +2,4 @@
 import { buildTableManifest, rel, tableManifestPath } from "./lib/program-inventory.mjs";
 
 const manifest = buildTableManifest();
-console.log(JSON.stringify({ output: rel(tableManifestPath), tables: manifest.tables.length }));
+console.log(JSON.stringify({ pendingPublicationWithWorkflowScan: rel(tableManifestPath), tables: manifest.tables.length }));

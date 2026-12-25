@@ -250,23 +250,26 @@ export const getDashboardSnapshot = async (req: AuthRequest) => {
   }
 };
 
-export const canDeliverDashboardAuditDelta = async (req: AuthRequest, eventLicenseeId: unknown) => {
+// A local mismatch can reject an event, but only the governed read can authorize it.
+export const matchesDashboardAuditScope = (req: AuthRequest, eventLicenseeId: unknown) => {
   try {
     if (!req.user) return false;
-    const originalSelector = requestedLicensee(req);
-    if (eventLicenseeId == null || eventLicenseeId === "") {
-      if (originalSelector || !platformRoles.has(req.user.role)) return false;
-      const boundary = buildDashboardSnapshotBoundary(req);
-      await prisma.$transaction(
-        (tx) => computeDashboardSnapshot(tx as CanonicalTransactionClient, boundary, { scopeOnly: true }),
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
-      );
-      return true;
-    }
+    const selector = requestedLicensee(req);
+    if (eventLicenseeId == null || eventLicenseeId === "") return !selector && platformRoles.has(req.user.role);
+    const scope = String(eventLicenseeId).trim().toLowerCase();
+    return UUID.test(scope) && (!selector || selector === scope) &&
+      (!tenantRoles.has(req.user.role) || String(req.user.licenseeId).trim().toLowerCase() === scope);
+  } catch {
+    return false;
+  }
+};
 
-    const eventScope = String(eventLicenseeId).trim().toLowerCase();
-    if (!UUID.test(eventScope) || originalSelector && originalSelector !== eventScope) return false;
-    const boundary = buildDashboardSnapshotBoundary(req, Date.now(), eventScope);
+export const canDeliverDashboardAuditDelta = async (req: AuthRequest, eventLicenseeId: unknown) => {
+  try {
+    if (!matchesDashboardAuditScope(req, eventLicenseeId)) return false;
+    const boundary = eventLicenseeId == null || eventLicenseeId === ""
+      ? buildDashboardSnapshotBoundary(req)
+      : buildDashboardSnapshotBoundary(req, Date.now(), String(eventLicenseeId).trim().toLowerCase());
     await prisma.$transaction(
       (tx) => computeDashboardSnapshot(tx as CanonicalTransactionClient, boundary, { scopeOnly: true }),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
@@ -276,3 +279,8 @@ export const canDeliverDashboardAuditDelta = async (req: AuthRequest, eventLicen
     return false;
   }
 };
+
+// Only exclude tenants the stream already rejects. Unfiltered manufacturers can gain memberships.
+export const dashboardAuditRoutingKey = (req: AuthRequest) =>
+  req.user && tenantRoles.has(req.user.role) ? req.user.licenseeId :
+    typeof req.query?.licenseeId === "string" ? req.query.licenseeId : null;

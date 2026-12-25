@@ -1,3 +1,4 @@
+import { publishReviewed } from "./lib/program-inventory.mjs";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -39,8 +40,9 @@ const idMatches = (workflow, expression) => expression.test(workflow.id);
 const isPlatformAdminStartup = (workflow) => workflow.executionSurface === "startup" && idMatches(workflow, /services-auth-super-admin-bootstrap-service/);
 const ownsSource = (workflow, prefix) => workflow.canonicalSourceFiles.some((file) => file.startsWith(prefix));
 const isAuthAccountWorkflow = (workflow) => !isPlatformAdminStartup(workflow) && (ownsSource(workflow, "backend/src/rls-waves/session-b/b01/") || Boolean(workflow.preAuthFunctionId) || idMatches(workflow, /backend-src-(?:controllers-(?:account-controller|auth-admin-security-controller|auth-controller|auth-session-controller|licensee-invite-controller)|middleware-auth|services-auth-)/));
-const isPublicProofWorkflow = (workflow) => !isAuthAccountWorkflow(workflow) && (Boolean(workflow.publicReadContractBoundaryId || workflow.publicAccessClass) || (workflow.authenticationStage === "pre-authentication" && workflow.authorizationBoundaryType === "public-proof-boundary") || workflow.canonicalSourceFiles.some((file) => file.startsWith("backend/src/rls-waves/session-b/b02/")) || idMatches(workflow, /backend-src-(?:controllers-(?:public-intake-controller|support-controller|support-issue-controller|verify-)|services-(?:customer-trust-service|customer-verification-session-service|customer-webauthn-service|public-verification-post-scan-service|support-workflow-service|verification-decision-read-service|verification-decision-service))/));
-const isWorkerDeliveryWorkflow = (workflow) => !isAuthAccountWorkflow(workflow) && !isPublicProofWorkflow(workflow) && (ownsSource(workflow, "backend/src/rls-waves/session-b/b03/") || ["worker", "scheduled"].includes(workflow.executionSurface) || Boolean(workflow.workerBoundaryId || workflow.producesWorkerBoundaryId) || idMatches(workflow, /backend-src-services-(?:analytics-rollup-service|audit-log-outbox-service|incident-email-service|notification-service|siem-outbox-service)/));
+const isPublicProofWorkflow = (workflow) => !isAuthAccountWorkflow(workflow) && (idMatches(workflow, /-session-b-b02-authenticated-repositories-ts-(list-request-access-rows|update-request-access-row)$/) || Boolean(workflow.publicReadContractBoundaryId || workflow.publicAccessClass) || (workflow.authenticationStage === "pre-authentication" && workflow.authorizationBoundaryType === "public-proof-boundary") || workflow.canonicalSourceFiles.some((file) => file.startsWith("backend/src/rls-waves/session-b/b02/")) || idMatches(workflow, /backend-src-(?:controllers-(?:public-intake-controller|support-controller|support-issue-controller|verify-)|services-(?:customer-trust-service|customer-verification-session-service|customer-webauthn-service|public-verification-post-scan-service|support-workflow-service|verification-decision-read-service|verification-decision-service))/));
+// Reconciliation executes as worker, but the printing repository remains C02-owned.
+const isWorkerDeliveryWorkflow = (workflow) => workflow.executeOnly?.name !== "app_rls.printing_worker_reconcile" && !isAuthAccountWorkflow(workflow) && !isPublicProofWorkflow(workflow) && (idMatches(workflow, /-rls-waves-session-b-b03-|-get-attention-queue-snapshot-uncached$/) || ["worker", "scheduled"].includes(workflow.executionSurface) || Boolean(workflow.workerBoundaryId || workflow.producesWorkerBoundaryId) || idMatches(workflow, /backend-src-services-(?:analytics-rollup-service|audit-log-outbox-service|incident-email-service|notification-service|siem-outbox-service)/));
 const isSessionBWorkflow = (workflow) => isAuthAccountWorkflow(workflow) || isPublicProofWorkflow(workflow) || isWorkerDeliveryWorkflow(workflow);
 const isSystemIntegrationRunner = (workflow) => workflow.id === "workflow-cli-scripts-run-system-integration-mjs-main";
 
@@ -106,7 +108,7 @@ const sessionAOwnedSharedFiles = [
   "backend/src/controllers/licenseeController.ts",
   "backend/src/routes/index.ts",
 ];
-const sessionBOwnedSharedFiles = ["backend/src/middleware/auth.ts"];
+const sessionBOwnedSharedFiles = ["backend/src/middleware/auth.ts", "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"];
 const sessionCOwnedSharedFiles = [
   "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts",
   "backend/src/controllers/incidentController.ts",
@@ -118,7 +120,7 @@ const sessionCOwnedSharedFiles = [
   "backend/src/services/governanceService.ts",
   "backend/src/services/manufacturerScopeService.ts",
 ];
-const sessionAAdditionalProductionFiles = ["backend/src/lib/canonicalDbContext.ts"];
+const sessionAAdditionalProductionFiles = ["backend/src/lib/canonicalDbContext.ts", "backend/src/services/scanLogReportingService.ts"];
 const expectedSharedFiles = [...sessionAOwnedSharedFiles, ...sessionBOwnedSharedFiles, ...sessionCOwnedSharedFiles].sort();
 if (JSON.stringify(sharedFiles) !== JSON.stringify(expectedSharedFiles)) throw new Error(`Shared production-file inventory drifted: ${JSON.stringify(sharedFiles)}`);
 
@@ -318,7 +320,11 @@ const sessions = [
 ];
 
 const sessionBWorkflowSetSha256 = workflowSetSha256(sessions.find((session) => session.id === "session-b").workflowIds);
-if (sessionBWorkflowSetSha256 !== originalSessionBWorkflowSetSha256) {
+const additions = workflows.filter(w => ["app_public.capture_csp_report",
+  "app_rls.b03_claim_support_response_emails", "app_rls.b03_complete_support_response_email"].includes(w.executeOnly?.name));
+const original = sessions.find(s => s.id === "session-b").workflowIds.filter(id => !additions.some(w => w.id === id));
+if (additions.length !== 3 || original.length + 3 !== sessions.find(s => s.id === "session-b").workflowIds.length ||
+    workflowSetSha256(original) !== originalSessionBWorkflowSetSha256) {
   throw new Error(`Session B workflow ownership changed without an explicit handoff: ${sessionBWorkflowSetSha256}`);
 }
 
@@ -332,6 +338,7 @@ const summary = {
   genericCatchAllAssignments: assignments.filter((row) => /fallback|catch.?all|remaining|misc/i.test(`${row.waveId}:${row.assignmentRuleId}`)).map((row) => row.workflowId),
   sessionCounts: Object.fromEntries(sessions.map((session) => [session.id, session.workflowIds.length])),
   waveCounts: Object.fromEntries(waves.map((wave) => [wave.id, assignments.filter((row) => row.waveId === wave.id).length])),
+  originalSessionBWorkflowSetSha256,
   sessionBWorkflowSetSha256,
   sessionBWorkflowOwnershipPreserved: true,
   sharedReferencedProductionFiles: sharedFiles,
@@ -356,15 +363,16 @@ const partition = {
   fileOwnership: { sessionAOwnedSharedFiles, sessionAAdditionalProductionFiles, sessionBOwnedSharedFiles, sessionCOwnedSharedFiles },
   validationSummary: summary,
 };
-fs.mkdirSync(path.join(programRoot, "waves"), { recursive: true });
-fs.writeFileSync(path.join(programRoot, "workflow-three-session-partition.json"), stable(partition));
-for (const session of sessions) fs.writeFileSync(path.join(programRoot, `workflow-ownership-${session.id}.json`), stable({
-  schemaVersion: 2,
-  coordinationBaseCommit,
-  ...session,
-  workflowCount: session.workflowIds.length,
-  workflowFamilyCount: session.workflowFamilies.length,
-  productionFileCount: session.productionFiles.length,
-  existingTestFileCount: session.existingTestFiles?.length || 0,
-}));
+publishReviewed([
+  [path.join(programRoot, "workflow-three-session-partition.json"), partition],
+  ...sessions.map(session => [path.join(programRoot, `workflow-ownership-${session.id}.json`), {
+    schemaVersion: 2,
+    coordinationBaseCommit,
+    ...session,
+    workflowCount: session.workflowIds.length,
+    workflowFamilyCount: session.workflowFamilies.length,
+    productionFileCount: session.productionFiles.length,
+    existingTestFileCount: session.existingTestFiles?.length || 0,
+  }]),
+]);
 console.log(stable(summary).trim());

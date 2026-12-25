@@ -1,0 +1,47 @@
+{
+  "evidenceKind": "DISPOSABLE_RLS_SUCCESSOR_REHEARSAL",
+  "productionAuthorized": false,
+  "postgresVersion": "18.6",
+  "routines": {
+    "app_rls.operational_manufacturer_memberships()": {
+      "before": null,
+      "after": "fd10a3f65828119c6310eb2c55c9050891e65460333f4564ef84d97ddcdb1c9c"
+    },
+    "app_rls.batch_operational_batch_allowed(candidate_batch_id text, focus_batch_id text)": {
+      "before": "570fead8cb4746555011bb86387ca3b1bf046f09aec0e0f9a37adac478ad54a8",
+      "after": "8176e973264948cf552d103a0a2d78cab4edb36419cc3ab87ed21843b5a67fa2"
+    },
+    "app_rls.batch_operational_rows(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, page_limit integer, page_offset integer)": {
+      "before": "26607ff75bc91d7d31922612c350753ec5a4f166a80ce2084c103ee16bcac542",
+      "after": "b3e405dc4d56c9bfb347f6a115ad14b24f237b0198d59baeaca1e29b56357ac5"
+    },
+    "app_rls.batch_operational_total(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text)": {
+      "before": "b24241ae0704b3bfae012b3f9ab7dc55bc5c32b9bc0ea5ba9892a8fde41c752c",
+      "after": "49d2726191f0710ad7c14c2542818a6435b0273426318e808e5fac96a966e375"
+    },
+    "app_rls.batch_reservable_qr_summaries(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, batch_ids text[])": {
+      "before": "74732065b6c2b5a6a0a1ff721a0e82e5eeebc38ec09f688a7f2db83aded712f9",
+      "after": "bee6c81dbe5e930a66cd3ff226e98c479342ca63e73bc430f802fb1cdbb3e1b5"
+    },
+    "app_rls.batch_scope_fingerprint(requested_licensee_id text, route_surface text, focus_batch_id text)": {
+      "before": "f6d7e1b2edb80c3d72ed8aaf514b70cf675329d73d9294179474268fffa3f73b",
+      "after": "a14c783b90be8e8030db239fda9310187c51d9e06a337d5ecfa3d1f5d76319c7"
+    },
+    "app_rls.dashboard_scope_fingerprint(requested_licensee_id text)": {
+      "before": "40fd2c8c9daf046196de554c41ce63648f0909ea08ee1a26727001921d41844b",
+      "after": "a5798cde90ae5056e1e05e6187b94ed5e9737567b9ef36a4bb96584ba859dcdc"
+    },
+    "app_rls.dashboard_snapshot_data(audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text)": {
+      "before": "7b25c335cbb96e8603d89c32c4879f1c09e91a37a0cb724cb44b839320cbf3a8",
+      "after": "01c4c65b110b9ea48fa230b2be660c0ce568762bbb8afb6d16a4c44151e3ccfb"
+    }
+  },
+  "sqlSha256": {
+    "forward": "389f8434d5b57e82fc37b51e1c13cbfbf10aefa4adaa52fffa90a6a8346cd151",
+    "rollback": "0b3f6c3a7c12d9eeaee4c9bdc2e135cae71ccd61366e19eb2d4b34b42d859e4b"
+  },
+  "sourceContractSha256": {
+    "before": "577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0",
+    "after": "4b1be55e628576d9aa3f4422b4a2fdb98e6f4d3249eea957ad47d774348851d6"
+  }
+}

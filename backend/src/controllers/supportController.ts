@@ -30,7 +30,9 @@ const listSchema = z.object({
   search: z.string().trim().max(120).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).max(2000).optional(),
-}).strict();
+}).strict().refine(input => (input.scope === "platform") !== Boolean(input.licenseeId), {
+  message: "Select either platform scope or a single licensee",
+});
 
 const patchSchema = z.object({
   status: z.nativeEnum(SupportTicketStatus).optional(),

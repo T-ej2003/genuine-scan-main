@@ -1,3 +1,4 @@
+import { sessionSourceLimits } from "../../middleware/sessionRateLimit";
 import { type RequestHandler, Router } from "express";
 import { UserRole } from "@prisma/client";
 
@@ -126,6 +127,9 @@ const passwordRecoveryActorLimiter: RequestHandler = createPublicActorRateLimite
   message: "Too many password reset requests. Please wait before trying again.",
   actorResolver: composeRequestResolvers(fromBodyFields("email"), fromUserAgent),
 });
+
+const refreshLimits = sessionSourceLimits("refresh");
+const logoutLimits = sessionSourceLimits("logout");
 
 const secureSessionIpLimiter = createPublicIpRateLimiter({
   scope: "account.security:ip",
@@ -312,9 +316,9 @@ export const createAuthRoutes = () => {
   router.post("/auth/reset-password", passwordRecoveryIpLimiter, passwordRecoveryActorLimiter, resetPassword);
 
   router.get("/auth/me", sessionReadIpLimiter, sessionReadPreAuthRouteLimiter, authenticateAnySession, sessionReadRouteLimiter, me);
-  router.post("/auth/refresh", secureSessionPreAuthRouteLimiter, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, refresh);
-  router.post("/auth/logout", secureSessionPreAuthRouteLimiter, authenticateAnySession, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, logout);
-  router.delete("/auth/logout", secureSessionPreAuthRouteLimiter, authenticateAnySession, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, logout);
+  router.post("/auth/refresh", ...refreshLimits, requireCsrf, refresh);
+  router.post("/auth/logout", ...logoutLimits, authenticateAnySession, requireCsrf, logout);
+  router.delete("/auth/logout", ...logoutLimits, authenticateAnySession, requireCsrf, logout);
   router.get("/auth/sessions", sessionReadPreAuthRouteLimiter, authenticate, sessionReadRouteLimiter, listSessions);
   router.post("/auth/sessions/revoke-all", secureSessionPreAuthRouteLimiter, authenticate, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, revokeAllSessionsController);
   router.post("/auth/sessions/:id/revoke", secureSessionPreAuthRouteLimiter, authenticate, secureSessionRouteLimiter, secureSessionIpLimiter, secureSessionActorLimiter, requireCsrf, revokeSessionController);

@@ -23,7 +23,12 @@ const response = () => ({
     readLicenseeDirectory: async (input) => {
       calls.push(["licensees", input]);
       if (reject) throw denied;
-      return input.detail ? { id: input.requestedLicenseeId } : [{ id: "licensee-a" }];
+      return [{ id: "licensee-a" }];
+    },
+    readLicenseeDetail: async (input) => {
+      calls.push(["detail", input]);
+      if (reject) throw denied;
+      return { id: input.requestedLicenseeId };
     },
     readUserDirectory: async (input) => {
       calls.push(["users", input]);
@@ -32,9 +37,17 @@ const response = () => ({
     },
   });
 
-  const { getLicensee, getLicensees } = require("../dist/controllers/licenseeController");
+  const { getLicensee, getLicensees, exportLicenseesCsv } = require("../dist/controllers/licenseeController");
   const { getUsers } = require("../dist/controllers/userController");
   const base = { databaseSessionCapability: "c".repeat(43), requestId: "directory-request", query: {}, params: {}, body: {} };
+
+  for (const role of [UserRole.PLATFORM_SUPER_ADMIN, UserRole.SUPER_ADMIN, UserRole.LICENSEE_ADMIN]) {
+    const csv = response();
+    await exportLicenseesCsv({ ...base, user: { role, userId: "actor" } }, csv);
+    assert.strictEqual(csv.statusCode, 403);
+    assert.strictEqual(csv.body.success, false);
+    assert.strictEqual(calls.length, 0, "bulk export must not borrow the directory capability");
+  }
 
   const listRes = response();
   await getLicensees({ ...base, user: { role: UserRole.SUPER_ADMIN, userId: "platform" } }, listRes);

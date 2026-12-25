@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { manifests, programDir, repoRoot } from "./lib/program-inventory.mjs";
+import { manifests, publishReviewed, programDir, repoRoot } from "./lib/program-inventory.mjs";
 
 export const contextBoundaryFamiliesPath = path.join(programDir, "context-boundary-families.json");
 export const contextBoundaryReportPath = path.join(programDir, "CONTEXT_BOUNDARY_MIGRATION_REPORT.md");
@@ -51,6 +51,7 @@ const sourceKind = (files, segment) => unique(files.filter((file) => file.includ
 const allCommands = (workflow) => unique(workflow.commandsPerTable.flatMap((item) => item.commands));
 
 const governingBoundary = (workflow) => {
+  if (workflow.executeOnly) return workflow.workerBoundaryId || workflow.executeOnly.signature;
   if (workflow.preAuthBoundary?.boundaryMode === "exact-security-definer-function") return workflow.preAuthBoundary.functionId;
   if (workflow.publicReadContractBoundaryId && workflow.publicReadFunctionId) return workflow.publicReadFunctionId;
   if (workflow.workerBoundaryId) return workflow.workerBoundaryId;
@@ -129,7 +130,7 @@ const testStrategy = (category, disposition) => disposition === "contract-only"
     ? "Exercise own/foreign/blank scope, assurance, filter narrowing, shared transaction/snapshot, explicit projection, redaction and global-client rejection."
     : "Exercise own/foreign/blank scope, immutable columns, lifecycle denial, database concurrency, idempotent replay, atomic attribution and global-client rejection.";
 
-const writeReport = (manifest) => {
+const renderReport = (manifest) => {
   const count = (predicate) => manifest.families.filter(predicate).reduce((total, family) => total + family.workflowIds.length, 0);
   const baseline = new Set(manifest.baselineImplementedWorkflowIds);
   const newlyImplemented = manifest.families.filter((family) => family.implementationStatus === "implemented").flatMap((family) => family.workflowIds).filter((id) => !baseline.has(id)).length;
@@ -203,11 +204,11 @@ const writeReport = (manifest) => {
     "No giant repository, service factory, generated application rewrite, policy SQL or database action was introduced.",
     ""
   );
-  fs.writeFileSync(contextBoundaryReportPath, lines.join("\n"));
+  return lines.join("\n");
 };
 
-export const buildContextBoundaryPlan = () => {
-  const { workflows, commandSemantics, tables, workerBoundaries, operatorBoundaries, preAuthFunctions, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract } = manifests();
+export const buildContextBoundaryPlan = (inputs = manifests(), publish = true) => {
+  const { workflows, commandSemantics, tables, workerBoundaries, operatorBoundaries, preAuthFunctions, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract } = inputs;
   const existing = fs.existsSync(contextBoundaryFamiliesPath) ? JSON.parse(fs.readFileSync(contextBoundaryFamiliesPath, "utf8")) : null;
   const baselineImplementedWorkflowIds = existing?.baselineImplementedWorkflowIds || workflows.workflows.filter((workflow) => workflow.contextBoundaryStatus === "implemented").map((workflow) => workflow.id).sort();
   const rules = new Map(commandSemantics.rules.map((rule) => [rule.id, rule]));
@@ -314,8 +315,9 @@ export const buildContextBoundaryPlan = () => {
     families,
   };
   validateContextBoundaryPlan(manifest, workflows, commandSemantics, tables, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract);
-  fs.writeFileSync(contextBoundaryFamiliesPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  writeReport(manifest);
+  const files = [[contextBoundaryFamiliesPath, manifest], [contextBoundaryReportPath, renderReport(manifest)]];
+  if (!publish) return files;
+  publishReviewed(files);
   return manifest;
 };
 
@@ -496,6 +498,22 @@ export const validateContextBoundaryReadBatch = (batch, familyManifest, workflow
     assert(selected.transactionStrategy?.trim() && selected.testPlan?.length && selected.blockerResolutionEvidence?.length, `${selected.familyId} lacks implementation/test evidence`);
     assert(selected.resultingFamilyIds?.length, `${selected.familyId} lacks resulting families`);
     let resulting = selected.resultingFamilyIds.map((id) => familyById.get(id));
+    // Keep the original read review immutable. The B03 projection is higher risk and remains blocked.
+    if (selected.familyId === "family-simple-tenant-scoped-reads-tracepolicycontroller-9b0e52a827") {
+      assert.deepEqual(selected.resultingFamilyIds, ["family-simple-tenant-scoped-reads-tracepolicycontroller-c2ecdef3b3"]);
+      assert.equal(selected.resolution, "blocked");
+      const successor = familyById.get("family-account-and-security-mutations-tracepolicycontroller-7ae08dc626");
+      assert(successor?.automationEligibility === "blocked" && successor.riskLevel === "critical", "policy alert successor must stay blocked");
+      assert.deepEqual(successor.workflowIds, ["workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller"]);
+      assert.equal(successor.runtimeIdentity, "identity-authenticated-app");
+      assert.deepEqual(successor.approvedBoundaryIds, ["policy-alert-actor-ceiling-v1"]);
+      assert.deepEqual(successor.actorClasses, ["licensee-admin"]);
+      assert.deepEqual(successor.requiredAssurance, ["mfa-verified"]);
+      assert.deepEqual(successor.readWriteCommandRuleIds, ["batch", "licensee", "organization", "policy-alert", "qrcode", "refresh-token", "user"]
+        .map(model => `command-${model}-select-72caff430120`));
+      assert(successor.readWriteCommandRuleIds.every(id => ruleById.get(id)?.command === "SELECT"), "policy alert successor cannot mutate");
+      resulting = [successor];
+    }
     let supersededByFrozenPublicContract = false;
     if (!resulting.every(Boolean) && selected.workflowIds.every((id) => workflowById.get(id).publicReadContractBoundaryId === "public-read-contract-v1")) {
       supersededByFrozenPublicContract = true;

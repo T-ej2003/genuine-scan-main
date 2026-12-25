@@ -21,6 +21,9 @@ const {
   governanceExportPreAuthRouteLimiter,
 } = require("../dist/routes/modules/governanceRoutes");
 const {
+  batchCredentialLimiter,
+  reportSourceLimiter,
+  reportCredentialLimiter,
   auditPackageExportPreAuthRouteLimiter,
   licenseeReadPreAuthRouteLimiter,
   verifySessionMutationPreAuthRouteLimiter,
@@ -372,6 +375,37 @@ verifySessionMutationApp.post("/verify/session/abc/intake", verifySessionMutatio
     allowed: 14,
     description: "audit package export route family",
   });
+
+  const { printerAgentReadPreAuthRouteLimiter } = require("../dist/routes/modules/realtimeRoutes");
+  for (const [limit, allowed] of [[batchCredentialLimiter, 70], [printerAgentReadPreAuthRouteLimiter, 55]]) {
+    const reads = express();
+    reads.get("/read", limit, (_req, res) => res.sendStatus(200));
+    const client = await startServer(reads);
+    try {
+      const read = id => fetch(client.baseUrl + "/read", { headers: { cookie: "aq_access=opaque-" + id } });
+      for (let i = 0; i < allowed; i++) assert.equal((await read(0)).status, 200);
+      assert.equal((await read(0)).status, 429);
+      assert.equal((await read(1)).status, 200);
+    } finally {
+      await stopServer(client.server);
+    }
+  }
+
+  const reports = express();
+  reports.post("/support/reports", reportSourceLimiter, reportCredentialLimiter, (_req, res) => res.sendStatus(200));
+  const { server, baseUrl } = await startServer(reports);
+  try {
+    const submit = id => fetch(baseUrl + "/support/reports", {
+      method: "POST", headers: { cookie: "aq_access=opaque-" + id },
+    });
+    for (let i = 0; i < 25; i++) assert.equal((await submit(i)).status, 200);
+    for (let i = 1; i < 20; i++) assert.equal((await submit(0)).status, 200);
+    assert.equal((await (await submit(0)).json()).scope, "support.report:pre-auth");
+    for (let i = 45; i < 50; i++) assert.equal((await submit(i)).status, 200);
+    assert.equal((await (await submit(50)).json()).scope, "support.report:ip");
+  } finally {
+    await stopServer(server);
+  }
 
   await assertRateLimitAfter({
     app: secureSessionApp,

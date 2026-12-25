@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { TABLE_INVENTORY_BASELINE } from "../rls/lib/table-inventory-baseline.mjs";
-import { buildTableManifest, buildWorkflowManifest, commandSemanticsPath, commandSemanticsReviewPath, decisionManifestPath, identityManifestPath, manufacturerBootstrapBoundaryPath, manifests, objectOwnershipChainPath, objectOwnershipReviewPath, operatorAdministrationReviewPath, operatorBoundariesPath, parseSchema, platformReadScopeBoundaryPath, policyAlertActorCeilingPath, policyDependencyGraphPath, preAuthBoundaryReviewPath, preAuthFunctionsPath, publicReadContractPath, repoRoot, scanProductionAccess, sharedApplyIsBlocked, systemBoundariesPath, tableManifestPath, tableOwnershipReviewPath, validateManufacturerBootstrapBoundary, validateObjectOwnershipChain, validateOperatorBoundaries, validatePlatformReadScopeBoundary, validatePolicyAlertActorCeiling, validatePreAuthFunctions, validateProtectedTransactionClients, validatePublicReadContract, validateRuntimeIdentities, validateWorkerBoundaries, workerBoundariesPath, workerIdentityReviewPath, workflowManifestPath } from "../rls/lib/program-inventory.mjs";
+import { routeEvidenceFor, buildTableManifest, buildWorkflowManifest, commandSemanticsPath, commandSemanticsReviewPath, decisionManifestPath, identityManifestPath, manufacturerBootstrapBoundaryPath, manifests, objectOwnershipChainPath, objectOwnershipReviewPath, operatorAdministrationReviewPath, operatorBoundariesPath, parseSchema, platformReadScopeBoundaryPath, policyAlertActorCeilingPath, policyDependencyGraphPath, preAuthBoundaryReviewPath, preAuthFunctionsPath, publicReadContractPath, repoRoot, scanProductionAccess, sharedApplyIsBlocked, systemBoundariesPath, tableManifestPath, tableOwnershipReviewPath, validateManufacturerBootstrapBoundary, validateObjectOwnershipChain, validateOperatorBoundaries, validatePlatformReadScopeBoundary, validatePolicyAlertActorCeiling, validatePreAuthFunctions, validateProtectedTransactionClients, validatePublicReadContract, validateRuntimeIdentities, validateWorkerBoundaries, workerBoundariesPath, workerIdentityReviewPath, workflowManifestPath } from "../rls/lib/program-inventory.mjs";
 import { EXPECTED_CONTEXT_FAMILY_COUNT, EXPECTED_CONTRACT_ONLY_WORKFLOW_COUNT, EXPECTED_WORKFLOW_COUNT } from "../rls/lib/workflow-inventory-baseline.mjs";
 import { buildContextBoundaryPlan, contextBoundaryFamiliesPath, contextBoundaryReadBatchPath, contextBoundaryReportPath, validateContextBoundaryPlan, validateContextBoundaryReadBatch, validateSystemBoundaryContracts } from "../rls/context-boundary-plan.mjs";
 import { validateGeneratedPackage } from "../rls/verify-full-rls-package.mjs";
@@ -12,8 +12,19 @@ const snapshot = () => [tableManifestPath, workflowManifestPath, commandSemantic
 
 test("all Prisma models and production access sites are represented exactly and deterministically", () => {
   const before = snapshot();
+  const originalTables = fs.readFileSync(tableManifestPath);
   buildTableManifest();
-  buildWorkflowManifest();
+  const intermediateTables = fs.readFileSync(tableManifestPath);
+  try {
+    buildWorkflowManifest();
+  } catch (error) {
+    // A rejected workflow must not leave the schema-only intermediate as
+    // the package input. Never overwrite a subsequent or concurrent edit.
+    if (fs.readFileSync(tableManifestPath).equals(intermediateTables)) {
+      fs.writeFileSync(tableManifestPath, originalTables);
+    }
+    throw error;
+  }
   assert.deepEqual(snapshot(), before, "generated manifests changed on a second run");
   const { tables, workflows } = manifests();
   const models = parseSchema().map((model) => model.name).sort();
@@ -58,10 +69,16 @@ test("route authorization evidence is isolated to the exact registered handler",
   const { workflows, commandSemantics } = manifests();
   const workflow = workflows.workflows.find((item) => item.id === "workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller");
   assert.deepEqual(workflow.commandActorClasses, ["licensee-admin"]);
+  const { registrations } = routeEvidenceFor("getPolicyAlertsController");
+  assert.equal(registrations.length, 1);
+  const [route] = registrations;
+  assert.equal(route.route, "/policy/alerts");
+  assert.equal(route.method, "GET");
+  assert.deepEqual(route.guards, ["authenticate", "requireAnyAdmin", "enforceTenantIsolation"]);
   for (const ruleId of workflow.commandRuleIds) {
     const rule = commandSemantics.rules.find((item) => item.id === ruleId);
     assert.deepEqual(rule.actorClasses, ["licensee-admin"]);
-    assert(rule.supportingEvidence.some((item) => item.includes("routes/index.ts:2147") && item.includes("requireAnyAdmin") && item.includes("enforceTenantIsolation")));
+    assert(rule.supportingEvidence.some((item) => item === `${route.source} guards=${route.guards.join(",")}`));
     assert(!rule.supportingEvidence.some((item) => item.includes("requirePlatformAdmin")), `${ruleId} inherited an adjacent route guard`);
   }
 });
@@ -104,7 +121,12 @@ test("implemented protected workflows use only typed transaction clients", () =>
   assert(result.accesses > 0);
   for (const clientKind of ["global-prisma", "transaction-client", "unknown"]) {
     const candidate = structuredClone(scan);
-    candidate.accesses.find((access) => access.sourceFile === "backend/src/services/auditCsvExportService.ts" && !access.method.startsWith("$function:")).clientKind = clientKind;
+    const csv = workflows.workflows.find(item => item.entryPoint === "http:exportLogsCsv");
+    const access = candidate.accesses.find(item => item.id === csv.supportingEvidence[0].accessId);
+    assert.equal(access.method, "$function:app_rls.c02_read_audit_csv");
+    // Model a regression from the governed function back to an unbound ORM read.
+    access.method = "findMany";
+    access.clientKind = clientKind;
     assert.throws(() => validateProtectedTransactionClients(workflows, candidate), new RegExp(`${clientKind}.*CanonicalTransactionClient`));
   }
 });
@@ -429,6 +451,10 @@ test("bounded read-family batch is scoped, evidenced, and fail closed", () => {
     mutate(candidateBatch, candidateFamilies, candidateWorkflows);
     assert.throws(() => validateContextBoundaryReadBatch(candidateBatch, candidateFamilies, candidateWorkflows, commandSemantics, tables), pattern);
   };
+  const alertSuccessor = plan => plan.families.find(item => item.id === "family-account-and-security-mutations-tracepolicycontroller-7ae08dc626");
+  reject((_, plan) => { alertSuccessor(plan).automationEligibility = "implemented"; }, /policy alert successor must stay blocked/);
+  reject((_, plan) => { alertSuccessor(plan).actorClasses.push("platform-admin"); }, /deep-equal/);
+  reject((_, plan) => { alertSuccessor(plan).readWriteCommandRuleIds.pop(); }, /deep-equal/);
   reject((candidate) => { candidate.actualChanges.productionFiles = 13; }, /production-file limit/);
   reject((candidate) => { candidate.actualChanges.testFiles = 13; }, /test-file limit/);
   reject((candidate) => { candidate.actualChanges.netProductionTestChangedLines = 3001; }, /changed-line limit/);
@@ -486,7 +512,12 @@ test("command semantics mutation guards fail closed", () => {
   rejects((rule) => rule.command === "INSERT" && tableById.get(rule.tableId).tenantKeyColumns.length, (rule) => { rule.protectedColumns = rule.protectedColumns.filter((column) => !tableById.get(rule.tableId).tenantKeyColumns.includes(column)); }, /ownership mutable/);
   rejects((rule) => rule.command === "SELECT" && !rule.publicFunctionId && !rule.namedFunctionSignatures?.length && tableById.get(rule.tableId).primaryCategory === "security-sensitive" && tableById.get(rule.tableId).sensitiveColumns.length, (rule) => { rule.allowedColumns.push(tableById.get(rule.tableId).sensitiveColumns[0]); }, /secret selectable/);
   rejects((rule) => rule.command === "SELECT" && tableById.get(rule.tableId).appendOnly, (rule) => { rule.command = "UPDATE"; rule.authorizationBoundary = "ordinary-rls"; }, /append-only update/);
-  rejects((rule) => rule.actorClasses.includes("licensee-admin") && ["INSERT", "UPDATE"].includes(rule.command) && ["User", "Invite"].includes(tableById.get(rule.tableId).prismaModel), (rule) => { rule.protectedColumns = rule.protectedColumns.filter((column) => column !== "role"); }, /platform role assignable/);
+  // Containment no longer permits a licensee administrator to update users.
+  // Inject both the forbidden actor and a mutable role into a real write rule.
+  rejects(rule => rule.command === "UPDATE" && rule.tableId === "table-user" && rule.protectedColumns.includes("role"), rule => {
+    rule.actorClasses = ["licensee-admin"];
+    rule.protectedColumns = rule.protectedColumns.filter(column => column !== "role");
+  }, /platform role assignable/);
   rejects((rule) => rule.actorClasses.includes("platform-admin"), (rule) => { rule.minimumAssuranceByActorClass["platform-admin"] = "password-verified"; }, /platform MFA missing/);
   rejects((rule) => rule.actorClasses.length > 1, (rule) => { delete rule.minimumAssuranceByActorClass; }, /actor assurance missing/);
   rejects((rule) => rule.requiresNamedFunction && !rule.requiresRestrictedWorkerBoundary, (rule) => { rule.authorizationBoundary = "ordinary-rls"; }, /named function degraded/);
@@ -794,4 +825,41 @@ test("human manifests are present and parseable", () => {
   assert(fs.readFileSync(objectOwnershipReviewPath, "utf8").includes("Migration lifecycle"));
   assert.equal(JSON.parse(fs.readFileSync(operatorBoundariesPath, "utf8")).boundaries.length, 29);
   assert(fs.readFileSync(operatorAdministrationReviewPath, "utf8").includes("Break-glass lifecycle"));
+});
+
+test("legacy printer progress evidence remains exact and blocked behind the active connector boundary", () => {
+  const sourceFile = "backend/src/services/printerAgentSessionService.ts";
+  const workflow = manifests().workflows.workflows.find(item =>
+    item.id === "workflow-internal-backend-src-services-printer-agent-session-service-ts-handle-trusted-session-progress-message");
+  assert.equal(workflow.currentCompatibilityStatus, "blocked-until-context-and-policy-proof");
+  const accesses = scanProductionAccess().accesses.filter(item =>
+    item.sourceFile === sourceFile && item.function === "handleTrustedSessionProgressMessage");
+  assert.equal(accesses.length, workflow.supportingEvidence.length);
+  for (const access of accesses) {
+    assert(workflow.commandsPerTable.some(rule => rule.tableId === access.tableId && rule.commands.includes(access.command)));
+    assert(workflow.supportingEvidence.some(item => item.accessId === access.id &&
+      item.source === sourceFile + ":" + access.line && item.method === access.method));
+  }
+  const socket = fs.readFileSync("backend/src/services/printerAgentSessionSocket.ts", "utf8");
+  assert.match(socket, /import\s*\{[^}]*handleTrustedSessionProgressMessage[^}]*\}\s*from "\.\/printerAgentSessionBoundaryService"/);
+  assert.doesNotMatch(socket, /from "\.\/printerAgentSessionService"/);
+});
+
+test("moved print reservation reads retain their exact operation, evidence and blocked authority", () => {
+  const sourceFile = "backend/src/services/printReservationService.ts";
+  const owners = manifests().workflows.workflows;
+  const accesses = scanProductionAccess().accesses.filter(x => x.sourceFile === sourceFile &&
+    ["countBlockedQrCodesForPrint", "countReservableQrCodesForPrint", "selectReservableQrCodesForPrint"].includes(x.function));
+  assert.equal(new Set(accesses.map(x => x.function)).size, 3);
+  for (const access of accesses) {
+    const matches = owners.filter(w => w.supportingEvidence.some(e =>
+      e.accessId === access.id && e.source === sourceFile + ":" + access.line && e.method === access.method));
+    assert.equal(matches.length, 1);
+    const [owner] = matches;
+    assert.equal(owner.entryPoint, "internal:" + access.function);
+    assert.equal(owner.currentCompatibilityStatus, "blocked-until-context-and-policy-proof");
+    assert.equal(access.command, "SELECT");
+    assert(owner.commandsPerTable.some(t => t.tableId === access.tableId && t.commands.includes(access.command)));
+    assert.deepEqual(owner.runtimeIdentities, ["identity-authenticated-app"]);
+  }
 });
