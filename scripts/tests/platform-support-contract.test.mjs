@@ -16,6 +16,7 @@ test("each ticket entry point independently requires verified actor, role and re
     for (const [check, replacement] of [
       ["b03_require_authenticated_actor", "wrong_actor"],
       ["'SUPER_ADMIN','PLATFORM_SUPER_ADMIN'", "'SUPER_ADMIN','PLATFORM_SUPER_ADMIN','ORG_ADMIN'"],
+      ["IF NOT FOUND THEN", "IF false THEN"],
       ["require_recent_mfa_session", "missing_mfa"],
     ]) {
       const altered = sql.slice(0, start) + sql.slice(start).replace(check, replacement);

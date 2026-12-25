@@ -1,3 +1,4 @@
+import { verifySupportTickets } from "./helpers/support-ticket-probes.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -378,7 +379,16 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scope = JSON.parse(fs.readFileSync(path.join(scopePath, "manifest.json"), "utf8"));
       assert.equal(scope.productionAuthorized, false);
       assert.deepEqual(dashboard.sourceContractSha256, { before: evidence.sourceContractSha256.after, after: scope.sourceContractSha256.before });
-      assert.equal(scope.sourceContractSha256.after, sourceContractSha256);
+      const ticketPath = path.join(profilePath, "../support-mfa-review");
+      const ticket = JSON.parse(fs.readFileSync(path.join(ticketPath, "manifest.json"), "utf8"));
+      assert.equal(ticket.productionAuthorized, false);
+      assert.deepEqual(ticket.sourceContractSha256, { before: scope.sourceContractSha256.after, after: sourceContractSha256 });
+      const ticketChange = direction => {
+        const sql = fs.readFileSync(path.join(ticketPath, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), ticket.sqlSha256[direction]);
+        return { statements: [sql] };
+      };
+      const nextTicket = ticketChange("forward"), priorTicket = ticketChange("rollback");
       const dashboardChange = (direction, directory = dashboardPath, manifest = dashboard) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
@@ -397,6 +407,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
         if (name === "20-context-helpers.sql") {
+          assert.equal(restored.split(nextTicket.statements[0]).length, 2);
+          restored = restored.replace(nextTicket.statements[0], () => priorTicket.statements[0]);
           assert.ok(restored.includes(scopeDefinitions(nextScope)));
           restored = restored.replace(scopeDefinitions(nextScope), () => scopeDefinitions(priorScope))
             .replace('GRANT EXECUTE ON FUNCTION app_rls.dashboard_verified_scope(text) TO "mscqr_rls_cert_auth_owner";\n', "");
@@ -426,7 +438,30 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         "app_rls.dashboard_scope_fingerprint(requested_licensee_id text)",
         `app_rls.dashboard_verified_scope(${scopeArgs})`,
       ];
-      const scopeCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "B03 support assurance"));
+      const ticketCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      applyRecovery(priorTicket);
+      const scopeCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const scopeCandidate = hashProductionRlsCatalogue(scopeCatalogue);
+      const ticketNames = ["list_support_tickets", "get_support_ticket", "update_support_ticket", "add_support_ticket_message"];
+      const withoutTicketBodies = catalogue => {
+        const isTicket = identity => ticketNames.some(name => identity.startsWith("app_rls.b03_" + name + "("));
+        const rows = catalogue.securityRoutines.filter(row => isTicket(appOnlyRequirementIdentity("routines", row)));
+        assert.equal(rows.length, 4);
+        const metadata = rows.map(({ definition, body, ...rest }) => rest);
+        const { routines, ...rest } = hashProductionRlsCatalogue(catalogue);
+        return { ...rest, metadata, routines: routines.filter(row => !isTicket(row.identity)) };
+      };
+      assert.deepEqual(withoutTicketBodies(candidateCatalogue), withoutTicketBodies(scopeCatalogue));
+      assert.notDeepEqual(ticketCandidate.routines, scopeCandidate.routines);
+      assert.throws(() => applyRecovery(nextTicket, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextTicket);
+        assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
+      }
+      applyRecovery(priorTicket);
+      assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
       assert.equal(scalar(greenUrl, `SELECT NOT p.prosecdef AND p.proowner='mscqr_prd_rls_phase2_owner'::regrole
         AND NOT has_function_privilege('mscqr_prd_rls_phase2_app',p.oid,'EXECUTE')
         AND has_function_privilege('mscqr_prd_rls_phase2_auth_owner',p.oid,'EXECUTE')
@@ -718,6 +753,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(scopeCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(compareAppOnlyRequirements(dashboardCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(dashboardCandidate, candidateRequirements), {
         classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: scopeIdentities,

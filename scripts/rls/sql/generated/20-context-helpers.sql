@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511'
+    AND source_contract_sha256='9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -17271,6 +17271,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-read',true),
           set_config('app.b03_licensee_id',CASE WHEN p_licensee_id='__platform_all__' THEN '' ELSE p_licensee_id END,true);
   WITH visible AS MATERIALIZED (
@@ -17332,6 +17335,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-detail',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT jsonb_build_object(
@@ -17385,6 +17391,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-update',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id FOR UPDATE;
@@ -17430,6 +17439,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-message',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id;

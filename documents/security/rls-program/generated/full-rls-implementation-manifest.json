@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511",
+  "sourceContractSha256": "9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -140,7 +140,7 @@
     },
     {
       "path": "scripts/rls/lib/clean-room-source-contract.mjs",
-      "sha256": "ed5226a8b9903b934f6464c1de05a0e9bce3ef2e9e3130f0471c521ca8352265"
+      "sha256": "64c1d1e8f80dc3ece8e1ce4deda81375c873b672889b780ee47bc4d46d5c0bee"
     },
     {
       "path": "scripts/rls/lib/program-inventory.mjs",
@@ -335,6 +335,18 @@
       "sha256": "6c51ba18ca733340ed321b393399b420d6459fa4f4ca8bd243556873497f2168"
     },
     {
+      "path": "scripts/rls/lib/platform-support-contract.mjs",
+      "sha256": "45d96ee53e4decb578fa082d2871cd9799f9db41dd560c252a39bcf5bb004b60"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql",
+      "sha256": "b922b3c718cf41d8202ad47d50568c87a2d2e19d7fb25a2d50ef0e0c7a7f69d0"
+    },
+    {
+      "path": "backend/src/rls-waves/session-b/b03/b03AuthenticatedRollback.sql",
+      "sha256": "ffae1dbc9c40f9f7d6b42389d7a0e640d1e006890c20cdab6c1c82ced9179c3f"
+    },
+    {
       "path": "backend/src/rls-waves/session-b/b03/b03OutboxFunctions.sql",
       "sha256": "91b33d92ec75e05f94046d985c4858817c540a0229109715f2b957113c19c6d3"
     },
@@ -484,7 +496,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:463250217cbedfdec77e62d7a84e7e5e23343664256c9e35b6fe55024c5b7511",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:9e6992901b341337c9635cadaf4a32d9f923994ba84d34ddc51ded42211833dc",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

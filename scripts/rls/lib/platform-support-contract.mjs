@@ -38,6 +38,7 @@ export function validatePlatformSupport(workflows, sql) {
       "IF actor.role NOT IN " + roles + "\n     OR current_setting('app.purpose',true)" + purpose,
       "RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';",
       "PERFORM 1 FROM app_rls.require_recent_mfa_session(\n    current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30",
+      "IF NOT FOUND THEN\n    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';",
       selector,
     ];
     if (audit) checks.push('INSERT INTO public."AuditLog"', "actor.user_id", "'" + audit + "'");

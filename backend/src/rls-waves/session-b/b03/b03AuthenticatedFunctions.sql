@@ -899,6 +899,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-read',true),
           set_config('app.b03_licensee_id',CASE WHEN p_licensee_id='__platform_all__' THEN '' ELSE p_licensee_id END,true);
   WITH visible AS MATERIALIZED (
@@ -960,6 +963,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-detail',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT jsonb_build_object(
@@ -1013,6 +1019,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-update',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id FOR UPDATE;
@@ -1058,6 +1067,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-message',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id;
