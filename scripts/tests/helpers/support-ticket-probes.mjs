@@ -23,8 +23,8 @@ export function verifySupportTickets(execute) {
       INSERT INTO public."RefreshToken"(id,"userId","tokenHash","expiresAt","sessionCapabilityHash",
         "sessionCapabilityHashVersion","sessionCapabilityAssurance","sessionCapabilityExpiresAt","mfaVerifiedAt")
         VALUES (gen_random_uuid()::text,'${id}','${digest}',now()+interval '1 day','${digest}','sha256-v1','${assurance}',now()+interval '1 hour',${freshness});
-      INSERT INTO public."Incident"(id,"qrCodeValue","incidentType",description,"updatedAt")
-        VALUES ('${ticket}','fixture','DUPLICATE_SCAN','Support',now());
+      INSERT INTO public."Incident"(id,"qrCodeValue","incidentType",description,photos,tags,"updatedAt")
+        VALUES ('${ticket}','fixture','DUPLICATE_SCAN','Support','{}','{}',now());
       INSERT INTO public."SupportTicket"(id,"incidentId","referenceCode",subject,"updatedAt")
         VALUES ('${ticket}','${ticket}','TICKET-PROBE','Support',now());
       SET LOCAL SESSION AUTHORIZATION mscqr_prd_rls_phase2_app;`;

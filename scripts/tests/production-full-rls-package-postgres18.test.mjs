@@ -439,13 +439,22 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         `app_rls.dashboard_verified_scope(${scopeArgs})`,
       ];
       verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "B03 support assurance"));
+      // The existing auth owner lacks schema CREATE. Exercise replacements only
+      // in this disposable initializer, without changing runtime or owner grants.
+      const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
+        ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const ticketCandidate = hashProductionRlsCatalogue(candidateCatalogue);
-      applyRecovery(priorTicket);
+      applyTicket(priorTicket);
       const scopeCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const scopeCandidate = hashProductionRlsCatalogue(scopeCatalogue);
-      const ticketNames = ["list_support_tickets", "get_support_ticket", "update_support_ticket", "add_support_ticket_message"];
+      const ticketIdentities = [
+        "app_rls.b03_add_support_ticket_message(p_ticket_id text,p_message text,p_is_internal boolean, p_created_at timestamp without time zone,p_request_id text)",
+        "app_rls.b03_get_support_ticket(p_ticket_id text,p_request_id text)",
+        "app_rls.b03_list_support_tickets(p_licensee_id text,p_status text,p_priority text,p_search text, p_limit integer,p_offset integer,p_request_id text)",
+        "app_rls.b03_update_support_ticket(p_ticket_id text,p_status text,p_assigned_to_user_id text,p_set_assignee boolean, p_changed_at timestamp without time zone,p_request_id text)",
+      ];
       const withoutTicketBodies = catalogue => {
-        const isTicket = identity => ticketNames.some(name => identity.startsWith("app_rls.b03_" + name + "("));
+        const isTicket = identity => ticketIdentities.includes(identity);
         const rows = catalogue.securityRoutines.filter(row => isTicket(appOnlyRequirementIdentity("routines", row)));
         assert.equal(rows.length, 4);
         const metadata = rows.map(({ definition, body, ...rest }) => rest);
@@ -454,13 +463,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       };
       assert.deepEqual(withoutTicketBodies(candidateCatalogue), withoutTicketBodies(scopeCatalogue));
       assert.notDeepEqual(ticketCandidate.routines, scopeCandidate.routines);
-      assert.throws(() => applyRecovery(nextTicket, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.throws(() => applyTicket(nextTicket, "SELECT 1 / 0; COMMIT;"), /division by zero/);
       assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
       for (let attempt = 0; attempt < 2; attempt++) {
-        applyRecovery(nextTicket);
+        applyTicket(nextTicket);
         assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
       }
-      applyRecovery(priorTicket);
+      applyTicket(priorTicket);
       assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
       assert.equal(scalar(greenUrl, `SELECT NOT p.prosecdef AND p.proowner='mscqr_prd_rls_phase2_owner'::regrole
         AND NOT has_function_privilege('mscqr_prd_rls_phase2_app',p.oid,'EXECUTE')
@@ -753,24 +762,27 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      assert.deepEqual(classifyProductionRlsCatalogue(scopeCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: ticketIdentities,
+      });
       assert.equal(compareAppOnlyRequirements(scopeCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(compareAppOnlyRequirements(dashboardCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(dashboardCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: scopeIdentities,
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities].sort(),
       });
       assert.equal(compareAppOnlyRequirements(profileCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(profileCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...scopeIdentities, dashboardIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
       });
       assert.equal(compareAppOnlyRequirements(membershipCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(membership, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
       });
       const readPredecessorCompatibility = compareAppOnlyRequirements(readPredecessorCatalogue, candidateRequirements);
       assert.equal(readPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(readPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
       assert.deepEqual(classifyProductionRlsCatalogue(readPredecessor, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
       });
       const batchRequirements = createAppOnlyRequirements({ ...context, catalogue: readPredecessorCatalogue, packageChecksums });
       const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, batchRequirements);
