@@ -21,6 +21,9 @@ type Admission = {
   result: Promise<boolean | null>;
 };
 const printHint = Symbol("dashboard print invalidation");
+// Print listeners receive one event object per publication. Keep its payload out
+// of stream queues but preserve its identity for pending same-session checks.
+const printInvalidations = new WeakMap<object, Audit>();
 const admissions = new WeakMap<object, Map<string, Admission>>();
 let queued = 0;
 let checking = 0;
@@ -185,7 +188,12 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
           !matchesDashboardAuditScope(req, event.licenseeId)) return;
       // The Dashboard only needs an invalidation. Recheck membership at admission
       // and never retain a printing payload or forward it as an audit record.
-      return enqueue({ [printHint]: true, licenseeId: event.licenseeId });
+      let hint = printInvalidations.get(event);
+      if (!hint || hint.licenseeId !== event.licenseeId) {
+        hint = { [printHint]: true, licenseeId: event.licenseeId };
+        printInvalidations.set(event, hint);
+      }
+      return enqueue(hint);
     });
     let keepAlive: ReturnType<typeof setInterval> | null = null;
     cleanup = () => {

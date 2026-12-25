@@ -8,7 +8,11 @@ const stub = (name, exports) => {
 const streams = new Set();
 let active = 0, peak = 0, calls = 0;
 stub("auditService", { onAuditLog: cb => { streams.add(cb); return () => streams.delete(cb); } });
-stub("printJobRealtimeService", { onPrintJobRealtimeEvent: () => () => {} });
+const printers = new Set();
+stub("printJobRealtimeService", {
+  onPrintJobRealtimeEvent: cb => { printers.add(cb); return () => printers.delete(cb); },
+  canUserReceivePrintJobEvent: req => req.printEligible,
+});
 stub("dashboardSnapshotService", {
   getDashboardSnapshot: async () => ({ qr: {} }),
   dashboardAuditRoutingKey: req => req.selected,
@@ -174,5 +178,35 @@ test("only queued copies of the identical event and manufacturer session share a
     assert.equal(active, 0);
   } finally {
     clients.forEach(c => c.res.end());
+  }
+});
+
+test("print invalidations join only pending identical tabs after individual print routing", async () => {
+  const clients = await Promise.all([4, 8, 0, 0, 0, 12, 0].map(connect));
+  const [, , first, second, rotated, other, excluded] = clients;
+  for (const { req } of clients) {
+    req.printEligible = req !== excluded.req;
+    Object.assign(req.user, { sessionId: "same", sessionStage: "ACTIVE", authAssurance: "PASSWORD" });
+    req.databaseSessionCapability = "x".repeat(43);
+  }
+  rotated.req.databaseSessionCapability = "y".repeat(43);
+  const event = { licenseeId: "0" };
+  const send = () => Promise.all(Array.from(printers, cb => cb(event)));
+  try {
+    calls = peak = 0;
+    await send();
+    assert.equal(calls, 5);
+    assert.equal(peak, 2);
+    assert.deepEqual(clients.map(c => c.res.refreshes), [1, 1, 1, 1, 1, 1, 0]);
+    const replay = send();
+    first.req.allowed = second.req.allowed = false;
+    await replay;
+    assert.equal(calls, 10);
+    assert.equal(second.res.refreshes, 1);
+    assert.equal(other.res.refreshes, 2);
+    assert.equal(rotated.res.refreshes, 2);
+  } finally {
+    clients.forEach(c => c.res.end());
+    assert.equal(printers.size, 0);
   }
 });
