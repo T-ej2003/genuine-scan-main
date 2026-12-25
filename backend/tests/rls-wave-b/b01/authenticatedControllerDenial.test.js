@@ -173,6 +173,7 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 const response = () => ({
+  setHeader() {},
   statusCode: 200,
   body: null,
   cleared: 0,

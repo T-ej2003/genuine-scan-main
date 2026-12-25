@@ -1,3 +1,4 @@
+import { CanonicalAuthDenial } from "../../rls-waves/session-b/b01/canonicalAuthContext";
 import { Prisma, UserRole, UserStatus } from "@prisma/client";
 import { hashPassword, shouldRehashPassword, verifyPassword } from "./passwordService";
 import {
@@ -789,6 +790,7 @@ export const issueSessionAfterInviteActivation = async (input: {
 };
 
 export const refreshSession = async (input: {
+  checkBudget: (userId: string, session: string) => Promise<void>;
   rawRefreshToken: string;
   ipHash: string | null;
   userAgent: string | null;
@@ -820,6 +822,8 @@ export const refreshSession = async (input: {
     userAgent: input.userAgent,
     requestId: input.requestId,
     decide: async ({ tx, token, tokenHashCandidates, now }) => {
+      // Authentication time survives rotation. Legacy sessions still share the account ceiling.
+      await input.checkBudget(token.userId, token.authenticatedAt?.toISOString() ?? token.id);
       const boundaryState = await loadRefreshSessionState(tx, {
         tokenId: token.id,
         tokenHashCandidates,
@@ -953,11 +957,12 @@ export const logoutSession = async (input: {
     initiatingUserId: input.userId,
     initiatingActorRoleSnapshot: input.actorRole,
   });
-  await revokeRefreshTokenById({
+  const revoked = await revokeRefreshTokenById({
     sessionId: input.sessionId,
     userId: input.userId,
     reason: "LOGOUT",
   }, db);
+  if (!revoked) throw new CanonicalAuthDenial();
 };
 
 export const disableUserSessions = async (

@@ -1,0 +1,59 @@
+import type { Request, Response } from "express";
+import { buildPublicActorRateLimitKey, createPublicIpRateLimiter, createSharedRateLimiter } from "./publicRateLimit";
+import { createRateLimitJsonHandler } from "../observability/rateLimitMetrics";
+
+const windowMs = 15 * 60_000;
+const message = "Too many session actions. Please wait before retrying.";
+type Action = "refresh" | "logout";
+
+// Same 100-session shared network as /me. One ordinary action and one retry
+// or workspace change per access lifetime. Bound short bursts separately.
+export const sessionSourceLimits = (action: Action) => [
+  createPublicIpRateLimiter({ scope: `account.${action}:burst`, windowMs: 60_000, max: 50, message }),
+  createPublicIpRateLimiter({ scope: `account.${action}:ip`, windowMs, max: 200, message }),
+];
+
+export class SessionLimitExceeded extends Error {
+  respond(req: Request, res: Response) {
+    return createRateLimitJsonHandler(this.message, message)(req, res);
+  }
+}
+
+// Only the verified database claim or authenticated logout context can supply
+// these keys. Never use the presented cookie, request body or unverified JWT.
+const identities = new WeakMap<Request, { userId: string; session: string }>();
+const budget = (scope: string, perSession: boolean) => createSharedRateLimiter({
+  windowMs,
+  max: perSession ? 6 : 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator(req) {
+    const identity = identities.get(req);
+    if (!identity) throw new Error("Missing verified session identity");
+    return buildPublicActorRateLimitKey(req, scope, () => identity.userId,
+      perSession ? () => identity.session : undefined);
+  },
+  // Settle the database transaction before writing any rejection.
+  handler: (_req, _res, next) => next(new SessionLimitExceeded(scope)),
+});
+
+const budgets = {
+  refresh: [budget("account.security:actor", false), budget("account.refresh:session", true)],
+  logout: [budget("account.logout:actor", false), budget("account.logout:session", true)],
+};
+
+export async function checkSessionBudget(
+  req: Request, res: Response, action: Action, userId: string, session: string
+) {
+  if (!userId || !session) throw new Error("Missing verified session identity");
+  identities.set(req, { userId, session });
+  try {
+    for (const limit of budgets[action]) {
+      await new Promise<void>((resolve, reject) => {
+        limit(req, res, error => error ? reject(error) : resolve());
+      });
+    }
+  } finally {
+    identities.delete(req);
+  }
+}

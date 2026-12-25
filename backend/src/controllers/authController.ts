@@ -1,3 +1,4 @@
+import { checkSessionBudget, SessionLimitExceeded } from "../middleware/sessionRateLimit";
 import { Request, Response } from "express";
 import { issueSessionAfterInviteActivation, loginWithPassword, logoutSession, refreshSession } from "../services/auth/authService";
 import { acceptInvite, createInvite, getInvitePreview, resendInviteActivation, verifyInviteActivation } from "../services/auth/inviteService";
@@ -190,6 +191,7 @@ export const refresh = async (req: Request, res: Response) => {
     if (!rawRefresh) return res.status(401).json({ success: false, error: "No refresh token" });
 
     const rotated = await refreshSession({
+      checkBudget: (userId, session) => checkSessionBudget(req, res, "refresh", userId, session),
       rawRefreshToken: rawRefresh,
       ipHash: hashIp(req.ip),
       userAgent: normalizeUserAgent(req.get("user-agent")),
@@ -206,6 +208,7 @@ export const refresh = async (req: Request, res: Response) => {
     setAuthCookies(res, rotated);
     return res.json({ success: true, data: authResponseData(rotated) });
   } catch (error) {
+    if (error instanceof SessionLimitExceeded) return error.respond(req, res);
     const category = error instanceof Error ? error.message : "";
     if (["SCOPE_SELECTION_REQUIRED", "MANUFACTURER_SCOPE_VERSION_REQUIRED", "MANUFACTURER_SCOPE_STALE"].includes(category)) {
       return res.status(409).json({ success: false, error: "Select a current manufacturer workspace and try again.", code: category });
@@ -244,6 +247,7 @@ export const logout = async (req: Request, res: Response) => {
       return res.status(409).json({ success: false, code: "REQUEST_SCOPE_CHANGED", error: "Browser session changed" });
     }
     const sessionId = claims.sessionId;
+    await checkSessionBudget(req, res, "logout", claims.userId, sessionId);
     const requestId = getRequestId(req);
     const capability = String((req as Request & { databaseSessionCapability?: unknown }).databaseSessionCapability || "");
     await withDatabaseAuthenticatedSession(claims, { capability, requestId, purpose: "auth-logout" }, (tx, context) =>
@@ -264,6 +268,7 @@ export const logout = async (req: Request, res: Response) => {
     clearAuthCookies(res);
     return res.json({ success: true, data: { loggedOut: true } });
   } catch (error) {
+    if (error instanceof SessionLimitExceeded) return error.respond(req, res);
     if (denyInactiveSession(error, res)) return;
     console.error("Logout error:", error);
     return res.status(500).json({ success: false, error: "Logout failed" });
