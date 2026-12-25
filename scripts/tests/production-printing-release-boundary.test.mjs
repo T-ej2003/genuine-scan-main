@@ -57,6 +57,16 @@ test("every printing and public routine changed by this PR has a governed instal
     const incremental = file.endsWith("printingLifecycle.sql")
       ? fs.readFileSync("backend/src/rls-waves/session-c/c02/printingMaintenanceRetryIncremental.sql", "utf8").replaceAll("\r\n", "\n") : "";
     if (incremental) {
+      // The restricted worker guard ships separately from the frozen C02 installer.
+      const directory = "documents/security/rls-program/worker-guard-review";
+      const manifest = JSON.parse(fs.readFileSync(path.join(directory, "manifest.json"), "utf8"));
+      const forward = fs.readFileSync(path.join(directory, "forward.sql"), "utf8");
+      assert.equal(manifest.productionAuthorized, false);
+      assert.equal(createHash("sha256").update(forward).digest("hex"), manifest.sqlSha256.forward);
+      const worker = "printing_worker_reconcile";
+      assert.ok(changed.includes(worker) && !allowed.includes(worker));
+      assert.equal(forward.split("\n\nCREATE OR REPLACE FUNCTION ")[0],
+        after.get(worker).replaceAll("{{WORKER_ROLE}}", "'mscqr_prd_rls_phase2_worker'"));
       assert.match(incremental, /^\\set ON_ERROR_STOP on\nBEGIN;\n/);
       assert.match(incremental, /MAINTENANCE_MIGRATION_IDENTITY_INVALID/);
       assert.match(incremental, /\nCOMMIT;\n$/);
@@ -149,7 +159,7 @@ test("every printing and public routine changed by this PR has a governed instal
     }
     assert.deepEqual(changed.filter(name => !allowed.includes(name) &&
       !(schema === "app_public" && fullPackagePublicRoutines.includes(name)) &&
-      !(incremental && ["printing_create_job", "printing_record_sample", "printing_release_batch", "printing_readiness"].includes(name))), [], `${file} changed functions missing from governed release`);
+      !(incremental && ["printing_worker_reconcile", "printing_create_job", "printing_record_sample", "printing_release_batch", "printing_readiness"].includes(name))), [], `${file} changed functions missing from governed release`);
   }
 });
 
