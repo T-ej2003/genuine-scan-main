@@ -1,5 +1,4 @@
-import { ACCESS_TOKEN_COOKIE } from "../services/auth/tokenService";
-import { readCookie } from "../utils/cookies";
+import { browserCredential } from "../middleware/sessionRateLimit";
 import { UserRole } from "@prisma/client";
 import { completeConnectorUpgradePairing, createConnectorUpgradePairing, issueVerifiedConnectorMaintenanceEvidence, issueVerifiedPostInstallEvidence, pollConnectorUpgradePairing, readConnectorUpgradePairing, redeemConnectorMaintenanceHandoff, requestConnectorMaintenance } from "../controllers/printerMaintenanceController";
 import { issueConnectorUpgradeChallenge, preflightConnectorUpgradeCertification, verifyConnectorUpgradeProof } from "../controllers/connectorUpgradeDeviceProofController";
@@ -894,6 +893,21 @@ const adminDirectoryMutationPreAuthRouteLimiter = createSharedRateLimiter({
   handler: createRateLimitJsonHandler("admin.directory.mutation:pre-auth", "Too many admin directory changes. Please wait before retrying."),
 });
 
+const batchSourceLimiter = createPublicIpRateLimiter({
+  scope: "qr.batch-read:ip",
+  windowMs: 10 * 60_000,
+  max: 300, // 25 accounts, three list/map pairs and one retry per read.
+  message: "Too many QR read requests. Please wait before retrying.",
+});
+const batchCredentialLimiter = createPublicActorRateLimiter({
+  scope: "qr.read:pre-auth",
+  windowMs: 10 * 60_000,
+  max: 70,
+  actorResolver: browserCredential,
+  resourceResolver: fromParamFields("id", "licenseeId"),
+  message: "Too many QR read requests. Please wait before retrying.",
+});
+
 const qrReadPreAuthRouteLimiter = createSharedRateLimiter({
   windowMs: 10 * 60 * 1000,
   max: 70,
@@ -994,7 +1008,7 @@ const reportCredentialLimiter = createPublicActorRateLimiter({
   scope: "support.report:pre-auth",
   windowMs: 10 * 60_000,
   max: 20,
-  actorResolver: composeRequestResolvers(fromAuthorizationBearer, req => readCookie(req, ACCESS_TOKEN_COOKIE)),
+  actorResolver: browserCredential,
   message: "Too many support requests. Please wait before retrying.",
 });
 
@@ -1743,8 +1757,8 @@ protectedMutationRouter.post(
 
 // ==================== BATCHES ====================
 protectedMutationRouter.post("/qr/batches", qrMutationPreAuthRouteLimiter, authenticate, requireLicenseeAdmin, qrMutationRouteLimiter, protectedMutationRouteLimiter, requireRecentAdminMfa, enforceTenantIsolation, requireCsrf, createBatch);
-protectedReadRouter.get("/qr/batches", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatches);
-protectedReadRouter.get("/qr/batches/:id/allocation-map", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatchAllocationMap);
+protectedReadRouter.get("/qr/batches", batchSourceLimiter, batchCredentialLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatches);
+protectedReadRouter.get("/qr/batches/:id/allocation-map", batchSourceLimiter, batchCredentialLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getBatchAllocationMap);
 protectedReadRouter.get("/qr/batches/:id/validation-evidence", qrReadPreAuthRouteLimiter, authenticate, qrReadRouteLimiter, protectedReadRouteLimiter, enforceTenantIsolation, getPrintValidationEvidence);
 
 protectedMutationRouter.post(
@@ -2567,6 +2581,7 @@ export {
   adminDirectoryReadPreAuthRouteLimiter,
   adminDirectoryMutationPreAuthRouteLimiter,
   qrReadPreAuthRouteLimiter,
+  batchCredentialLimiter,
   qrExportPreAuthRouteLimiter,
   qrMutationPreAuthRouteLimiter,
   qrRequestReadPreAuthRouteLimiter,

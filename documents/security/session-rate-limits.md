@@ -50,3 +50,15 @@ actor per 10 minutes remain unchanged, including across rotation. This
 does not alter response permissions, recent admin MFA, tenant isolation,
 CSRF or upload validation. Reverting this patch reinstates the shared
 browser allowance.
+
+## Browser inventory and status reads
+
+Batch list and allocation map now share a 300/IP/10 minute pre-authentication
+ceiling (25 users, three pairs of reads each and one retry per request).
+The existing 70 per 10 minutes per resource now counts bearer or cookie
+fingerprints instead of grouping all cookie browsers by user agent. Printer
+status uses the same credential resolver at the existing 55 per 5 minutes.
+Its 120/IP/5 minute gate moves before credential accounting, so failed
+authentication attempts also consume it. Missing credentials fall back to
+the source address. Authenticated actor limits are unchanged. No changes
+to validation evidence, QR mutation, printer events, heartbeat or dispatch.

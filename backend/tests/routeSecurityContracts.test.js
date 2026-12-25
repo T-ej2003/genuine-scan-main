@@ -163,7 +163,7 @@ assert(!authSecurityControllerSource.includes("console.error"), "auth security c
   '"/events/notifications", notificationReadPreAuthRouteLimiter, authenticateSSE,',
   '"/notifications", notificationReadPreAuthRouteLimiter, authenticate,',
   '"/notifications/read-all", notificationMutationPreAuthRouteLimiter, authenticate, notificationMutationRouteLimiter,',
-  '"/manufacturer/printer-agent/status", printerAgentReadPreAuthRouteLimiter, authenticate,',
+  '"/manufacturer/printer-agent/status", printerAgentReadIpLimiter, printerAgentReadPreAuthRouteLimiter, authenticate, requireManufacturer, enforceTenantIsolation, printerAgentReadRouteLimiter, printerAgentReadActorLimiter,',
   '"/manufacturer/printer-agent/events", printerAgentStreamPreAuthRouteLimiter, authenticateSSE,',
   '"/manufacturer/printer-agent/heartbeat", printerAgentHeartbeatPreAuthRouteLimiter, authenticate,',
 ].forEach((pattern) => {

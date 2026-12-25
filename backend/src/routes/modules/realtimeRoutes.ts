@@ -1,3 +1,4 @@
+import { browserCredential } from "../../middleware/sessionRateLimit";
 import { Router, type Request, type RequestHandler } from "express";
 
 import { authenticate, authenticateSSE, requireRecentSensitiveAuth } from "../../middleware/auth";
@@ -121,7 +122,7 @@ const printerAgentReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "printer-agent.status:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "printer-agent.status:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("printer-agent.status:pre-auth", "Too many printer status requests. Please wait before retrying."),
 });
 
@@ -322,12 +323,12 @@ export const createRealtimeReadRoutes = () => {
   );
   router.get(
     "/manufacturer/printer-agent/status",
+    printerAgentReadIpLimiter,
     printerAgentReadPreAuthRouteLimiter,
     authenticate,
     requireManufacturer,
     enforceTenantIsolation,
     printerAgentReadRouteLimiter,
-    printerAgentReadIpLimiter,
     printerAgentReadActorLimiter,
     getPrinterConnectionStatus
   );
@@ -392,6 +393,7 @@ export {
   notificationReadRouteLimiter,
   notificationMutationRouteLimiter,
   printerAgentReadRouteLimiter,
+  printerAgentReadPreAuthRouteLimiter,
   printerAgentStreamRouteLimiter,
   printerAgentHeartbeatRouteLimiter,
 };

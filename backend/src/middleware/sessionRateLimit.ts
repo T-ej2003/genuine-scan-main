@@ -1,6 +1,13 @@
 import type { Request, Response } from "express";
-import { buildPublicActorRateLimitKey, createPublicIpRateLimiter, createSharedRateLimiter } from "./publicRateLimit";
+import { ACCESS_TOKEN_COOKIE } from "../services/auth/tokenService";
+import { readCookie } from "../utils/cookies";
+import { composeRequestResolvers, fromAuthorizationBearer, buildPublicActorRateLimitKey, createPublicIpRateLimiter, createSharedRateLimiter } from "./publicRateLimit";
 import { createRateLimitJsonHandler } from "../observability/rateLimitMetrics";
+
+// Admission only. A bounded IP gate must precede this opaque fingerprint.
+export const browserCredential = composeRequestResolvers(
+  fromAuthorizationBearer, req => readCookie(req, ACCESS_TOKEN_COOKIE),
+);
 
 const windowMs = 15 * 60_000;
 const message = "Too many session actions. Please wait before retrying.";
