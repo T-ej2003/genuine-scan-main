@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { buildStableBatchOverviewRows, type StableBatchOverviewRow } from "@/lib/batch-workspace";
+import { buildLicenseeOverviewRows, buildStableBatchOverviewRows, type StableBatchOverviewRow } from "@/lib/batch-workspace";
 import apiClient from "@/lib/api-client";
 import { isActivePrintSessionSuppressed } from "@/lib/active-print-session";
 import { onMutationEvent } from "@/lib/mutation-events";
@@ -98,7 +98,8 @@ export function useBatchOperationsController({
   const setRows = useCallback((next: BatchRow[]) => setBatchState({ key: batchKey, rows: next }), [batchKey]);
   const currentBatchKey = useRef(batchKey);
   currentBatchKey.current = batchKey;
-  const batchesQuery = useBatches(licenseeScope, false, batchOffset);
+  const overview = role === "licensee_admin";
+  const batchesQuery = useBatches(licenseeScope, false, batchOffset, overview);
   const [manufacturerPage, setManufacturerPage] = useState({ scope: userLicenseeId, offset: 0 });
   const manufacturerOffset = manufacturerPage.scope === userLicenseeId ? manufacturerPage.offset : 0;
   const manufacturerDirectoryEnabled = canAssignManufacturer && Boolean(userLicenseeId && assignBatch?.licenseeId === userLicenseeId);
@@ -213,7 +214,7 @@ export function useBatchOperationsController({
     });
   }, [assignmentFilter, isManufacturer, printFilter, q, rows, searchParams]);
 
-  const stableRows = useMemo(() => buildStableBatchOverviewRows(rows), [rows]);
+  const stableRows = useMemo(() => overview ? buildLicenseeOverviewRows(rows) : buildStableBatchOverviewRows(rows), [overview, rows]);
 
   const filteredStableRows = useMemo(() => {
     const search = q.trim().toLowerCase();

@@ -22,7 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DataTablePagePattern } from "@/components/page-patterns/PagePatterns";
-import { buildStableBatchOverviewRows, type StableBatchOverviewRow } from "@/lib/batch-workspace";
+import { buildStableBatchOverviewRows, type BatchListGroup } from "@/lib/batch-workspace";
 import { ActionButton } from "@/components/ui/action-button";
 import { createUiActionState } from "@/lib/ui-actions";
 
@@ -39,8 +39,8 @@ type BatchesWorkspaceTableProps = {
   printFilter: "all" | "printed" | "unprinted";
   rows: BatchRow[];
   filteredRows: BatchRow[];
-  stableRows: StableBatchOverviewRow[];
-  filteredStableRows: StableBatchOverviewRow[];
+  stableRows: BatchListGroup[];
+  filteredStableRows: BatchListGroup[];
   printerDiagnostics: {
     tone: "success" | "warning" | "neutral" | "danger";
     summary: string;
@@ -53,7 +53,7 @@ type BatchesWorkspaceTableProps = {
   onRefreshPrinterStatus: () => void;
   onRefreshBatches: () => void;
   onOpenPrintPack: (batch: BatchRow) => void;
-  onOpenWorkspace: (workspace: StableBatchOverviewRow) => void;
+  onOpenWorkspace: (workspace: BatchListGroup) => void;
   getAvailableInventory: (batch: BatchRow) => number;
   getAvailabilityTone: (quantity: number) => "default" | "secondary" | "destructive" | "outline";
   getAvailabilityTitle: (batch: BatchRow) => string;

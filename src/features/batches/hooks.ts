@@ -8,18 +8,19 @@ import { getRequestCoordinatorScope } from "@/lib/api/request-coordinator";
 import {
   batchAllocationMapSchema,
   batchArraySchema,
+  batchOverviewArraySchema,
   manufacturerOptionArraySchema,
   type BatchAllocationMapDTO,
 } from "../../../shared/contracts/runtime/batches.ts";
 
-export function useBatches(licenseeId?: string, enabled = true, offset = 0) {
+export function useBatches(licenseeId?: string, enabled = true, offset = 0, overview = false) {
   return useQuery({
-    queryKey: [...queryKeys.batches.list(licenseeId), offset, getRequestCoordinatorScope()],
+    queryKey: [...queryKeys.batches.list(licenseeId), offset, overview ? "overview" : "detail", getRequestCoordinatorScope()],
     enabled,
     queryFn: async () => {
-      const response = await apiClient.getBatches({ licenseeId, limit: 100, offset });
+      const response = await apiClient.getBatches({ licenseeId, limit: 100, offset, ...(overview && { overview }) });
       return {
-        rows: unwrapParsedApiResponse(response, batchArraySchema, "Failed to load batches"),
+        rows: unwrapParsedApiResponse(response, overview ? batchOverviewArraySchema : batchArraySchema, "Failed to load batches"),
         meta: response.meta,
       };
     },

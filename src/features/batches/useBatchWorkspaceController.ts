@@ -4,7 +4,7 @@ import { saveAs } from "file-saver";
 import type { AllocationMapPayload } from "@/components/batches/BatchAllocationMapDialog";
 import apiClient from "@/lib/api-client";
 import { clearDashboardReadCache } from "@/lib/api/internal-client-dashboard-request-control";
-import { buildStableBatchOverviewRows, type StableBatchOverviewRow } from "@/lib/batch-workspace";
+import { buildStableBatchOverviewRows, type BatchListGroup } from "@/lib/batch-workspace";
 
 import { useBatchAllocationMap } from "./hooks";
 import type { AuditLogRow, BatchRow, TraceEventRow, TraceEventType } from "./types";
@@ -17,7 +17,7 @@ type ToastLike = (options: {
 
 type UseBatchWorkspaceControllerParams = {
   rows: BatchRow[];
-  stableRows: StableBatchOverviewRow[];
+  stableRows: BatchListGroup[];
   toast: ToastLike;
   isManufacturer: boolean;
   currentLicenseeScope?: string;
@@ -139,8 +139,9 @@ export function useBatchWorkspaceController({
   const [workspaceTab, setWorkspaceTab] = useState<string>(initialTab);
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyIncomplete, setHistoryIncomplete] = useState(false);
-  const [workspaceBatch, setWorkspaceBatch] = useState<StableBatchOverviewRow | null>(null);
+  const [workspaceBatch, setWorkspaceBatch] = useState<BatchListGroup | null>(null);
   const lastPageRows = useRef(stableRows);
+  const detailedBatch = workspaceBatch && "manufacturerOperational" in workspaceBatch ? workspaceBatch : null;
   const workspaceTenant = workspaceBatch?.licensee?.id || workspaceBatch?.sourceBatchRow?.licenseeId;
   const scopeMatches = isManufacturer ? workspaceActor === manufacturerActorId
     : currentLicenseeScope === undefined || currentLicenseeScope === workspaceTenant;
@@ -169,7 +170,7 @@ export function useBatchWorkspaceController({
 
   useEffect(() => () => { historyRequest.current += 1; }, []);
 
-  const fetchWorkspaceHistory = async (workspace: StableBatchOverviewRow, options?: { silent?: boolean; cursor?: string }) => {
+  const fetchWorkspaceHistory = async (workspace: BatchListGroup, options?: { silent?: boolean; cursor?: string }) => {
     const { completeWorkspace: currentWorkspace, scopeMatches: currentScopeMatches, workspaceTab: currentTab } = historyContext.current;
     if (isManufacturer && currentTab !== "audit") return;
     const selected = !isManufacturer && currentWorkspace?.sourceBatchId === workspace.sourceBatchId
@@ -258,7 +259,7 @@ export function useBatchWorkspaceController({
     }
   };
 
-  const openWorkspace = async (workspace: StableBatchOverviewRow) => {
+  const openWorkspace = async (workspace: BatchListGroup) => {
     historyRequest.current += 1;
     openWorkspaceSource.current = workspace.sourceBatchId;
     setWorkspaceBatch(workspace);
@@ -385,7 +386,7 @@ export function useBatchWorkspaceController({
   }, [isManufacturer, workspaceOpen, workspaceBatch, workspaceTab, scopeMatches]);
 
   useEffect(() => {
-    const currentWorkspace = isManufacturer ? workspaceBatch : completeWorkspace;
+    const currentWorkspace = isManufacturer ? detailedBatch : completeWorkspace;
     if (!workspaceOpen || !currentWorkspace || (isManufacturer && workspaceTab !== "audit")) return;
     const timer = window.setInterval(() => {
       void fetchWorkspaceHistory(currentWorkspace, { silent: true });
@@ -443,7 +444,7 @@ export function useBatchWorkspaceController({
     allocationMapLoading,
     allocationMap,
     workspaceOpen,
-    workspaceBatch: scopeMatches ? (isManufacturer ? workspaceBatch : completeWorkspace) : null,
+    workspaceBatch: scopeMatches ? (isManufacturer ? detailedBatch : completeWorkspace) : null,
     workspaceLoading: !isManufacturer && workspaceOpen && workspaceMapQuery.isPending,
     workspaceError: !isManufacturer && workspaceOpen ? workspaceMapQuery.error?.message || null : null,
     workspaceHistoryLogs,

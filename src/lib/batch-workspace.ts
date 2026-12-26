@@ -109,29 +109,16 @@ export type StableBatchOverviewRow = {
   printedAt?: string | null;
 };
 
-type BatchWorkspaceGroup = {
-  sourceBatchId: string;
-  focusBatchId: string;
-  sourceBatchName: string;
-  sourceBatchRow: BatchWorkspaceRow | null;
-  licensee?: { id: string; name: string; prefix: string } | null;
-  sourceCreatedAt: string;
-  sourceUpdatedAt: string;
+type Assignment = Pick<BatchWorkspaceAllocation, "batchId" | "batchName" | "manufacturerId" |
+  "manufacturerName" | "manufacturerEmail" | "allocatedCodes" | "createdAt" | "batchRangeStart" | "batchRangeEnd">;
+
+type BatchWorkspaceGroup = Omit<StableBatchOverviewRow, "allocations" | "manufacturerSummary" |
+  "manufacturerOperational" | "pendingPrintableCodes" | "printedCodes" | "redeemedCodes" |
+  "blockedCodes" | "manufacturerCount" | "sourceOriginalRangeStart" | "sourceOriginalRangeEnd"> & {
   sourceOriginalRangeStart: string | null;
   sourceOriginalRangeEnd: string | null;
-  originalTotalCodes: number;
-  remainingUnassignedCodes: number;
-  remainingRangeStart: string | null;
-  remainingRangeEnd: string | null;
-  assignedCodes: number;
-  pendingPrintableCodes: number;
-  printedCodes: number;
-  redeemedCodes: number;
-  blockedCodes: number;
-  allocations: BatchWorkspaceAllocation[];
-  allocationsByManufacturer: Map<string, BatchWorkspaceAllocation>;
+  children: BatchWorkspaceRow[];
   latestTouchedAt: string;
-  printedAt?: string | null;
 };
 
 const compareCode = (left?: string | null, right?: string | null) => {
@@ -202,7 +189,7 @@ const buildManufacturerOperationalSnapshot = (allocations: BatchWorkspaceAllocat
   };
 };
 
-export const buildStableBatchOverviewRows = (rows: BatchWorkspaceRow[]) => {
+const groupBatches = (rows: BatchWorkspaceRow[]) => {
   const groups = new Map<string, BatchWorkspaceGroup>();
 
   for (const row of rows) {
@@ -224,12 +211,7 @@ export const buildStableBatchOverviewRows = (rows: BatchWorkspaceRow[]) => {
         remainingRangeStart: null,
         remainingRangeEnd: null,
         assignedCodes: 0,
-        pendingPrintableCodes: 0,
-        printedCodes: 0,
-        redeemedCodes: 0,
-        blockedCodes: 0,
-        allocations: [],
-        allocationsByManufacturer: new Map<string, BatchWorkspaceAllocation>(),
+        children: [],
         latestTouchedAt: row.updatedAt || row.createdAt,
         printedAt: null,
       };
@@ -255,47 +237,8 @@ export const buildStableBatchOverviewRows = (rows: BatchWorkspaceRow[]) => {
       current.remainingRangeEnd = row.remainingEndCode || null;
       current.printedAt = row.printedAt;
     } else {
-      const allocation: BatchWorkspaceAllocation = {
-        batchId: row.id,
-        printAccounting: row.printAccounting,
-        batchName: row.name,
-        manufacturerId: String(row.manufacturer?.id || row.manufacturerId || "").trim(),
-        manufacturerName: row.manufacturer?.name || "Assigned manufacturer",
-        manufacturerEmail: row.manufacturer?.email || null,
-        allocatedCodes: asNumber(row.totalCodes),
-        printableCodes: asNumber(row.printableCodes ?? row.availableCodes),
-        printedCodes: asNumber(row.printedCodes),
-        redeemedCodes: asNumber(row.redeemedCodes),
-        blockedCodes: asNumber(row.blockedCodes),
-        createdAt: row.createdAt,
-        batchRangeStart: row.startCode,
-        batchRangeEnd: row.endCode,
-        currentRangeStart: row.remainingStartCode || null,
-        currentRangeEnd: row.remainingEndCode || null,
-      };
-      current.allocations.push(allocation);
-      current.assignedCodes += allocation.allocatedCodes;
-      current.pendingPrintableCodes += allocation.printableCodes;
-      current.printedCodes += allocation.printedCodes;
-      current.redeemedCodes += allocation.redeemedCodes;
-      current.blockedCodes += allocation.blockedCodes;
-
-      const manufacturerKey = allocation.manufacturerId || allocation.batchId;
-      const existing = current.allocationsByManufacturer.get(manufacturerKey);
-      if (existing) {
-        existing.allocatedCodes += allocation.allocatedCodes;
-        existing.printableCodes += allocation.printableCodes;
-        existing.printedCodes += allocation.printedCodes;
-        existing.redeemedCodes += allocation.redeemedCodes;
-        existing.blockedCodes += allocation.blockedCodes;
-        existing.currentRangeStart = minCode(existing.currentRangeStart || null, allocation.currentRangeStart || allocation.batchRangeStart);
-        existing.currentRangeEnd = maxCode(existing.currentRangeEnd || null, allocation.currentRangeEnd || allocation.batchRangeEnd);
-        if (new Date(allocation.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
-          existing.createdAt = allocation.createdAt;
-        }
-      } else {
-        current.allocationsByManufacturer.set(manufacturerKey, { ...allocation });
-      }
+      current.children.push(row);
+      current.assignedCodes += asNumber(row.totalCodes);
     }
 
     groups.set(groupKey, current);
@@ -317,17 +260,82 @@ export const buildStableBatchOverviewRows = (rows: BatchWorkspaceRow[]) => {
       remainingRangeStart: group.remainingRangeStart,
       remainingRangeEnd: group.remainingRangeEnd,
       assignedCodes: group.assignedCodes,
-      pendingPrintableCodes: group.pendingPrintableCodes,
-      printedCodes: group.printedCodes,
-      redeemedCodes: group.redeemedCodes,
-      blockedCodes: group.blockedCodes,
-      manufacturerCount: group.allocationsByManufacturer.size,
-      manufacturerOperational: buildManufacturerOperationalSnapshot(group.allocations),
-      allocations: group.allocations.sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()),
-      manufacturerSummary: Array.from(group.allocationsByManufacturer.values()).sort(
-        (left, right) => right.allocatedCodes - left.allocatedCodes || left.manufacturerName.localeCompare(right.manufacturerName)
-      ),
+      children: group.children,
       printedAt: group.printedAt,
     }))
     .sort((left, right) => new Date(right.sourceUpdatedAt).getTime() - new Date(left.sourceUpdatedAt).getTime());
 };
+
+const assignment = (row: BatchWorkspaceRow): Assignment => ({
+  batchId: row.id,
+  batchName: row.name,
+  manufacturerId: String(row.manufacturer?.id || row.manufacturerId || "").trim(),
+  manufacturerName: row.manufacturer?.name || "Assigned manufacturer",
+  manufacturerEmail: row.manufacturer?.email || null,
+  allocatedCodes: asNumber(row.totalCodes),
+  createdAt: row.createdAt,
+  batchRangeStart: row.startCode,
+  batchRangeEnd: row.endCode,
+});
+
+const newest = (a: Assignment, b: Assignment) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+const largest = (a: Assignment, b: Assignment) =>
+  b.allocatedCodes - a.allocatedCodes || a.manufacturerName.localeCompare(b.manufacturerName);
+
+function summarizeManufacturers<T extends Assignment>(allocations: T[], mergePrint?: (previous: T, next: T) => void) {
+  const summary = new Map<string, T>();
+  for (const item of allocations) {
+    const key = item.manufacturerId || item.batchId;
+    const previous = summary.get(key);
+    if (!previous) {
+      summary.set(key, { ...item });
+      continue;
+    }
+    previous.allocatedCodes += item.allocatedCodes;
+    mergePrint?.(previous, item);
+    if (Date.parse(item.createdAt) > Date.parse(previous.createdAt)) previous.createdAt = item.createdAt;
+  }
+  return [...summary.values()].sort(largest);
+}
+
+// Preserve the original first assignment per manufacturer for search, before sorting by date.
+export const buildLicenseeOverviewRows = (rows: BatchWorkspaceRow[]) =>
+  groupBatches(rows).map(({ children, ...group }) => {
+    const allocations = children.map(assignment);
+    const manufacturerSummary = summarizeManufacturers(allocations);
+    return { ...group, allocations: allocations.sort(newest), manufacturerSummary };
+  });
+
+export type BatchListGroup = ReturnType<typeof buildLicenseeOverviewRows>[number] | StableBatchOverviewRow;
+
+export const buildStableBatchOverviewRows = (rows: BatchWorkspaceRow[]): StableBatchOverviewRow[] =>
+  groupBatches(rows).map(({ children, ...group }) => {
+    const allocations = children.map((row) => {
+      const allocation: BatchWorkspaceAllocation = {
+        ...assignment(row),
+        printAccounting: row.printAccounting,
+        printableCodes: asNumber(row.printableCodes ?? row.availableCodes),
+        printedCodes: asNumber(row.printedCodes),
+        redeemedCodes: asNumber(row.redeemedCodes),
+        blockedCodes: asNumber(row.blockedCodes),
+        currentRangeStart: row.remainingStartCode || null,
+        currentRangeEnd: row.remainingEndCode || null,
+      };
+      return allocation;
+    });
+    const manufacturerSummary = summarizeManufacturers(allocations, (existing, allocation) => {
+      existing.printableCodes += allocation.printableCodes;
+      existing.printedCodes += allocation.printedCodes;
+      existing.redeemedCodes += allocation.redeemedCodes;
+      existing.blockedCodes += allocation.blockedCodes;
+      existing.currentRangeStart = minCode(existing.currentRangeStart || null, allocation.currentRangeStart || allocation.batchRangeStart);
+      existing.currentRangeEnd = maxCode(existing.currentRangeEnd || null, allocation.currentRangeEnd || allocation.batchRangeEnd);
+    });
+    const snapshot = buildManufacturerOperationalSnapshot(allocations);
+    return {
+      ...group, manufacturerOperational: snapshot, manufacturerCount: manufacturerSummary.length,
+      pendingPrintableCodes: snapshot.remainingLabelCount, printedCodes: snapshot.confirmedPrintedCount,
+      redeemedCodes: snapshot.scannedCount, blockedCodes: snapshot.blockedCount,
+      allocations: allocations.sort(newest), manufacturerSummary,
+    };
+  });

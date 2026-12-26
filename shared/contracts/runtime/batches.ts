@@ -48,7 +48,25 @@ export const batchSchema = z
   })
   .passthrough();
 
-export const batchArraySchema = z.array(batchSchema);
+export const batchArraySchema = z.array(batchSchema.extend({ printDetail: z.never().optional() }));
+
+// Deferred children carry assignment metadata only. Reject invented availability and partial print counts.
+export const batchOverviewArraySchema = z.array(z.discriminatedUnion("batchKind", [
+  batchSchema.extend({
+    batchKind: z.literal("RECEIVED_PARENT"),
+    manufacturerId: z.null(),
+    unassignedRemainingCodes: z.number().int().nonnegative(),
+  }),
+  batchSchema.pick({
+    id: true, name: true, licenseeId: true, parentBatchId: true, rootBatchId: true,
+    startCode: true, endCode: true, totalCodes: true, printedAt: true,
+    createdAt: true, updatedAt: true, licensee: true, manufacturer: true,
+  }).extend({
+    batchKind: z.literal("MANUFACTURER_CHILD"),
+    manufacturerId: z.string().min(1),
+    printDetail: z.literal("deferred"),
+  }).strict(),
+]));
 
 export const manufacturerOptionSchema = z
   .object({
