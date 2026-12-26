@@ -2258,9 +2258,24 @@ if (authenticatedSessionContracts.length) {
   policyStatements.push(`CREATE POLICY ${q(userPolicyName)} ON public.${q("User")} AS PERMISSIVE FOR SELECT TO ${q(roleNames.authOwner)} USING ${authenticatedSessionUserPolicy};`);
   policyStatements.push(`COMMENT ON POLICY ${q(userPolicyName)} ON public.${q("User")} IS ${lit(JSON.stringify({ boundary: "authenticated-session-capability", ownerIdentity: "identity-auth-function-owner", scope: "locked capability-bound refresh row derives the sole user selector" }))};`);
 }
+// An uncorrelated subquery lets PostgreSQL skip inactive workflows once per
+// statement. Every original authorization and row predicate still runs when active.
+const inventoryContexts = new Map([
+  ["tenant_directory_qrcode_select", ["tenant_directory_operation"]],
+  ["qr_system_qrcode_select", ["qr_operation", "analytics_rollup_operation"]],
+  ["printing_lifecycle_qrcode_select", ["printing_session_id", "printing_operation"]],
+  ["printing_run_projection_qrcode_select", ["printing_operation"]],
+]);
+const inventoryPredicate = (name, predicate) => {
+  const keys = inventoryContexts.get(name);
+  if (!keys) return predicate;
+  const active = keys.map(key => `coalesce(current_setting('app.${key}',true),'') <> ''`).join(" OR ");
+  return `(SELECT ${active}) AND (${predicate})`;
+};
 for (const [table, command, rawPredicate] of operationalReadOwnerPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
   const policyName = shortName("tenant_directory", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} USING (${predicate});`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "tenant-directory-authenticated-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus live platform, tenant, or manufacturer-link scope" }))};`);
 }
@@ -2283,18 +2298,20 @@ for (const [table, command, rawPredicate] of administrationOwnerPolicies) {
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "c01-administration-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus operation-specific target" }))};`);
 }
 for (const [table, command, rawPredicate] of qrSystemOwnerPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app)).replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app)).replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
   const policyName = shortName("qr_system", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "qr-system-authenticated-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus operation and row-local QR scope" }))};`);
 }
 for (const [table, command, rawPredicate] of printingLifecycleOwnerPolicies) {
-  const predicate = rawPredicate
+  const boundPredicate = rawPredicate
     .replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner))
     .replaceAll("{{APP_ROLE}}", lit(roleNames.app))
     .replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
   const policyName = shortName("printing_lifecycle", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "release-fix-5-printing-lifecycle", ownerIdentity: "identity-auth-function-owner", scope: "verified session or exact connector/worker operation plus row-local printing selector" }))};`);
@@ -2308,8 +2325,9 @@ if (terminalCertification) {
   }
 }
 for (const { contract, table, command, predicate: rawPredicate } of scopedPrintingPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
   const policyName = shortName(contract.name, table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} USING (${predicate});`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: contract.id, scope: "current manufacturer print scope" }))};`);
 }

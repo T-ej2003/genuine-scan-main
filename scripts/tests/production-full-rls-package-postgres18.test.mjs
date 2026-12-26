@@ -387,7 +387,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const workerGuard = JSON.parse(fs.readFileSync(path.join(workerPath, "manifest.json"), "utf8"));
       assert.equal(workerGuard.productionAuthorized, false);
       assert.deepEqual(ticket.sourceContractSha256, { before: scope.sourceContractSha256.after, after: workerGuard.sourceContractSha256.before });
-      assert.equal(workerGuard.sourceContractSha256.after, sourceContractSha256);
+      const inventoryPath = path.join(profilePath, "../inventory-gate-review");
+      const inventory = JSON.parse(fs.readFileSync(path.join(inventoryPath, "manifest.json"), "utf8"));
+      assert.equal(inventory.productionAuthorized, false);
+      assert.deepEqual(inventory.sourceContractSha256, { before: workerGuard.sourceContractSha256.after, after: sourceContractSha256 });
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
@@ -412,11 +415,26 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scopeDefinitions = pkg => pkg.statements[1].split(/\n(?:DROP FUNCTION|REVOKE ALL)/)[0]
         .replaceAll("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
       const scopeArgs = "requested_licensee_id text, OUT fingerprint text, OUT selected_org text";
+      const forwardInventory = ticketChange("forward", inventoryPath, inventory);
+      const inverseInventory = ticketChange("rollback", inventoryPath, inventory);
+      const predicates = pkg => pkg.statements[0].trim().replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_")
+        .split(";\n").map(sql => sql.replace(/^ALTER POLICY /, "CREATE POLICY ")
+          .replace(' ON public."QRCode" USING ', ' ON public."QRCode" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING ')
+          .replace(/;$/, ""));
+      assert.equal(predicates(forwardInventory).length, 4);
       const generatedSql = sqlBackup;
       const sqlFiles = fs.readdirSync(generatedSql).filter(name => name.endsWith(".sql")).sort();
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "30-policies.sql") {
+          for (const [index, definition] of predicates(forwardInventory).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => predicates(inverseInventory)[index]);
+          }
+        }
+        const prior = restored.replaceAll(sourceContractSha256, inventory.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(prior).digest("hex"), inventory.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           for (const [index, definition] of workerDefinitions(forwardWorker).entries()) {
             assert.equal(restored.split(definition).length, 2);
@@ -463,7 +481,23 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
-      const workerCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      const inventoryCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      verifyGuard();
+      const applyInventory = (pkg, tail) => applyTicket({
+        statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;\n" + pkg.statements[0]],
+      }, tail);
+      applyInventory(inverseInventory);
+      const workerCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const workerCandidate = hashProductionRlsCatalogue(workerCatalogue);
+      assert.notDeepEqual(inventoryCandidate, workerCandidate);
+      assert.throws(() => applyInventory(forwardInventory, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyInventory(forwardInventory);
+        assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
+      }
+      applyInventory(inverseInventory);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
       verifyGuard();
       // Release rollback retains both security corrections. Rehearse reverting
       // the independent scope change with the guards still active.
@@ -807,31 +841,39 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      const inventoryIdentities = [
+        "QRCode.printing_lifecycle_qrcode_select", "QRCode.printing_run_projection_qrcode_select",
+        "QRCode.qr_system_qrcode_select", "QRCode.tenant_directory_qrcode_select",
+      ];
+      assert.equal(compareAppOnlyRequirements(workerCatalogue, candidateRequirements).RLS_POLICIES, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(workerCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: inventoryIdentities,
+      });
       assert.equal(compareAppOnlyRequirements(ticketCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(ticketCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: workerIdentities,
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities],
       });
       assert.deepEqual(classifyProductionRlsCatalogue(scopeCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities].sort(),
       });
       assert.equal(compareAppOnlyRequirements(scopeCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(compareAppOnlyRequirements(dashboardCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(dashboardCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities].sort(),
       });
       assert.equal(compareAppOnlyRequirements(profileCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(profileCandidate, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
       });
       assert.equal(compareAppOnlyRequirements(membershipCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(membership, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
       });
       const readPredecessorCompatibility = compareAppOnlyRequirements(readPredecessorCatalogue, candidateRequirements);
       assert.equal(readPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(readPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
       assert.deepEqual(classifyProductionRlsCatalogue(readPredecessor, candidateRequirements), {
-        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...workerIdentities, ...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
       });
       const batchRequirements = createAppOnlyRequirements({ ...context, catalogue: readPredecessorCatalogue, packageChecksums });
       const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, batchRequirements);
