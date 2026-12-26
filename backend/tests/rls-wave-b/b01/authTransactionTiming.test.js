@@ -55,7 +55,8 @@ const run = async () => {
   assert.equal(logged[0].transactionExecutionMs, null);
   assert.equal(typeof logged[1].transactionExecutionMs, "number");
   assert.equal(typeof logged[1].capabilityMs, "number");
-  for (const purpose of ["auth-session-hydration", "auth-session-refresh"]) {
+  const reads = ["auth-session-hydration", "notification-list", "notification-events"];
+  for (const purpose of [...reads, "auth-session-refresh", "notification-mark-read"]) {
     const statements = [];
     const tx = {
       $executeRaw: async ([sql]) => statements.push(sql),
@@ -72,7 +73,7 @@ const run = async () => {
     await assert.rejects(withDatabaseAuthenticatedSession(claims, { capability, requestId, purpose },
       async () => assert.fail("revoked actor reached the callback"),
       { $transaction: async (run) => run(tx) }));
-    assert.deepEqual(statements, purpose === "auth-session-hydration"
+    assert.deepEqual(statements, reads.includes(purpose)
       ? ["capability", "SET LOCAL plan_cache_mode = force_generic_plan", "revalidated"]
       : ["capability", "revalidated"]);
   }
