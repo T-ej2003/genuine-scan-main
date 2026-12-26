@@ -37,7 +37,10 @@ let dataRow = {
 
 const tx = {
   $executeRaw: async (strings, ...values) => {
-    throw new Error(`legacy context installer called: ${strings.join("?")}:${values.length}`);
+    events.push("local-plan");
+    assert.equal(strings.join("?"), "SET LOCAL plan_cache_mode = force_generic_plan");
+    assert.deepEqual(values, []);
+    return 0;
   },
   $queryRaw: async (strings, ...values) => {
     assert.equal(values[0], "A".repeat(43), "capability is the first database authority argument");
@@ -215,7 +218,7 @@ const denied = (req) => assert.throws(
   assert(calls.cacheKeys.every((key) => !key.includes(ids.actor) && !key.includes(ids.tenant)));
   assert.strictEqual(calls.scopes[0][5], "GET /api/dashboard/stats");
   assert.strictEqual(calls.data[0][6], "a".repeat(32));
-  assert.deepStrictEqual(events.slice(0, 4), ["transaction-begin", "scope", "data", "transaction-end"]);
+  assert.deepStrictEqual(events.slice(0, 5), ["transaction-begin", "local-plan", "scope", "data", "transaction-end"]);
 
   const dataCallsBeforeDelta = calls.data.length;
   assert.strictEqual(await canDeliverDashboardAuditDelta(request(undefined, { requestId: "dashboard-delta-1" }), ids.tenant), true);

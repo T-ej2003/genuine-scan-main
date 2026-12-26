@@ -58,6 +58,8 @@ export const assertBatchOperationalCapabilityActor = async (
   if (actor.userId !== user.userId || actor.role !== user.role) {
     throw new BatchOperationalReadAccessError();
   }
+  // List and map share nested actor plans, but each statement still checks live scope.
+  await db.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
 };
 
 export const runBatchOperationalReadTransaction = async <T>(

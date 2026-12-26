@@ -229,7 +229,11 @@ export const getDashboardSnapshot = async (req: AuthRequest) => {
       try {
         snapshot = await timeReliabilityStage(boundary.diagnosticRequestId, boundary.routeSurface, "transaction", () =>
           prisma.$transaction(
-            (tx) => computeDashboardSnapshot(tx as CanonicalTransactionClient, boundary),
+            async (tx) => {
+              // Avoid rebuilding shared actor plans on the first snapshot after a batch read.
+              await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
+              return computeDashboardSnapshot(tx as CanonicalTransactionClient, boundary);
+            },
             { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
           )
         );

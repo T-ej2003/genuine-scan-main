@@ -61,6 +61,7 @@ const allocationRows = [
 
 const tx = {
   async $executeRaw(strings, ...values) {
+    assert.match(state.queryCalls.at(-1).sql, /app_auth\.require_authenticated_session/);
     state.contextCalls.push({ sql: strings.join("?"), values });
     return 1;
   },
@@ -293,7 +294,9 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
   assert.equal(Object.hasOwn(allocation.allocationMap.selectedBatch, "rootBatch"), false,
     "allocation-map response does not gain list-only root relation fields");
 
-  assert.equal(state.contextCalls.length, 0, "legacy caller-selected context is never installed");
+  assert.deepEqual(state.contextCalls, Array.from({ length: 3 }, () => ({
+    sql: "SET LOCAL plan_cache_mode = force_generic_plan", values: [],
+  })), "only verified list and map transactions select a local plan, without caller-supplied context");
 
   const listQueries = state.queryCalls.filter((call) =>
     call.values[2] === "request.list.1" && call.values[5] === "GET /api/qr/batches"
