@@ -18,9 +18,7 @@ export function resolveStepUpMethod(
       method = "ADMIN_MFA";
       break;
     case "LICENSEE_ADMIN":
-    case "MANUFACTURER":
     case "MANUFACTURER_ADMIN":
-    case "MANUFACTURER_USER":
       role = user.rawRole === "LICENSEE_ADMIN" ? "licensee_admin" : "manufacturer";
       method = "PASSWORD_REAUTH";
       break;

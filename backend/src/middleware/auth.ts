@@ -9,7 +9,7 @@ import { ACCESS_TOKEN_COOKIE, AUTHENTICATED_SESSION_CAPABILITY_COOKIE, verifyAcc
 import { openCookieToken } from "../services/auth/cookieTokenProtectionService";
 import {
   isLicenseeAdminRole,
-  isManufacturerRole,
+  isManufacturerRole, isRetiredManufacturerRole,
   isPlatformRole,
   resolveManufacturerSessionScope,
 } from "../services/manufacturerScopeService";
@@ -92,7 +92,7 @@ export async function hydrateTenantIfNeeded(
   requestId: string = randomUUID()
 ): Promise<AuthenticatedSessionClaims> {
   if (!payload?.userId || !payload?.role) return payload;
-  if (!databaseSessionCapability) throw new Error("AUTH_SESSION_CAPABILITY_DENIED");
+  if (isRetiredManufacturerRole(payload.role) || !databaseSessionCapability) throw new Error("AUTH_SESSION_CAPABILITY_DENIED");
 
   const { user: u, manufacturerScope, canonicalAssurance } = await withDatabaseAuthenticatedSession(
     payload,
@@ -109,7 +109,7 @@ export async function hydrateTenantIfNeeded(
         } finally {
           actorLoadMs = performance.now() - actorStartedAt;
         }
-        if (user.id !== context.userId || user.role !== context.role) throw new Error("Authenticated actor changed");
+        if (user.id !== context.userId || user.role !== context.role || user.role !== payload.role) throw new Error("Authenticated actor changed");
         let scope = null;
         if (isManufacturerRole(user.role)) {
           const scopeStartedAt = performance.now();

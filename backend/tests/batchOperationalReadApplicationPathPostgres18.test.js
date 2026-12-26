@@ -63,7 +63,7 @@ const tenantClaims = (overrides = {}) => ({
 const manufacturerClaims = (overrides = {}) => ({
   userId: ids.manufacturerA,
   email: "batch-manufacturer-a@example.invalid",
-  role: "MANUFACTURER",
+  role: "MANUFACTURER_ADMIN",
   orgId: null,
   licenseeId: null,
   linkedLicenseeIds: [ids.licenseeA, ids.licenseeB],
@@ -161,8 +161,8 @@ const main = async () => {
       ] });
       await tx.user.createMany({ data: [
         { id: ids.tenantA, email: "batch-tenant-a@example.invalid", name: "Batch Tenant A", role: "LICENSEE_ADMIN", orgId: ids.orgA, licenseeId: ids.licenseeA },
-        { id: ids.manufacturerA, email: "batch-manufacturer-a@example.invalid", name: "Batch Manufacturer A", role: "MANUFACTURER", orgId: ids.orgA, licenseeId: ids.licenseeA },
-        { id: ids.manufacturerB, email: "batch-manufacturer-b@example.invalid", name: "Batch Manufacturer B", role: "MANUFACTURER" },
+        { id: ids.manufacturerA, email: "batch-manufacturer-a@example.invalid", name: "Batch Manufacturer A", role: "MANUFACTURER_ADMIN", orgId: ids.orgA, licenseeId: ids.licenseeA },
+        { id: ids.manufacturerB, email: "batch-manufacturer-b@example.invalid", name: "Batch Manufacturer B", role: "MANUFACTURER_ADMIN" },
       ] });
       await tx.manufacturerLicenseeLink.createMany({ data: [
         { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA, isPrimary: true },

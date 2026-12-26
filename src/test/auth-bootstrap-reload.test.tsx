@@ -11,7 +11,7 @@ const manufacturerUser = {
   id: "manufacturer-1",
   email: "factory@example.com",
   name: "Factory User",
-  role: "MANUFACTURER",
+  role: "MANUFACTURER_ADMIN",
   licenseeId: "licensee-1",
   orgId: "org-1",
   auth: { sessionStage: "ACTIVE" },

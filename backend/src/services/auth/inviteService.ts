@@ -26,7 +26,7 @@ export const normalizeInviteRole = (role: string): UserRole => {
   if (r === "SUPER_ADMIN") return UserRole.SUPER_ADMIN;
   if (r === "PLATFORM_SUPER_ADMIN") return UserRole.PLATFORM_SUPER_ADMIN;
   if (r === "LICENSEE_ADMIN") return UserRole.LICENSEE_ADMIN;
-  if (r === "MANUFACTURER" || r === "MANUFACTURER_ADMIN") return UserRole.MANUFACTURER_ADMIN;
+  if (r === "MANUFACTURER_ADMIN") return UserRole.MANUFACTURER_ADMIN;
 
   throw new Error("Unsupported role");
 };

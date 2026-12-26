@@ -1,3 +1,4 @@
+import { isManufacturerRole, isRetiredManufacturerRole } from "../../../services/manufacturerScopeService";
 import { Prisma, UserRole } from "@prisma/client";
 
 import type { CanonicalAssurance } from "../../../lib/canonicalDbContext";
@@ -8,12 +9,7 @@ const HASH = /^(?:[a-f0-9]{12}:)?[a-f0-9]{64}$/;
 const PRINTABLE = /^[\x21-\x7e]+$/;
 const REASON = /^[A-Z0-9_:-]+$/;
 const refreshAssuranceLevels = new Set<CanonicalAssurance>(["password-verified", "mfa-verified"]);
-const userRoles = new Set<string>(Object.values(UserRole));
-const manufacturerRoles = new Set<UserRole>([
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER,
-]);
+const userRoles = new Set<string>(Object.values(UserRole).filter(role => !isRetiredManufacturerRole(role)));
 const tenantAdminRoles = new Set<UserRole>([UserRole.LICENSEE_ADMIN, UserRole.ORG_ADMIN]);
 
 type FieldKind = "string" | "number" | "boolean" | "date" | "object";
@@ -282,7 +278,7 @@ export const loadRefreshSessionState = async (
   if (row.mfaPreferredMethod && !["WEBAUTHN", "TOTP"].includes(row.mfaPreferredMethod)) {
     throw new Error("app_auth.load_refresh_session_state returned an unsupported preferred MFA method");
   }
-  const manufacturer = manufacturerRoles.has(row.role);
+  const manufacturer = isManufacturerRole(row.role);
   const tenantAdmin = tenantAdminRoles.has(row.role);
   if (row.selectedLicenseeId) {
     const selectedName = text(row.selectedLicenseeName, "a selected licensee name", 200);

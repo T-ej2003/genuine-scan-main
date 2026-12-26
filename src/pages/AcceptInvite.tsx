@@ -180,7 +180,7 @@ export default function AcceptInvite() {
             <CardContent className="space-y-3 p-5 text-sm text-emerald-950">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="bg-emerald-700 text-white hover:bg-emerald-700">
-                  {preview.role === "MANUFACTURER" ? "Manufacturer onboarding" : "Secure invite"}
+                  {preview.role === "MANUFACTURER_ADMIN" ? "Manufacturer onboarding" : "Secure invite"}
                 </Badge>
                 {preview.licenseeName ? <Badge variant="outline">{preview.licenseeName}</Badge> : null}
               </div>

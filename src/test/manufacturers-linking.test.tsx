@@ -114,7 +114,7 @@ describe("Manufacturers licensee linking flow", () => {
         expect.objectContaining({
           email: "factory@example.com",
           name: "Factory A",
-          role: "MANUFACTURER",
+          role: "MANUFACTURER_ADMIN",
           licenseeId: "lic-1",
           allowExistingInvitedUser: true,
         })

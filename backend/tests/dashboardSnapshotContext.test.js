@@ -150,7 +150,7 @@ const denied = (req) => assert.throws(
   });
 
   const manufacturerBoundary = buildDashboardSnapshotBoundary(request(actor({
-    role: UserRole.MANUFACTURER,
+    role: UserRole.MANUFACTURER_ADMIN,
     licenseeId: ids.tenant,
     orgId: ids.organization,
     authAssurance: "ADMIN_MFA",
@@ -176,7 +176,7 @@ const denied = (req) => assert.throws(
   denied(request(actor(), { originalUrl: "/api/analytics/risk-scores" }));
   denied(request(actor({ sessionStage: "MFA_BOOTSTRAP" })));
   assert.equal(buildDashboardSnapshotBoundary(request(actor({
-    role: UserRole.MANUFACTURER, authAssurance: "PASSWORD", mfaVerifiedAt: null,
+    role: UserRole.MANUFACTURER_ADMIN, authAssurance: "PASSWORD", mfaVerifiedAt: null,
   })), now).context.authAssurance, "password-verified", "manufacturer password plus email OTP sessions remain valid");
   denied(request(actor({
     role: UserRole.PLATFORM_SUPER_ADMIN,
@@ -241,7 +241,7 @@ const denied = (req) => assert.throws(
   assert.equal(dashboardAuditRoutingKey(request()), ids.tenant);
   assert.equal(dashboardAuditRoutingKey(platformRequest), null);
   assert.equal(dashboardAuditRoutingKey({ ...platformRequest, query: { licenseeId: ids.foreign } }), ids.foreign);
-  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, user: { role: UserRole.MANUFACTURER, licenseeId: ids.tenant } }), null);
+  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, user: { role: UserRole.MANUFACTURER_ADMIN, licenseeId: ids.tenant } }), null);
   assert.strictEqual(await canDeliverDashboardAuditDelta(platformRequest, null), true, "global platform SSE preserves null-scope events");
 
   const dataCallsBeforeDeniedScope = calls.data.length;

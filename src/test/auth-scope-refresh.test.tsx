@@ -25,7 +25,7 @@ vi.mock("@/lib/api-client", () => ({ default: {
   },
 } }));
 
-const user = { id: "actor", email: "actor@example.com", role: "MANUFACTURER", auth: { sessionStage: "ACTIVE" } };
+const user = { id: "actor", email: "actor@example.com", role: "MANUFACTURER_ADMIN", auth: { sessionStage: "ACTIVE" } };
 function Probe() {
   const auth = useAuth();
   return <div>{auth.user?.id || "signed-out"}<button onClick={() => void auth.refresh()}>Refresh session</button></div>;

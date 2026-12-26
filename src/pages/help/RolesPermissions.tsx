@@ -78,7 +78,7 @@ export default function RolesPermissions() {
                   Operates production: create controlled print jobs, let the MSCQR connector or certified printer route claim and complete them, and monitor status for assigned batches only.
                 </p>
                 <p className="text-xs">
-                  Login role: <span className="font-mono">MANUFACTURER</span>.
+                  Login role: Manufacturer.
                 </p>
               </CardContent>
             </Card>

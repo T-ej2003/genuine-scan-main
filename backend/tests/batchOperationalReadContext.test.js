@@ -152,7 +152,7 @@ const manufacturer = {
   ...tenant,
   userId: ids.manufacturer,
   email: "manufacturer@mscqr.test",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   linkedLicenseeIds: [ids.licenseeA],

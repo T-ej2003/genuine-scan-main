@@ -254,7 +254,7 @@ export default function Licensees() {
       licenseeId,
       name: "",
       email: "",
-      role: "MANUFACTURER",
+      role: "MANUFACTURER_ADMIN",
     });
     setIsUserOpen(true);
   };
@@ -279,7 +279,7 @@ export default function Licensees() {
     const res = await apiClient.inviteUser({
       name,
       email,
-      role: userForm.role === "LICENSEE_ADMIN" ? "LICENSEE_ADMIN" : "MANUFACTURER",
+      role: userForm.role === "LICENSEE_ADMIN" ? "LICENSEE_ADMIN" : "MANUFACTURER_ADMIN",
       licenseeId: userForm.licenseeId,
     });
 

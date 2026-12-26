@@ -209,9 +209,7 @@ export const streamLogs = async (req: AuthRequest, res: Response) => {
   const isSuper = isAuditSuperUser(req.user.role);
   const isManufacturer = isAuditManufacturerUser(req.user.role);
   const linkedLicenseeIds =
-    req.user.role === UserRole.MANUFACTURER ||
-    req.user.role === UserRole.MANUFACTURER_ADMIN ||
-    req.user.role === UserRole.MANUFACTURER_USER
+    isManufacturer
       ? await resolveAccessibleLicenseeIdsForUser(req.user)
       : [];
   const tenantId = req.user.licenseeId;

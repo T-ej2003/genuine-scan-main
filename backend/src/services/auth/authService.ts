@@ -15,7 +15,7 @@ import {
 } from "./refreshTokenService";
 import { queueAuditLogOutbox } from "../auditLogOutboxService";
 import { assessAuthSessionRisk, persistAuthSessionRisk } from "./sessionRiskService";
-import { resolveManufacturerSessionScope } from "../manufacturerScopeService";
+import { isRetiredManufacturerRole, isManufacturerRole, resolveManufacturerSessionScope } from "../manufacturerScopeService";
 import { isVerifiedAccount } from "./emailVerificationService";
 import { createAdminMfaChallenge, getAdminMfaStatus } from "./mfaService";
 import { buildAdminMfaChallengeExpiry } from "./authDurationConfig";
@@ -70,8 +70,7 @@ export const isAdminMfaRequiredRole = (role: UserRole) =>
 export const isTemporaryPasswordOnlyRole = (role: UserRole) =>
   role === UserRole.LICENSEE_ADMIN || isManufacturerRole(role);
 
-export const isManufacturerRole = (role: UserRole) =>
-  role === UserRole.MANUFACTURER || role === UserRole.MANUFACTURER_ADMIN || role === UserRole.MANUFACTURER_USER;
+export { isManufacturerRole };
 
 export const getSensitiveActionStepUpMethod = (role: UserRole): StepUpMethod =>
   isAdminMfaRequiredRole(role) ? "ADMIN_MFA" : "PASSWORD_REAUTH";
@@ -172,7 +171,7 @@ const loadActiveSessionState = async (
       orgId: actor.licenseeOrgId || actor.orgId || "",
     } : null,
   };
-  if (isDisabledUser(user)) throw new Error("Account is disabled");
+  if (isRetiredManufacturerRole(user.role) || isDisabledUser(user)) throw new Error("Account is disabled");
 
   const mfaRequired = isAdminMfaRequiredRole(user.role);
   const mfaStatus = mfaRequired ? await getAdminMfaStatus(user.id, db) : null;
@@ -605,7 +604,7 @@ export const loginWithPassword = async (input: {
     throw new Error("Account temporarily locked. Try again later.");
   }
 
-  if (isDisabledUser(user)) {
+  if (isRetiredManufacturerRole(user.role) || isDisabledUser(user)) {
     throw new Error("Account is disabled. Contact administrator.");
   }
 

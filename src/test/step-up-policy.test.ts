@@ -4,9 +4,7 @@ import type { User } from "@/types";
 
 const roles = [
   ["LICENSEE_ADMIN", "licensee_admin", false],
-  ["MANUFACTURER", "manufacturer", false],
   ["MANUFACTURER_ADMIN", "manufacturer", false],
-  ["MANUFACTURER_USER", "manufacturer", false],
   ["ORG_ADMIN", "licensee_admin", true],
   ["SUPER_ADMIN", "super_admin", true],
   ["PLATFORM_SUPER_ADMIN", "super_admin", true],
@@ -24,7 +22,7 @@ for (const [rawRole, role, mfa] of roles) {
     expect(resolveStepUpMethod(user)).toBe(method);
     expect(resolveStepUpMethod(user, method)).toBe(method);
     for (const bad of [conflict, null, false, {}, "", "password"]) expect(resolveStepUpMethod(user, bad)).toBeNull();
-    for (const bad of [{ rawRole: null }, { rawRole: "UNKNOWN" }, { isActive: false }, { auth: null },
+    for (const bad of [{ rawRole: null }, { rawRole: "UNKNOWN" }, { rawRole: "MANUFACTURER" }, { rawRole: "MANUFACTURER_USER" }, { isActive: false }, { auth: null },
       { auth: { ...auth, mfaRequired: !mfa } }, { auth: { ...auth, stepUpMethod: conflict } as typeof auth },
       { auth: { ...auth, sessionStage: "MFA_BOOTSTRAP" as const } }]) {
       expect(resolveStepUpMethod({ ...user, ...bad }, method)).toBeNull();

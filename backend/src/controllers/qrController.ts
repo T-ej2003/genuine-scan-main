@@ -13,7 +13,7 @@ import { buildLineageSuccessMessage } from "../services/batchAllocationService";
 import { buildScopedWhere } from "../services/accessControlService";
 import { listScopedBatchReadPayload } from "../services/stagingRlsBatchReadService";
 import { getScopedBatchAllocationMapPayload } from "../services/stagingRlsBatchAllocationMapService";
-import { resolveScopedLicenseeAccess } from "../services/manufacturerScopeService";
+import { resolveScopedLicenseeAccess, isManufacturerRole } from "../services/manufacturerScopeService";
 import { summarizeQrStatusCounts } from "../services/qrStatusMetrics";
 import { createSensitiveActionApproval, SENSITIVE_ACTION_KEYS } from "../services/sensitiveActionApprovalService";
 import { recordBreakGlassIssuanceMetric } from "../observability/verificationTrustMetrics";
@@ -153,10 +153,6 @@ const ensureAuth = (req: AuthRequest) => {
 const qrRequestId = (req: AuthRequest) =>
   String((req as AuthRequest & { requestId?: string }).requestId || "").trim();
 
-const isManufacturerRole = (role?: UserRole | null) =>
-  role === UserRole.MANUFACTURER ||
-  role === UserRole.MANUFACTURER_ADMIN ||
-  role === UserRole.MANUFACTURER_USER;
 
 const escapeCsv = (v: any) => {
   if (v === null || v === undefined) return "";
@@ -476,9 +472,7 @@ export const renameBatch = async (req: AuthRequest, res: Response) => {
     if (!auth) return res.status(401).json({ success: false, error: "Not authenticated" });
 
     if (
-      auth.role === UserRole.MANUFACTURER ||
-      auth.role === UserRole.MANUFACTURER_ADMIN ||
-      auth.role === UserRole.MANUFACTURER_USER
+      isManufacturerRole(auth.role)
     ) {
       return res.status(403).json({ success: false, error: "Manufacturers cannot rename batches" });
     }
