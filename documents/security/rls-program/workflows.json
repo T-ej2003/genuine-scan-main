@@ -36197,9 +36197,9 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-0aaded72729c4f83",
-        "access-a8be7b693a35f5e6",
-        "access-b0dcce7f1b2222ba"
+        "access-a7bf7f6c92360da8",
+        "access-cb00359697a333ed",
+        "access-d6f6c0f427aafd75"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -36212,20 +36212,20 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-0aaded72729c4f83",
-          "source": "backend/src/services/batchAllocationService.ts:249",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
-        },
-        {
-          "accessId": "access-a8be7b693a35f5e6",
-          "source": "backend/src/services/batchAllocationService.ts:285",
+          "accessId": "access-a7bf7f6c92360da8",
+          "source": "backend/src/services/batchAllocationService.ts:292",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         },
         {
-          "accessId": "access-b0dcce7f1b2222ba",
-          "source": "backend/src/services/batchAllocationService.ts:276",
+          "accessId": "access-cb00359697a333ed",
+          "source": "backend/src/services/batchAllocationService.ts:256",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "findMany"
+        },
+        {
+          "accessId": "access-d6f6c0f427aafd75",
+          "source": "backend/src/services/batchAllocationService.ts:283",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findUnique"
         }
@@ -36379,55 +36379,55 @@
       "supportingEvidence": [
         {
           "accessId": "access-0414c0920e10421c",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-273f66b99fad9b20",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-3ddf44c68192fc21",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-690ab6eddb2a2f76",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-6f5de7411dd0e7dd",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-9d555534a9ecda5c",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-cc52aa5998079bd5",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-e709be39b2d18225",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         },
         {
           "accessId": "access-f6ea1c55371e32f2",
-          "source": "backend/src/services/batchAllocationService.ts:426",
+          "source": "backend/src/services/batchAllocationService.ts:443",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_status_fallback"
         }
@@ -36762,103 +36762,103 @@
       "supportingEvidence": [
         {
           "accessId": "access-0a19225498aa0828",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-15cdbb9ce1d069d9",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-27f4ac75d9720e9f",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-4d85b467174de710",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-673db6c6f29ffc0e",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-6b09fe66b0d90961",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-71a3312cb8386d40",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-95a49010ec3cc147",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-9af8e7fd447368d0",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-aaa2dfb9ce3cb0a7",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-c28b2e65004a128f",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-cd10277b9c123b1f",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-cf6804fe14d6fc51",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-d9f123f90ebb6eeb",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-dd0ba780afa35b04",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-e487ee9021b1daea",
-          "source": "backend/src/services/batchAllocationService.ts:620",
+          "source": "backend/src/services/batchAllocationService.ts:648",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-fa93282f11b02297",
-          "source": "backend/src/services/batchAllocationService.ts:631",
+          "source": "backend/src/services/batchAllocationService.ts:658",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         }
@@ -37212,103 +37212,103 @@
       "supportingEvidence": [
         {
           "accessId": "access-0594cd52b9d2261f",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-14534e5b95e6dd56",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-20c4a08a3502764a",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-4c69d8a4ce360427",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-593ff3091ef2bdcb",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-5bc94b4f69c57d47",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-6507db2aa52ee922",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-751729b1302521fa",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-937e786d82912d43",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-a02843a77ab923cd",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-a90823cc44464bf8",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-b9b4b61192ac10f7",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-d198fe6121bbf066",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-e1843d428bbd1589",
-          "source": "backend/src/services/batchAllocationService.ts:559",
+          "source": "backend/src/services/batchAllocationService.ts:576",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_scope"
         },
         {
           "accessId": "access-e255e0fc60ce734f",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-ee1c737255c8e696",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         },
         {
           "accessId": "access-eedeb51650d998c5",
-          "source": "backend/src/services/batchAllocationService.ts:570",
+          "source": "backend/src/services/batchAllocationService.ts:587",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_rows"
         }
@@ -37654,55 +37654,55 @@
       "supportingEvidence": [
         {
           "accessId": "access-0dc7870784d2a49e",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-131a790102780823",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-3537c0b19e0bf640",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-48dc21a857dfe856",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-4964fb4d888761bb",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-4bca192a032bed0f",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-6f0871ad27e42f76",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-b6c34c5ccbe4e973",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         },
         {
           "accessId": "access-d926927050018550",
-          "source": "backend/src/services/batchAllocationService.ts:327",
+          "source": "backend/src/services/batchAllocationService.ts:334",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_inventory_rollups"
         }
@@ -38030,49 +38030,49 @@
       "supportingEvidence": [
         {
           "accessId": "access-19a7ba96f78ed762",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-41ffec452a08cc67",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-4e092dfd80dde723",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-8fa95aaddd6138bd",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-a850106fee4bd059",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-aaa67d38b582e218",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-c5fa67835e99dcc5",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         },
         {
           "accessId": "access-d2e719a4b604fd59",
-          "source": "backend/src/services/batchAllocationService.ts:586",
+          "source": "backend/src/services/batchAllocationService.ts:603",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_operational_total"
         }
@@ -38392,55 +38392,55 @@
       "supportingEvidence": [
         {
           "accessId": "access-29c29729f836e416",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-2f6ec8f73b36369c",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-6b6f8e4ef6147bde",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-9bca7720e79bfe8f",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-b5298c30ae6a4eca",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-bbeff0da8874cb4f",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-bc0f7a2d8ac78655",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-c02bbd73dbbbf89a",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         },
         {
           "accessId": "access-d4acec1c685c045f",
-          "source": "backend/src/services/batchAllocationService.ts:350",
+          "source": "backend/src/services/batchAllocationService.ts:357",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.batch_unassigned_ranges"
         }

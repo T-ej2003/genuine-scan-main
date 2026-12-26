@@ -81,7 +81,10 @@ const tx = {
         assurance: "PASSWORD",
       }];
     }
-    if (sql.includes("batch_operational_scope")) return [{ scope_fingerprint: fingerprint }];
+    if (sql.includes("batch_operational_scope")) {
+      if (state.changeScope && ++state.scopeReads === 2) return [{ scope_fingerprint: "f".repeat(32) }];
+      return [{ scope_fingerprint: fingerprint }];
+    }
     if (sql.includes("batch_operational_rows")) {
       return (values[5] === "GET /api/qr/batches" ? [batchRow] : allocationRows)
         .map((row_data) => ({ row_data }));
@@ -314,6 +317,18 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
   assert(mapQueries.every((call) => call.values[3] === mapQueries[0].values[3]), "map functions share one audit id");
   assert(mapQueries.every((call) => call.values[6] === ids.batch),
     "map scope and rows are bound to the authorized focus batch");
+
+  batchRow._parentInventory = {
+    statusCounts: { dormant: 1, active: 0, activated: 0, allocated: 0, printed: 0, redeemed: 0, blocked: 0, scanned: 0 },
+    startCode: "A-0001", endCode: "A-0001",
+  };
+  state.changeScope = true;
+  state.scopeReads = 0;
+  await assert.rejects(getScopedBatchAllocationMapPayload({
+    user: tenant, batchId: ids.batch, requestedLicenseeId: null, requestId: "request.map.changed",
+    databaseSessionCapability: "B".repeat(43),
+  }), /Batch allocation scope changed during read/);
+  assert.equal(state.scopeReads, 2);
 
   const serviceRoot = path.join(__dirname, "../src/services");
   const readSource = fs.readFileSync(path.join(serviceRoot, "stagingRlsBatchReadService.ts"), "utf8");
