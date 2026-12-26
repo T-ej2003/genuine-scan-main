@@ -1,3 +1,4 @@
+import { timeReliabilityStage } from "../observability/reliabilityStageTiming";
 import { getBatchAllocationMap } from "./batchAllocationService";
 import {
   assertBatchOperationalCapabilityActor,
@@ -17,6 +18,7 @@ type LoadScopedBatchAllocationMapParams = {
   batchId: unknown;
   requestedLicenseeId: unknown;
   requestId: unknown;
+  diagnosticRequestId?: string;
   databaseSessionCapability: unknown;
 };
 
@@ -38,11 +40,14 @@ export const getScopedBatchAllocationMapPayload = async (
       ...params,
       routeSurface: "GET /api/qr/batches/:id/allocation-map",
     });
-    const allocationMap = await runBatchOperationalReadTransaction(
-      async (db) => {
-        await assertBatchOperationalCapabilityActor(db, boundary.repository, params.user);
+    const { diagnosticRequestId, routeSurface } = boundary.repository;
+    const allocationMap = await timeReliabilityStage(diagnosticRequestId, routeSurface, "transaction", () =>
+      runBatchOperationalReadTransaction(async (db) => {
+        await timeReliabilityStage(diagnosticRequestId, routeSurface, "capability", () =>
+          assertBatchOperationalCapabilityActor(db, boundary.repository, params.user)
+        );
         return getBatchAllocationMap(boundary.batchId!, { boundary: boundary.repository, db });
-      }
+      })
     );
     const payload: ScopedBatchAllocationMapPayload = allocationMap
       ? { status: "ok", allocationMap }

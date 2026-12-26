@@ -115,6 +115,13 @@ const mockModule = (relativePath, exportsValue) => {
     exports: exportsValue,
   };
 };
+const observed = [];
+const timing = require("../dist/observability/reliabilityStageTiming");
+const originalTime = timing.timeReliabilityStage;
+timing.timeReliabilityStage = (id, route, stage, work) => {
+  if (id === "diagnostic.map.1") observed.push([route, stage]);
+  return originalTime(id, route, stage, work);
+};
 mockModule("config/database.js", { __esModule: true, default: runner, prisma: runner });
 mockModule("utils/logger.js", {
   logger: { info() {}, warn() {}, error() {}, debug() {} },
@@ -265,8 +272,11 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
     batchId: ids.batch,
     requestedLicenseeId: null,
     requestId: "request.map.1",
+    diagnosticRequestId: "diagnostic.map.1",
     databaseSessionCapability: "B".repeat(43),
   });
+  assert.deepEqual(observed, ["transaction", "capability", "scope", "rows", "enrichment"]
+    .map(stage => ["GET /api/qr/batches/:id/allocation-map", stage]));
   assert.equal(state.transactions.length, allocationStart + 1, "allocation map uses exactly one transaction");
   assert.deepEqual(state.transactions.at(-1), {
     isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,

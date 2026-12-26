@@ -816,6 +816,7 @@ export const getBatchAllocationMap = async (req: AuthRequest, res: Response) => 
       batchId: parsed.data.id,
       requestedLicenseeId: (req.query.licenseeId as string | undefined) || null,
       requestId: (req as AuthRequest & { requestId?: string }).requestId,
+      diagnosticRequestId: (req as AuthRequest & { diagnosticRequestId?: string }).diagnosticRequestId,
       databaseSessionCapability: req.databaseSessionCapability,
     });
     if (allocationPayload.status === "batch_not_found") {

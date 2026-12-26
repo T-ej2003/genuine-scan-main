@@ -617,7 +617,7 @@ export const getBatchAllocationMap = async (
   ) {
     throw new Error("Invalid batch allocation-map boundary");
   }
-  const [scope] = await opts.db.$queryRaw<Array<{ scope_fingerprint: string }>>`
+  const [scope] = await timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "scope", () => opts.db.$queryRaw<Array<{ scope_fingerprint: string }>>`
     SELECT scope_fingerprint
     FROM app_rls.batch_operational_scope(
       ${opts.boundary.databaseSessionCapability}, ${opts.boundary.purpose}, ${opts.boundary.requestId},
@@ -626,9 +626,9 @@ export const getBatchAllocationMap = async (
       ${opts.boundary.routeSurface},
       ${batchId}
     )
-  `;
+  `);
   const scopeFingerprint = fingerprint(scope?.scope_fingerprint);
-  const rows = await opts.db.$queryRaw<Array<{ row_data: Prisma.JsonValue }>>`
+  const rows = await timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "rows", () => opts.db.$queryRaw<Array<{ row_data: Prisma.JsonValue }>>`
     SELECT row_data
     FROM app_rls.batch_operational_rows(
       ${opts.boundary.databaseSessionCapability}, ${opts.boundary.purpose}, ${opts.boundary.requestId},
@@ -640,16 +640,14 @@ export const getBatchAllocationMap = async (
       CAST(${0} AS integer),
       CAST(${0} AS integer)
     )
-  `;
+  `);
   const relatedBatches = rows.map((row) => batchFromFunction(row.row_data, false));
   const focusBatch = relatedBatches.find((batch) => batch.id === batchId) || null;
   if (!focusBatch) return null;
 
   const sourceBatchId = focusBatch.rootBatchId || focusBatch.parentBatchId || focusBatch.id;
-  const enriched = await enrichBatchSummaries(
-    relatedBatches,
-    opts.db,
-    { ...opts.boundary, scopeFingerprint }
+  const enriched = await timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "enrichment", () =>
+    enrichBatchSummaries(relatedBatches, opts.db, { ...opts.boundary, scopeFingerprint })
   );
   const sourceBatch = enriched.find((batch) => batch.id === sourceBatchId) || null;
   const selectedBatch = enriched.find((batch) => batch.id === focusBatch.id) || null;
