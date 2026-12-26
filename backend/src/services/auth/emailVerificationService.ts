@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { sendAuthEmail } from "./authEmailService";
+import { resolveWebAppBaseUrl, sendAuthEmail } from "./authEmailService";
 import { renderActionEmail } from "../emailTemplateService";
 import { buildTokenHashCandidates, hashIp, hashToken, normalizeUserAgent, randomOpaqueToken } from "../../utils/security";
 import { normalizeEmailAddress } from "../../utils/email";
@@ -19,13 +19,6 @@ const getEmailVerificationTtlHours = () => parseIntEnv("EMAIL_VERIFICATION_TTL_H
 
 const addHours = (d: Date, hours: number) => new Date(d.getTime() + hours * 60 * 60 * 1000);
 
-const resolveWebAppBaseUrl = () => {
-  const explicit = String(process.env.WEB_APP_BASE_URL || "").trim();
-  if (explicit) return explicit.replace(/\/+$/, "");
-  const cors = String(process.env.CORS_ORIGIN || "").split(",")[0]?.trim() || "";
-  if (cors) return cors.replace(/\/+$/, "");
-  return "http://localhost:8080";
-};
 
 const buildVerificationUrl = (rawToken: string) =>
   `${resolveWebAppBaseUrl()}/verify-email?token=${encodeURIComponent(rawToken)}`;

@@ -339,7 +339,7 @@ const main = async () => {
     await seedActor({
       id: ids.wrongRoleActor,
       sessionId: ids.wrongRoleSession,
-      role: "MANUFACTURER",
+      role: "MANUFACTURER_ADMIN",
       licenseeId: ids.licenseeOne,
       organizationId: ids.organizationOne,
     });
@@ -469,7 +469,7 @@ const main = async () => {
       body: {
         email: "tenant-manufacturer@example.test",
         name: "Tenant Manufacturer",
-        role: "MANUFACTURER",
+        role: "MANUFACTURER_ADMIN",
         licenseeId: ids.licenseeOne,
       },
     });
@@ -529,7 +529,7 @@ const main = async () => {
       body: {
         email: "foreign@example.test",
         name: "Foreign Tenant",
-        role: "MANUFACTURER",
+        role: "MANUFACTURER_ADMIN",
         licenseeId: ids.licenseeTwo,
       },
     });
@@ -553,7 +553,7 @@ const main = async () => {
         body: {
           email: `${requestId}@example.test`,
           name: "Denied Actor",
-          role: "MANUFACTURER",
+          role: "MANUFACTURER_ADMIN",
           licenseeId: ids.licenseeOne,
         },
       });
@@ -583,7 +583,7 @@ const main = async () => {
     await deniedRoute({
       actorId: ids.wrongRoleActor,
       sessionId: ids.wrongRoleSession,
-      role: "MANUFACTURER",
+      role: "MANUFACTURER_ADMIN",
       expectedStatus: 401,
       requestId: "deny-wrong-role",
     });
@@ -668,7 +668,7 @@ const main = async () => {
       () => prepare(
         {
           userId: ids.wrongRoleActor,
-          role: "MANUFACTURER",
+          role: "MANUFACTURER_ADMIN",
           organizationId: ids.organizationOne,
           licenseeId: ids.licenseeOne,
           manufacturerId: ids.wrongRoleActor,
@@ -1020,7 +1020,7 @@ const main = async () => {
       body: {
         email: "linked-manufacturer@example.test",
         name: "Linked Manufacturer",
-        role: "MANUFACTURER",
+        role: "MANUFACTURER_ADMIN",
         licenseeId: ids.licenseeOne,
         manufacturerId: activeManufacturerId,
         allowExistingInvitedUser: true,

@@ -1,6 +1,6 @@
 import { hashPassword } from "./passwordService";
 import { buildTokenHashCandidates, hashToken, randomOpaqueToken } from "../../utils/security";
-import { sendAuthEmail } from "./authEmailService";
+import { resolveWebAppBaseUrl, sendAuthEmail } from "./authEmailService";
 import { renderActionEmail } from "../emailTemplateService";
 import {
   consumePasswordResetBoundary,
@@ -17,13 +17,6 @@ const parseIntEnv = (key: string, fallback: number) => {
 
 const getResetTtlMinutes = () => Math.min(1440, parseIntEnv("PASSWORD_RESET_TTL_MINUTES", 60));
 
-const resolveWebAppBaseUrl = () => {
-  const explicit = String(process.env.WEB_APP_BASE_URL || "").trim();
-  if (explicit) return explicit.replace(/\/+$/, "");
-  const cors = String(process.env.CORS_ORIGIN || "").split(",")[0]?.trim() || "";
-  if (cors) return cors.replace(/\/+$/, "");
-  return "http://localhost:8080";
-};
 
 export const requestPasswordReset = async (input: {
   email: string;
@@ -37,6 +30,7 @@ export const requestPasswordReset = async (input: {
   const tokenHash = hashToken(rawToken);
   const now = new Date();
   const expiresAt = addMinutes(now, getResetTtlMinutes());
+  const baseUrl = resolveWebAppBaseUrl();
   const request = await requestPasswordResetBoundary({
     normalizedEmail: email,
     tokenHash,
@@ -51,7 +45,6 @@ export const requestPasswordReset = async (input: {
     return { ok: true as const };
   }
 
-  const baseUrl = resolveWebAppBaseUrl();
   const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
   const subject = "Reset your MSCQR password";

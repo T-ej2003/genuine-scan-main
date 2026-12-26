@@ -10,6 +10,19 @@ import {
 } from "../mailTransportService";
 import { normalizeEmailAddress } from "../../utils/email";
 
+export function resolveWebAppBaseUrl(): string {
+  const production = process.env.NODE_ENV === "production";
+  const explicit = process.env.WEB_APP_BASE_URL?.trim() || process.env.PUBLIC_ADMIN_WEB_BASE_URL?.trim();
+  const fallback = process.env.CORS_ORIGIN?.split(",")[0]?.trim() || "http://localhost:8080";
+  const url = new URL(explicit || (production ? "" : fallback));
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
+      url.pathname !== "/" || url.search || url.hash ||
+      (production && (url.protocol !== "https:" || /(^|[.-])(localhost|staging|127|0)([.-]|$)|^\[/.test(url.hostname)))) {
+    throw new Error("Invalid authentication web origin");
+  }
+  return url.origin;
+}
+
 const normalizeEmail = (value: unknown) => {
   return normalizeEmailAddress(value);
 };
