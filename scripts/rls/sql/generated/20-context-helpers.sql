@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
+    AND source_contract_sha256='12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -507,7 +507,7 @@ $function$;
 
 CREATE FUNCTION app_rls.batch_operational_rows(audit_id text,requested_licensee_id text,route_surface text,focus_batch_id text,expected_scope_fingerprint text,page_limit integer,page_offset integer)
 RETURNS TABLE(row_data jsonb) LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,app_rls SET jit=off AS $function$
-DECLARE fingerprint text; focus_licensee_id text; source_batch_id text;
+DECLARE fingerprint text; focus_licensee_id text; source_batch_id text; overview boolean;
 BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
   IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR page_limit IS NULL OR page_offset IS NULL
@@ -520,6 +520,9 @@ BEGIN
     FROM public."Batch" f WHERE f."id"=focus_batch_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   END IF;
+  -- This affects projection only. No setting can grant access to additional rows.
+  overview := focus_batch_id IS NULL AND app_rls.current_role()='LICENSEE_ADMIN'
+    AND current_setting('app.batch_overview',true) IS NOT DISTINCT FROM 'on';
   RETURN QUERY
   WITH page AS MATERIALIZED (
   SELECT b."id" AS id,b."manufacturerId" AS manufacturer_id,
@@ -572,16 +575,23 @@ BEGIN
     ) child GROUP BY child.chunk
   ), child_summaries AS (
     SELECT summary.*
-    FROM child_groups g CROSS JOIN LATERAL app_rls.batch_reservable_qr_summaries(
-      audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+    FROM child_groups g CROSS JOIN LATERAL (
+      -- Retain the same ordered child IDs for the page join, without computing print fields.
+      SELECT id AS batch_id,NULL::bigint AS item_count,NULL::text AS start_code,NULL::text AS end_code,NULL::jsonb AS accounting
+      FROM unnest(g.batch_ids) id WHERE overview
+      UNION ALL
+      SELECT * FROM app_rls.batch_reservable_qr_summaries(
+        audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+      ) WHERE NOT overview
     ) summary
   )
-  SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
+  SELECT p.data || CASE WHEN p.manufacturer_id IS NOT NULL AND overview
+    THEN '{}'::jsonb ELSE jsonb_build_object('_count',jsonb_build_object('qrCodes',
     CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
       ELSE (cs.accounting->>'totalAllocated')::bigint END
-  )) || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
+  )) END || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
        THEN jsonb_build_object('_parentInventory',pc.inventory) ELSE '{}'::jsonb END
-  || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+  || CASE WHEN overview OR cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
     '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
       'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
   ) END

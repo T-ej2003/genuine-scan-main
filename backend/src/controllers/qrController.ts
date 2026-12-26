@@ -776,6 +776,7 @@ export const getBatches = async (req: AuthRequest, res: Response) => {
     const requestedLicenseeId = (req.query.licenseeId as string | undefined) || null;
 
     const payload = await listScopedBatchReadPayload({
+      overview: req.user.role === "LICENSEE_ADMIN" && req.query.view === "overview",
       user: req.user,
       requestedLicenseeId,
       requestId: (req as AuthRequest & { requestId?: string }).requestId,

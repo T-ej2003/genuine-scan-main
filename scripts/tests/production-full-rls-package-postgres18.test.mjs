@@ -354,7 +354,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const collectionDigests = Object.fromEntries(["routines", "tables", "policies", "schemas", "roles"]
         .map((collection) => [collection, crypto.createHash("sha256").update(JSON.stringify(canaryCatalogue[collection])).digest("hex")]));
       t.diagnostic(JSON.stringify({ principalInvariantCatalogue: { rawDifferences, collectionDigests } }));
-      const pageCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const overviewCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const recoveryForward = readSuccessorPackage("forward", root, "printing-recovery-centre");
       const recoveryRollback = readSuccessorPackage("rollback", root, "printing-recovery-centre");
       const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
@@ -394,7 +394,10 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const page = JSON.parse(fs.readFileSync(path.join(pagePath, "manifest.json"), "utf8"));
       assert.equal(page.productionAuthorized, false);
       assert.deepEqual(inventory.sourceContractSha256, { before: workerGuard.sourceContractSha256.after, after: page.sourceContractSha256.before });
-      assert.equal(page.sourceContractSha256.after, sourceContractSha256);
+      const overviewPath = path.join(profilePath, "../licensee-overview-review");
+      const overview = JSON.parse(fs.readFileSync(path.join(overviewPath, "manifest.json"), "utf8"));
+      assert.equal(overview.productionAuthorized, false);
+      assert.deepEqual(overview.sourceContractSha256, { before: page.sourceContractSha256.after, after: sourceContractSha256 });
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
@@ -419,6 +422,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scopeDefinitions = pkg => pkg.statements[1].split(/\n(?:DROP FUNCTION|REVOKE ALL)/)[0]
         .replaceAll("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
       const scopeArgs = "requested_licensee_id text, OUT fingerprint text, OUT selected_org text";
+      const nextOverview = dashboardChange("forward", overviewPath, overview);
+      const priorOverview = dashboardChange("rollback", overviewPath, overview);
       const nextPage = dashboardChange("forward", pagePath, page);
       const priorPage = dashboardChange("rollback", pagePath, page);
       const forwardInventory = ticketChange("forward", inventoryPath, inventory);
@@ -433,6 +438,14 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          const overviewParts = restored.split(installDefinition(nextOverview));
+          assert.equal(overviewParts.length, 2);
+          assert.equal(installDefinition(priorOverview), installDefinition(nextPage));
+          restored = overviewParts.join(installDefinition(priorOverview));
+        }
+        const beforeOverview = restored.replaceAll(sourceContractSha256, overview.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeOverview).digest("hex"), overview.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           const parts = restored.split(installDefinition(nextPage));
           assert.equal(parts.length, 2);
@@ -494,7 +507,19 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
+      const overviewCandidate = hashProductionRlsCatalogue(overviewCatalogue);
+      applyRecovery(priorOverview);
+      const pageCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const pageCandidate = hashProductionRlsCatalogue(pageCatalogue);
+      assert.notDeepEqual(overviewCandidate, pageCandidate);
+      assert.throws(() => applyRecovery(nextOverview, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextOverview);
+        assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
+      }
+      applyRecovery(priorOverview);
+      assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
       applyRecovery(priorPage);
       const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const inventoryCandidate = hashProductionRlsCatalogue(candidateCatalogue);
@@ -866,6 +891,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      const overviewRequirements = createAppOnlyRequirements({ ...context, catalogue: overviewCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(pageCatalogue, overviewRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       const pageRequirements = createAppOnlyRequirements({ ...context, catalogue: pageCatalogue, packageChecksums });
       assert.equal(compareAppOnlyRequirements(candidateCatalogue, pageRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.deepEqual(classifyProductionRlsCatalogue(inventoryCandidate, pageRequirements), {

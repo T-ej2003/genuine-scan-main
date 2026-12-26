@@ -197,6 +197,7 @@ export const buildBatchOperationalReadBoundary = (
 };
 
 type LoadBatchListPayloadParams = {
+  overview?: boolean;
   user: AuthenticatedSessionClaims;
   requestedLicenseeId: unknown;
   requestId: unknown;
@@ -219,7 +220,10 @@ export const listScopedBatchReadPayload = async (params: LoadBatchListPayloadPar
         await timeReliabilityStage(boundary.repository.diagnosticRequestId, boundary.repository.routeSurface, "capability", () =>
           assertBatchOperationalCapabilityActor(db, boundary.repository, params.user)
         );
+        const overview = params.overview === true && params.user.role === UserRole.LICENSEE_ADMIN;
+        if (overview) await db.$executeRaw`SET LOCAL app.batch_overview = 'on'`;
         return listBatchOperationalSummaries({
+          overview,
           boundary: boundary.repository,
           limit: params.limit,
           offset: params.offset,

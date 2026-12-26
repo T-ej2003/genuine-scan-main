@@ -130,11 +130,11 @@ const namedRelation = (value: Prisma.JsonValue | undefined, field: string, inclu
   };
 };
 
-const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boolean): BatchWithScope => {
+const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boolean, overview = false): BatchWithScope => {
   const row = jsonRecord(value, "row_data");
   const manufacturerValue = fieldValue(row, "manufacturer");
   const manufacturer = manufacturerValue == null ? null : jsonRecord(manufacturerValue, "manufacturer");
-  const countRow = jsonRecord(fieldValue(row, "_count"), "_count");
+  const countRow = overview && row.manufacturerId ? undefined : jsonRecord(fieldValue(row, "_count"), "_count");
   const parent = row._parentInventory === undefined ? undefined : jsonRecord(row._parentInventory, "_parentInventory");
   const summary = row._reservableSummary === undefined ? undefined
     : jsonRecord(row._reservableSummary, "_reservableSummary");
@@ -174,7 +174,7 @@ const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boo
       parentBatch: namedRelation(fieldValue(row, "parentBatch"), "parentBatch") as BatchWithScope["parentBatch"],
       rootBatch: namedRelation(fieldValue(row, "rootBatch"), "rootBatch") as BatchWithScope["rootBatch"],
     } : {}),
-    _count: { qrCodes: safeCount(countRow.qrCodes, "_count.qrCodes") },
+    ...(countRow && { _count: { qrCodes: safeCount(countRow.qrCodes, "_count.qrCodes") } }),
     ...(parent ? { parentInventory: {
       statusCounts: jsonRecord(fieldValue(parent, "statusCounts"), "_parentInventory.statusCounts") as BatchInventoryCounts,
       startCode: nullableString(parent, "startCode"),
@@ -554,6 +554,7 @@ export const enrichBatchSummaries = async (
 };
 
 export const listBatchOperationalSummaries = async (params: {
+  overview?: boolean;
   boundary: BatchOperationalRepositoryBoundary;
   limit: number;
   offset: number;
@@ -597,7 +598,7 @@ export const listBatchOperationalSummaries = async (params: {
         CAST(${params.offset} AS integer)
       )
     `);
-    return rows.map((row) => batchFromFunction(row.row_data, true));
+    return rows.map((row) => batchFromFunction(row.row_data, true, params.overview));
   };
   const readTotal = async () => {
     const [row] = await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "total", () => params.db.$queryRaw<Array<{ total: bigint | number | string }>>`
@@ -616,12 +617,22 @@ export const listBatchOperationalSummaries = async (params: {
   const batches = await readBatches();
   const total = await readTotal();
   const authorizedBoundary = { ...params.boundary, scopeFingerprint };
-  return {
-    rows: batches.length ? await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "enrichment", () =>
-      enrichBatchSummaries(batches, params.db, authorizedBoundary)
-    ) : batches,
-    total,
-  };
+  // Keep the authorized SQL ordering, including families split across pages.
+  const detail = params.overview ? batches.filter(batch => !batch.manufacturerId) : batches;
+  const enriched = await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "enrichment", () =>
+    enrichBatchSummaries(detail, params.db, authorizedBoundary)
+  );
+  if (!params.overview) return { rows: enriched, total };
+  const parents = new Map(enriched.map(batch => [batch.id, batch]));
+  const rows = batches.map(batch => {
+    if (!batch.manufacturerId) return parents.get(batch.id)!;
+    const { id, name, licenseeId, manufacturerId, parentBatchId, rootBatchId, startCode, endCode,
+      totalCodes, printedAt, createdAt, updatedAt, licensee, manufacturer } = batch;
+    return { id, name, licenseeId, manufacturerId, parentBatchId, rootBatchId, startCode, endCode,
+      totalCodes, printedAt, createdAt, updatedAt, licensee, manufacturer,
+      batchKind: "MANUFACTURER_CHILD" as const, printDetail: "deferred" as const };
+  });
+  return { rows, total };
 };
 
 async function bindAllocationScope(read: () => Promise<Array<{ scope_fingerprint: string }>>) {

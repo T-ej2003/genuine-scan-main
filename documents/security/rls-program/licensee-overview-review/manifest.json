@@ -1,0 +1,30 @@
+{
+  "productionAuthorized": false,
+  "sourceContractSha256": {
+    "before": "0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299",
+    "after": "12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba"
+  },
+  "sqlSha256": {
+    "rollback": "9acf1189b8f22d059f234c0c1440feb4eca57d5205387f5fad6a8dccd3258d05",
+    "forward": "4a00cf9b1a760434e45ab20186a06f46e8c5088161f8e1fca3aa045338d0ef84"
+  },
+  "predecessorSqlSha256": {
+    "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",
+    "10-roles.sql": "fa1725679ebb4d4603b41ca466eed0064b8865c0db5884e000093ee5328e53cc",
+    "11-ownership-grants.sql": "c539637997330f96cd28c83cb87c2668907f53ad8f0a7687f206f569b11c7c81",
+    "15-migration-preflight.sql": "c46d6960ab3eae156195a7072e0d1ac43e914440fd6dc8a8f6c053227e858f50",
+    "20-context-helpers.sql": "aa86a8f38feef3fffa5b80c2821361b0677c336728f65ffd3c9402bb9967954e",
+    "21-runtime-grants.sql": "050d36759f43fded20d95bb4fa76ea38f735e7181e2661173cb58d7aed77f3fe",
+    "22-printing-upgrade.sql": "3be910339773fde2232a2cb28f3f2b9e8951406e954780416c628ed6c9470a98",
+    "30-policies.sql": "8fa7ed738f4ed10c092f1537f44bb3ec715e9fc7c75713e1b2601a878a389041",
+    "40-post-apply-verification.sql": "f99c6e401808210952e313c4f595b5044faabbd643de1f2550d693761b6352a8",
+    "50-certification-fixtures.sql": "78df5820fe2178a15078a8f82c5603a21f38b526085d36720c6d39438fa57deb",
+    "90-clean-room-role-cleanup.sql": "95ec77f431daf88f4b318f3a11e8989b6565eda66f3fab68d49b16de1dd794ca",
+    "admin-bootstrap.sql": "5b4c0bcaa258038280d31bf4a85379d504809a04ec9205634ed4fc91494e46fb",
+    "admin-ownership.sql": "a10897614902c090d720464868cdc616d36c4c367cc032de0bdf8007cfcae6be",
+    "clean-room-cleanup.sql": "6e34330ad5addc0cb5918614f98933dd74daa517f5297a460a59c6de16a7c721",
+    "migration.sql": "ea5e0babccc4b268943d4e9ea7b28d0f6b7f1f9136edc7acb1b866082baf9e4a",
+    "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
+    "verification.sql": "aa4791230fb7e1b8f9bd8d26358e462fbc7c59d8dd91993a6bcd848310b7f0f5"
+  }
+}
