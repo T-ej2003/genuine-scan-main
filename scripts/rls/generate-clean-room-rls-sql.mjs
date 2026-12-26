@@ -1500,7 +1500,18 @@ BEGIN
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
   OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
   ), parent_counts AS (
-    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total
+    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total,
+      jsonb_build_object('statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE qr.status='DORMANT'),
+        'active',count(*) FILTER (WHERE qr.status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE qr.status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE qr.status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE qr.status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE qr.status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE qr.status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE qr.status='SCANNED')),
+      'startCode',coalesce(min(qr.${q("displayCode")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),min(qr.${q("code")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE'))),
+      'endCode',coalesce(max(qr.${q("displayCode")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),max(qr.${q("code")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')))) AS inventory
     FROM page p JOIN public.${q("QRCode")} qr ON qr.${q("batchId")}=p.id
     WHERE p.manufacturer_id IS NULL
     GROUP BY qr.${q("batchId")}
@@ -1519,7 +1530,9 @@ BEGIN
   SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
     CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
       ELSE (cs.accounting->>'totalAllocated')::bigint END
-  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+  )) || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
+       THEN jsonb_build_object('_parentInventory',pc.inventory) ELSE '{}'::jsonb END
+  || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
     '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
       'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
   ) END

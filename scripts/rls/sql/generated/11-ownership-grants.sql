@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3'
+    AND source_contract_sha256='0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
     AND administrator_role='certification-administrator'
 
     AND phase='roles-created'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN

@@ -354,7 +354,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const collectionDigests = Object.fromEntries(["routines", "tables", "policies", "schemas", "roles"]
         .map((collection) => [collection, crypto.createHash("sha256").update(JSON.stringify(canaryCatalogue[collection])).digest("hex")]));
       t.diagnostic(JSON.stringify({ principalInvariantCatalogue: { rawDifferences, collectionDigests } }));
-      const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const pageCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const recoveryForward = readSuccessorPackage("forward", root, "printing-recovery-centre");
       const recoveryRollback = readSuccessorPackage("rollback", root, "printing-recovery-centre");
       const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
@@ -390,7 +390,11 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const inventoryPath = path.join(profilePath, "../inventory-gate-review");
       const inventory = JSON.parse(fs.readFileSync(path.join(inventoryPath, "manifest.json"), "utf8"));
       assert.equal(inventory.productionAuthorized, false);
-      assert.deepEqual(inventory.sourceContractSha256, { before: workerGuard.sourceContractSha256.after, after: sourceContractSha256 });
+      const pagePath = path.join(profilePath, "../parent-page-review");
+      const page = JSON.parse(fs.readFileSync(path.join(pagePath, "manifest.json"), "utf8"));
+      assert.equal(page.productionAuthorized, false);
+      assert.deepEqual(inventory.sourceContractSha256, { before: workerGuard.sourceContractSha256.after, after: page.sourceContractSha256.before });
+      assert.equal(page.sourceContractSha256.after, sourceContractSha256);
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
@@ -415,6 +419,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scopeDefinitions = pkg => pkg.statements[1].split(/\n(?:DROP FUNCTION|REVOKE ALL)/)[0]
         .replaceAll("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
       const scopeArgs = "requested_licensee_id text, OUT fingerprint text, OUT selected_org text";
+      const nextPage = dashboardChange("forward", pagePath, page);
+      const priorPage = dashboardChange("rollback", pagePath, page);
       const forwardInventory = ticketChange("forward", inventoryPath, inventory);
       const inverseInventory = ticketChange("rollback", inventoryPath, inventory);
       const predicates = pkg => pkg.statements[0].trim().replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_")
@@ -427,6 +433,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          const parts = restored.split(installDefinition(nextPage));
+          assert.equal(parts.length, 2);
+          restored = parts.join(installDefinition(priorPage));
+        }
+        const beforePage = restored.replaceAll(sourceContractSha256, page.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforePage).digest("hex"), page.predecessorSqlSha256[name], name);
         if (name === "30-policies.sql") {
           for (const [index, definition] of predicates(forwardInventory).entries()) {
             assert.equal(restored.split(definition).length, 2);
@@ -481,7 +494,19 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
+      const pageCandidate = hashProductionRlsCatalogue(pageCatalogue);
+      applyRecovery(priorPage);
+      const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const inventoryCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      assert.notDeepEqual(pageCandidate, inventoryCandidate);
+      assert.throws(() => applyRecovery(nextPage, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextPage);
+        assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
+      }
+      applyRecovery(priorPage);
+      assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
       verifyGuard();
       const applyInventory = (pkg, tail) => applyTicket({
         statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;\n" + pkg.statements[0]],
@@ -841,6 +866,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      const pageRequirements = createAppOnlyRequirements({ ...context, catalogue: pageCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(candidateCatalogue, pageRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(inventoryCandidate, pageRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [
+          "app_rls.batch_operational_rows(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, page_limit integer, page_offset integer)",
+        ],
+      });
       const inventoryIdentities = [
         "QRCode.printing_lifecycle_qrcode_select", "QRCode.printing_run_projection_qrcode_select",
         "QRCode.qr_system_qrcode_select", "QRCode.tenant_directory_qrcode_select",

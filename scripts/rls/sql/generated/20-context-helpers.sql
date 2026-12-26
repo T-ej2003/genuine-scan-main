@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3'
+    AND source_contract_sha256='0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:d199ae75524a7d53a9bf8d76b94a012f0e9c4fc61864d7dc433d1aee48d301b3')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:0d8490214a5f6ecd70a69d9d047288a149e6d460fb6482c6ef6aab730f695299')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -549,7 +549,18 @@ BEGIN
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
   OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
   ), parent_counts AS (
-    SELECT qr."batchId" AS batch_id,count(*) AS total
+    SELECT qr."batchId" AS batch_id,count(*) AS total,
+      jsonb_build_object('statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE qr.status='DORMANT'),
+        'active',count(*) FILTER (WHERE qr.status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE qr.status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE qr.status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE qr.status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE qr.status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE qr.status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE qr.status='SCANNED')),
+      'startCode',coalesce(min(qr."displayCode") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),min(qr."code") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE'))),
+      'endCode',coalesce(max(qr."displayCode") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),max(qr."code") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')))) AS inventory
     FROM page p JOIN public."QRCode" qr ON qr."batchId"=p.id
     WHERE p.manufacturer_id IS NULL
     GROUP BY qr."batchId"
@@ -568,7 +579,9 @@ BEGIN
   SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
     CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
       ELSE (cs.accounting->>'totalAllocated')::bigint END
-  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+  )) || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
+       THEN jsonb_build_object('_parentInventory',pc.inventory) ELSE '{}'::jsonb END
+  || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
     '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
       'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
   ) END
