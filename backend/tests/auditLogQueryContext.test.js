@@ -194,7 +194,7 @@ const denied = (user, input, message, requestId = "request-denied") => {
   assert.deepStrictEqual(JSON.parse(crossTenant.fake.calls.create[0].values[0]).details.filters.entityIds, [ids.foreignTenant]);
 
   const manufacturer = await read(
-    actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER, linkedLicenseeIds: [ids.tenant] }),
+    actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER_ADMIN, linkedLicenseeIds: [ids.tenant] }),
     filters({ licenseeId: ids.tenant, manufacturerId: ids.manufacturer, entityIds: [ids.tenantAdmin] })
   );
   assert(manufacturer.fake.calls.find[0].where.AND.some((clause) => clause.userId === ids.manufacturer));
@@ -225,7 +225,7 @@ const denied = (user, input, message, requestId = "request-denied") => {
 
   denied(actor(), filters({ licenseeId: ids.foreignTenant }), "licensee");
   denied(actor(), filters({ organizationId: ids.foreignOrg }), "organization");
-  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER }), filters({ manufacturerId: ids.platform }), "manufacturer");
+  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER_ADMIN }), filters({ manufacturerId: ids.platform }), "manufacturer");
   denied(actor({ licenseeId: null }), filters(), "tenant scope");
   denied(actor({ licenseeId: " " }), filters(), "tenant scope");
   denied(actor({ role: "AUTHENTICATED_USER" }), filters(), "permissions");

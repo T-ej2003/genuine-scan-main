@@ -354,6 +354,9 @@ export const stepUpRequired = (
 const requireRecentPasswordAuth = (
   req: AuthRequest, res: Response, next: NextFunction
 ): Response | void => {
+  if (isRetiredManufacturerRole(req.user?.role)) {
+    return res.status(403).json({ success: false, error: "Access denied" });
+  }
   if (req.user?.sessionStage !== "ACTIVE") {
     return stepUpRequired(res, {
       message: "A fresh password confirmation is required before continuing.",

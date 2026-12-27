@@ -134,7 +134,7 @@ const mockModule = (relativePath, exportsValue) => {
     "manufacturer user lists must be constrained to the authenticated licensee"
   );
   assert.deepStrictEqual(usersWhere.role, {
-    in: [UserRole.MANUFACTURER, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER],
+    in: [UserRole.MANUFACTURER_ADMIN],
   });
 
   await assert.rejects(
@@ -145,7 +145,7 @@ const mockModule = (relativePath, exportsValue) => {
 
   const manufacturerIncidentWhere = await buildIncidentScopeWhere(
     {
-      role: UserRole.MANUFACTURER,
+      role: UserRole.MANUFACTURER_ADMIN,
       userId: "manufacturer-a",
       licenseeId: "lic-a",
       linkedLicenseeIds: ["lic-a"],
