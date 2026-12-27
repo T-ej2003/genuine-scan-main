@@ -113,6 +113,7 @@ assert(authRoutesSource.includes('router.get("/auth/mfa/status", sessionReadIpLi
 assert(authRoutesSource.includes("const secureSessionPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth secure-session limiter");
 assert(authRoutesSource.includes("const mfaPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth MFA limiter");
 assert(authRoutesSource.includes("const adminInvitePreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth invite limiter");
+assert(realtimeRoutesSource.includes('buildPublicActorRateLimitKey(req, "realtime.dashboard-stream:pre-auth", browserCredential)'), "cookie sessions sharing a browser version must receive independent stream admission budgets");
 assert(realtimeRoutesSource.includes("const dashboardReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth dashboard read limiter");
 assert(realtimeRoutesSource.includes("const printerAgentHeartbeatPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth printer heartbeat limiter");
 assert(governanceRoutesSource.includes("const governanceReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "governance routes should define a shared pre-auth governance read limiter");
@@ -159,7 +160,7 @@ assert(!authSecurityControllerSource.includes("console.error"), "auth security c
 [
   '"/dashboard/stats", dashboardReadPreAuthRouteLimiter, authenticate,',
   '"/dashboard/attention-queue", dashboardReadPreAuthRouteLimiter, authenticate,',
-  '"/events/dashboard", dashboardStreamPreAuthRouteLimiter, authenticateSSE,',
+  '"/events/dashboard", dashboardStreamIpLimiter, dashboardStreamPreAuthRouteLimiter, authenticateSSE, enforceTenantIsolation, dashboardStreamRouteLimiter, dashboardStreamActorLimiter, dashboardEvents',
   '"/events/notifications", notificationReadPreAuthRouteLimiter, authenticateSSE,',
   '"/notifications", notificationReadPreAuthRouteLimiter, authenticate,',
   '"/notifications/read-all", notificationMutationPreAuthRouteLimiter, authenticate, notificationMutationRouteLimiter,',
@@ -244,6 +245,20 @@ const server = createBackendApp().listen(0, '127.0.0.1', async () => {
     const postInstall = await fetch(url.replace('/maintenance/evidence', '/maintenance/postinstall'), {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'a'.repeat(64) }) });
     assert.strictEqual(postInstall.status, 401, 'post-install release evidence must require manufacturer authentication');
+
+    // Identical user agents cannot pool cookies. Invalid credentials still
+    // fail authentication and rotating them cannot evade the IP ceiling.
+    const stream = async (credential) => {
+      const result = await fetch(new URL('/api/events/dashboard', url), {
+        headers: { cookie: 'aq_access=' + credential, 'user-agent': 'shared-factory' },
+      });
+      await result.arrayBuffer();
+      return result.status;
+    };
+    for (let i = 0; i < 30; i++) assert.equal(await stream('invalid-a'), 401);
+    assert.equal(await stream('invalid-a'), 429);
+    for (let i = 0; i < 29; i++) assert.equal(await stream('other-' + i), 401);
+    assert.equal(await stream('another'), 429);
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally { server.close(); }
 });
