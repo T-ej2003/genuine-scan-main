@@ -225,7 +225,10 @@ const main = async () => {
 
     await seedActor({ id: "actor-main", mfaEnabled: true });
     await seedToken({ id: "token-main", userId: "actor-main", rawToken: "raw-main", mfaVerifiedAt: now });
+    const planning = async db => (await db.$queryRaw`SELECT current_setting('plan_cache_mode') AS mode`)[0].mode;
+    const initialMode = await planning(preauth);
     const successful = await rotateWithCapability("raw-main", "request-main", async ({ tx, token, tokenHashCandidates, now: checkedAt }) => {
+      assert.equal(await planning(tx), "force_generic_plan");
       const state = await loadRefreshSessionState(tx, {
         tokenId: token.id,
         tokenHashCandidates,
@@ -245,6 +248,7 @@ const main = async () => {
         mfaVerifiedAt: token.mfaVerifiedAt,
       };
     });
+    assert.equal(await planning(preauth), initialMode);
     assert.equal(successful.ok, true);
     assert.equal(successful.rotated, true);
     assert.equal(successful.value, "actor-main");
@@ -276,6 +280,7 @@ const main = async () => {
       }),
       /injected protected follow-on failure/
     );
+    assert.equal(await planning(preauth), initialMode);
     const [{ activeAfterFollowOnFailure, successorsAfterFollowOnFailure }] = await admin.$queryRaw`
       SELECT
         count(*) FILTER (WHERE id='token-follow-on-failure' AND revoked_at IS NULL)::int AS "activeAfterFollowOnFailure",
