@@ -202,7 +202,7 @@ BEGIN
      OR current_setting('app.user_id', true) IS DISTINCT FROM p_actor_user_id
      OR current_setting('app.request_id', true) IS DISTINCT FROM p_request_id
      OR current_setting('app.purpose', true) IS DISTINCT FROM p_purpose
-     OR v_assurance NOT IN ('mfa-verified','step-up-verified') THEN
+     OR v_assurance IS NULL OR v_assurance NOT IN ('password-verified','mfa-verified','step-up-verified') THEN
     RAISE EXCEPTION 'B01_INVITE_ACTOR_DENIED';
   END IF;
 
@@ -224,11 +224,13 @@ BEGIN
     AND token.user_id=v_actor.id
     AND token.revoked_at IS NULL
     AND token.expires_at>p_checked_at
-    AND token.mfa_verified_at IS NOT NULL
-    AND token.mfa_verified_at>p_checked_at-interval '30 minutes'
-    AND token.mfa_verified_at<=p_checked_at+interval '5 minutes'
+    AND ((v_actor.role='LICENSEE_ADMIN' AND v_assurance='password-verified') OR (
+      v_assurance IN ('mfa-verified','step-up-verified') AND v_actor.mfa_enabled
+      AND token.mfa_verified_at IS NOT NULL
+      AND token.mfa_verified_at>p_checked_at-interval '30 minutes'
+      AND token.mfa_verified_at<=p_checked_at+interval '5 minutes'))
   FOR SHARE;
-  IF NOT FOUND OR NOT v_actor.mfa_enabled THEN
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'B01_INVITE_ACTOR_DENIED';
   END IF;
 
@@ -320,7 +322,9 @@ DECLARE
 BEGIN
   SELECT * INTO STRICT v_session
   FROM app_auth.require_authenticated_session(p_capability,p_purpose,p_request_id);
-  IF v_session."userId"<>p_actor_user_id OR v_session."sessionId"<>p_actor_session_id THEN
+  IF v_session."userId"<>p_actor_user_id OR v_session."sessionId"<>p_actor_session_id
+     OR NOT coalesce(v_session.assurance='ADMIN_MFA' OR
+       (v_session.role='LICENSEE_ADMIN' AND v_session.assurance='PASSWORD'),false) THEN
     RAISE EXCEPTION 'B01_INVITE_SCOPE_DENIED';
   END IF;
   SELECT * INTO STRICT v_actor
@@ -332,7 +336,7 @@ BEGIN
      OR v_name ~ '[[:cntrl:]]'
      OR p_requested_role IS NULL OR p_requested_role NOT IN (
        'SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','ORG_ADMIN',
-       'MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'
+       'MANUFACTURER_ADMIN'
      )
      OR p_allow_existing_invited_user IS NULL OR p_require_existing_user IS NULL
      OR (v_email<>'' AND (length(v_email)>320 OR v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'))
@@ -390,7 +394,7 @@ BEGIN
   END IF;
 
   IF p_requested_manufacturer_id IS NOT NULL
-     AND (p_requested_role NOT IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+     AND (p_requested_role<>'MANUFACTURER_ADMIN'
        OR NOT p_allow_existing_invited_user) THEN
     RAISE EXCEPTION 'B01_INVITE_MANUFACTURER_DENIED';
   END IF;
@@ -450,7 +454,7 @@ BEGIN
     FROM b01_invite_wave.invite_user AS invite_user
     WHERE invite_user.id=p_requested_manufacturer_id
       AND invite_user.email=v_email
-      AND invite_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+      AND invite_user.role='MANUFACTURER_ADMIN'
       AND invite_user.status='ACTIVE' AND invite_user.active
       AND invite_user.disabled_at IS NULL AND invite_user.deleted_at IS NULL
     FOR UPDATE;
@@ -465,8 +469,8 @@ BEGIN
     IF FOUND THEN
       IF NOT p_allow_existing_invited_user THEN
         RAISE EXCEPTION 'B01_INVITE_ACCOUNT_EXISTS';
-      ELSIF v_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
-         AND p_requested_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+      ELSIF v_user.role='MANUFACTURER_ADMIN'
+         AND p_requested_role='MANUFACTURER_ADMIN'
          AND v_user.status='ACTIVE' AND v_user.active
          AND v_user.disabled_at IS NULL AND v_user.deleted_at IS NULL
          AND p_requested_licensee_id IS NOT NULL THEN
@@ -476,12 +480,10 @@ BEGIN
          OR v_user.password_hash IS NOT NULL
          OR (CASE
                WHEN v_user.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-               WHEN v_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
                ELSE v_user.role
              END) IS DISTINCT FROM
              (CASE
                WHEN p_requested_role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-               WHEN p_requested_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
                ELSE p_requested_role
              END)
          OR v_user.licensee_id IS DISTINCT FROM p_requested_licensee_id
@@ -507,7 +509,7 @@ BEGIN
   END IF;
 
   IF v_user.status='INVITED'
-     AND v_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+     AND v_user.role='MANUFACTURER_ADMIN' THEN
     INSERT INTO b01_invite_wave.manufacturer_link(
       manufacturer_id,licensee_id,is_primary,created_at,updated_at
     )
@@ -521,7 +523,7 @@ BEGIN
   END IF;
 
   IF v_user.status='ACTIVE'
-     AND v_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+     AND v_user.role='MANUFACTURER_ADMIN' THEN
     INSERT INTO b01_invite_wave.manufacturer_link(
       manufacturer_id,licensee_id,is_primary,created_at,updated_at
     )
@@ -558,11 +560,9 @@ BEGIN
     AND invite.licensee_id IS NOT DISTINCT FROM p_requested_licensee_id
     AND (CASE
       WHEN invite.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite.role
     END)=(CASE
       WHEN p_requested_role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN p_requested_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE p_requested_role
     END)
     AND invite.used_at IS NULL
@@ -579,11 +579,9 @@ BEGIN
     AND invite.licensee_id IS NOT DISTINCT FROM p_requested_licensee_id
     AND (CASE
       WHEN invite.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite.role
     END)=(CASE
       WHEN p_requested_role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN p_requested_role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE p_requested_role
     END)
     AND invite.used_at IS NULL;
@@ -639,7 +637,8 @@ RETURNS TABLE(
   "role" text,
   "expiresAt" timestamp without time zone,
   "licenseeName" text,
-  "requiresConnector" boolean
+  "requiresConnector" boolean,
+  "inviteId" text, "userId" text, "challengeId" text, "challengeCreatedAt" timestamp without time zone
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -667,15 +666,13 @@ BEGIN
     AND invite.used_at IS NULL AND invite.expires_at>p_checked_at
     AND invite.role IN (
       'SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','ORG_ADMIN',
-      'MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'
+      'MANUFACTURER_ADMIN'
     )
     AND (CASE
       WHEN invite_user.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite_user.role
     END)=(CASE
       WHEN invite.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite.role
     END)
     AND invite_user.password_hash IS NULL
@@ -697,7 +694,7 @@ BEGIN
     )
     AND (
       invite.manufacturer_id IS NULL OR (
-        invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+        invite.role='MANUFACTURER_ADMIN'
         AND invite.manufacturer_id=invite_user.id
       )
     )
@@ -707,7 +704,7 @@ BEGIN
 
   RETURN QUERY
   SELECT invite.email,invite.role,invite.expires_at,licensee.name,
-    invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+    invite.role='MANUFACTURER_ADMIN', invite.id, invite_user.id, NULL::text, NULL::timestamp
   FROM b01_invite_wave.invite AS invite
   JOIN b01_invite_wave.invite_user AS invite_user ON invite_user.email=invite.email
   LEFT JOIN b01_invite_wave.licensee AS licensee ON licensee.id=invite.licensee_id
@@ -716,15 +713,13 @@ BEGIN
     AND invite.used_at IS NULL AND invite.expires_at>p_checked_at
     AND invite.role IN (
       'SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','ORG_ADMIN',
-      'MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'
+      'MANUFACTURER_ADMIN'
     )
     AND (CASE
       WHEN invite_user.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite_user.role
     END)=(CASE
       WHEN invite.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite.role
     END)
     AND invite_user.password_hash IS NULL
@@ -746,7 +741,7 @@ BEGIN
     )
     AND (
       invite.manufacturer_id IS NULL OR (
-        invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+        invite.role='MANUFACTURER_ADMIN'
         AND invite.manufacturer_id=invite_user.id
       )
     )
@@ -755,6 +750,20 @@ BEGIN
 END
 $fn$;
 
+
+CREATE TABLE b01_invite_wave.activation_challenge (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES b01_invite_wave.invite_user(id),
+  invite_id text UNIQUE NOT NULL REFERENCES b01_invite_wave.invite(id),
+  verifier text NOT NULL,
+  expires_at timestamp NOT NULL
+);
+ALTER TABLE b01_invite_wave.activation_challenge ENABLE ROW LEVEL SECURITY;
+ALTER TABLE b01_invite_wave.activation_challenge FORCE ROW LEVEL SECURITY;
+GRANT INSERT (id,user_id,invite_id,verifier,expires_at) ON b01_invite_wave.activation_challenge TO mscqr_dev_rls_function_owner;
+CREATE POLICY issue_challenge ON b01_invite_wave.activation_challenge FOR INSERT
+  TO mscqr_dev_rls_function_owner WITH CHECK (session_user='mscqr_dev_rls_b01_preauth');
+
 CREATE OR REPLACE FUNCTION app_auth.consume_invitation_token(
   p_token_hashes text[],
   p_password_hash text,
@@ -762,7 +771,8 @@ CREATE OR REPLACE FUNCTION app_auth.consume_invitation_token(
   p_consumed_at timestamp without time zone,
   p_request_id text,
   p_ip_hash text,
-  p_user_agent text
+  p_user_agent text,
+  p_challenge_id text, p_verifier text, p_expires_at timestamp without time zone
 )
 RETURNS TABLE(
   "inviteId" text,
@@ -772,7 +782,8 @@ RETURNS TABLE(
   "role" text,
   "licenseeId" text,
   "orgId" text,
-  "status" text
+  "status" text,
+  "challengeId" text, "challengeExpiresAt" timestamp without time zone
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -788,6 +799,9 @@ DECLARE
 BEGIN
   IF session_user<>'mscqr_dev_rls_b01_preauth'
      OR p_consumed_at IS NULL
+     OR coalesce(p_challenge_id,'') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     OR coalesce(p_verifier,'') !~ '^[0-9a-f]{12}:[0-9a-f]{64}$'
+     OR p_expires_at IS NULL OR p_expires_at<>p_consumed_at+interval '10 minutes'
      OR abs(extract(epoch FROM (p_consumed_at-(clock_timestamp() AT TIME ZONE 'UTC'))))>300
      OR coalesce(array_length(p_token_hashes,1),0) NOT BETWEEN 1 AND 3
      OR EXISTS (SELECT 1 FROM unnest(p_token_hashes) AS candidate(hash) WHERE hash IS NULL OR hash !~ '^([0-9a-f]{12}:)?[0-9a-f]{64}$')
@@ -821,15 +835,13 @@ BEGIN
   WHERE invite_user.email=v_invite.email
     AND v_invite.role IN (
       'SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','ORG_ADMIN',
-      'MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'
+      'MANUFACTURER_ADMIN'
     )
     AND (CASE
       WHEN invite_user.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN invite_user.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE invite_user.role
     END)=(CASE
       WHEN v_invite.role IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN'
-      WHEN v_invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER'
       ELSE v_invite.role
     END)
     AND invite_user.password_hash IS NULL
@@ -848,7 +860,7 @@ BEGIN
     )
     AND (
       v_invite.manufacturer_id IS NULL OR (
-        v_invite.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+        v_invite.role='MANUFACTURER_ADMIN'
         AND v_invite.manufacturer_id=invite_user.id
       )
     )
@@ -870,10 +882,10 @@ BEGIN
   ) THEN RETURN; END IF;
 
   UPDATE b01_invite_wave.invite_user AS invite_user
-  SET password_hash=p_password_hash,name=coalesce(v_name,invite_user.name),status='ACTIVE',
-      email_verified_at=p_consumed_at,failed_login_attempts=0,locked_until=NULL,updated_at=p_consumed_at
+  SET password_hash=p_password_hash,name=coalesce(v_name,invite_user.name),
+      failed_login_attempts=0,locked_until=NULL,updated_at=p_consumed_at
   WHERE invite_user.id=v_user.id AND invite_user.status='INVITED'
-    AND invite_user.password_hash IS NULL AND invite_user.active
+    AND invite_user.password_hash IS NULL AND invite_user.email_verified_at IS NULL AND invite_user.active
     AND invite_user.disabled_at IS NULL AND invite_user.deleted_at IS NULL;
   GET DIAGNOSTICS v_updated=ROW_COUNT;
   IF v_updated<>1 THEN RETURN; END IF;
@@ -884,12 +896,15 @@ BEGIN
   GET DIAGNOSTICS v_updated=ROW_COUNT;
   IF v_updated<>1 THEN RAISE EXCEPTION 'B01_INVITE_CONSUME_LOST'; END IF;
 
+  INSERT INTO b01_invite_wave.activation_challenge(id,user_id,invite_id,verifier,expires_at)
+  VALUES (p_challenge_id,v_user.id,v_invite.id,p_verifier,p_expires_at);
+
   INSERT INTO b01_invite_wave.audit_outbox(
     payload,status,attempts,next_attempt_at,created_at,updated_at
   ) VALUES (
     jsonb_build_object(
       'userId',v_user.id,'orgId',v_user.organization_id,'licenseeId',v_invite.licensee_id,
-      'action','AUTH_INVITE_ACCEPTED','entityType','Invite','entityId',v_invite.id,
+      'action','AUTH_INVITE_PASSWORD_SET','entityType','Invite','entityId',v_invite.id,
       'requestId',p_request_id,'details',jsonb_build_object(
         'targetUserId',v_user.id,'email',v_user.email,'role',v_user.role
       ),'ipHash',p_ip_hash,'userAgent',p_user_agent
@@ -899,7 +914,7 @@ BEGIN
   SELECT invite_user.* INTO STRICT v_user
   FROM b01_invite_wave.invite_user AS invite_user WHERE invite_user.id=v_user.id;
   RETURN QUERY SELECT v_invite.id,v_user.id,v_user.email,v_user.name,v_user.role,
-    v_user.licensee_id,v_user.organization_id,v_user.status;
+    v_user.licensee_id,v_user.organization_id,v_user.status,p_challenge_id,p_expires_at;
 END
 $fn$;
 
@@ -912,7 +927,7 @@ ALTER FUNCTION app_rls.prepare_invitation(
 ALTER FUNCTION app_auth.lookup_invitation_token(text[],timestamp without time zone)
   OWNER TO mscqr_dev_rls_function_owner;
 ALTER FUNCTION app_auth.consume_invitation_token(
-  text[],text,text,timestamp without time zone,text,text,text
+  text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone
 ) OWNER TO mscqr_dev_rls_function_owner;
 
 REVOKE ALL ON FUNCTION b01_invite_wave.require_actor(text,text,text,text,timestamp without time zone) FROM PUBLIC;
@@ -922,7 +937,7 @@ REVOKE ALL ON FUNCTION app_rls.prepare_invitation(
 ) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_auth.lookup_invitation_token(text[],timestamp without time zone) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app_auth.consume_invitation_token(
-  text[],text,text,timestamp without time zone,text,text,text
+  text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone
 ) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION app_rls.prepare_invitation(
@@ -932,5 +947,5 @@ GRANT EXECUTE ON FUNCTION app_rls.prepare_invitation(
 GRANT EXECUTE ON FUNCTION app_auth.lookup_invitation_token(text[],timestamp without time zone)
   TO mscqr_dev_rls_b01_preauth;
 GRANT EXECUTE ON FUNCTION app_auth.consume_invitation_token(
-  text[],text,text,timestamp without time zone,text,text,text
+  text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone
 ) TO mscqr_dev_rls_b01_preauth;

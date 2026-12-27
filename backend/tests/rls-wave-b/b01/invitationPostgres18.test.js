@@ -80,6 +80,7 @@ const main = async () => {
   process.env.PREAUTH_DATABASE_URL = roleUrl(adminUrl, "mscqr_dev_rls_b01_preauth");
   process.env.AUTHENTICATED_APP_DATABASE_URL = roleUrl(adminUrl, "mscqr_dev_rls_b01_app");
   process.env.EMAIL_DISABLED = "true";
+  process.env.WEB_APP_BASE_URL = "https://invite.example.test";
   process.env.MSCQR_FULL_RLS_REDUCED_SURFACE_ENABLED = "false";
   process.env.MSCQR_RLS_B03_WORKER_BOUNDARIES_ENABLED = "true";
 
@@ -257,7 +258,8 @@ const main = async () => {
     client = preauth,
   }) => client.$queryRawUnsafe(
     `SELECT * FROM app_auth.consume_invitation_token(
-      $1::text[],$2::text,$3::text,$4::timestamp without time zone,$5::text,$6::text,$7::text
+      $1::text[],$2::text,$3::text,$4::timestamp without time zone,$5::text,$6::text,$7::text,
+      $8::text,$9::text,$10::timestamp without time zone
     )`,
     hashes,
     passwordHash,
@@ -265,7 +267,10 @@ const main = async () => {
     consumedAt,
     requestId,
     ipHash,
-    userAgent
+    userAgent,
+    require("node:crypto").randomUUID(),
+    "a".repeat(12) + ":" + "d".repeat(64),
+    new Date(consumedAt.getTime() + 600000)
   );
 
   let server;
@@ -317,6 +322,7 @@ const main = async () => {
       id: ids.licenseeActor,
       sessionId: ids.licenseeSession,
       role: "LICENSEE_ADMIN",
+      mfaVerifiedAt: null,
       licenseeId: ids.licenseeOne,
       organizationId: ids.organizationOne,
     });
@@ -346,9 +352,7 @@ const main = async () => {
     await seedActor({
       id: ids.weakActor,
       sessionId: ids.weakSession,
-      role: "LICENSEE_ADMIN",
-      licenseeId: ids.licenseeOne,
-      organizationId: ids.organizationOne,
+      role: "PLATFORM_SUPER_ADMIN",
       mfaEnabled: false,
       mfaVerifiedAt: null,
     });
@@ -392,6 +396,7 @@ const main = async () => {
       id: ids.licenseeActor,
       sessionId: ids.licenseeSession,
       role: "LICENSEE_ADMIN",
+      mfaVerifiedAt: null,
       licenseeId: ids.licenseeOne,
       organizationId: ids.organizationOne,
     });
@@ -411,7 +416,10 @@ const main = async () => {
     assert.equal(platformCreate.status, 201, JSON.stringify(platformCreate.body));
     assert.equal(platformCreate.body.success, true);
     assert.equal(platformCreate.body.data.created, true);
-    const platformRawToken = new URL(platformCreate.body.data.inviteLink).searchParams.get("token");
+    const activation = new URL(platformCreate.body.data.inviteLink);
+    assert.equal(activation.origin, process.env.WEB_APP_BASE_URL);
+    assert.equal(activation.pathname, "/accept-invite");
+    const platformRawToken = activation.searchParams.get("token");
     assert(platformRawToken);
 
     const preview = await routeRequest({
@@ -421,6 +429,8 @@ const main = async () => {
     });
     assert.equal(preview.status, 200);
     assert.deepEqual(Object.keys(preview.body.data).sort(), [
+      "challengeCreatedAt",
+      "challengeId",
       "email",
       "expiresAt",
       "licenseeName",
@@ -501,7 +511,10 @@ const main = async () => {
     assert.equal(resend.status, 200, JSON.stringify(resend.body));
     assert.equal(resend.body.success, true);
     assert.equal(resend.body.data.created, true);
-    const resendRawToken = new URL(resend.body.data.inviteLink).searchParams.get("token");
+    const resendUrl = new URL(resend.body.data.inviteLink);
+    assert.equal(resendUrl.origin, activation.origin);
+    assert.equal(resendUrl.pathname, activation.pathname);
+    const resendRawToken = resendUrl.searchParams.get("token");
     assert(resendRawToken);
     const acceptedResend = await acceptInvite({
       rawToken: resendRawToken,
@@ -511,8 +524,19 @@ const main = async () => {
       ipHash: "a".repeat(64),
       userAgent: "invitation-service-proof",
     });
-    assert.equal(acceptedResend.role, "LICENSEE_ADMIN");
-    assert.equal(acceptedResend.status, "ACTIVE");
+    const assertPendingOtp = async (result, email, role) => {
+      assert.deepEqual(Object.keys(result).sort(), ["challengeId", "delivered", "expiresAt"]);
+      const rows = await admin.$queryRaw`
+        SELECT u.role, u.status, u.email_verified_at, c.expires_at
+        FROM b01_invite_wave.activation_challenge c
+        JOIN b01_invite_wave.invite_user u ON u.id=c.user_id
+        JOIN b01_invite_wave.invite i ON i.id=c.invite_id AND i.accepted_by_user_id=u.id
+        WHERE c.id=${result.challengeId} AND u.email=${email} AND i.email=u.email
+          AND i.used_at IS NOT NULL AND u.password_hash IS NOT NULL
+      `;
+      assert.deepEqual(rows, [{ role, status: "INVITED", email_verified_at: null, expires_at: result.expiresAt }]);
+    };
+    await assertPendingOtp(acceptedResend, "resend-admin@example.test", "LICENSEE_ADMIN");
     const [{ resendAuditCount }] = await admin.$queryRaw`
       SELECT count(*)::int AS "resendAuditCount"
       FROM b01_invite_wave.audit_outbox
@@ -541,8 +565,8 @@ const main = async () => {
         id: actorId,
         sessionId,
         role,
-        licenseeId: ids.licenseeOne,
-        organizationId: ids.organizationOne,
+        licenseeId: role === "PLATFORM_SUPER_ADMIN" ? null : ids.licenseeOne,
+        organizationId: role === "PLATFORM_SUPER_ADMIN" ? null : ids.organizationOne,
         mfaVerifiedAt,
       });
       const result = await routeRequest({
@@ -590,7 +614,7 @@ const main = async () => {
     await deniedRoute({
       actorId: ids.weakActor,
       sessionId: ids.weakSession,
-      role: "LICENSEE_ADMIN",
+      role: "PLATFORM_SUPER_ADMIN",
       expectedStatus: 428,
       requestId: "deny-wrong-assurance",
       mfaVerifiedAt: null,
@@ -760,17 +784,7 @@ const main = async () => {
       ipHash: "e".repeat(64),
       userAgent: "invitation-service-proof",
     });
-    assert.deepEqual(Object.keys(accepted).sort(), [
-      "email",
-      "id",
-      "inviteId",
-      "licenseeId",
-      "name",
-      "orgId",
-      "role",
-      "status",
-    ]);
-    assert.equal(accepted.status, "ACTIVE");
+    await assertPendingOtp(accepted, "platform-created@example.test", "LICENSEE_ADMIN");
     await reject(
       () => acceptInvite({
         rawToken: platformRawToken,
@@ -793,7 +807,15 @@ const main = async () => {
     ]);
     assert.deepEqual(consumeResults.map((rows) => rows.length).sort(), [0, 1]);
     const winner = consumeResults.find((rows) => rows.length)[0];
+    assert.equal(winner.status, "INVITED");
+    const [{ challenges }] = await admin.$queryRaw`
+      SELECT count(*)::int AS challenges FROM b01_invite_wave.activation_challenge
+      WHERE invite_id=${winner.inviteId} AND user_id=${winner.id}
+    `;
+    assert.equal(challenges, 1);
     assert.deepEqual(Object.keys(winner).sort(), [
+      "challengeExpiresAt",
+      "challengeId",
       "email",
       "id",
       "inviteId",
@@ -804,6 +826,32 @@ const main = async () => {
       "status",
     ]);
     assert.equal((await consume({ hashes: consumeHashes, passwordHash, requestId: "consume-replay" })).length, 0);
+
+    const manufacturerUrl = new URL(tenantCreate.body.data.inviteLink);
+    assert.equal(manufacturerUrl.origin, activation.origin);
+    assert.equal(manufacturerUrl.pathname, activation.pathname);
+    const rawToken = manufacturerUrl.searchParams.get("token");
+    assert(rawToken);
+    const hashes = buildTokenHashCandidates(rawToken);
+    const [binding] = await lookup(hashes);
+    assert.equal(binding.role, "MANUFACTURER_ADMIN");
+    for (const [account, role] of [[ids.platformActor, binding.role], [binding.userId, "MANUFACTURER_USER"]]) {
+      await admin.$executeRaw`
+        UPDATE b01_invite_wave.invite SET manufacturer_id=${account}, role=${role}
+        WHERE id=${binding.inviteId}
+      `;
+      assert.equal((await lookup(hashes)).length, 0);
+      assert.equal((await consume({ hashes, passwordHash, requestId: "wrong-binding" })).length, 0);
+    }
+    await admin.$executeRaw`
+      UPDATE b01_invite_wave.invite SET manufacturer_id=${binding.userId}, role=${binding.role}
+      WHERE id=${binding.inviteId}
+    `;
+    const manufacturer = await acceptInvite({
+      rawToken, password: "Correct-Horse-Battery-9", requestId: "manufacturer-password",
+      ipHash: "e".repeat(64), userAgent: "invitation-service-proof",
+    });
+    await assertPendingOtp(manufacturer, "tenant-manufacturer@example.test", "MANUFACTURER_ADMIN");
 
     const expiredRaw = "expired-invitation-token";
     const expiredPrepared = await prepare(
@@ -1057,7 +1105,7 @@ const main = async () => {
       ORDER BY signature
     `;
     assert.deepEqual(appFunctionSignatures.map((row) => row.signature), [
-      "app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text)",
+      "app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone)",
       "app_auth.lookup_invitation_token(text[],timestamp without time zone)",
       "app_rls.prepare_invitation(text,text,text,text,text,text,text,text,text,text,boolean,boolean,text,timestamp without time zone,timestamp without time zone,text,text)",
     ]);
@@ -1070,7 +1118,7 @@ const main = async () => {
       WHERE procedure.oid IN (
         'app_rls.prepare_invitation(text,text,text,text,text,text,text,text,text,text,boolean,boolean,text,timestamp without time zone,timestamp without time zone,text,text)'::regprocedure,
         'app_auth.lookup_invitation_token(text[],timestamp without time zone)'::regprocedure,
-        'app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text)'::regprocedure,
+        'app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone)'::regprocedure,
         'b01_invite_wave.require_actor(text,text,text,text,timestamp without time zone)'::regprocedure
       )
       ORDER BY signature
@@ -1093,8 +1141,8 @@ const main = async () => {
         has_function_privilege('mscqr_dev_rls_b01_preauth','app_rls.prepare_invitation(text,text,text,text,text,text,text,text,text,text,boolean,boolean,text,timestamp without time zone,timestamp without time zone,text,text)','EXECUTE') AS "preauthPrepare",
         has_function_privilege('mscqr_dev_rls_b01_preauth','app_auth.lookup_invitation_token(text[],timestamp without time zone)','EXECUTE') AS "preauthLookup",
         has_function_privilege('mscqr_dev_rls_b01_app','app_auth.lookup_invitation_token(text[],timestamp without time zone)','EXECUTE') AS "appLookup",
-        has_function_privilege('mscqr_dev_rls_b01_preauth','app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text)','EXECUTE') AS "preauthConsume",
-        has_function_privilege('mscqr_dev_rls_b01_app','app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text)','EXECUTE') AS "appConsume"
+        has_function_privilege('mscqr_dev_rls_b01_preauth','app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone)','EXECUTE') AS "preauthConsume",
+        has_function_privilege('mscqr_dev_rls_b01_app','app_auth.consume_invitation_token(text[],text,text,timestamp without time zone,text,text,text,text,text,timestamp without time zone)','EXECUTE') AS "appConsume"
     `;
     assert.deepEqual(privileges, {
       appPrepare: true,
@@ -1113,6 +1161,7 @@ const main = async () => {
       ORDER BY table_name,privilege_type
     `;
     assert.deepEqual(columnPrivilegeGroups, [
+      { tableName: "activation_challenge", privilege: "INSERT", columns: "expires_at,id,invite_id,user_id,verifier" },
       { tableName: "audit_outbox", privilege: "INSERT", columns: "attempts,created_at,flushed_audit_log_id,id,last_error,next_attempt_at,payload,status,updated_at" },
       { tableName: "audit_outbox", privilege: "SELECT", columns: "payload" },
       { tableName: "invite", privilege: "INSERT", columns: "created_at,created_by_user_id,email,expires_at,id,licensee_id,manufacturer_id,organization_id,role,token_hash" },
@@ -1134,18 +1183,18 @@ const main = async () => {
       WHERE relnamespace='b01_invite_wave'::regnamespace AND relkind IN ('r','p')
       ORDER BY relname
     `;
-    assert.equal(forcedTables.length, 6);
+    assert.equal(forcedTables.length, 7);
     assert(forcedTables.every((row) => row.rls && row.forced));
 
-    const [{ createAudits, acceptanceAudits, liveInvites }] = await admin.$queryRaw`
+    const [{ createAudits, passwordAudits, liveInvites }] = await admin.$queryRaw`
       SELECT
         count(*) FILTER (WHERE payload->>'action'='AUTH_INVITE_CREATED')::int AS "createAudits",
-        count(*) FILTER (WHERE payload->>'action'='AUTH_INVITE_ACCEPTED')::int AS "acceptanceAudits",
+        count(*) FILTER (WHERE payload->>'action'='AUTH_INVITE_PASSWORD_SET')::int AS "passwordAudits",
         (SELECT count(*) FROM b01_invite_wave.invite WHERE used_at IS NULL)::int AS "liveInvites"
       FROM b01_invite_wave.audit_outbox
     `;
     assert(createAudits > 0);
-    assert(acceptanceAudits >= 2);
+    assert(passwordAudits >= 2);
     assert(liveInvites > 0);
 
     console.log(JSON.stringify({
@@ -1154,7 +1203,7 @@ const main = async () => {
       databaseName,
       postgresMajor: 18,
       registeredHttpRootsExercised: 3,
-      serviceActivationExercised: true,
+      servicePasswordAndOtpChallengeExercised: true,
       platformCreateAndResend: true,
       sameTenantCreate: true,
       concurrentSingleActiveInvite: true,
