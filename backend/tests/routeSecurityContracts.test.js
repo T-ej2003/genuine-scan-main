@@ -60,7 +60,7 @@ assert(
   "audit CSV export must require the approved platform-admin MFA ceiling before tenant isolation"
 );
 assert(
-  auditRoutesSource.includes('"/logs", auditLogsReadPreAuthRouteLimiter, authenticate, requireAuditViewer, requireRecentAdminMfa, enforceTenantIsolation,'),
+  auditRoutesSource.includes('"/logs", auditReadIpLimiter, auditLogsReadPreAuthRouteLimiter, authenticate, requireAuditViewer, requireRecentAdminMfa, enforceTenantIsolation,'),
   "audit log reads must require the approved MFA ceiling before tenant isolation"
 );
 assert(
@@ -113,7 +113,9 @@ assert(authRoutesSource.includes('router.get("/auth/mfa/status", sessionReadIpLi
 assert(authRoutesSource.includes("const secureSessionPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth secure-session limiter");
 assert(authRoutesSource.includes("const mfaPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth MFA limiter");
 assert(authRoutesSource.includes("const adminInvitePreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth invite limiter");
-for (const scope of ["realtime.dashboard-stream", "realtime.notifications-read", "printer-agent.events"]) {
+assert(auditRoutesSource.includes('buildPublicActorRateLimitKey(req, "audit.logs-read:pre-auth", browserCredential)'),
+  "audit read admission must separate cookie sessions on shared networks");
+for (const scope of ["realtime.dashboard-read", "realtime.dashboard-stream", "realtime.notifications-read", "printer-agent.events"]) {
   assert(realtimeRoutesSource.includes(`buildPublicActorRateLimitKey(req, "${scope}:pre-auth", browserCredential)`),
     `${scope} must separate cookie sessions sharing a browser version`);
 }
@@ -161,8 +163,8 @@ assert.strictEqual(
 assert(!authSecurityControllerSource.includes("console.error"), "auth security controllers must not serialize raw WebAuthn errors");
 
 [
-  '"/dashboard/stats", dashboardReadPreAuthRouteLimiter, authenticate,',
-  '"/dashboard/attention-queue", dashboardReadPreAuthRouteLimiter, authenticate,',
+  '"/dashboard/stats", dashboardReadIpLimiter, dashboardReadPreAuthRouteLimiter, authenticate,',
+  '"/dashboard/attention-queue", dashboardReadIpLimiter, dashboardReadPreAuthRouteLimiter, authenticate,',
   '"/events/dashboard", dashboardStreamIpLimiter, dashboardStreamPreAuthRouteLimiter, authenticateSSE, enforceTenantIsolation, dashboardStreamRouteLimiter, dashboardStreamActorLimiter, dashboardEvents',
   '"/events/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticateSSE,',
   '"/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticate,',
@@ -185,7 +187,7 @@ assert(!authSecurityControllerSource.includes("console.error"), "auth security c
 });
 
 [
-  '"/logs", auditLogsReadPreAuthRouteLimiter, authenticate,',
+  '"/logs", auditReadIpLimiter, auditLogsReadPreAuthRouteLimiter, authenticate,',
   '"/logs/export", auditLogsExportPreAuthRouteLimiter, authenticate,',
   '"/stream", auditStreamPreAuthRouteLimiter, authenticateSSE, requireAuditViewer, requireRecentAdminMfa,',
   '"/fraud-reports", auditFraudReportsReadPreAuthRouteLimiter, authenticate,',

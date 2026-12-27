@@ -44,7 +44,7 @@ const dashboardReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "realtime.dashboard-read:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "realtime.dashboard-read:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("realtime.dashboard-read:pre-auth", "Too many dashboard refreshes. Please wait before retrying."),
 });
 
@@ -275,21 +275,21 @@ export const createRealtimeReadRoutes = () => {
 
   router.get(
     "/dashboard/stats",
+    dashboardReadIpLimiter,
     dashboardReadPreAuthRouteLimiter,
     authenticate,
     enforceTenantIsolation,
     dashboardReadRouteLimiter,
-    dashboardReadIpLimiter,
     dashboardReadActorLimiter,
     getDashboardStats
   );
   router.get(
     "/dashboard/attention-queue",
+    dashboardReadIpLimiter,
     dashboardReadPreAuthRouteLimiter,
     authenticate,
     enforceTenantIsolation,
     dashboardReadRouteLimiter,
-    dashboardReadIpLimiter,
     dashboardReadActorLimiter,
     getDashboardAttentionQueue
   );

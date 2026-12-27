@@ -336,6 +336,31 @@ verifySessionMutationApp.post("/verify/session/abc/intake", verifySessionMutatio
     description: "audit read route family",
   });
 
+  await assertAllowedFor({
+    app: auditReadApp,
+    path: "/audit/logs",
+    method: "GET",
+    headers: { cookie: "aq_access=independent-audit-reader" },
+    count: 1,
+    description: "cookie reader after the anonymous audit budget is exhausted",
+  });
+
+  const shared = express();
+  shared.use(require("../dist/routes/auditRoutes").createAuditReadRoutes());
+  shared.use(require("../dist/routes/modules/realtimeRoutes").createRealtimeReadRoutes());
+  const readServer = await startServer(shared);
+  try {
+    for (const [route, limit] of [["/logs", 60], ["/dashboard/stats", 120]]) {
+      for (let i = 0; i <= limit; i++) {
+        const response = await fetch(readServer.baseUrl + route, { headers: { cookie: "aq_access=invalid-" + i } });
+        await response.arrayBuffer();
+        assert.equal(response.status, i < limit ? 401 : 429, route + " must reject invalid cookies and cap IP churn at " + limit);
+      }
+    }
+  } finally {
+    await stopServer(readServer.server);
+  }
+
   await assertRateLimitAfter({
     app: auditExportApp,
     path: "/audit/logs/export",
