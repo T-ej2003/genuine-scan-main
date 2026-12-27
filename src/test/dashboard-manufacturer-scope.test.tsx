@@ -82,6 +82,7 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     vi.mocked(apiClient.getDashboardStats).mockResolvedValue({
       success: true,
       data: {
+        scansToday: 3,
         totalQRCodes: 80,
         activeLicensees: 2,
         manufacturers: 1,
@@ -108,16 +109,16 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     );
 
     await waitFor(() => {
-      expect(vi.mocked(apiClient.getDashboardStats)).toHaveBeenCalledWith(undefined);
+      expect(vi.mocked(apiClient.getDashboardStats)).toHaveBeenCalledWith(undefined, "overview");
       expect(vi.mocked(apiClient.getQRStats)).not.toHaveBeenCalled();
     });
 
     await waitFor(() => expect(vi.mocked(apiClient.getAuditLogs)).toHaveBeenCalledWith({
-      limit: 5, licenseeId: "lic-1", purpose: "dashboard-personal-activity",
+      view: "recent", limit: 5, licenseeId: "lic-1", purpose: "dashboard-personal-activity",
     }));
     expect(apiClient.getAuditLogs).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Linked brands")).toBeInTheDocument();
-    expect(vi.mocked(apiClient.getDashboardStats)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(apiClient.getDashboardStats)).toHaveBeenCalledTimes(2);
     expect(vi.mocked(apiClient.getQRStats)).not.toHaveBeenCalled();
     expect(screen.getByText("Brand workspaces you can print for")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Allocated QR labels/ })).toHaveTextContent("80");
@@ -126,11 +127,11 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     expect(screen.queryByText(/waiting for allocation/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Allocated QR labels/ }));
     expect(mockNavigate).toHaveBeenCalledWith("/batches");
-    fireEvent.click(screen.getByRole("button", { name: /Labels printed.*View print history/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Printed status.*View print history/ }));
     expect(mockNavigate).toHaveBeenCalledWith("/audit-history");
     const scansCard = screen.getByText("Scans today").closest('[data-testid="dashboard-kpi-card"]');
     expect(scansCard).toHaveTextContent("3");
-    expect(scansCard).toHaveTextContent("Customer scans recorded today");
+    expect(scansCard).toHaveTextContent("Scan events recorded today");
 
     fireEvent.click(screen.getByText("Open scope details"));
 
@@ -139,13 +140,13 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     expect(screen.getByText("Bravo Health")).toBeInTheDocument();
   });
 
-  it("waits for the initial overview before opening the live stream or loading activity", async () => {
+  it("registers the live stream before inventory and waits for inventory before activity", async () => {
     type StatsResponse = Awaited<ReturnType<typeof apiClient.getDashboardStats>>;
     let resolveStats!: (value: StatsResponse) => void;
-    vi.mocked(apiClient.getDashboardStats).mockReturnValueOnce(new Promise((resolve) => { resolveStats = resolve; }));
+    vi.mocked(apiClient.getDashboardStats).mockResolvedValueOnce({ success: true, data: { scansToday: 3 } }).mockReturnValueOnce(new Promise((resolve) => { resolveStats = resolve; }));
     renderWithQueryClient(<MemoryRouter><Dashboard /></MemoryRouter>);
     await waitFor(() => expect(apiClient.getDashboardStats).toHaveBeenCalled());
-    expect(apiClient.streamDashboardEvents).not.toHaveBeenCalled();
+    expect(apiClient.streamDashboardEvents).toHaveBeenCalledTimes(1);
     expect(apiClient.getAuditLogs).not.toHaveBeenCalled();
     resolveStats({ success: true, data: { totalQRCodes: 0, qrStats: { total: 0 } } });
     await waitFor(() => expect(apiClient.streamDashboardEvents).toHaveBeenCalledTimes(1));
@@ -168,14 +169,19 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     let onEvent: Parameters<typeof apiClient.streamDashboardEvents>[0] | undefined;
     vi.mocked(apiClient.streamDashboardEvents).mockImplementation((callback) => {
       onEvent = callback;
+      callback({ type: "ready" });
       return () => undefined;
     });
     renderWithQueryClient(<MemoryRouter><Dashboard /></MemoryRouter>);
     const card = () => screen.getByRole("button", { name: /Allocated QR labels/ });
     await waitFor(() => expect(card()).toHaveTextContent("80"));
+    vi.mocked(apiClient.getDashboardStats).mockResolvedValue({
+      success: true, data: { totalQRCodes: 79, qrStats: { total: 79, allocated: 73, printed: 6 } },
+    });
+    act(() => onEvent?.({ type: "summary.refresh", payload: { reason: "print_job" } }));
     act(() => onEvent?.({ type: "snapshot", payload: {
-      summary: { totalQRCodes: 79 },
-      qrStats: { total: 79, allocated: 73, printed: 6 },
+      summary: { totalQRCodes: 17 },
+      qrStats: { total: 17 },
     } }));
     await waitFor(() => expect(card()).toHaveTextContent("79"));
     expect(screen.getByRole("button", { name: "All (79)" })).toBeInTheDocument();
@@ -212,6 +218,7 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     let onEvent: Parameters<typeof apiClient.streamDashboardEvents>[0] | undefined;
     vi.mocked(apiClient.streamDashboardEvents).mockImplementation((callback) => {
       onEvent = callback;
+      callback({ type: "ready" });
       return () => undefined;
     });
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
@@ -239,7 +246,7 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
 
       expect(apiClient.getAuditLogs).toHaveBeenCalledTimes(2);
       expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({
-        limit: 5, licenseeId: "lic-1", purpose: "dashboard-personal-activity",
+        view: "recent", limit: 5, licenseeId: "lic-1", purpose: "dashboard-personal-activity",
       });
       for (const key of ["batches", "printing"]) {
         expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === key)).toHaveLength(1);
@@ -257,12 +264,13 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     let onEvent: Parameters<typeof apiClient.streamDashboardEvents>[0] | undefined;
     vi.mocked(apiClient.streamDashboardEvents).mockImplementation((callback) => {
       onEvent = callback;
+      callback({ type: "ready" });
       return () => undefined;
     });
     renderWithQueryClient(<MemoryRouter><Dashboard /></MemoryRouter>);
     await waitFor(() => expect(onEvent).toBeDefined());
     act(() => onEvent?.({ type: "summary.refresh", payload: { reason: "print_job" } }));
-    await waitFor(() => expect(apiClient.getDashboardStats).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(apiClient.getDashboardStats).toHaveBeenCalledTimes(4));
     expect(apiClient.getAuditLogs).not.toHaveBeenCalled();
   });
 
@@ -270,6 +278,7 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     let onEvent: Parameters<typeof apiClient.streamDashboardEvents>[0] | undefined;
     vi.mocked(apiClient.streamDashboardEvents).mockImplementation((callback) => {
       onEvent = callback;
+      callback({ type: "ready" });
       return () => undefined;
     });
     renderWithQueryClient(<MemoryRouter><Dashboard /></MemoryRouter>);
@@ -284,6 +293,6 @@ describe("Dashboard manufacturer multi-licensee scope", () => {
     });
     act(() => onEvent?.({ type: "summary.refresh", payload: { reason: "personal_activity" } }));
     expect(await screen.findByText("Print confirmed")).toBeInTheDocument();
-    expect(apiClient.getDashboardStats).toHaveBeenCalledTimes(1);
+    expect(apiClient.getDashboardStats).toHaveBeenCalledTimes(2);
   });
 });

@@ -877,6 +877,7 @@ export const getStats = async (req: AuthRequest, res: Response) => {
     }
 
     const stats = await readQrStatsBoundary<{ total: number; byStatus: Record<string, number>; scansToday?: number }>({
+      inventoryOnly: role === "LICENSEE_ADMIN" && req.query.view === "overview",
       capability: String(req.databaseSessionCapability || ""), requestId: qrRequestId(req),
       licenseeId: (req.query.licenseeId as string | undefined) || (role === "LICENSEE_ADMIN" ? req.user.licenseeId : null) || null,
     });

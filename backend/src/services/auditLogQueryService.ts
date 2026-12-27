@@ -11,6 +11,7 @@ export type AuditLogQueryFilters = {
   limit: number;
   offset: number;
   cursor?: string;
+  view?: "recent";
   entityType?: string;
   entityId?: string;
   entityIds?: string[];
@@ -168,7 +169,7 @@ export const queryAuditLogs = async (
       take: filters.limit,
       skip: filters.cursor ? 0 : filters.offset,
     }),
-    filters.cursor ? Promise.resolve<number | null>(null) : tx.auditLog.count({ where }),
+    filters.cursor || (filters.view === "recent" && filters.limit === 5 && !filters.offset) ? Promise.resolve<number | null>(null) : tx.auditLog.count({ where }),
   ]);
   const platformDetails = boundary.isPlatformAdmin && logs.length
     ? await tx.$queryRaw<Array<{ id: string; ipAddress: string | null; userAgent: string | null; userId: string | null; userName: string | null }>>`

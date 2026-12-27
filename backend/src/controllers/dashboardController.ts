@@ -11,11 +11,19 @@ export const getDashboardStats = async (req: AuthRequest, res: Response) => {
     if (!req.user?.role || !req.user?.userId) {
       return res.status(401).json({ success: false, error: "Not authenticated" });
     }
+    if (req.query?.view === "daily" && (req.user.role === UserRole.LICENSEE_ADMIN || isManufacturerRole(req.user.role))) {
+      const scansToday = await readDailyScanCount({
+        capability: String(req.databaseSessionCapability || ""),
+        requestId: String((req as AuthRequest & { requestId?: string }).requestId || ""),
+        licenseeId: (req.query.licenseeId as string | undefined) || null,
+      });
+      return res.json({ success: true, data: { scansToday } });
+    }
     const snapshot = await getDashboardSnapshot(req);
 
     let scansToday: number | undefined;
     const requestId = String((req as AuthRequest & { requestId?: string }).requestId || "");
-    if (req.user.role === UserRole.MANUFACTURER_ADMIN) {
+    if (req.user.role === UserRole.MANUFACTURER_ADMIN && req.query?.view !== "overview") {
       try {
         scansToday = await readDailyScanCount({
           capability: String(req.databaseSessionCapability || ""),
@@ -38,7 +46,7 @@ export const getDashboardStats = async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (err) {
-    if (err instanceof Error && /access denied|no licensee association/i.test(err.message)) {
+    if (err instanceof Error && /access denied|no licensee association|QR_BOUNDARY_DENIED|AUTH_SESSION_CAPABILITY_DENIED/i.test(err.message)) {
       return res.status(404).json({ success: false, error: "Dashboard not found" });
     }
     console.error("getDashboardStats error", err);

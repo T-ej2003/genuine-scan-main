@@ -29,8 +29,8 @@ describe("dashboard audit tenant contract", () => {
       wrapper: wrapper(), initialProps: { tenant: "tenant-one" },
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({ limit: 5, licenseeId: "tenant-one", purpose: "dashboard-activity-review" });
+    expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({ view: "recent", limit: 5, licenseeId: "tenant-one", purpose: "dashboard-activity-review" });
     rerender({ tenant: "tenant-two" });
-    await waitFor(() => expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({ limit: 5, licenseeId: "tenant-two", purpose: "dashboard-activity-review" }));
+    await waitFor(() => expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({ view: "recent", limit: 5, licenseeId: "tenant-two", purpose: "dashboard-activity-review" }));
   });
 });

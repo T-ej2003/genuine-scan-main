@@ -34,16 +34,22 @@ type DashboardAuditLogsResult = {
 const isPausedResponse = (response: ApiResponse<unknown>) =>
   Boolean(response.success && response.degraded && String(response.code || "").toUpperCase() === "RATE_LIMITED");
 
-export function useDashboardStats(licenseeId?: string, manufacturer = false) {
+export function useDashboardStats(licenseeId?: string, manufacturer = false, licensee = false, enabled = true) {
   const activePrintSuppressed = useActivePrintSessionSuppression();
   return useQuery({
     queryKey: [...queryKeys.dashboard.stats(licenseeId), getAuthenticatedStreamScope()],
-    enabled: !activePrintSuppressed,
-    staleTime: pollingPolicy.dashboardFallbackMs,
+    enabled: enabled && !activePrintSuppressed,
+    staleTime: manufacturer || licensee ? 0 : pollingPolicy.dashboardFallbackMs,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<DashboardStatsResult> => {
+      if (licensee) {
+        const response = await apiClient.getQRStats(licenseeId, "overview");
+        if (!response.success) return { summary: null, qrStats: null, qrStatsError: "QR statistics are temporarily unavailable." };
+        const qrStats = unwrapParsedApiResponse(response, qrStatsSchema, "Failed to load inventory");
+        return { summary: null, qrStats, refreshPaused: isPausedResponse(response) };
+      }
       if (manufacturer) {
-        const response = await apiClient.getDashboardStats(licenseeId);
+        const response = await apiClient.getDashboardStats(licenseeId, "overview");
         if (response.degraded && !isPausedResponse(response)) {
           throw new Error("Operations overview is temporarily unavailable.");
         }
@@ -79,6 +85,16 @@ export function useDashboardStats(licenseeId?: string, manufacturer = false) {
   });
 }
 
+export function useDailyScans(licenseeId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.dashboard.stats(licenseeId), getAuthenticatedStreamScope(), "daily"],
+    enabled,
+    refetchOnWindowFocus: false,
+    queryFn: async () => unwrapParsedApiResponse(await apiClient.getDashboardStats(licenseeId, "daily"),
+      z.object({ scansToday: z.number().int().nonnegative() }), "Daily scans unavailable").scansToday,
+  });
+}
+
 export function useDashboardAuditLogs(enabled: boolean, limit = 5, licenseeId?: string, personal = false) {
   const activePrintSuppressed = useActivePrintSessionSuppression();
   return useQuery({
@@ -89,7 +105,7 @@ export function useDashboardAuditLogs(enabled: boolean, limit = 5, licenseeId?: 
     queryFn: async (): Promise<DashboardAuditLogsResult> => {
       if (!licenseeId) throw new Error("Select a brand before loading audit history");
       const response = await apiClient.getAuditLogs({
-        limit, licenseeId, purpose: personal ? "dashboard-personal-activity" : "dashboard-activity-review",
+        view: "recent", limit, licenseeId, purpose: personal ? "dashboard-personal-activity" : "dashboard-activity-review",
       });
       if (personal && response.degraded && !isPausedResponse(response)) {
         throw new Error("Recent activity is temporarily unavailable.");
