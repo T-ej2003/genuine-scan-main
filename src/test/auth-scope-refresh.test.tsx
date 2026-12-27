@@ -41,6 +41,18 @@ function NavigationProbe() {
 }
 const mount = () => render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><Probe /></AuthProvider></MemoryRouter>);
 
+async function mountAuthenticatedNavigation() {
+  // Flush the initial route effect before advancing the clock or changing tab scope.
+  await act(async () => {
+    render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><NavigationProbe /></AuthProvider></MemoryRouter>);
+  });
+  expect(screen.getByText("actor")).toBeInTheDocument();
+  expect(screen.getByTestId("auth-loading")).toHaveTextContent("ready");
+  expect(screen.getByTestId("navigation-pending")).toHaveTextContent("false");
+  expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(1);
+  expect(apiClient.refreshSession).toHaveBeenCalledTimes(1);
+}
+
 describe("auth scope refresh", () => {
   beforeEach(() => {
     vi.mocked(apiClient.getCurrentUser).mockReset().mockResolvedValue({ success: false, status: 401 });
@@ -71,9 +83,7 @@ describe("auth scope refresh", () => {
     vi.mocked(apiClient.refreshSession)
       .mockResolvedValueOnce({ success: true, data: { user } } as any)
       .mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }));
-    render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><NavigationProbe /></AuthProvider></MemoryRouter>);
-    await screen.findByText("actor");
-    expect(screen.getByTestId("auth-loading")).toHaveTextContent("ready");
+    await mountAuthenticatedNavigation();
     now += 61_000;
     fireEvent.click(screen.getByRole("button", { name: "Open batches" }));
     expect(screen.getByTestId("auth-loading")).toHaveTextContent("ready");
@@ -88,8 +98,7 @@ describe("auth scope refresh", () => {
     vi.mocked(apiClient.refreshSession).mockResolvedValue({ success: true, data: { user } } as any);
     vi.mocked(apiClient.getCurrentUser).mockResolvedValueOnce({ success: false, status: 401 })
       .mockImplementation(() => new Promise(resolve => { resolveMe = resolve; }));
-    render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><NavigationProbe /></AuthProvider></MemoryRouter>);
-    await screen.findByText("actor");
+    await mountAuthenticatedNavigation();
     scope = "peer"; ready = false;
     await act(async () => { window.dispatchEvent(new Event("auth:scope-refresh")); });
     await waitFor(() => expect(apiClient.getCurrentUser).toHaveBeenCalledTimes(2));
@@ -106,8 +115,7 @@ describe("auth scope refresh", () => {
     vi.mocked(apiClient.refreshSession)
       .mockResolvedValueOnce({ success: true, data: { user } } as any)
       .mockResolvedValueOnce({ success: false, status: 401 } as any);
-    render(<MemoryRouter initialEntries={["/dashboard"]}><AuthProvider><NavigationProbe /></AuthProvider></MemoryRouter>);
-    await screen.findByText("actor");
+    await mountAuthenticatedNavigation();
     now += 61_000;
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open batches" })); });
     await screen.findByText("signed-out");
