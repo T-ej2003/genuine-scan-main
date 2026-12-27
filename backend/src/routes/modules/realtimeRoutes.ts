@@ -83,7 +83,7 @@ const notificationReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "realtime.notifications-read:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "realtime.notifications-read:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("realtime.notifications-read:pre-auth", "Too many notification reads. Please wait before retrying."),
 });
 
@@ -141,7 +141,7 @@ const printerAgentStreamPreAuthRouteLimiter: RequestHandler = createSharedRateLi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "printer-agent.events:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "printer-agent.events:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("printer-agent.events:pre-auth", "Too many printer event stream requests. Please wait before retrying."),
 });
 
@@ -305,19 +305,19 @@ export const createRealtimeReadRoutes = () => {
   );
   router.get(
     "/events/notifications",
+    notificationReadIpLimiter,
     notificationReadPreAuthRouteLimiter,
     authenticateSSE,
     notificationReadRouteLimiter,
-    notificationReadIpLimiter,
     notificationReadActorLimiter,
     notificationEvents
   );
   router.get(
     "/notifications",
+    notificationReadIpLimiter,
     notificationReadPreAuthRouteLimiter,
     authenticate,
     notificationReadRouteLimiter,
-    notificationReadIpLimiter,
     notificationReadActorLimiter,
     listNotifications
   );
@@ -334,12 +334,12 @@ export const createRealtimeReadRoutes = () => {
   );
   router.get(
     "/manufacturer/printer-agent/events",
+    printerAgentStreamIpLimiter,
     printerAgentStreamPreAuthRouteLimiter,
     authenticateSSE,
     requireManufacturer,
     enforceTenantIsolation,
     printerAgentStreamRouteLimiter,
-    printerAgentStreamIpLimiter,
     printerAgentStreamActorLimiter,
     printerConnectionEvents
   );

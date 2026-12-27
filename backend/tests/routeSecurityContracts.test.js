@@ -113,7 +113,10 @@ assert(authRoutesSource.includes('router.get("/auth/mfa/status", sessionReadIpLi
 assert(authRoutesSource.includes("const secureSessionPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth secure-session limiter");
 assert(authRoutesSource.includes("const mfaPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth MFA limiter");
 assert(authRoutesSource.includes("const adminInvitePreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth invite limiter");
-assert(realtimeRoutesSource.includes('buildPublicActorRateLimitKey(req, "realtime.dashboard-stream:pre-auth", browserCredential)'), "cookie sessions sharing a browser version must receive independent stream admission budgets");
+for (const scope of ["realtime.dashboard-stream", "realtime.notifications-read", "printer-agent.events"]) {
+  assert(realtimeRoutesSource.includes(`buildPublicActorRateLimitKey(req, "${scope}:pre-auth", browserCredential)`),
+    `${scope} must separate cookie sessions sharing a browser version`);
+}
 assert(realtimeRoutesSource.includes("const dashboardReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth dashboard read limiter");
 assert(realtimeRoutesSource.includes("const printerAgentHeartbeatPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth printer heartbeat limiter");
 assert(governanceRoutesSource.includes("const governanceReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "governance routes should define a shared pre-auth governance read limiter");
@@ -161,11 +164,11 @@ assert(!authSecurityControllerSource.includes("console.error"), "auth security c
   '"/dashboard/stats", dashboardReadPreAuthRouteLimiter, authenticate,',
   '"/dashboard/attention-queue", dashboardReadPreAuthRouteLimiter, authenticate,',
   '"/events/dashboard", dashboardStreamIpLimiter, dashboardStreamPreAuthRouteLimiter, authenticateSSE, enforceTenantIsolation, dashboardStreamRouteLimiter, dashboardStreamActorLimiter, dashboardEvents',
-  '"/events/notifications", notificationReadPreAuthRouteLimiter, authenticateSSE,',
-  '"/notifications", notificationReadPreAuthRouteLimiter, authenticate,',
+  '"/events/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticateSSE,',
+  '"/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticate,',
   '"/notifications/read-all", notificationMutationPreAuthRouteLimiter, authenticate, notificationMutationRouteLimiter,',
   '"/manufacturer/printer-agent/status", printerAgentReadIpLimiter, printerAgentReadPreAuthRouteLimiter, authenticate, requireManufacturer, enforceTenantIsolation, printerAgentReadRouteLimiter, printerAgentReadActorLimiter,',
-  '"/manufacturer/printer-agent/events", printerAgentStreamPreAuthRouteLimiter, authenticateSSE,',
+  '"/manufacturer/printer-agent/events", printerAgentStreamIpLimiter, printerAgentStreamPreAuthRouteLimiter, authenticateSSE,',
   '"/manufacturer/printer-agent/heartbeat", printerAgentHeartbeatPreAuthRouteLimiter, authenticate,',
 ].forEach((pattern) => {
   assert(realtimeRoutesSource.includes(pattern), `realtime route contract missing: ${pattern}`);
