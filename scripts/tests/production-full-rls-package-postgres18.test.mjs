@@ -400,7 +400,11 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const canonicalPath = path.join(profilePath, "../canonical-manufacturer-review");
       const canonical = JSON.parse(fs.readFileSync(path.join(canonicalPath, "manifest.json"), "utf8"));
       assert.equal(canonical.productionAuthorized, false);
-      assert.deepEqual(canonical.sourceContractSha256, { before: overview.sourceContractSha256.after, after: sourceContractSha256 });
+      const brandPath = path.join(profilePath, "../brand-membership-review");
+      const brand = JSON.parse(fs.readFileSync(path.join(brandPath, "manifest.json"), "utf8"));
+      assert.equal(brand.productionAuthorized, false);
+      assert.deepEqual(brand.sourceContractSha256, { before: canonical.sourceContractSha256.after, after: sourceContractSha256 });
+      assert.equal(canonical.sourceContractSha256.before, overview.sourceContractSha256.after);
       assert.equal(overview.sourceContractSha256.before, page.sourceContractSha256.after);
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
@@ -431,6 +435,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const scopeDefinitions = pkg => pkg.statements[1].split(/\n(?:DROP FUNCTION|REVOKE ALL)/)[0]
         .replaceAll("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
       const scopeArgs = "requested_licensee_id text, OUT fingerprint text, OUT selected_org text";
+      const nextBrand = dashboardChange("forward", brandPath, brand);
+      const priorBrand = dashboardChange("rollback", brandPath, brand);
       const nextOverview = dashboardChange("forward", overviewPath, overview);
       const priorOverview = dashboardChange("rollback", overviewPath, overview);
       const nextPage = dashboardChange("forward", pagePath, page);
@@ -447,6 +453,12 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          assert.equal(restored.split(installDefinition(nextBrand)).length, 2);
+          restored = restored.replace(installDefinition(nextBrand), () => installDefinition(priorBrand));
+        }
+        const beforeBrand = restored.replaceAll(sourceContractSha256, brand.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeBrand).digest("hex"), brand.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           for (const [index, definition] of definitions(forwardCanonical).entries()) {
             assert.equal(restored.split(definition).length, 2);
@@ -528,7 +540,18 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
-      const canonicalCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      const brandCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      applyRecovery(priorBrand);
+      const canonicalCandidate = await readRecoveryCatalogue();
+      assert.notDeepEqual(brandCandidate, canonicalCandidate);
+      assert.throws(() => applyRecovery(nextBrand, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyRecovery(nextBrand);
+        assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
+      }
+      applyRecovery(priorBrand);
+      assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
       applyTicket(inverseCanonical);
       const overviewCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const overviewCandidate = hashProductionRlsCatalogue(overviewCatalogue);

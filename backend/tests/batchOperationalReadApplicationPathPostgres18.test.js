@@ -282,6 +282,26 @@ const main = async () => {
       scanned: 0, redeemed: 0, activePrintRun: false, complete: true,
     });
 
+    // The home organization differs from the selected linked brand. Validate
+    // both memberships without returning the home brand's inventory.
+    const secondary = () => ({
+      user: manufacturerClaims(), query: { licenseeId: ids.licenseeB }, originalUrl: "/api/qr/batches",
+    });
+    const selectedB = expectSuccess(await invoke(getBatches, {
+      ...secondary(), requestId: success("batch-pg-secondary"),
+    }), "manufacturer secondary");
+    assert.deepEqual(selectedB.data.map(row => row.id), [ids.foreign]);
+    assert.equal(selectedB.meta.total, 1);
+    const backToA = expectSuccess(await invoke(getBatches, {
+      user: manufacturerClaims(), query: { licenseeId: ids.licenseeA }, requestId: success("batch-pg-return-home"),
+      originalUrl: "/api/qr/batches",
+    }), "manufacturer home");
+    assert.deepEqual(backToA, manufacturerSelected);
+    const linkB = { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeB };
+    await bootstrap.manufacturerLicenseeLink.delete({ where: { manufacturerId_licenseeId: linkB } });
+    assert.equal((await invoke(getBatches, { ...secondary(), requestId: "batch-pg-secondary-revoked" })).status, 404);
+    await bootstrap.manufacturerLicenseeLink.create({ data: { ...linkB, isPrimary: false } });
+
     const platformSelected = expectSuccess(await invoke(getBatches, {
       user: platformClaims(), requestId: success("batch-pg-platform-selected"), query: { licenseeId: ids.licenseeA },
       originalUrl: "/api/qr/batches",
@@ -400,6 +420,7 @@ const main = async () => {
       user: manufacturerClaims(), requestId: "batch-pg-stale-membership", query: { licenseeId: ids.licenseeA },
       originalUrl: "/api/qr/batches",
     })).status, 404);
+    assert.equal((await invoke(getBatches, { ...secondary(), requestId: "batch-pg-home-revoked" })).status, 404);
     await bootstrap.manufacturerLicenseeLink.create({
       data: { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA, isPrimary: true },
     });
@@ -499,10 +520,12 @@ const main = async () => {
       "batch-pg-overview-foreign", "batch-pg-overview-revoked", "batch-pg-foreign-scope", "batch-pg-foreign-focus", "batch-pg-missing-platform-selector",
       "batch-pg-weak-platform", "batch-pg-forged-actor",
       "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-revoked-session", "batch-pg-stale-membership",
-      "batch-pg-malformed-context", "batch-pg-wrong-purpose",
+      "batch-pg-malformed-context", "batch-pg-wrong-purpose", "batch-pg-secondary-revoked", "batch-pg-home-revoked",
     ]) {
       assert(!auditRows.some((row) => row.details?.requestId === requestId), `${requestId} denial must not commit success attribution`);
     }
+    assert(auditRows.filter(row => row.details?.requestId === "batch-pg-secondary")
+      .every(row => row.orgId === ids.orgB && row.licenseeId === ids.licenseeB && row.userId === ids.manufacturerA));
     assert(auditRows.filter((row) => row.details?.requestId === "batch-pg-manufacturer-selected")
       .every((row) => row.orgId === ids.orgA && row.licenseeId === ids.licenseeA));
 
