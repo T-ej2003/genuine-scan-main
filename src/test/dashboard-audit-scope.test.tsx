@@ -1,6 +1,6 @@
 import React from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useIsFetching } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import apiClient from "@/lib/api-client";
 import { useDashboardAuditLogs } from "@/features/dashboard/hooks";
@@ -21,6 +21,32 @@ describe("dashboard audit tenant contract", () => {
     const response = await result.current.refetch();
     expect(response.error?.message).toContain("Select a brand");
     expect(apiClient.getAuditLogs).not.toHaveBeenCalled();
+  });
+
+  it("keeps a delayed Manufacturer activity response in its original brand", async () => {
+    const activity = (id: string) => ({ success: true as const, data: [{ id, createdAt: "2026-01-01T00:00:00Z" }] });
+    let finish!: (value: ReturnType<typeof activity>) => void;
+    vi.mocked(apiClient.getAuditLogs)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(activity("second"));
+    const { result, rerender } = renderHook(({ brand }) => ({
+      activity: useDashboardAuditLogs(true, 5, brand, true),
+      pending: useIsFetching(),
+    }), {
+      wrapper: wrapper(), initialProps: { brand: "first" },
+    });
+    await waitFor(() => expect(apiClient.getAuditLogs).toHaveBeenCalledTimes(1));
+    rerender({ brand: "second" });
+    await waitFor(() => expect(result.current.activity.data?.logs[0]?.id).toBe("second"));
+    expect(apiClient.getAuditLogs).toHaveBeenLastCalledWith({
+      view: "recent", limit: 5, licenseeId: "second", purpose: "dashboard-personal-activity",
+    });
+    finish(activity("first"));
+    await waitFor(() => expect(result.current.pending).toBe(0));
+    expect(result.current.activity.data?.logs[0]?.id).toBe("second");
+    rerender({ brand: "first" });
+    await waitFor(() => expect(result.current.activity.data?.logs[0]?.id).toBe("first"));
+    expect(apiClient.getAuditLogs).toHaveBeenCalledTimes(2);
   });
 
   it("binds purpose and tenant and isolates cache entries when scope changes", async () => {
