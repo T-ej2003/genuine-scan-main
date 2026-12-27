@@ -157,10 +157,7 @@ async function main() {
   runtime.use((req, _res, next) => { req.requestId = `00000000-0000-4000-8000-${String(++requestNumber).padStart(12, "0")}`; next(); });
   runtime.use("/api", createAuthRoutes());
   const browserBuild = process.env.MSCQR_LOCAL_INVITE_BROWSER_BUILD;
-  if (browserBuild) {
-    runtime.use(express.static(browserBuild));
-    runtime.get("/accept-invite", (_req, res) => res.sendFile(path.resolve(browserBuild, "index.html")));
-  }
+  if (browserBuild) runtime.use(express.static(browserBuild));
   const server = await listen(runtime);
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const request = async (path, { method = "GET", body, jar, headers = {} } = {}) => {
@@ -448,7 +445,10 @@ async function main() {
           await page.route("**/*", async route => {
             const url = new URL(route.request().url());
             if (url.origin !== process.env.WEB_APP_BASE_URL) return route.abort();
-            const response = await route.fetch({ url: baseUrl + url.pathname + url.search, maxRedirects: 0 });
+            // Preserve the browser URL without forwarding the invite token to the static server.
+            const target = url.pathname === "/accept-invite" && route.request().isNavigationRequest()
+              ? "/index.html" : url.pathname + url.search;
+            const response = await route.fetch({ url: baseUrl + target, maxRedirects: 0 });
             await route.fulfill({ response });
           });
           const href = capturedFor("invite").at(-1).text.match(/https:\/\/console\.example\.invalid\/accept-invite\?[^\s]+/)[0];
