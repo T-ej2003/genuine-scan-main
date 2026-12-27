@@ -22,7 +22,8 @@ mockModule("services/printJobRealtimeService.js", {
 });
 mockModule("services/dashboardSnapshotService.js", {
   dashboardAuditRoutingKey: req => req.selected,
-  matchesDashboardAuditScope: (req, id) => req.user.role === "MANUFACTURER" || id === req.user.licenseeId,
+  matchesDashboardAuditScope: (req, id) => req.user.role === "MANUFACTURER_ADMIN" || id === req.user.licenseeId,
+  authorizeDashboardStream: async () => snapshot,
   getDashboardSnapshot: () => snapshot,
   canDeliverDashboardAuditDelta: async (req, licenseeId) => {
     checks++;
@@ -68,7 +69,7 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   assert(!writes.join("").includes("audit.delta"), "print hints are never durable audit deltas");
   req.revoked = false;
   gate = undefined;
-  req.user.role = "MANUFACTURER";
+  req.user.role = "MANUFACTURER_ADMIN";
   await printListener({ manufacturerId: "manufacturer-b", licenseeId: "tenant-a", type: "print_job.created" });
   assert.equal(count(), before + 1, "a linked brand alone must not deliver another manufacturer's print signal");
   await auditListener({ id: "audit-a", licenseeId: "tenant-a", entityType: "Batch", action: "ALLOCATED", details: { private: "audit-detail" } });
@@ -107,7 +108,7 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   assert.equal(checks, 10);
   assert.deepEqual(writes.join("").match(/ordered-\d+/g), burst.map((_, i) => "ordered-" + i));
 
-  req.user.role = "MANUFACTURER";
+  req.user.role = "MANUFACTURER_ADMIN";
   gate = new Promise(resolve => { release = resolve; });
   checks = 0;
   const refresh = (licenseeId = "tenant-a") => auditListener({ licenseeId, action: "ALLOCATED", entityType: "Batch" });
@@ -159,5 +160,21 @@ const { dashboardEvents } = require("../dist/controllers/eventsController");
   assert.equal(auditListener, null, "a saturated queue must close");
   release();
   await Promise.all(overflow);
+  snapshot = new Promise(resolve => { releaseInitial = resolve; });
+  const changes = new EventEmitter();
+  const hints = [];
+  Object.assign(changes, {
+    setHeader: res.setHeader, flushHeaders: res.flushHeaders, status: () => changes,
+    end: () => changes.emit("close"), write: line => { hints.push(String(line)); return true; },
+  });
+  const subscribing = dashboardEvents({ user: { licenseeId: "tenant-a", role: "LICENSEE_ADMIN" }, query: { view: "changes" } }, changes);
+  await auditListener({ id: "during-handshake", licenseeId: "tenant-a", entityType: "Batch" });
+  assert(!hints.join("").includes('"type":"ready"'));
+  releaseInitial();
+  await subscribing;
+  assert.match(hints.join(""), /"type":"ready".*"reason":"initial_race"/s);
+  assert(!hints.join("").includes('"type":"snapshot"'));
+  changes.end();
+  assert.equal(auditListener, null);
   console.log("dashboard event stream tests passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

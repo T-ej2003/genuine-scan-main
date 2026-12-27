@@ -264,6 +264,14 @@ export const matchesDashboardAuditScope = (req: AuthRequest, eventLicenseeId: un
   }
 };
 
+export const authorizeDashboardStream = async (req: AuthRequest) => {
+  const boundary = buildDashboardSnapshotBoundary(req);
+  await prisma.$transaction(
+    (tx) => computeDashboardSnapshot(tx as CanonicalTransactionClient, boundary, { scopeOnly: true }),
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+  );
+};
+
 export const canDeliverDashboardAuditDelta = async (req: AuthRequest, eventLicenseeId: unknown) => {
   try {
     if (!matchesDashboardAuditScope(req, eventLicenseeId)) return false;

@@ -5,7 +5,7 @@ import { DASHBOARD_ACTIVITY_READ_ACTIONS } from "../services/auditLogQueryServic
 import { isManufacturerRole } from "../services/manufacturerScopeService";
 import { onAuditLog } from "../services/auditService";
 import { canUserReceivePrintJobEvent, onPrintJobRealtimeEvent } from "../services/printJobRealtimeService";
-import { canDeliverDashboardAuditDelta, getDashboardSnapshot, dashboardAuditRoutingKey, matchesDashboardAuditScope } from "../services/dashboardSnapshotService";
+import { authorizeDashboardStream, canDeliverDashboardAuditDelta, getDashboardSnapshot, dashboardAuditRoutingKey, matchesDashboardAuditScope } from "../services/dashboardSnapshotService";
 import { closeSseAtTokenExpiry, writeSseRealtimeEnvelope } from "../utils/realtime";
 
 // Keep audit delivery from submitting one simultaneous transaction per stream.
@@ -208,24 +208,29 @@ export const dashboardEvents = async (req: AuthRequest, res: Response) => {
     };
     (typeof res.on === "function" ? res : req).on("close", cleanup);
 
-    // Send initial payload
-    const initial = await getDashboardSnapshot(req);
-    if (unavailable()) return;
-    writeSseRealtimeEnvelope(res, {
-      channel: "dashboard",
-      type: "snapshot",
-      payload: {
-        reason: "initial",
-        summary: {
-          totalQRCodes: initial.totalQRCodes,
-          activeLicensees: initial.activeLicensees,
-          manufacturers: initial.manufacturers,
-          totalBatches: initial.totalBatches,
+    if (req.query?.view === "changes") {
+      await authorizeDashboardStream(req);
+      if (unavailable()) return;
+      writeSseRealtimeEnvelope(res, { channel: "dashboard", type: "ready", payload: {} });
+    } else {
+      // Send initial payload
+      const initial = await getDashboardSnapshot(req);
+      if (unavailable()) return;
+      writeSseRealtimeEnvelope(res, {
+        channel: "dashboard",
+        type: "snapshot",
+        payload: {
+          reason: "initial",
+          summary: {
+            totalQRCodes: initial.totalQRCodes,
+            activeLicensees: initial.activeLicensees,
+            manufacturers: initial.manufacturers,
+            totalBatches: initial.totalBatches,
+          },
+          qrStats: initial.qr,
         },
-        qrStats: initial.qr,
-      },
-    });
-
+      });
+    }
     ready = true;
     if (changedWhileLoading) {
       writeSseRealtimeEnvelope(res, { channel: "dashboard", type: "summary.refresh", payload: { reason: "initial_race" } });
