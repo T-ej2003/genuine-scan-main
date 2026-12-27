@@ -30,6 +30,13 @@ BEGIN
        WHERE m."manufacturerId"=u.id AND m."isPrimary" AND l.id=u."licenseeId" AND o.id=u."orgId"
          AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive")
      OR EXISTS (SELECT 1 FROM public."Invite" i WHERE lower(i.email)=lower(u.email) AND i."usedAt" IS NULL AND i."expiresAt">now())
+     -- Require separate review in either direction while station ownership or outcome is unresolved.
+     OR EXISTS (SELECT 1 FROM public."PrintJob" j WHERE j."manufacturerId"=u.id
+       AND (j.status IN ('PENDING','SENT','PAUSED','PARTIALLY_COMPLETED') OR j."pipelineState"='NEEDS_OPERATOR_ACTION'))
+     OR EXISTS (SELECT 1 FROM public."PrintSession" s WHERE s."manufacturerId"=u.id
+       AND (s.status IN ('ACTIVE','PAUSED','RESUME_PENDING','RETRY_WAITING','STOPPING')
+         OR EXISTS (SELECT 1 FROM public."PrintItem" i WHERE i."printSessionId"=s.id
+           AND (i.state IN ('RESERVED','ISSUED','AGENT_ACKED','FROZEN') OR i."pipelineState"='NEEDS_OPERATOR_ACTION'))))
      OR EXISTS (SELECT 1 FROM public."AuditLog" WHERE "entityId"=u.id AND action='MANUFACTURER_ROLE_TRANSITION'
        AND details->>'review'=review AND details->>'direction'=direction)
      OR (direction='inverse' AND NOT EXISTS (SELECT 1 FROM public."AuditLog" WHERE "entityId"=u.id
