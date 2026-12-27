@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 import apiClient from "@/lib/api-client";
 import { PrintProgressDialog } from "@/components/printing/PrintProgressDialog";
@@ -95,11 +95,12 @@ const confirmedStatusView = () => {
 
 describe("active print job polling", () => {
   afterEach(() => {
+    cleanup();
     clearActivePrintSession();
     resetPrintJobRealtimeStoreForTests();
     setRequestCoordinatorScope(null);
     vi.useRealTimers();
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   const flush = async () => {
