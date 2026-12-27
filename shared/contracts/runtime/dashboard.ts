@@ -5,6 +5,8 @@ import { statusCountRecordSchema, userSummarySchema } from "./common";
 export const qrStatsSchema = z
   .object({
     total: z.number().int().nonnegative().optional(),
+    assignedToManufacturers: z.number().int().nonnegative().optional(),
+    availableToAllocate: z.number().int().nonnegative().optional(),
     dormant: z.number().optional(),
     allocated: z.number().optional(),
     printed: z.number().optional(),
