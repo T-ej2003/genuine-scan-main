@@ -39,8 +39,8 @@ const requirements = [
   },
   {
     file: "realtimeRoutes",
-    description: "dashboard stats must keep a pre-auth limiter before authenticate",
-    pattern: '"/dashboard/stats", dashboardReadPreAuthRouteLimiter, authenticate,',
+    description: "dashboard stats must keep the IP limiter before credential admission and authentication",
+    pattern: '"/dashboard/stats", dashboardReadIpLimiter, dashboardReadPreAuthRouteLimiter, authenticate,',
   },
   {
     file: "realtimeRoutes",
@@ -69,8 +69,8 @@ const requirements = [
   },
   {
     file: "auditRoutes",
-    description: "audit logs must keep a pre-auth limiter before authenticate",
-    pattern: '"/logs", auditLogsReadPreAuthRouteLimiter, authenticate,',
+    description: "audit logs must keep the IP limiter before credential admission and authentication",
+    pattern: '"/logs", auditReadIpLimiter, auditLogsReadPreAuthRouteLimiter, authenticate,',
   },
   {
     file: "auditRoutes",
