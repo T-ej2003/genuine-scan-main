@@ -632,6 +632,7 @@ export const loginWithPassword = async (input: {
 
   const preAuthPrisma = getB01PreAuthPrisma();
   const bindPasswordSubject = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
     const bound = await lookupPasswordBootstrapUser(email, tx);
     if (!bound || bound.id !== user.id || bound.passwordHash !== user.passwordHash) {
       throw new Error("AUTH_LOGIN_SUBJECT_CHANGED");
