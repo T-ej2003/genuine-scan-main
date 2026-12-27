@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { batchListForRequest } from "./helpers/batch-list";
 import type { PrintRunSummaryDTO } from "../shared/contracts/runtime/printing";
 
 type Role = "licensee_admin" | "manufacturer";
@@ -30,7 +31,7 @@ const userForRole = (role: Role) => ({
   id: role === "manufacturer" ? "manufacturer-p0-user" : "licensee-p0-admin",
   email: role === "manufacturer" ? "factory@acme.example" : "admin@acme.example",
   name: role === "manufacturer" ? "Morgan Factory" : "Avery Brand",
-  role: role === "manufacturer" ? "MANUFACTURER" : "LICENSEE_ADMIN",
+  role: role === "manufacturer" ? "MANUFACTURER_ADMIN" : "LICENSEE_ADMIN",
   licenseeId: "licensee-acme",
   orgId: "org-acme",
   licensee: { id: "licensee-acme", name: "Acme Brand", prefix: "ACM", brandName: "Acme Brand" },
@@ -255,7 +256,7 @@ const reissueRequest = (state: ReissueFlowState) => ({
         ? "PRINT_JOB_CREATED"
         : state.brandReviewCount > 0 ? "SUPER_ADMIN_REVIEW" : "BRAND_ADMIN_REVIEW",
   reason: "Labels were damaged after the stopped print run.",
-  requestedByRole: "MANUFACTURER",
+  requestedByRole: "MANUFACTURER_ADMIN",
   targetApproverRole: state.brandReviewCount > 0 ? "SUPER_ADMIN" : "LICENSEE_ADMIN",
   quantity: 5,
   requestedCount: 5,
@@ -282,7 +283,7 @@ const reissueRequest = (state: ReissueFlowState) => ({
         : state.brandReviewCount > 0 ? "Waiting for final approval" : "Waiting for brand admin review",
   batch: { id: "batch-manufacturer", name: "Factory Recovery Batch", licenseeId: "licensee-acme" },
   printer: { id: "printer-local", displayName: "ZDesigner ZT410-300dpi ZPL" },
-  requestedBy: { id: "manufacturer-p0-user", name: "Morgan Factory", email: "factory@acme.example", role: "MANUFACTURER" },
+  requestedBy: { id: "manufacturer-p0-user", name: "Morgan Factory", email: "factory@acme.example", role: "MANUFACTURER_ADMIN" },
   decidedBy:
     state.reissueStatus === "APPROVED" || state.reissueStatus === "EXECUTED"
       ? { id: "platform-p0-admin", name: "Jamie Platform", email: "platform@acme.example", role: "SUPER_ADMIN" }
@@ -349,7 +350,7 @@ const installBatchReissueMocks = async (page: Page, role: Role, state: ReissueFl
       });
     }
     if (path === "/qr/batches" || path.startsWith("/qr/batches?")) {
-      return json(route, { success: true, data: role === "manufacturer" ? [batchRows[1]] : batchRows });
+      return json(route, { success: true, data: role === "manufacturer" ? [batchRows[1]] : batchListForRequest(route, batchRows) });
     }
     if (path.startsWith("/trace/timeline") || path.startsWith("/audit/logs")) return json(route, { success: true, data: [] });
     if (path.startsWith("/manufacturers") || path.startsWith("/users")) {

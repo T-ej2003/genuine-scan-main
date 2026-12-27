@@ -26,7 +26,7 @@ const authPayloadForRole = (role: MockRole) => {
       id: `${role.toLowerCase()}-visual-user`,
       email: profile.email,
       name: profile.name,
-      role,
+      role: role === "MANUFACTURER" ? "MANUFACTURER_ADMIN" : role,
       licenseeId: profile.licenseeId || null,
       orgId: profile.orgId || null,
       licensee: profile.licenseeId

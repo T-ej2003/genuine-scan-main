@@ -89,7 +89,7 @@ async function installP1AuthMocks(page: Page) {
         success: true,
         data: {
           email: "invitee@brand.example",
-          role: "MANUFACTURER",
+          role: "MANUFACTURER_ADMIN",
           expiresAt: "2026-06-02T00:00:00.000Z",
           licenseeName: "P1 Brand",
           requiresConnector: true,
