@@ -46,6 +46,10 @@ const fakeRunner = () => {
   const tx = {
     $executeRaw: async (strings, ...values) => {
       const sql = strings.join("?");
+      if (sql === "SET LOCAL enable_sort = off") {
+        requireContext();
+        events.push("ordered-page");
+      }
       if (/set_config\('app\.purpose'/.test(sql)) {
         events.push("context");
         calls.contextValues.push(values);
@@ -152,6 +156,12 @@ const denied = (user, input, message, requestId = "request-denied") => {
 };
 
 (async () => {
+  const recent = await read(actor(), filters({ view: "recent", limit: 5, purpose: "dashboard-activity-review" }));
+  assert.deepEqual(recent.fake.events.slice(1, 4), ["context", "ordered-page", "audit-list"]);
+  assert.equal(recent.fake.calls.count.length, 0);
+  assert.deepEqual(recent.fake.calls.find[0].orderBy, [{ createdAt: "desc" }, { id: "desc" }]);
+  const filtered = await read(actor(), filters({ view: "recent", limit: 5, userId: ids.tenantAdmin }));
+  assert(!filtered.fake.events.includes("ordered-page"));
   const tenant = await read(actor(), filters({ action: "BATCH_VIEW", entityType: "Batch", entityId: "batch-a", userId: ids.tenantAdmin }));
   assert.deepStrictEqual(tenant.fake.events, [
     "transaction-begin",
