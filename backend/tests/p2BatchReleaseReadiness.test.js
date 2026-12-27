@@ -62,7 +62,7 @@ const createUserWithToken = async (prisma, authPrisma, params) => {
       },
     });
   }
-  return { id, token: await issueTokenForUser(authPrisma, id, email, params.assurance || "PASSWORD") };
+  return { id, email, token: await issueTokenForUser(authPrisma, id, email, params.assurance || "PASSWORD") };
 };
 
 const createSecondPlatformApprover = (prisma, authPrisma) =>
@@ -476,15 +476,24 @@ let skipped = false;
         linkLicenseeId: ids.licenseeA,
         assurance: "ADMIN_MFA",
       });
-      const normalOperator = await createUserWithToken(prisma, preauthPrisma, {
+      const retiredOperator = await createUserWithToken(prisma, preauthPrisma, {
         emailPrefix: "p2-normal-operator",
         name: "P2 Normal Operator",
-        role: UserRole.MANUFACTURER,
+        role: UserRole.MANUFACTURER_ADMIN,
         orgId: ids.orgA,
         licenseeId: ids.licenseeA,
         linkLicenseeId: ids.licenseeA,
-        assurance: "ADMIN_MFA",
+        assurance: "PASSWORD",
       });
+      // A retired account cannot get a new session. Exercise the previously issued one.
+      await prisma.user.update({
+        where: { id: retiredOperator.id },
+        data: { role: UserRole.MANUFACTURER },
+      });
+      await assert.rejects(
+        issueTokenForUser(preauthPrisma, retiredOperator.id, retiredOperator.email),
+        (err) => err.meta?.code === "42501" && err.meta?.message?.includes("AUTH_LOGIN_BOUNDARY_DENIED")
+      );
 
       const high = await createHighValueApprovalRequest({
         request,
@@ -516,7 +525,7 @@ let skipped = false;
         "POST",
         `/api/governance/approvals/${approvalId}/approve`,
         { note: "normal operator attempt" },
-        { headers: authHeader(normalOperator.token) }
+        { headers: authHeader(retiredOperator.token) }
       );
       assert.strictEqual(unauthorizedApprove.status, 401, unauthorizedApprove.text);
       assert.match(unauthorizedApprove.text, /invalid or expired token/i);
