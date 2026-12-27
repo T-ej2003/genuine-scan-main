@@ -65,10 +65,8 @@ const response = () => ({
 
   const legacyFilterRes = response();
   await getUsers({ ...base, query: { licenseeId: id, role: "MANUFACTURER" }, user: { role: UserRole.LICENSEE_ADMIN, userId: "admin" } }, legacyFilterRes);
-  assert.strictEqual(legacyFilterRes.statusCode, 200);
-  assert.strictEqual(calls.at(-1)[1].roleFilter, UserRole.MANUFACTURER_ADMIN);
-  assert.deepStrictEqual(legacyFilterRes.body.data, [{ id: "user-a", role: UserRole.MANUFACTURER_ADMIN }]);
-  assert.strictEqual(calls.length, 4);
+  assert.strictEqual(legacyFilterRes.statusCode, 400);
+  assert.strictEqual(calls.length, 3);
   assert.ok(calls.every(([, input]) => input.capability === "c".repeat(43) && input.requestId === "directory-request"));
 
   reject = true;

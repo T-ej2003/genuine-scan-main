@@ -71,7 +71,7 @@ export default function RolesPermissions() {
 
             <Card>
               <CardHeader className="space-y-1">
-                <CardTitle className="text-base">Manufacturer Admin</CardTitle>
+                <CardTitle className="text-base">Manufacturer</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm text-muted-foreground">
                 <p>

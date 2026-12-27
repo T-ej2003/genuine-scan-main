@@ -303,7 +303,7 @@ export const getRoleDisplayLabel = (role?: UserRole | null, rawRole?: string | n
   if (raw === "SUPER_ADMIN") return "Super Admin";
   if (role === "super_admin") return "Super Admin";
   if (role === "licensee_admin") return "Brand Admin";
-  if (role === "manufacturer") return "Manufacturer Admin";
+  if (role === "manufacturer") return "Manufacturer";
   return "User";
 };
 

@@ -128,6 +128,7 @@ mockModule("services/auth/sessionRiskService.js", {
 });
 
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 
@@ -332,7 +333,7 @@ const run = async () => {
 
   failMfaStatusRead = false;
   mockedMfaStatus = { enabled: false, lastUsedAt: null };
-  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER]) {
+  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER_ADMIN]) {
     prismaUser = { ...baseUser, id: `ordinary-${role}`, role };
     const session = await loginWithPassword({
       email: prismaUser.email,

@@ -162,6 +162,7 @@ mockModule("services/auth/sessionRiskService.js", {
 });
 
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 
@@ -210,7 +211,7 @@ const baseUser = {
   email: "ops@example.com",
   name: "Ops User",
   passwordHash: "hash",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   failedLoginAttempts: 0,
@@ -224,7 +225,11 @@ const baseUser = {
 };
 
 const run = async () => {
-  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER]) {
+  for (const role of [UserRole.MANUFACTURER, UserRole.MANUFACTURER_USER]) {
+    prismaUser = { ...baseUser, role };
+    await assert.rejects(loginWithPassword({ email: prismaUser.email, password: "correct-password", requestId: "legacy" }), /Account is disabled/);
+  }
+  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER_ADMIN]) {
     prismaUser = { ...baseUser, role, licenseeId: "licensee-1", orgId: "org-1" };
     for (const enabled of [false, true]) {
       mockedMfaStatus = { enabled, enrolled: enabled, methods: enabled ? ["TOTP"] : [], preferredMethod: enabled ? "TOTP" : null, lastUsedAt: enabled ? new Date() : null };

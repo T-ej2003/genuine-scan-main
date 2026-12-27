@@ -11,7 +11,7 @@ import { Factory, Printer, ShieldCheck, Wrench } from "lucide-react";
 export default function ManufacturerHelp() {
   return (
     <HelpShell
-      title="Manufacturer Admin"
+      title="Manufacturer"
       subtitle="Work assigned batches, confirm printer readiness, and start controlled MSCQR print jobs."
     >
       <div className="space-y-6">

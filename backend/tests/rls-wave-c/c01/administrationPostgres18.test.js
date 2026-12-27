@@ -141,13 +141,13 @@ async function main() {
     assert.deepEqual(concurrent.map((row) => row.status).sort(), [201, 409], JSON.stringify(concurrent));
 
     const foreign = await invoke(userController.createUser, {
-      user: tenantClaims(), body: { email: "foreign@session-c.invalid", password: "ValidPass123!", name: "Foreign", role: "MANUFACTURER", licenseeId: ids.licenseeB },
+      user: tenantClaims(), body: { email: "foreign@session-c.invalid", password: "ValidPass123!", name: "Foreign", role: "MANUFACTURER_ADMIN", licenseeId: ids.licenseeB },
       requestId: "00000000-0000-4000-8000-00000000c405",
     });
     assert.equal(foreign.status, 403);
 
     const createdUser = await invoke(userController.createUser, {
-      user: platformClaims(), body: { email: "manufacturer@session-c.invalid", password: "ValidPass123!", name: "Manufacturer", role: "MANUFACTURER", licenseeId: ids.licenseeA },
+      user: platformClaims(), body: { email: "manufacturer@session-c.invalid", password: "ValidPass123!", name: "Manufacturer", role: "MANUFACTURER_ADMIN", licenseeId: ids.licenseeA },
       requestId: "00000000-0000-4000-8000-00000000c406",
     });
     assert.equal(createdUser.status, 201, JSON.stringify(createdUser.body));

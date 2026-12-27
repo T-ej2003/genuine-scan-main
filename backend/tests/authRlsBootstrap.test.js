@@ -31,7 +31,7 @@ const baseUser = () => ({
   email: "maker@example.com",
   passwordHash: "valid-hash",
   name: "Maker",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   status: UserStatus.ACTIVE,
@@ -132,6 +132,7 @@ mockModule("services/auth/sessionRiskService.js", {
   },
 });
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 mockModule("services/auth/emailVerificationService.js", {
