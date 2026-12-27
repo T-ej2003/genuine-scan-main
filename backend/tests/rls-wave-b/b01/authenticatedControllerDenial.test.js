@@ -42,7 +42,12 @@ const dbSession = (query) => canonical.withDatabaseAuthenticatedSession(
   claims,
   { capability: "A".repeat(43), requestId: "aaaa5fab-7f42-474f-8014-e735a1fa8803", purpose: "auth-me" },
   async () => "allowed",
-  { $transaction: (callback) => callback({ $queryRaw: query }) },
+  { $transaction: (callback) => callback({
+    $queryRaw: query,
+    $executeRaw: async (sql, ...values) => {
+      assert.deepEqual([...sql, ...values], ["SET LOCAL plan_cache_mode = force_generic_plan"]);
+    },
+  }) },
 );
 const sqlError = (code, sqlstate, message) => Object.assign(new Error(message), { code, meta: { code: sqlstate, message } });
 const capabilityDenied = sqlError("P2010", "42501", "AUTH_SESSION_CAPABILITY_DENIED");
