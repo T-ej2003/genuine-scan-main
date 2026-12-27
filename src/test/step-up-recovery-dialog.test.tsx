@@ -29,7 +29,7 @@ vi.mock("@/contexts/AuthContext", () => ({
     user: {
       ...authStateTyped.user,
       isActive: true,
-      rawRole: authStateTyped.user.role.toUpperCase(),
+      rawRole: authStateTyped.user.role === "manufacturer" ? "MANUFACTURER_ADMIN" : "SUPER_ADMIN",
       auth: {
         sessionStage: "ACTIVE",
         mfaRequired: authStateTyped.user.role === "super_admin",

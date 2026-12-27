@@ -131,7 +131,7 @@ const buildUser = (role: UserRole): User => ({
         ? "Brand User"
         : "Factory User",
   role,
-  rawRole: role.toUpperCase(),
+  rawRole: role === "manufacturer" ? "MANUFACTURER_ADMIN" : role.toUpperCase(),
   emailVerifiedAt: null,
   pendingEmail: null,
   pendingEmailRequestedAt: null,
