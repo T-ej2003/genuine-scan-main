@@ -403,7 +403,11 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const brandPath = path.join(profilePath, "../brand-membership-review");
       const brand = JSON.parse(fs.readFileSync(path.join(brandPath, "manifest.json"), "utf8"));
       assert.equal(brand.productionAuthorized, false);
-      assert.deepEqual(brand.sourceContractSha256, { before: canonical.sourceContractSha256.after, after: sourceContractSha256 });
+      const secondaryPath = path.join(profilePath, "../secondary-brand-refresh-review");
+      const secondary = JSON.parse(fs.readFileSync(path.join(secondaryPath, "manifest.json"), "utf8"));
+      assert.equal(secondary.productionAuthorized, false);
+      assert.deepEqual(secondary.sourceContractSha256, { before: brand.sourceContractSha256.after, after: sourceContractSha256 });
+      assert.equal(brand.sourceContractSha256.before, canonical.sourceContractSha256.after);
       assert.equal(canonical.sourceContractSha256.before, overview.sourceContractSha256.after);
       assert.equal(overview.sourceContractSha256.before, page.sourceContractSha256.after);
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
@@ -416,6 +420,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const definitions = pkg => pkg.statements[0].trimEnd().split(/\n\n(?=CREATE OR REPLACE FUNCTION app_)/);
       assert.equal(definitions(forwardCanonical).length, 16);
       assert.equal(definitions(inverseCanonical).length, 16);
+      const nextSecondary = ticketChange("forward", secondaryPath, secondary);
+      const priorSecondary = ticketChange("rollback", secondaryPath, secondary);
       const nextTicket = ticketChange("forward"), priorTicket = ticketChange("rollback");
       const forwardWorker = ticketChange("forward", workerPath, workerGuard);
       const inverseWorker = ticketChange("rollback", workerPath, workerGuard);
@@ -453,6 +459,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          const parts = restored.split(nextSecondary.statements[0].trimEnd());
+          assert.equal(parts.length, 2);
+          restored = parts.join(priorSecondary.statements[0].trimEnd());
+        }
+        const beforeSecondary = restored.replaceAll(sourceContractSha256, secondary.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeSecondary).digest("hex"), secondary.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           assert.equal(restored.split(installDefinition(nextBrand)).length, 2);
           restored = restored.replace(installDefinition(nextBrand), () => installDefinition(priorBrand));
@@ -540,7 +553,18 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
-      const brandCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      const secondaryCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      applyTicket(priorSecondary);
+      const brandCandidate = await readRecoveryCatalogue();
+      assert.notDeepEqual(secondaryCandidate, brandCandidate);
+      assert.throws(() => applyTicket(nextSecondary, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyTicket(nextSecondary);
+        assert.deepEqual(await readRecoveryCatalogue(), secondaryCandidate);
+      }
+      applyTicket(priorSecondary);
+      assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
       applyRecovery(priorBrand);
       const canonicalCandidate = await readRecoveryCatalogue();
       assert.notDeepEqual(brandCandidate, canonicalCandidate);
@@ -2057,6 +2081,9 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
           ALTER POLICY b01_refreshtoken_select ON public."RefreshToken" USING (${refreshSelectUsing});RESET ROLE;COMMIT;`], "restore successor predicate drift");
       }
       let currentB01Functions = fs.readFileSync(path.join(root, "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql"), "utf8");
+      // Restore the historical catalogue used by the predecessor requirements.
+      assert(currentB01Functions.includes(nextSecondary.statements[0].trimEnd()));
+      currentB01Functions = currentB01Functions.replace(nextSecondary.statements[0].trimEnd(), () => priorSecondary.statements[0].trimEnd());
       // At this point the rehearsal has already unwound the Manufacturer successor.
       for (const [index, definition] of definitions(forwardCanonical).entries()) {
         if (currentB01Functions.includes(definition)) {

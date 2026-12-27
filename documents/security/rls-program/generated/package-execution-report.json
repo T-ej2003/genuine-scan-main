@@ -4,7 +4,7 @@
   "targetEnvironment": "certification",
   "deploymentId": "cert",
   "greenDatabasePattern": "^mscqr_full_rls_cert_[a-z0-9_]+$",
-  "sourceContractSha256": "edc3bd4b52e4b7cf1dee8e7e243cef2ac181421ec65c7d55e073d22fde6cfa85",
+  "sourceContractSha256": "6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "productionApproval": null,
   "sourceContractInputs": [
@@ -390,7 +390,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql",
-      "sha256": "29fbfb6b4c6158d6f273cea3a58212fff7dd3ecbee81740f8653120bed82785b"
+      "sha256": "2efa913cba39fb9c985736e82aadcf86635fa87185d66f76a4b3597804cad8a7"
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/b01RefreshRotationRollback.sql",
@@ -711,7 +711,7 @@
       "sha256": "52c375a4da5fc5941505fc3882ecdc511c272991eb3f41feedf02fdcac173b1d"
     }
   ],
-  "roleMarker": "mscqr-full-rls-clean-room:certification:edc3bd4b52e4b7cf1dee8e7e243cef2ac181421ec65c7d55e073d22fde6cfa85",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0",
   "blueDatabaseMutationAllowed": false,
   "greenInfrastructureBoundary": "separate encrypted RDS instance or cluster; never the current blue database",
   "certificationOnlyFiles": [
@@ -741,7 +741,7 @@
       "fileChecksums": {
         "admin-bootstrap.sql": "5b4c0bcaa258038280d31bf4a85379d504809a04ec9205634ed4fc91494e46fb",
         "00-preflight.sql": "adc995094cc2df2e51261aba015172611196dfd9b7b9ee101302a7db3e9d93b5",
-        "10-roles.sql": "36df748b5b091700c3dca6646101369549978aa93f3b6adb8c927aea561899da"
+        "10-roles.sql": "34f697b4485e80811e844808823f2e82a85540977e8cc529e97eace1227ae870"
       }
     },
     {
@@ -765,7 +765,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "migration.sql": "ea5e0babccc4b268943d4e9ea7b28d0f6b7f1f9136edc7acb1b866082baf9e4a",
-        "15-migration-preflight.sql": "9adbe3a14a9e341aeaa70817b329d37fa06e394aa3910a47760771983d5f01f7"
+        "15-migration-preflight.sql": "42c34c450470d11fce97750d09b396c9cf6eb70ab175d2870948d19176a93036"
       }
     },
     {
@@ -787,7 +787,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "admin-ownership.sql": "a10897614902c090d720464868cdc616d36c4c367cc032de0bdf8007cfcae6be",
-        "11-ownership-grants.sql": "326c7f87021aa27eac2d3f05b4003cb30e824c98abb61c4fa0aec8047e07af54"
+        "11-ownership-grants.sql": "ca558f8e332337afd9b60b59d359b81895e720b39fb548d3fe5dae846f778d1b"
       }
     },
     {
@@ -812,10 +812,10 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "runtime-policy.sql": "eb2a40a12ff9e052203a9766492f3295a3294d8dc36346cc30a24ed7a76488cd",
-        "20-context-helpers.sql": "347f48e04cb32eca21184e369c10a92b09c836c84032e18a4299ede37c878b52",
+        "20-context-helpers.sql": "7f299b89ae79a3bc550fe7abdd0bb931ddff534f7fda01ed5b12be1acb565ff4",
         "22-printing-upgrade.sql": "3be910339773fde2232a2cb28f3f2b9e8951406e954780416c628ed6c9470a98",
-        "21-runtime-grants.sql": "ceae15e5acc6f736af66e5008677bbf6bf31fca7a9aec2fded69c1041f5e4529",
-        "30-policies.sql": "bc43eef65400b64c12627fcc4dd014171be98aea245c93b04ba69ae1dfecd447"
+        "21-runtime-grants.sql": "bcfdbd085c170eafd18d2798d6e7d82b9ad6ddffa0486cc68df8617095ef3261",
+        "30-policies.sql": "c6a1bcd0df556f88a4c5889a019361a6f901ec5856675a87c0f0b57c03ebfd91"
       }
     },
     {
@@ -836,7 +836,7 @@
       "failureDisposition": "drop-green-database-then-clean-marked-roles",
       "fileChecksums": {
         "verification.sql": "aa4791230fb7e1b8f9bd8d26358e462fbc7c59d8dd91993a6bcd848310b7f0f5",
-        "40-post-apply-verification.sql": "fee64497633b6e3a88cf9f85bb57484029d5c7321b9f3a5bc723ecc865133b59"
+        "40-post-apply-verification.sql": "d1dda038a8fc16a7e828c5d2ae62e46635bdcc57214af0e3979d31ff0c18e32f"
       }
     },
     {
@@ -864,7 +864,7 @@
       "failureDisposition": "retry-transactional-role-cleanup-after-green-database-absence-proof",
       "fileChecksums": {
         "clean-room-cleanup.sql": "6e34330ad5addc0cb5918614f98933dd74daa517f5297a460a59c6de16a7c721",
-        "90-clean-room-role-cleanup.sql": "a16d881a3a9d94d0de2b84fdbb0832d5727a1d680bfd3549452096603ef40c22"
+        "90-clean-room-role-cleanup.sql": "174ba3237eab1644d1e084e3de1b36a3faea346012eece51b4ca7deb89b26c88"
       }
     }
   ]

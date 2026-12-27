@@ -854,7 +854,7 @@ export const refreshSession = async (input: {
             mfaEnrolled: Boolean(mfaStatus?.enabled),
             reasons: ["MFA verification is required before refreshing this session."],
           },
-          orgId: state.sessionOrgId,
+          orgId: token.orgId,
           authenticatedAt: token.authenticatedAt || now,
           mfaVerifiedAt: null,
           expiresAt: new Date(now.getTime() + getMfaBootstrapTtlMinutes() * 60 * 1000),
@@ -867,7 +867,7 @@ export const refreshSession = async (input: {
       return {
         action: "rotate",
         value: { kind: "active", state, authAssurance, authenticatedAt, mfaVerifiedAt: token.mfaVerifiedAt },
-        orgId: state.sessionOrgId,
+        orgId: token.orgId,
         authenticatedAt,
         mfaVerifiedAt: token.mfaVerifiedAt,
       };

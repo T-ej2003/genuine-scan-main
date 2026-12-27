@@ -119,7 +119,7 @@ export async function hydrateTenantIfNeeded(
               legacyLicenseeId: user.licenseeId,
               legacyOrgId: user.orgId,
               requestedLicenseeId: context.licenseeId,
-              requestedOrgId: context.organizationId,
+              requestedOrgId: payload.orgId,
               requestedScopeVersion: payload.scopeVersion,
             }, tx);
           } finally {

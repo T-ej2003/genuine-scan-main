@@ -248,6 +248,13 @@ await authControllers.refresh(request(), forbiddenScopeRefresh);
 assert.equal(forbiddenScopeRefresh.statusCode, 403);
 assert.equal(forbiddenScopeRefresh.cleared, 0, "an invalid scope request must not revoke a valid session");
 assert.equal(forbiddenScopeRefresh.body.code, "AUTH_SCOPE_UNAVAILABLE");
+for (const [category, status] of [["MANUFACTURER_SCOPE_DENIED", 403], ["MANUFACTURER_SCOPE_STALE", 409]]) {
+  refreshError = sqlError("P2010", "42501", "ERROR: " + category);
+  const scopeResponse = response();
+  await authControllers.refresh(request(), scopeResponse);
+  assert.equal(scopeResponse.statusCode, status);
+  assert.equal(scopeResponse.cleared, 0);
+}
 for (const message of ["ERROR: B01_REFRESH_OPERATION_DENIED", "ERROR: unrelated B01_REFRESH_BEARER_DENIED detail"]) {
   refreshError = sqlError("P2010", "42501", message);
   const unrelatedRefresh = response();

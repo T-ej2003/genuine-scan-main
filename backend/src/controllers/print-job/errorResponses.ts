@@ -201,6 +201,14 @@ export const describePrintJobCreateFailure = (error: any, context?: PrintJobFail
   payload: PrintJobErrorPayload;
   logReason: string;
 } => {
+  if (error?.code === "P2010" && error.meta?.code === "42501" &&
+      /^ERROR:\s+PRINTING_BOUNDARY_DENIED(?:\r?\n|$)/.test(String(error.meta.message || ""))) {
+    return {
+      status: 404,
+      logReason: "printing_boundary_denied",
+      payload: withFailureContext({ code: "batch_not_found", message: "Print inventory or printer is unavailable." }, context),
+    };
+  }
   const msg = String(error?.message || "");
   const reviewedSqlLifecycleError = extractReviewedSqlLifecycleError(error);
   if (reviewedSqlLifecycleError) {

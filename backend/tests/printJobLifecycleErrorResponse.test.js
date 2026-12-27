@@ -7,6 +7,16 @@ assert.strictEqual(isPhysicalOutcomeUnconfirmed({ code: "P2010", meta: { code: "
 assert.strictEqual(isPhysicalOutcomeUnconfirmed({ code: "P2010", meta: { code: "42501", message: "ERROR: PHYSICAL_OUTCOME_UNCONFIRMED" } }), false);
 assert.strictEqual(isPhysicalOutcomeUnconfirmed({ code: "P2010", meta: { code: "P0001", message: "ERROR: OTHER_FAILURE\nPHYSICAL_OUTCOME_UNCONFIRMED" } }), false);
 
+test("print creation returns a non-disclosing 404 for the exact governed denial", () => {
+  const failure = { code: "P2010", meta: { code: "42501", message: "ERROR: PRINTING_BOUNDARY_DENIED\nCONTEXT: private SQL" } };
+  const result = describePrintJobCreateFailure(failure);
+  assert.equal(result.status, 404);
+  assert.equal(result.payload.errorCode, "batch_not_found");
+  assert.doesNotMatch(JSON.stringify(result), /private SQL/);
+  failure.meta.message = "ERROR: OTHER_DENIAL\nCONTEXT: PRINTING_BOUNDARY_DENIED";
+  assert.equal(describePrintJobCreateFailure(failure).status, 500);
+});
+
 test("resume returns a typed conflict only for the reviewed physical-outcome exception", async (t) => {
   const control = require("../dist/services/printOperationControlService");
   const { resumeManufacturerPrintJob } = require("../dist/controllers/print-job/queryHandlers");
