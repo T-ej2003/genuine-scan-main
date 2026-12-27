@@ -137,7 +137,7 @@ const createCertificationAdministrator = (url) => runPsql(url, ["-q", "-c", `CRE
 const dropCertificationAdministrator = (url) => runPsql(url, ["-q", "-c", `DROP ROLE ${quote(certificationAdministrator)}`], "drop clean-room certification administrator");
 const contextSql = ({ user, org, licensee, actorClass = "licensee-admin", assurance = "password-verified", purpose = "tenant-risk-analytics" }) => {
   const manufacturer = actorClass === "manufacturer";
-  const role = manufacturer ? "MANUFACTURER" : actorClass === "platform-admin" ? "PLATFORM_SUPER_ADMIN" : "LICENSEE_ADMIN";
+  const role = manufacturer ? "MANUFACTURER_ADMIN" : actorClass === "platform-admin" ? "PLATFORM_SUPER_ADMIN" : "LICENSEE_ADMIN";
   const capability = semanticCapabilities.get(`${user}:${assurance === "password-verified" ? "PASSWORD" : "ADMIN_MFA"}`);
   if (!capability) throw new Error(`Certification capability is missing for ${user}`);
   return `SELECT * FROM app_auth.require_authenticated_session(${lit(capability)},${lit(purpose)},'00000000-0000-4000-8000-000000009999');

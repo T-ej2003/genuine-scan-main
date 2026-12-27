@@ -210,6 +210,14 @@ async function main() {
   `);
   for (const role of ["MANUFACTURER", "MANUFACTURER_USER"]) {
     psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
+    for (const purpose of ["manufacturer-bootstrap", "manufacturer-scope-switch", "auth-me"]) {
+      denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','${purpose}','retired-role'); ROLLBACK`,
+        /AUTH_SESSION_CAPABILITY_DENIED/);
+    }
+  }
+  {
+    const role = "MANUFACTURER_ADMIN";
+    psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
     const requestId = `manufacturer-bootstrap-${role.toLowerCase()}`;
     const [principal, scope] = psql(app, `BEGIN;
       SELECT json_build_object('id',"userId",'role',role,'assurance',assurance)
@@ -225,10 +233,6 @@ async function main() {
       WHERE "authorityProvenance"->>'originalRequestId'='${requestId}' AND app_rls.b03_audit_record_valid(q)
         AND "initiatingUserId"='${ids.userA}' AND "initiatingActorRoleSnapshot"='${role}' AND "licenseeId"='${ids.licenseeA}'
         AND payload->>'action'='MANUFACTURER_BOOTSTRAP_READ'`), "1");
-    denied(app, `BEGIN;
-      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-scope-switch','manufacturer-alias-switch');
-      SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeA}','${ids.orgA}','${scope.selectedLicensee.scopeVersion}','manufacturer-scope-switch',false);
-      ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
     denied(app, `BEGIN;
       SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-alias-foreign-tenant');
       SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeB}','${ids.orgB}','${scope.selectedLicensee.scopeVersion}','manufacturer-bootstrap',false);

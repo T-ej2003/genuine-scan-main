@@ -3884,20 +3884,6 @@
         "evidence": "prisma.auditLog.deleteMany({ where: { OR: [ { licenseeId: { in: demoLicenseeIds } }, { userId: { in: demoUserIds } }, { action: \"SEED_INIT\" }, { entityId: \"seed\" }, ], }, })"
       },
       {
-        "id": "access-4816cc2769ca41fd",
-        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
-        "line": 12,
-        "function": "loadB02AuthenticatedActorSelf",
-        "tableId": "table-user",
-        "prismaModel": "User",
-        "command": "SELECT",
-        "method": "findFirst",
-        "executionSurface": "internal",
-        "production": false,
-        "registrationEvidence": "unregistered",
-        "evidence": "tx.user.findFirst({ where: { id: required(userId, \"a user ID\"), isActive: true, status: UserStatus.ACTIVE, disabledAt: null, deletedAt: null, }, select: { id: true, role: true, orgId: true, licenseeId: true, }, })"
-      },
-      {
         "id": "access-4adee2c57a515a66",
         "sourceFile": "backend/scripts/cleanup-demo.ts",
         "line": 109,
@@ -4262,6 +4248,20 @@
         "evidence": "tx.customerWebAuthnCredential.updateMany({ where: { id: required(input.id, \"a WebAuthn credential row ID\"), customerUserId: required(input.customerUserId, \"a customer user ID\"), counter: input.expectedCounter, }, data: { counter: input.nextCounter, lastUsedAt: input.lastUsedAt }, })"
       },
       {
+        "id": "access-647361025850c216",
+        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
+        "line": 32,
+        "function": "loadB02ActiveAuthSession",
+        "tableId": "table-refresh-token",
+        "prismaModel": "RefreshToken",
+        "command": "SELECT",
+        "method": "findFirst",
+        "executionSurface": "internal",
+        "production": false,
+        "registrationEvidence": "unregistered",
+        "evidence": "tx.refreshToken.findFirst({ where: { id: required(input.sessionId, \"a session ID\"), userId: required(input.userId, \"a user ID\"), revokedAt: null, expiresAt: { gt: input.checkedAt }, }, select: { id: true, userId: true, orgId: true, authenticatedAt: true, mfaVerifiedAt: true, expiresAt: true, }, })"
+      },
+      {
         "id": "access-64feb1763a6fb834",
         "sourceFile": "backend/scripts/cleanup-demo.js",
         "line": 82,
@@ -4330,20 +4330,6 @@
         "production": false,
         "registrationEvidence": "unregistered",
         "evidence": "tx.ownershipTransfer.updateMany({ where: { initiatedByCustomerId: required(input.customerUserId, \"a customer user ID\"), ...(input.qrCodeId ? { qrCodeId: required(input.qrCodeId, \"a QR code ID\") } : {}), status: OwnershipTransferStatus.PENDING, expiresAt: { lt: input.checkedAt }, }, data: { status: OwnershipTransferStatus.EXPIRED }, })"
-      },
-      {
-        "id": "access-695a89c75e466058",
-        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
-        "line": 31,
-        "function": "loadB02ActiveAuthSession",
-        "tableId": "table-refresh-token",
-        "prismaModel": "RefreshToken",
-        "command": "SELECT",
-        "method": "findFirst",
-        "executionSurface": "internal",
-        "production": false,
-        "registrationEvidence": "unregistered",
-        "evidence": "tx.refreshToken.findFirst({ where: { id: required(input.sessionId, \"a session ID\"), userId: required(input.userId, \"a user ID\"), revokedAt: null, expiresAt: { gt: input.checkedAt }, }, select: { id: true, userId: true, orgId: true, authenticatedAt: true, mfaVerifiedAt: true, expiresAt: true, }, })"
       },
       {
         "id": "access-6a0db562d76f94b3",
@@ -4428,20 +4414,6 @@
         "production": false,
         "registrationEvidence": "unregistered",
         "evidence": "prisma.user.update({ where: { id: existing.id }, data: { role: UserRole.SUPER_ADMIN, licenseeId: null, orgId: null, isActive: true, deletedAt: null, status: existing.status || UserStatus.INVITED, }, select: { id: true, email: true, role: true, status: true, passwordHash: true }, })"
-      },
-      {
-        "id": "access-71a2934136e61a6f",
-        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
-        "line": 71,
-        "function": "loadB02ManufacturerScope",
-        "tableId": "table-manufacturer-licensee-link",
-        "prismaModel": "ManufacturerLicenseeLink",
-        "command": "SELECT",
-        "method": "findMany",
-        "executionSurface": "internal",
-        "production": false,
-        "registrationEvidence": "unregistered",
-        "evidence": "tx.manufacturerLicenseeLink.findMany({ where: { manufacturerId: required(input.manufacturerId, \"a manufacturer user ID\"), licensee: { is: { isActive: true, suspendedAt: null, organization: { is: { isActive: true } }, }, }, }, orderBy: [{ isPrimary: \"desc\" }, { createdAt: \"asc\" }, { licenseeId: \"asc\" }], take: 101, select: { licenseeId: true, isPrim"
       },
       {
         "id": "access-71cb7b7a71fc9206",
@@ -4764,6 +4736,20 @@
         "production": false,
         "registrationEvidence": "unregistered",
         "evidence": "prisma.qrScanLog.groupBy({ by: [\"locationCountry\"], where: { qrCodeId: input.qrCodeId, scannedAt: { gte: since }, locationCountry: { not: null }, }, _count: { _all: true }, })"
+      },
+      {
+        "id": "access-879e68ee13bc12a6",
+        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
+        "line": 67,
+        "function": "loadB02ManufacturerScope",
+        "tableId": "table-manufacturer-licensee-link",
+        "prismaModel": "ManufacturerLicenseeLink",
+        "command": "SELECT",
+        "method": "findMany",
+        "executionSurface": "internal",
+        "production": false,
+        "registrationEvidence": "unregistered",
+        "evidence": "tx.manufacturerLicenseeLink.findMany({ where: { manufacturerId: required(input.manufacturerId, \"a manufacturer user ID\"), licensee: { is: { isActive: true, suspendedAt: null, organization: { is: { isActive: true } }, }, }, }, orderBy: [{ isPrimary: \"desc\" }, { createdAt: \"asc\" }, { licenseeId: \"asc\" }], take: 101, select: { licenseeId: true, isPrim"
       },
       {
         "id": "access-8963224614a511c3",
@@ -5688,6 +5674,20 @@
         "production": false,
         "registrationEvidence": "unregistered",
         "evidence": "tx.printReissueRequest.update({ where: { id: params.approvedReissueRequestId }, data: { replacementPrintJobId: replacementJob.id, executedAt: now, }, })"
+      },
+      {
+        "id": "access-ecc0304b2c9aa6e7",
+        "sourceFile": "backend/src/rls-waves/session-b/b02/actorRevalidationRepository.ts",
+        "line": 13,
+        "function": "loadB02AuthenticatedActorSelf",
+        "tableId": "table-user",
+        "prismaModel": "User",
+        "command": "SELECT",
+        "method": "findFirst",
+        "executionSurface": "internal",
+        "production": false,
+        "registrationEvidence": "unregistered",
+        "evidence": "tx.user.findFirst({ where: { id: required(userId, \"a user ID\"), isActive: true, status: UserStatus.ACTIVE, disabledAt: null, deletedAt: null, }, select: { id: true, role: true, orgId: true, licenseeId: true, }, })"
       },
       {
         "id": "access-ee9077c2b8c83373",
@@ -6640,14 +6640,14 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-2e7ed15a678c742e",
+        "access-049d6af83dcf67f2",
         "access-45b0367c009b90f3",
         "access-47bed5dc3f26cdb4",
         "access-654420ff46478da2",
         "access-9a1e5a3d514f930c",
+        "access-9d99fec8049673fa",
         "access-afa4e724197ffd14",
-        "access-c1a4925cc09f10d2",
-        "access-c60bcec44993fc58"
+        "access-d421e5a9fa3d2404"
       ],
       "currentCompatibilityStatus": "context-boundary-implemented-postgresql-certification-pending",
       "implementationStatus": "context-boundary-implemented",
@@ -6660,52 +6660,52 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-2e7ed15a678c742e",
-          "source": "backend/src/services/auditLogQueryService.ts:154",
+          "accessId": "access-049d6af83dcf67f2",
+          "source": "backend/src/services/auditLogQueryService.ts:186",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         },
         {
           "accessId": "access-45b0367c009b90f3",
-          "source": "backend/src/services/auditLogQueryService.ts:174",
+          "source": "backend/src/services/auditLogQueryService.ts:175",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.platform_audit_log_details"
         },
         {
           "accessId": "access-47bed5dc3f26cdb4",
-          "source": "backend/src/services/auditLogQueryService.ts:174",
+          "source": "backend/src/services/auditLogQueryService.ts:175",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.platform_audit_log_details"
         },
         {
           "accessId": "access-654420ff46478da2",
-          "source": "backend/src/services/auditLogQueryService.ts:174",
+          "source": "backend/src/services/auditLogQueryService.ts:175",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.platform_audit_log_details"
         },
         {
           "accessId": "access-9a1e5a3d514f930c",
-          "source": "backend/src/services/auditLogQueryService.ts:174",
+          "source": "backend/src/services/auditLogQueryService.ts:175",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.platform_audit_log_details"
+        },
+        {
+          "accessId": "access-9d99fec8049673fa",
+          "source": "backend/src/services/auditLogQueryService.ts:155",
+          "registration": "reachable-from-registered-entrypoint",
+          "method": "findMany"
         },
         {
           "accessId": "access-afa4e724197ffd14",
-          "source": "backend/src/services/auditLogQueryService.ts:174",
+          "source": "backend/src/services/auditLogQueryService.ts:175",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.platform_audit_log_details"
         },
         {
-          "accessId": "access-c1a4925cc09f10d2",
-          "source": "backend/src/services/auditLogQueryService.ts:171",
+          "accessId": "access-d421e5a9fa3d2404",
+          "source": "backend/src/services/auditLogQueryService.ts:172",
           "registration": "reachable-from-registered-entrypoint",
           "method": "count"
-        },
-        {
-          "accessId": "access-c60bcec44993fc58",
-          "source": "backend/src/services/auditLogQueryService.ts:185",
-          "registration": "reachable-from-registered-entrypoint",
-          "method": "findMany"
         }
       ],
       "contextRequirementsSource": "human-reviewed",
@@ -18354,25 +18354,25 @@
       "supportingEvidence": [
         {
           "accessId": "access-30205dae1aed5f9d",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:562",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:558",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.finalize_refresh_token_rotation"
         },
         {
           "accessId": "access-67ed6dc8bd357aac",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:562",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:558",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.finalize_refresh_token_rotation"
         },
         {
           "accessId": "access-7f95d526220f87b6",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:562",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:558",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.finalize_refresh_token_rotation"
         },
         {
           "accessId": "access-f8be3b5d7eded531",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:562",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:558",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.finalize_refresh_token_rotation"
         }
@@ -33369,97 +33369,97 @@
       "supportingEvidence": [
         {
           "accessId": "access-1244ac1e49986088",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-249786dc3c0f858b",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-26aa094556b67904",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-2d29cdf68e7dece8",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-33739749fc3eb464",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:352",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:348",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.create_refresh_mfa_challenge"
         },
         {
           "accessId": "access-504719799ec5fd94",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-5a3354d197dddb57",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-5eb14b252b70a07e",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-69cf4eb82f433f0b",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-6e803829deb5fcfa",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-826b44802b4f12d9",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-892356cb232f94b7",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:352",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:348",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.create_refresh_mfa_challenge"
         },
         {
           "accessId": "access-93d5f9e7ca1a4f01",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-95ca1c60c6426dbe",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-98cc36e6c903290c",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-99330396997c89a1",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:352",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:348",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.create_refresh_mfa_challenge"
         },
@@ -33477,55 +33477,55 @@
         },
         {
           "accessId": "access-a71dcd919476b27c",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-a723b0b7d5d62e02",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:502",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:498",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.revoke_refresh_token_scope"
         },
         {
           "accessId": "access-b46e505426f47a64",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-b5433c669be73649",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:502",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:498",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.revoke_refresh_token_scope"
         },
         {
           "accessId": "access-b7df7e1c7ee07ea8",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
         {
           "accessId": "access-b801879e66c7efa4",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-bc31c526643fe689",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-bf9bcf9b7993f9be",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-c28b17bdca3b0ef4",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:502",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:498",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.revoke_refresh_token_scope"
         },
@@ -33543,13 +33543,13 @@
         },
         {
           "accessId": "access-cabb0707c3ea650e",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-cb787ded84a7260d",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
@@ -33561,13 +33561,13 @@
         },
         {
           "accessId": "access-db510799c17fb674",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:139",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:135",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.claim_refresh_token_rotation"
         },
         {
           "accessId": "access-dd0768f7ed6e6783",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:502",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:498",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.revoke_refresh_token_scope"
         },
@@ -33579,13 +33579,13 @@
         },
         {
           "accessId": "access-e4ce4c5fd5e01383",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:269",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:265",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.load_refresh_session_state"
         },
         {
           "accessId": "access-ede0d9fcac48946b",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
@@ -33597,7 +33597,7 @@
         },
         {
           "accessId": "access-f122f26d0aa8215f",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:535",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:531",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.complete_refresh_token_rotation"
         },
@@ -33609,7 +33609,7 @@
         },
         {
           "accessId": "access-f6fda27403ce87bf",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:352",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:348",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_auth.create_refresh_mfa_challenge"
         },
@@ -35315,37 +35315,37 @@
       "supportingEvidence": [
         {
           "accessId": "access-06d082ca89b21124",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         },
         {
           "accessId": "access-0d750da1b09dac95",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         },
         {
           "accessId": "access-666e6a6a2297a4af",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         },
         {
           "accessId": "access-6821ab697b7120df",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         },
         {
           "accessId": "access-8ae98e68d4a28e1c",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         },
         {
           "accessId": "access-b3daacd0bf4ef4eb",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:418",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:414",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.create_refresh_token"
         }
@@ -35456,37 +35456,37 @@
       "supportingEvidence": [
         {
           "accessId": "access-03d870dd76f2f991",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         },
         {
           "accessId": "access-1b5234c9863c3de9",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         },
         {
           "accessId": "access-35100eaa54e6e08d",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         },
         {
           "accessId": "access-3b58ff5032bf6f67",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         },
         {
           "accessId": "access-92d31e6c2f262463",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         },
         {
           "accessId": "access-9df3d69348141cc9",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:430",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:426",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.find_refresh_token_by_id"
         }
@@ -35571,13 +35571,13 @@
       "supportingEvidence": [
         {
           "accessId": "access-06a15dc7a91729cd",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:443",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:439",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.list_active_refresh_tokens"
         },
         {
           "accessId": "access-93d3d261d261555f",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:443",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:439",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.list_active_refresh_tokens"
         }
@@ -35659,19 +35659,19 @@
       "supportingEvidence": [
         {
           "accessId": "access-b5ecdf0e55546c65",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:467",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:463",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_all_refresh_tokens"
         },
         {
           "accessId": "access-c7356648dd963738",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:467",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:463",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_all_refresh_tokens"
         },
         {
           "accessId": "access-fa85ed92e97afb8a",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:467",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:463",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_all_refresh_tokens"
         }
@@ -35779,37 +35779,37 @@
       "supportingEvidence": [
         {
           "accessId": "access-43986c194f5167a7",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         },
         {
           "accessId": "access-4d8d79be665f274e",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         },
         {
           "accessId": "access-5a3dbb74c00ea882",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         },
         {
           "accessId": "access-89fd7a8737eae4d5",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         },
         {
           "accessId": "access-b452d499cc014167",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         },
         {
           "accessId": "access-b6b65a50f95fdcc4",
-          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:478",
+          "source": "backend/src/rls-waves/session-b/b01/sessionCredentialRepository.ts:474",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.revoke_refresh_token_by_id"
         }
@@ -39363,7 +39363,7 @@
         },
         {
           "accessId": "access-13c0ee805fb91a65",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:112",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
         },
@@ -39381,7 +39381,7 @@
         },
         {
           "accessId": "access-c945280a0500449f",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:116",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:112",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_require_authenticated_actor"
         },
@@ -40342,43 +40342,43 @@
       "supportingEvidence": [
         {
           "accessId": "access-419371fcffa31447",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-52c6fa40d3612aec",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-58b76109029160d7",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-5b44fa2ea9d69903",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-c5a1493a3404df1e",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-e1d30ba30ec087e1",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         },
         {
           "accessId": "access-f0d7dd4fda52a5db",
-          "source": "backend/src/services/dashboardSnapshotService.ts:202",
+          "source": "backend/src/services/dashboardSnapshotService.ts:198",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_scope"
         }
@@ -40729,61 +40729,61 @@
       "supportingEvidence": [
         {
           "accessId": "access-1b5b457fec67c14d",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-2442957da55a8d63",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-39fe02590749211d",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-3edc91cda15f0ac3",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-482d6314fdc53880",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-4ef36e0f2c3ccf63",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-67b19b4e76561cff",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-850570c07c04cd59",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-a967cbf262be9505",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         },
         {
           "accessId": "access-e2b0412c9774c190",
-          "source": "backend/src/services/dashboardSnapshotService.ts:159",
+          "source": "backend/src/services/dashboardSnapshotService.ts:155",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.dashboard_snapshot_data"
         }
@@ -43579,7 +43579,7 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-f9c94fcf2aafbe72"
+        "access-8d55fc445093e803"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43592,8 +43592,8 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-f9c94fcf2aafbe72",
-          "source": "backend/src/services/manufacturerScopeService.ts:42",
+          "accessId": "access-8d55fc445093e803",
+          "source": "backend/src/services/manufacturerScopeService.ts:44",
           "registration": "reachable-from-registered-entrypoint",
           "method": "findMany"
         }
@@ -43684,8 +43684,8 @@
       ],
       "preAuthSystemRequirements": [],
       "currentDirectPrismaUsage": [
-        "access-24f1b584fc3086b7",
-        "access-4d4304fa9acc02f8"
+        "access-1c4b52161ac3dc4a",
+        "access-ed8d0fa79154bab8"
       ],
       "currentCompatibilityStatus": "blocked-until-context-and-policy-proof",
       "implementationStatus": "inventory-only",
@@ -43698,14 +43698,14 @@
       "unresolvedDecisions": [],
       "supportingEvidence": [
         {
-          "accessId": "access-24f1b584fc3086b7",
-          "source": "backend/src/services/manufacturerScopeService.ts:122",
+          "accessId": "access-1c4b52161ac3dc4a",
+          "source": "backend/src/services/manufacturerScopeService.ts:124",
           "registration": "reachable-from-registered-entrypoint",
           "method": "upsert"
         },
         {
-          "accessId": "access-4d4304fa9acc02f8",
-          "source": "backend/src/services/manufacturerScopeService.ts:112",
+          "accessId": "access-ed8d0fa79154bab8",
+          "source": "backend/src/services/manufacturerScopeService.ts:114",
           "registration": "reachable-from-registered-entrypoint",
           "method": "updateMany"
         }
@@ -50884,7 +50884,7 @@
         },
         {
           "accessId": "access-0c5a20f168376b8f",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         },
@@ -50974,25 +50974,25 @@
         },
         {
           "accessId": "access-3387e520d464d439",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
         {
           "accessId": "access-3510e882549d0975",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
         {
           "accessId": "access-363175a92a620dfe",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
         {
           "accessId": "access-36f9bf13cd8f062e",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51046,7 +51046,7 @@
         },
         {
           "accessId": "access-4584935048ff183c",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51094,7 +51094,7 @@
         },
         {
           "accessId": "access-5a2342b9a976a574",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51118,7 +51118,7 @@
         },
         {
           "accessId": "access-65894586a3d4eb6a",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         },
@@ -51160,13 +51160,13 @@
         },
         {
           "accessId": "access-803b4ba565764b91",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         },
         {
           "accessId": "access-877239095688d7b1",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51226,7 +51226,7 @@
         },
         {
           "accessId": "access-b0fe06494067fb1a",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         },
@@ -51238,13 +51238,13 @@
         },
         {
           "accessId": "access-b8d58d791e5b0a3c",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         },
         {
           "accessId": "access-bacfdd7d22f2d477",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51322,7 +51322,7 @@
         },
         {
           "accessId": "access-eb32abab9e739140",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:211",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:207",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_revalidate_compliance_pack_job_actor_scope"
         },
@@ -51352,7 +51352,7 @@
         },
         {
           "accessId": "access-fce247ec88e7c9f1",
-          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:236",
+          "source": "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts:232",
           "registration": "reachable-from-registered-entrypoint",
           "method": "$function:app_rls.c03_bind_sensitive_approval_actor"
         }

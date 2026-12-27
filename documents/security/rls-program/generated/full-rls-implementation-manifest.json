@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba",
+  "sourceContractSha256": "38c2135c546fc74e45efe68af0d04528de5bb17e825de247eea37d0570b12f36",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "path": "documents/security/rls-program/workflows.json",
-      "sha256": "798c1746fc3c0fdb59afa7a663d17d45635b87954b126d5f978d72e7e529af23"
+      "sha256": "260ab838d633b194228db30b244e4c62a53b5760445ee88384cc517896ff700b"
     },
     {
       "path": "documents/security/rls-program/command-semantics.json",
@@ -124,7 +124,7 @@
     },
     {
       "path": "scripts/rls/generate-clean-room-rls-sql.mjs",
-      "sha256": "3a52c033e573315c7082055b29237ed35a0d8568c0884d188b7c59f7cb9d841f"
+      "sha256": "f6b676469d75f9e4cd0e741280dd2bda51f33303bd306f90f3a65fe37521e599"
     },
     {
       "path": "scripts/rls/verify-full-rls-package.mjs",
@@ -132,7 +132,7 @@
     },
     {
       "path": "scripts/rls/certify-clean-room-database.mjs",
-      "sha256": "252970f3c5a8636ae66eda37c3685d9df0e8a4fe3940491ccb1ba00594c012d7"
+      "sha256": "74eca4a5647a61707523a213005218509da67ea9959eca00ca6e6462ca5466b8"
     },
     {
       "path": "scripts/rls/create-production-rls-approval.mjs",
@@ -400,7 +400,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql",
-      "sha256": "edda979c0cc75d6688c26b9b0885489b9d09f163a423af18a6bfe2c1d55e8a45"
+      "sha256": "29fbfb6b4c6158d6f273cea3a58212fff7dd3ecbee81740f8653120bed82785b"
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/b01RefreshRotationRollback.sql",
@@ -408,7 +408,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/authenticatedSessionCapabilityFunctions.sql",
-      "sha256": "a4d676b2ce8a705c80cc1e3bd6979ee68e5944f7a780a01f51db4745017d6795"
+      "sha256": "da331f5e3edda3d9d9739d060d664e5f992d7777b3ee830ae9ecc4780b2b8f8c"
     },
     {
       "path": "backend/src/rls-waves/session-b/b01/authenticatedSessionCapabilityRollback.sql",
@@ -444,7 +444,7 @@
     },
     {
       "path": "backend/src/rls-waves/session-c/c01/qrSystem.sql",
-      "sha256": "01a5fdea460b294200968e54b4cc456fbb08441160260d5b60da30e6d01ce85b"
+      "sha256": "b4a95704c63a8bd9ba35ad89d65c16f73219891d4f92488e83e286bf3b4abf8c"
     },
     {
       "path": "backend/src/rls-waves/session-c/c01/qrSystemRollback.sql",
@@ -476,7 +476,7 @@
     },
     {
       "path": "backend/tests/rls-wave-b/b01/authenticationClosurePostgres18.test.js",
-      "sha256": "ec72a5019ad7bed8ef95b94f2f4e131629712e9e639df8239662bd2bf8e3bd19"
+      "sha256": "bff486aed74ffe36cd5b0cddae700b0d8b8f13cb5302f19d663333e552078801"
     },
     {
       "path": "backend/tests/riskAnalyticsApplicationPathPostgres18.test.js",
@@ -484,11 +484,11 @@
     },
     {
       "path": "backend/tests/dashboardSnapshotApplicationPathPostgres18.test.js",
-      "sha256": "7456cb06bcd6d7768e0653257575350ec1ec9aea12595cc0e50e401c8275909d"
+      "sha256": "c4898501158659b9824efd88b2bb36ab535597701ba81f61fd824199e8d36fba"
     },
     {
       "path": "backend/tests/batchOperationalReadApplicationPathPostgres18.test.js",
-      "sha256": "f5d93ec335bae1b3a1b4ace0e5e45fa1c890ceadee24430c8b591f9f65e2018b"
+      "sha256": "6c44eb9746f8a99d324806b80abc1c4785fb82cadcd5896158266ae055bb1e6f"
     }
   ],
   "greenDatabasePattern": "^mscqr_full_rls_cert_[a-z0-9_]+$",
@@ -516,7 +516,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:12b8d9b30f7271310a52fea7eeae56028ed2aa2b127ffbb7705d51b0d7fd6aba",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:38c2135c546fc74e45efe68af0d04528de5bb17e825de247eea37d0570b12f36",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,

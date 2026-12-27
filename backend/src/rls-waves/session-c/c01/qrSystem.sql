@@ -798,6 +798,28 @@ DECLARE actor record; result jsonb;
 BEGIN
   SELECT * INTO STRICT actor FROM app_rls.qr_bind_actor(p_capability,p_purpose,p_request_id,p_licensee_id);
   IF p_purpose<>'qr-code-stats' THEN RAISE EXCEPTION 'QR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
+  IF actor.role='LICENSEE_ADMIN' AND p_licensee_id=actor."licenseeId" THEN
+    -- Assignment is ownership, independent of lifecycle status. Mirror ASSIGN_MANUFACTURER
+    -- inventory predicates without locking. A mutation must still recheck under lock.
+    SELECT jsonb_build_object('total',coalesce(sum(cnt),0),'byStatus',coalesce(jsonb_object_agg(status,cnt),'{}'::jsonb),
+      'assignedToManufacturers',coalesce(sum(assigned),0),'availableToAllocate',coalesce(sum(available),0))
+    INTO result FROM (
+      SELECT inventory.status, sum(inventory.cnt) AS cnt,
+        sum(inventory.cnt) FILTER (WHERE b."manufacturerId" IS NOT NULL) AS assigned,
+        sum(inventory.eligible) FILTER (WHERE b.id IS NOT NULL AND b."manufacturerId" IS NULL
+          AND b."printedAt" IS NULL AND b."releasedAt" IS NULL) AS available
+      FROM (
+        SELECT q."batchId", q.status::text AS status, count(*) AS cnt,
+          count(*) FILTER (WHERE q.status IN ('DORMANT','ACTIVE','ALLOCATED')
+            AND q."printJobId" IS NULL AND q."displayCode" IS NOT NULL) AS eligible
+        FROM public."QRCode" q WHERE q."licenseeId"=p_licensee_id
+        GROUP BY q."batchId", q.status
+      ) inventory
+      LEFT JOIN public."Batch" b ON b.id=inventory."batchId" AND b."licenseeId"=p_licensee_id
+      GROUP BY inventory.status
+    ) s;
+    RETURN result;
+  END IF;
   SELECT jsonb_build_object('total',COALESCE(sum(cnt),0),'byStatus',COALESCE(jsonb_object_agg(status,cnt),'{}'::jsonb))
     INTO result FROM (SELECT status::text AS status,count(*) AS cnt FROM public."QRCode"
       WHERE p_licensee_id IS NULL OR "licenseeId"=p_licensee_id GROUP BY status) s;

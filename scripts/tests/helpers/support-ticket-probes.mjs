@@ -2,7 +2,7 @@ import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 
 // Bootstrap only disposable data. Every operation runs as the application session user.
-export function verifySupportTickets(execute) {
+export function verifySupportTickets(execute, retired = false) {
   const id = "b0000000-0000-4000-a000-000000000001";
   const ticket = "b0000000-0000-4000-a000-000000000002";
   const now = "clock_timestamp()::timestamp";
@@ -42,7 +42,7 @@ export function verifySupportTickets(execute) {
         SELECT count(*) FROM app_auth.require_authenticated_session('${invalid === "missing" ? "" : cap}','support-ticket-${purpose}','probe');
         SELECT app_rls.b03_${call}; ROLLBACK;`);
       if (allow) assert.equal(run(), expected, role + " " + purpose);
-      else if (invalid) assert.throws(run, /AUTH_SESSION_CAPABILITY_DENIED/);
+      else if (invalid || (retired && ["MANUFACTURER", "MANUFACTURER_USER"].includes(role))) assert.throws(run, /AUTH_SESSION_CAPABILITY_DENIED/);
       else assert.throws(run, /B03_(?:SUPPORT_TICKET|AUTHENTICATED_BOUNDARY)_DENIED/);
     }
   }

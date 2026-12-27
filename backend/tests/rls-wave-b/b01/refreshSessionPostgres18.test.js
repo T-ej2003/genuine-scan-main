@@ -93,7 +93,7 @@ const main = async () => {
   const scopeVersion = now.toISOString();
   const sessionCapabilities = new Map();
 
-  const seedActor = async ({ id, active = true, membershipActive = true, mfaEnabled = false, role = "MANUFACTURER" }) => {
+  const seedActor = async ({ id, active = true, membershipActive = true, mfaEnabled = false, role = "MANUFACTURER_ADMIN" }) => {
     const tenantScoped = role.startsWith("MANUFACTURER") || ["LICENSEE_ADMIN", "ORG_ADMIN"].includes(role);
     const mfaRequired = ["ORG_ADMIN", "SUPER_ADMIN", "PLATFORM_SUPER_ADMIN"].includes(role);
     await admin.$executeRaw`
@@ -334,13 +334,17 @@ const main = async () => {
     `;
     assert.deepEqual(afterLimit, { total: 7, active: 1 });
 
-    for (const role of ["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "MANUFACTURER_USER"]) {
+    for (const role of ["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "MANUFACTURER_USER", "MANUFACTURER"]) {
       const id = `no-mfa-${role.toLowerCase()}`;
       await seedActor({ id, role });
       await seedToken({ id: `token-${id}`, userId: id, rawToken: `raw-${id}` });
       const response = await routeRequest({
         method: "POST", route: "/auth/refresh", requestId: `request-${id}`, rawRefreshToken: `raw-${id}`,
       });
+      if (role === "MANUFACTURER_USER" || role === "MANUFACTURER") {
+        assert.equal(response.status, 401);
+        continue;
+      }
       assert.equal(response.status, 200, `${role} must refresh without mandatory MFA`);
       assert.equal(response.body.data.auth.sessionStage, "ACTIVE");
       assert.equal(response.body.data.auth.mfaRequired, false);

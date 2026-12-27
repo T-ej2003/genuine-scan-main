@@ -143,7 +143,7 @@ BEGIN
   SELECT u.id,u.role::text AS role,u."orgId",u."licenseeId"
     INTO actor_row
     FROM public."User" u
-   WHERE u.id=session_row."userId" AND u."isActive"
+   WHERE u.id=session_row."userId" AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive"
      AND u.status='ACTIVE'::public."UserStatus"
      AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_SESSION_CAPABILITY_DENIED' USING ERRCODE='42501'; END IF;

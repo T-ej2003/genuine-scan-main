@@ -354,7 +354,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const collectionDigests = Object.fromEntries(["routines", "tables", "policies", "schemas", "roles"]
         .map((collection) => [collection, crypto.createHash("sha256").update(JSON.stringify(canaryCatalogue[collection])).digest("hex")]));
       t.diagnostic(JSON.stringify({ principalInvariantCatalogue: { rawDifferences, collectionDigests } }));
-      const overviewCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const canonicalCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const recoveryForward = readSuccessorPackage("forward", root, "printing-recovery-centre");
       const recoveryRollback = readSuccessorPackage("rollback", root, "printing-recovery-centre");
       const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
@@ -397,12 +397,21 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const overviewPath = path.join(profilePath, "../licensee-overview-review");
       const overview = JSON.parse(fs.readFileSync(path.join(overviewPath, "manifest.json"), "utf8"));
       assert.equal(overview.productionAuthorized, false);
-      assert.deepEqual(overview.sourceContractSha256, { before: page.sourceContractSha256.after, after: sourceContractSha256 });
+      const canonicalPath = path.join(profilePath, "../canonical-manufacturer-review");
+      const canonical = JSON.parse(fs.readFileSync(path.join(canonicalPath, "manifest.json"), "utf8"));
+      assert.equal(canonical.productionAuthorized, false);
+      assert.deepEqual(canonical.sourceContractSha256, { before: overview.sourceContractSha256.after, after: sourceContractSha256 });
+      assert.equal(overview.sourceContractSha256.before, page.sourceContractSha256.after);
       const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
         const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
         assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
         return { statements: [sql] };
       };
+      const forwardCanonical = ticketChange("forward", canonicalPath, canonical);
+      const inverseCanonical = ticketChange("rollback", canonicalPath, canonical);
+      const definitions = pkg => pkg.statements[0].trimEnd().split(/\n\n(?=CREATE OR REPLACE FUNCTION app_)/);
+      assert.equal(definitions(forwardCanonical).length, 16);
+      assert.equal(definitions(inverseCanonical).length, 16);
       const nextTicket = ticketChange("forward"), priorTicket = ticketChange("rollback");
       const forwardWorker = ticketChange("forward", workerPath, workerGuard);
       const inverseWorker = ticketChange("rollback", workerPath, workerGuard);
@@ -438,6 +447,18 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
       for (const name of sqlFiles) {
         let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          for (const [index, definition] of definitions(forwardCanonical).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => definitions(inverseCanonical)[index]);
+          }
+        }
+        if (name === "50-certification-fixtures.sql") {
+          assert.equal(restored.split("'MANUFACTURER_ADMIN'").length, 5);
+          restored = restored.replaceAll("'MANUFACTURER_ADMIN'", "'MANUFACTURER'");
+        }
+        const beforeCanonical = restored.replaceAll(sourceContractSha256, canonical.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeCanonical).digest("hex"), canonical.predecessorSqlSha256[name], name);
         if (name === "20-context-helpers.sql") {
           const overviewParts = restored.split(installDefinition(nextOverview));
           assert.equal(overviewParts.length, 2);
@@ -501,13 +522,25 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         "app_rls.dashboard_scope_fingerprint(requested_licensee_id text)",
         `app_rls.dashboard_verified_scope(${scopeArgs})`,
       ];
-      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "B03 support assurance"));
+      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "B03 support assurance"), true);
       // The existing auth owner lacks schema CREATE. Exercise replacements only
       // in this disposable initializer, without changing runtime or owner grants.
       const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
         ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
       const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
+      const canonicalCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      applyTicket(inverseCanonical);
+      const overviewCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const overviewCandidate = hashProductionRlsCatalogue(overviewCatalogue);
+      assert.notDeepEqual(canonicalCandidate, overviewCandidate);
+      assert.throws(() => applyTicket(forwardCanonical, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyTicket(forwardCanonical);
+        assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
+      }
+      applyTicket(inverseCanonical);
+      assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
       applyRecovery(priorOverview);
       const pageCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const pageCandidate = hashProductionRlsCatalogue(pageCatalogue);
@@ -891,6 +924,8 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
+      const canonicalRequirements = createAppOnlyRequirements({ ...context, catalogue: canonicalCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(overviewCatalogue, canonicalRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       const overviewRequirements = createAppOnlyRequirements({ ...context, catalogue: overviewCatalogue, packageChecksums });
       assert.equal(compareAppOnlyRequirements(pageCatalogue, overviewRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
       const pageRequirements = createAppOnlyRequirements({ ...context, catalogue: pageCatalogue, packageChecksums });
@@ -1998,7 +2033,13 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         psql(greenUrl, ["-q", "-c", `BEGIN;SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
           ALTER POLICY b01_refreshtoken_select ON public."RefreshToken" USING (${refreshSelectUsing});RESET ROLE;COMMIT;`], "restore successor predicate drift");
       }
-      const currentB01Functions = fs.readFileSync(path.join(root, "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql"), "utf8");
+      let currentB01Functions = fs.readFileSync(path.join(root, "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql"), "utf8");
+      // At this point the rehearsal has already unwound the Manufacturer successor.
+      for (const [index, definition] of definitions(forwardCanonical).entries()) {
+        if (currentB01Functions.includes(definition)) {
+          currentB01Functions = currentB01Functions.replace(definition, () => definitions(inverseCanonical)[index]);
+        }
+      }
       psql(greenUrl, ["-q", "-c", `BEGIN;
         SET LOCAL ROLE mscqr_prd_rls_phase2_auth_owner;
         ${currentB01Functions}
