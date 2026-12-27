@@ -55,7 +55,7 @@ const run = async () => {
   assert.equal(logged[0].transactionExecutionMs, null);
   assert.equal(typeof logged[1].transactionExecutionMs, "number");
   assert.equal(typeof logged[1].capabilityMs, "number");
-  const reads = ["auth-session-hydration", "notification-list", "notification-events"];
+  const reads = ["auth-session-hydration", "auth-me", "notification-list", "notification-events", "audit-log-read"];
   for (const purpose of [...reads, "auth-session-refresh", "notification-mark-read"]) {
     const statements = [];
     const tx = {
