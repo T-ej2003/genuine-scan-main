@@ -18,7 +18,7 @@ import { APP_ONLY } from "../aws/production-app-only-contract.mjs";
 import { buildAppOnlyVerifierCommand, authenticateAppOnlyVerifierResult } from "../aws/production-app-only-verifier-command.mjs";
 import { buildPrintingRoutineDeltaCommand, canonicalPrintingRoutineDelta } from "../aws/apply-production-printing-routine-delta.mjs";
 import { buildB03DeltaPackage } from "../aws/production-b03-delta-package.mjs";
-import { readSuccessorPackage } from "../aws/production-rls-successor-executor.mjs";
+import { executeSuccessorTransaction, readSuccessorPackage } from "../aws/production-rls-successor-executor.mjs";
 import { buildC02CombinedPackage } from "../aws/production-c02-combined-package.mjs";
 import { buildProductionSevenRoutinePackage } from "../aws/production-seven-routine-package.mjs";
 import { buildProductionPrintingRestorationPackage, buildProductionPrintingRestorationTaskDefinition } from "../aws/production-printing-restoration-package.mjs";
@@ -872,6 +872,57 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       applyRecovery(preserveRollback);
       assert.deepEqual(await readRecoveryCatalogue(), preservedPredecessor);
       const bindingCandidateCatalogue = await readRecoveryCatalogue();
+      const reliability = readSuccessorPackage("forward", root, "pr927-reliability");
+      const inventoryFile = path.join(root, "scripts/rls/production-successor/pr927-reliability/inventory.sql");
+      assert.throws(() => psql(databaseUrl(adminUrl, targetDatabase, verifierRole),
+        ["-q", "-f", inventoryFile], "inventory refuses incomplete reader"), /permission denied/);
+      const inventoryOutput = psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
+        ["-q", "-At", "-f", inventoryFile], "fixed read-only production inventory");
+      for (const { name, sha256 } of reliability.prismaMigrations) {
+        assert.ok(inventoryOutput.split("\n").includes(`${name}|${sha256}|t`), name);
+      }
+      const runReliability = (beforeCommit) => administratorClient.$transaction((tx) => {
+        // The production entry point pins 18.4. This disposable PostgreSQL 18
+        // rehearsal substitutes only the already-verified version read, retaining
+        // the real TLS, role, transaction, ledger and catalogue checks.
+        const localTx = {
+          $executeRawUnsafe: (...args) => tx.$executeRawUnsafe(...args),
+          async $queryRawUnsafe(sql, ...params) {
+            const rows = await tx.$queryRawUnsafe(sql, ...params);
+            if (sql.startsWith("SELECT current_setting('server_version_num') AS version,")) {
+              assert.match(rows[0].version, /^1800\d{2}$/);
+              return [{ ...rows[0], version: "180004" }];
+            }
+            return rows;
+          },
+        };
+        return executeSuccessorTransaction(localTx, reliability, { beforeCommit });
+      }, { timeout: 180000 });
+      const expectedFinal = recoveryFingerprint(secondaryCandidate);
+      assert.deepEqual(reliability.manifest.before, recoveryFingerprint(bindingCandidateCatalogue));
+      assert.deepEqual(reliability.manifest.after, expectedFinal);
+      // One injected failure after all checks proves no intermediate commit.
+      await assert.rejects(runReliability(() => { throw new Error("forced PR927 rollback"); }), /forced PR927 rollback/);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+      assert.deepEqual(await runReliability(), expectedFinal);
+      assert.deepEqual(await readRecoveryCatalogue(), secondaryCandidate);
+      await assert.rejects(runReliability(), /Unexpected production predecessor/);
+      // Disposable fixture reset only. Production never executes this inverse.
+      applyTicket(priorSecondary);
+      applyRecovery(priorBrand);
+      applyTicket(inverseCanonical);
+      applyRecovery(priorOverview);
+      applyRecovery(priorPage);
+      applyInventory(inverseInventory);
+      applyTicket(inverseWorker);
+      applyTicket(priorTicket);
+      applyRecovery(priorScope);
+      applyRecovery(priorDashboard);
+      applyRecovery(inverseProfile);
+      applyRecovery(readRollback);
+      applyRecovery(batchRollback);
+      applyRecovery(preserveRollback);
+      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
       assert.deepEqual(recoveryFingerprint(bindingCandidateCatalogue), bindingForward.manifest.after);
       applyRecovery(bindingInverse);
       const bindingPredecessorCatalogue = await readRecoveryCatalogue();

@@ -146,3 +146,28 @@ test("successor transaction checks exact ledger, writer drain and predecessor be
   assert.equal(writes.pop(), "RESET ROLE");
   assert.ok(writes.every(sql => sql.startsWith("SET")));
 });
+
+test("PR927 seals the reviewed forward chain, inventory and safe-stop boundary", () => {
+  const packageId = "pr927-reliability";
+  const forward = readSuccessorPackage("forward", undefined, packageId);
+  const predecessor = readSuccessorPackage("forward", undefined, "connector-stopped-upgrade-pr912");
+  assert.deepEqual(forward.manifest.before, predecessor.manifest.after);
+  assert.throws(() => readSuccessorPackage("rollback", undefined, packageId), /maintenance safe-stop/);
+  const reviewedRoot = new URL("../../", import.meta.url);
+  let start = 0;
+  for (const stage of forward.manifest.stages) {
+    const reviewed = fs.readFileSync(new URL(stage.reviewedSource, reviewedRoot), "utf8");
+    assert.equal(sha(reviewed), stage.reviewedSha256, stage.id);
+    const compiled = forward.statements.slice(start, stage.through).join("\n");
+    if (stage.id === "workflow-evidence-successor") assert.equal(compiled, "");
+    else assert.ok(compiled.includes(reviewed.trimEnd()), stage.id);
+    start = stage.through;
+  }
+  const approved = { ...statement, packageId, forwardManifestSha256: forward.forwardManifestSha256,
+    rollbackManifestSha256: forward.rollbackManifestSha256 };
+  assert.equal(authenticateSuccessorApproval({ ...envelope, statement: approved }, forward, source, verification), approved);
+  assert.throws(() => authenticateSuccessorApproval({ ...envelope, statement: approved }, forward, source, { now }),
+    /Invalid successor release authorization/);
+  assert.throws(() => authenticateSuccessorApproval({ ...envelope, statement: { ...approved, direction: "rollback" } },
+    forward, source, verification));
+});

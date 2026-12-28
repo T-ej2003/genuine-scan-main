@@ -1,0 +1,223 @@
+{
+  "kind": "MSCQR_FIXED_RLS_SUCCESSOR_V1",
+  "packageId": "pr927-reliability",
+  "direction": "forward",
+  "database": "mscqr_production_rls_green_phase2",
+  "databaseResourceId": "db-3C27FYJOJ2IY27X7QGQG5YB4IM",
+  "before": {
+    "routines": "624e4c0477cb32280693d19a898820dc6dcec8fef757e0f6e4d18e23f8f93831",
+    "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+    "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "after": {
+    "routines": "affca1fb961f8dee4f25f16c2fcc8c23067d3bfa16cf2e1ce1e93efd3d877520",
+    "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+    "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+    "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+    "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+  },
+  "sqlSha256": "e3d78be96be2204d28e28acbbc7c01bcd1d7469274b096b0c3073c0586ac5674",
+  "applicationSource": "1fca141847dc22f472da55cbdd546b723ca42924",
+  "ledgerSha256": "53c27004d47eee2f2a13aff1f015791ec91fc8e0a1ee7d9e540594d7c55db22b",
+  "stages": [
+    {
+      "id": "connector-upgrade-preserve-unissued",
+      "through": 9,
+      "reviewedSource": "scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql",
+      "reviewedSha256": "fd983e7b4ec716bcddf92c4182acff8261ae618c8d9b2643407ad5f0a48b8816",
+      "catalogue": {
+        "routines": "e7175aa8472ef57702ff4b54efcd69bfb622c53fadf04965f9b8c18cf1d151fd",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "batch-reservable-scope",
+      "through": 12,
+      "reviewedSource": "documents/security/rls-program/batch-reservable-scope-review/forward.sql",
+      "reviewedSha256": "f3ae1673009243323d42f9c55d5ef1054279ca0e9c8bb445536576a2226702b2",
+      "catalogue": {
+        "routines": "5bd09f1767037c6e0c46bf401cd521131064d7ec02fe01dcbd21de8ccadcd2ce",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "operational-read-performance",
+      "through": 24,
+      "reviewedSource": "documents/security/rls-program/operational-read-performance-review/forward.sql",
+      "reviewedSha256": "389f8434d5b57e82fc37b51e1c13cbfbf10aefa4adaa52fffa90a6a8346cd151",
+      "catalogue": {
+        "routines": "1982fce0845d89a2f88d979d74eb3941f7db6b248ab4a5cd835d73906188a623",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "profile-assurance",
+      "through": 32,
+      "reviewedSource": "documents/security/rls-program/profile-assurance-review/forward.sql",
+      "reviewedSha256": "ef3953d99119b121d9ff8779c1afac6d7da667c64706ec1c5c52c2a44b5f9a50",
+      "catalogue": {
+        "routines": "e93814729ecc53b7f0a74c08a1a8e1ebf3be8612f3b4b52223ba6c9f1868a9a7",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "workflow-evidence-successor",
+      "through": 32,
+      "reviewedSource": "documents/security/rls-program/workflow-evidence-successor.json",
+      "reviewedSha256": "feeb45eaf0df30e02a62c9c3381eef3937a9e3586a5ce42471a4e07db9a1aab8",
+      "catalogue": {
+        "routines": "e93814729ecc53b7f0a74c08a1a8e1ebf3be8612f3b4b52223ba6c9f1868a9a7",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "dashboard-qr",
+      "through": 35,
+      "reviewedSource": "documents/security/rls-program/dashboard-qr-review/forward.sql",
+      "reviewedSha256": "ba9baa4deb324dd3a77bcea4205041524bf8bb393ae50f8ca1a4df25f018f905",
+      "catalogue": {
+        "routines": "bb15deae280a68487dd0fe6d81c7f3816f6163b75b6328358d40bb8fa0f15e42",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "dashboard-scope",
+      "through": 42,
+      "reviewedSource": "documents/security/rls-program/dashboard-scope-review/forward.sql",
+      "reviewedSha256": "81b9c50f36f8b0e2b0ff2d5ad6694dc1973d66300c35ae01d4e21add96344ddd",
+      "catalogue": {
+        "routines": "da276733e995630a3faed08db3c1853c13f96ab6ec77cebf767601808126ce9b",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "support-mfa",
+      "through": 52,
+      "reviewedSource": "documents/security/rls-program/support-mfa-review/forward.sql",
+      "reviewedSha256": "909e4891c3e1beecc1853b42037a2e7d0b5ae25bd4475844e832a100e7697dbb",
+      "catalogue": {
+        "routines": "ed16da2fa37458567958255d5eea8501b43f14a93cb6ffbf9c312307a2182fd9",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "worker-guard",
+      "through": 61,
+      "reviewedSource": "documents/security/rls-program/worker-guard-review/forward.sql",
+      "reviewedSha256": "9db0c9e80694d58e472a149c4134b62ecced9d6704d4b7fcd8b4d86cd9e4578c",
+      "catalogue": {
+        "routines": "efc95cae80908f55942b610f8ee3787d62ebc89cf163e8873af51211905af6ad",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "51c797ddbe884db7384e4fdc294b2ceef1eae165ecb81ce2d48dce4ca3841c13",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "inventory-gate",
+      "through": 67,
+      "reviewedSource": "documents/security/rls-program/inventory-gate-review/forward.sql",
+      "reviewedSha256": "280f26828a3a09cf8e952540b2a44008108b9a8c3b464e89f8a4b62a48e8c2cd",
+      "catalogue": {
+        "routines": "efc95cae80908f55942b610f8ee3787d62ebc89cf163e8873af51211905af6ad",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "parent-page",
+      "through": 70,
+      "reviewedSource": "documents/security/rls-program/parent-page-review/forward.sql",
+      "reviewedSha256": "9acf1189b8f22d059f234c0c1440feb4eca57d5205387f5fad6a8dccd3258d05",
+      "catalogue": {
+        "routines": "28450cbb5d5e44f76b8bad4806ddfb9f5e1119170114ed03e400b3c25e7e3e75",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "licensee-overview",
+      "through": 73,
+      "reviewedSource": "documents/security/rls-program/licensee-overview-review/forward.sql",
+      "reviewedSha256": "4a00cf9b1a760434e45ab20186a06f46e8c5088161f8e1fca3aa045338d0ef84",
+      "catalogue": {
+        "routines": "a5727a77067726e0643429a99e8a56d60ca83d5e790a3fc79e528d8d93444ddf",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "canonical-manufacturer",
+      "through": 95,
+      "reviewedSource": "documents/security/rls-program/canonical-manufacturer-review/forward.sql",
+      "reviewedSha256": "94e640d68b72850959dc40dc8ac787b4d3863743d24e5fcf332097a0cdb20666",
+      "catalogue": {
+        "routines": "cd5d0b95d3e5d17f48160e60dea01a3af566aab8b402cc375926d7bad89c0a72",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "brand-membership",
+      "through": 98,
+      "reviewedSource": "documents/security/rls-program/brand-membership-review/forward.sql",
+      "reviewedSha256": "cbadb526a96376192188d87236d14955e2d626480d98e8b8470b5e484e94cc6a",
+      "catalogue": {
+        "routines": "e1ff82c514856a9f2d5109a31ae3f585f580bfb581ac05908b7a55904dac84d9",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    },
+    {
+      "id": "secondary-brand-refresh",
+      "through": 105,
+      "reviewedSource": "documents/security/rls-program/secondary-brand-refresh-review/forward.sql",
+      "reviewedSha256": "b7e56828fd4e8ebb327d458f97287c61244a207a95c9b1a3f5342f0a3913daec",
+      "catalogue": {
+        "routines": "affca1fb961f8dee4f25f16c2fcc8c23067d3bfa16cf2e1ce1e93efd3d877520",
+        "tables": "d24452e865153e9141d0a2eba420f3a452982bda227819d0d18b683d921ccb37",
+        "policies": "f74c0b6a13e3a6e2608cb7de254e753ea0e6f009bba8023e6695d94390c5f460",
+        "schemas": "d18a09f2eb4608c1267c78d20c5a7cede0c9fe5dda622ee2f4ea7f4e91aebb0c",
+        "roles": "8b635d92ee484fc217fb651d6b1bf7fdfd02d23a0fee964a8092ee3050fd7023"
+      }
+    }
+  ],
+  "sourceContractSha256": "6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0",
+  "inventorySha256": "b6a385108b40c31f586c8ffae19d465536fa2e0bbb2ebeabb18eec8c590af068"
+}
