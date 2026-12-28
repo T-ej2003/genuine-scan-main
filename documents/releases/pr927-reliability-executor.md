@@ -61,7 +61,7 @@ restrictive policy could filter the report. The task returns aggregates only.
 Do not grant BYPASSRLS. The inventory identity and policies remain unprovisioned.
 Record and remove any separately authorized temporary catalogue changes
 before rechecking the exact migration predecessor. Account-by-account
-approval uses the existing [Manufacturer cutover inventory](../../../../documents/security/rls-program/canonical-manufacturer-review/README.md).
+approval uses the existing [Manufacturer cutover inventory](../security/rls-program/canonical-manufacturer-review/README.md).
 Account conversions, invitation reissue, credential revocation and print
 recovery are separately authorized operator work.
 
