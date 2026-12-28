@@ -10,13 +10,17 @@ import { ROOT_ATTESTATION_PUBLIC_KEY_DER_BASE64 } from "./production-root-attest
 const { canonicalJson, collectAppOnlyDatabaseCatalogueRows, hashProductionRlsCatalogue } = catalogue;
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const administrator = "mscqr_prod_admin";
+const reliabilityPackageId = "pr927-reliability";
+const reliabilityApplicationSource = "1fca141847dc22f472da55cbdd546b723ca42924";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const digest = (rows) => Object.fromEntries(Object.entries(hashProductionRlsCatalogue(rows))
   .map(([name, entries]) => [name, sha(canonicalJson(entries))]));
 
 export function readSuccessorPackage(direction, repositoryRoot = root, packageId = "acceptance-repair") {
   assert.ok(direction === "forward" || direction === "rollback");
-  assert.ok(packageId === "acceptance-repair" || packageId === "operator-diagnostic" || packageId === "batch-accounting" || packageId === "printing-recovery" || packageId === "batch-accounting-printing-recovery" || packageId === "printing-recovery-centre" || packageId === "printing-recovery-centre-pr910" || packageId === "connector-stopped-upgrade-pr912" || packageId === "connector-upgrade-preserve-unissued", "Unknown fixed successor package");
+  assert.ok(packageId === "acceptance-repair" || packageId === "operator-diagnostic" || packageId === "batch-accounting" || packageId === "printing-recovery" || packageId === "batch-accounting-printing-recovery" || packageId === "printing-recovery-centre" || packageId === "printing-recovery-centre-pr910" || packageId === "connector-stopped-upgrade-pr912" || packageId === "connector-upgrade-preserve-unissued" || packageId === reliabilityPackageId, "Unknown fixed successor package");
+  const reliability = packageId === reliabilityPackageId;
+  if (reliability) assert.equal(direction, "forward", "PR #927 uses maintenance safe-stop after commit");
   const files = path.join(repositoryRoot, "scripts/rls/production-successor", packageId);
   const manifests = Object.fromEntries(["forward", "rollback"].map((name) => [
     name, fs.readFileSync(path.join(files, name + ".manifest.json")),
@@ -31,26 +35,42 @@ export function readSuccessorPackage(direction, repositoryRoot = root, packageId
   assert.equal(reverse.packageId ?? "acceptance-repair", packageId);
   assert.deepEqual(manifest.before, reverse.after);
   assert.deepEqual(manifest.after, reverse.before);
+  if (reliability) {
+    assert.equal(manifest.applicationSource, reliabilityApplicationSource);
+    assert.equal(reverse.recovery, "maintenance-safe-stop");
+  }
   const sql = fs.readFileSync(path.join(files, direction + ".sql"), "utf8");
   assert.equal(sha(sql), manifest.sqlSha256);
-  // The sealed files contain single-line DDL and pg_get_functiondef bodies.
+  // The sealed files contain fixed DDL and line-delimited dollar-quoted bodies.
   const statements = [];
   let pending = "";
-  let inFunction = false;
+  let bodyEnd;
   for (const line of sql.trimEnd().split("\n")) {
     pending += line + "\n";
-    if (line === "AS $function$") inFunction = true;
-    if (line === "$function$;") inFunction = false;
-    if (!inFunction && line.endsWith(";")) {
+    if (bodyEnd) {
+      if (line.endsWith(bodyEnd + ";")) bodyEnd = undefined;
+    } else {
+      bodyEnd = line.match(/(?:\bAS (\$\w*\$)$|^DO (\$\w*\$) BEGIN$)/)?.slice(1).find(Boolean);
+    }
+    if (!bodyEnd && line.endsWith(";")) {
       statements.push(pending.trimEnd());
       pending = "";
     }
   }
   assert.ok(!pending && statements.length && statements.join("\n") + "\n" === sql,
     "Fixed SQL statement framing changed");
-  const { prismaMigrations } = JSON.parse(fs.readFileSync(path.join(repositoryRoot,
+  const { prismaMigrations, sourceContractSha256 } = JSON.parse(fs.readFileSync(path.join(repositoryRoot,
     "documents/security/rls-program/generated/full-rls-implementation-manifest.json")));
   assert.equal(prismaMigrations.length, 57);
+  if (reliability) {
+    assert.equal(manifest.sourceContractSha256, sourceContractSha256);
+    assert.equal(sha(canonicalJson(prismaMigrations)), manifest.ledgerSha256);
+    assert.equal(sha(fs.readFileSync(path.join(files, "inventory.sql"))), manifest.inventorySha256);
+    assert.ok(manifest.stages.every(({ through }, index) =>
+      Number.isSafeInteger(through) && through >= (manifest.stages[index - 1]?.through ?? 0)));
+    assert.equal(manifest.stages.at(-1).through, statements.length);
+    assert.deepEqual(manifest.stages.at(-1).catalogue, manifest.after);
+  }
   return { manifest, statements, prismaMigrations, forwardManifestSha256: sha(manifests.forward), rollbackManifestSha256: sha(manifests.rollback) };
 }
 
@@ -115,9 +135,14 @@ export async function executeSuccessorTransaction(tx, pkg, { collect = collectAp
   };
   await checkLedger();
   assert.deepEqual(digest(await collect(tx, validateIdentity)), manifest.before, "Unexpected production predecessor");
-  for (const statement of statements) await tx.$executeRawUnsafe(statement);
-  await tx.$executeRawUnsafe("RESET ROLE");
-  assert.deepEqual(digest(await collect(tx, validateIdentity)), manifest.after, "Unexpected production successor");
+  let start = 0;
+  for (const stage of manifest.stages ?? [{ through: statements.length, catalogue: manifest.after }]) {
+    for (const statement of statements.slice(start, stage.through)) await tx.$executeRawUnsafe(statement);
+    await tx.$executeRawUnsafe("RESET ROLE");
+    assert.deepEqual(digest(await collect(tx, validateIdentity)), stage.catalogue,
+      stage.id ? `Unexpected catalogue after ${stage.id}` : "Unexpected production successor");
+    start = stage.through;
+  }
   await checkLedger();
   await beforeCommit();
   return manifest.after;
