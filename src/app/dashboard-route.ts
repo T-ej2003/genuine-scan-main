@@ -1,17 +1,25 @@
-import { lazy, type ComponentType } from "react";
+import { createElement, lazy, useState, type ComponentType } from "react";
 
 // A resolved module can render without a second Suspense fallback after /me.
-function routeModule<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  let resolved: T | undefined;
-  const loadModule = async () => {
-    const module = await load();
+function routeModule<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>) {
+  let resolved: ComponentType<Props> | undefined;
+  let pending: ReturnType<typeof load> | undefined;
+  const loadModule = () => pending ??= load().then((module) => {
     resolved = module.default;
     return module;
-  };
+  }).catch((error) => {
+    pending = undefined;
+    throw error;
+  });
   const fallback = lazy(loadModule);
+  function Route(props: Props) {
+    // Use the preload fast path on first render and keep the chosen type once mounted.
+    const [Component] = useState(() => resolved ?? fallback);
+    return createElement(Component, props);
+  }
   return {
     prepare: () => void loadModule().catch(() => undefined),
-    component: () => resolved ?? fallback,
+    component: Route,
   };
 }
 

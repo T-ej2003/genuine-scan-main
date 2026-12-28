@@ -195,8 +195,8 @@ function AppRoutes() {
     overview.prepare();
     if (user?.role === "manufacturer") printerRuntime.prepare();
   }, [preparingDashboard, user?.role]);
-  const Dashboard = overview.component();
-  const ManufacturerPrinterRuntimeProvider = printerRuntime.component();
+  const Dashboard = overview.component;
+  const ManufacturerPrinterRuntimeProvider = printerRuntime.component;
   const keepPreviousRoute = navigationValidationPending && renderedScope.current === displayScope;
   if (navigationValidationPending && !keepPreviousRoute) return <LoadingScreen />;
 
