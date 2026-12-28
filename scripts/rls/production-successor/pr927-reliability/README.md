@@ -20,9 +20,10 @@ The same executor image includes `inventory.sql` and psql. With separately
 approved inventory credentials, a fixed read-only verifier task can invoke
 `psql -X -v ON_ERROR_STOP=1 -f /app/scripts/rls/production-successor/pr927-reliability/inventory.sql`.
 Use the reviewed production database binding and the approved CA with
-`sslmode=verify-full`. Use a dedicated read-only credential, a fixed task
-definition, and disabled ECS Exec and
-overrides. Accept the report only after successful task exit. It emits
+`sslmode=verify-full`. Bind the separate `mscqr_pr927_inventory_read` credential
+to the fixed task definition. Disable ECS Exec and launch overrides. The task
+must not receive the migration administrator credential. Accept the report
+only after successful task exit. It emits
 migration names and checksums, aggregate counts and sanitized versions.
 Versions are observations from the latest signed heartbeat per non-revoked
 registration and cannot establish what an offline device currently runs.
@@ -30,10 +31,11 @@ Refresh-token counts describe persisted live credentials. Access-token
 revocation must be checked through the existing session boundary.
 
 The existing catalogue verifier lacks ledger access and cannot establish
-complete account and printing coverage. Prefer a separately approved existing
-inventory identity that can read all the required rows. Otherwise approval
-must cover CONNECT, public schema USAGE, and SELECT limited to these columns,
-with complete RLS visibility on the listed relations during the inventory:
+complete account and printing coverage. Separate approval must cover CONNECT to
+this database, public schema USAGE, and SELECT on only the following columns.
+Use a login with no role memberships, ownership, write privileges, schema
+CREATE or database TEMP, and a database-specific default read-only setting.
+Neither this package nor its executor creates that login or grants privileges.
 
 | Relation | Required columns |
 | --- | --- |
@@ -49,10 +51,14 @@ with complete RLS visibility on the listed relations during the inventory:
 | PrintSession | id, status |
 | PrintItem | printSessionId, state, pipelineState |
 
-The file uses `row_security = off` to fail if policies would filter rows. It
-does not grant privileges or bypass RLS. If no existing complete reader
-qualifies, obtain separate approval for an aggregate-only governed read
-boundary. Do not grant the canary unrestricted table reads or BYPASSRLS.
+Keep FORCE RLS enabled. Use one temporary permissive SELECT policy named
+`pr927_inventory_read` with `USING (true)` on each listed business table,
+addressed exclusively to the dedicated read login. The ledger requires column
+SELECT and must have RLS disabled as in the verified predecessor. The file
+checks the exact login, read-only state, absence of write authority, and
+coverage of all ten business tables, including denial if an applicable
+restrictive policy could filter the report. The task returns aggregates only.
+Do not grant BYPASSRLS. The inventory identity and policies remain unprovisioned.
 Record and remove any separately authorized temporary catalogue changes
 before rechecking the exact migration predecessor. Account-by-account
 approval uses the existing [Manufacturer cutover inventory](../../../../documents/security/rls-program/canonical-manufacturer-review/README.md).
@@ -61,18 +67,33 @@ recovery are separately authorized operator work.
 
 ## Safe stop
 
-Drain writers, application and worker tasks, streams and connector sessions
-before the run. Resolve the legacy access and credential plan and account for
-open jobs and uncertain submissions before starting.
+1. During an approved maintenance window, retain the current service revisions,
+   immutable images and desired counts. Hold ingress in maintenance. Pause
+   scheduled jobs and scaling or rollout paths that could start writers.
+   Drain frontend, backend, print and support services, streams and connector
+   sessions. Verify desired and running counts of zero and no pending tasks or
+   deployments before applying the chain. Resolve account disposition and
+   credentials, and preserve unresolved printing fences.
+2. Keep the maintenance and scaling holds in place after the executor exits.
+   Independently read the exact catalogue and ledger. For a pre-commit failure,
+   require a match to the sealed predecessor before considering the recorded
+   predecessor images. For ambiguous completion, compare against both sealed
+   catalogues and leave services at zero until the result is resolved.
+3. After a confirmed commit, stage only the approved compatible application
+   and worker image digests with ingress still held and printing fenced. If
+   cutover validation fails, return started services to zero and verify that
+   tasks have stopped and writers have drained. Keep the maintenance and
+   scaling holds, credentials revoked and printing fences intact.
+4. For a database correction, seal the repair against the verified committed
+   catalogue, certify it in disposable PostgreSQL, allowlist it in the same
+   executor, and obtain a new signed one-use approval. Apply it while drained
+   and independently verify the repair catalogue and ledger before retrying
+   the compatible application cutover. Reopen ingress, background work and
+   physical printing only after their respective acceptance checks.
 
-A pre-commit failure rolls back the entire transaction. Keep services
-drained while an independent readback matches the original catalogue and
-ledger. For ambiguous completion, compare live fingerprints against both
-sealed states before taking any further action. For a committed transition
-that fails downstream validation, keep services drained, preserve print
-fences and revoked credentials, and obtain approval for a separately
-certified forward repair. This package does not permit a production inverse
-or a restart of the predecessor binaries against the successor.
+The local certification proves atomic pre-commit recovery. Post-commit
+containment and forward repair are operator procedures. This package has no
+production inverse and does not authorize predecessor binaries after commit.
 
 ## Publication
 

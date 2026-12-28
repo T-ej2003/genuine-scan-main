@@ -1,9 +1,50 @@
--- Run the fixed file with psql -X -v ON_ERROR_STOP=1 and the approved inventory identity.
+-- Run the fixed file with psql -X -v ON_ERROR_STOP=1 and the dedicated inventory identity.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '2s';
-SET LOCAL row_security = off;
+SET LOCAL row_security = on;
+
+DO $inventory_guard$
+DECLARE
+  reader oid := to_regrole('mscqr_pr927_inventory_read');
+  relation oid;
+BEGIN
+  IF current_user <> 'mscqr_pr927_inventory_read' OR session_user <> current_user
+     OR current_setting('default_transaction_read_only') <> 'on'
+     OR current_setting('transaction_read_only') <> 'on'
+     OR EXISTS (SELECT FROM pg_roles WHERE oid = reader
+                AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit))
+     OR EXISTS (SELECT FROM pg_auth_members WHERE member = reader)
+     OR has_database_privilege(reader, current_database(), 'CREATE,TEMPORARY')
+     OR EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(reader, n.oid, 'CREATE'))
+     OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND c.relkind IN ('r','p','v','m','f')
+                  AND (c.relowner = reader OR has_table_privilege(reader,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+                       OR has_any_column_privilege(reader,c.oid,'INSERT,UPDATE')))
+  THEN RAISE EXCEPTION 'Dedicated read-only inventory identity required' USING ERRCODE = '42501';
+  END IF;
+
+  FOREACH relation IN ARRAY ARRAY[
+    'public."User"'::regclass, 'public."ManufacturerLicenseeLink"'::regclass, 'public."Licensee"'::regclass,
+    'public."RefreshToken"'::regclass, 'public."Invite"'::regclass, 'public."PrinterRegistration"'::regclass,
+    'public."PrinterAgentSession"'::regclass, 'public."PrintJob"'::regclass, 'public."PrintSession"'::regclass,
+    'public."PrintItem"'::regclass]::oid[]
+  LOOP
+    IF NOT EXISTS (SELECT FROM pg_class WHERE oid = relation AND relrowsecurity AND relforcerowsecurity)
+       OR NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = relation AND p.polname = 'pr927_inventory_read'
+         AND p.polpermissive AND p.polcmd = 'r' AND p.polroles = ARRAY[reader]
+         AND pg_get_expr(p.polqual,p.polrelid) = 'true')
+       OR EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = relation AND NOT p.polpermissive
+         AND p.polcmd IN ('r','*') AND p.polroles && ARRAY[0::oid,reader])
+    THEN RAISE EXCEPTION 'Complete inventory visibility was not established' USING ERRCODE = '42501';
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT FROM pg_class WHERE oid = 'public._prisma_migrations'::regclass AND relrowsecurity)
+  THEN RAISE EXCEPTION 'Complete migration ledger visibility was not established' USING ERRCODE = '42501';
+  END IF;
+END
+$inventory_guard$;
 
 SELECT migration_name AS name, checksum AS sha256,
        finished_at IS NOT NULL AND rolled_back_at IS NULL AS complete

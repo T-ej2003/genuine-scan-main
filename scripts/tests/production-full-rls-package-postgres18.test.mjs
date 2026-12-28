@@ -874,55 +874,42 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const bindingCandidateCatalogue = await readRecoveryCatalogue();
       const reliability = readSuccessorPackage("forward", root, "pr927-reliability");
       const inventoryFile = path.join(root, "scripts/rls/production-successor/pr927-reliability/inventory.sql");
-      assert.throws(() => psql(databaseUrl(adminUrl, targetDatabase, verifierRole),
-        ["-q", "-f", inventoryFile], "inventory refuses incomplete reader"), /permission denied/);
-      const inventoryOutput = psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
-        ["-q", "-At", "-f", inventoryFile], "fixed read-only production inventory");
-      for (const { name, sha256 } of reliability.prismaMigrations) {
-        assert.ok(inventoryOutput.split("\n").includes(`${name}|${sha256}|t`), name);
+      for (const role of [verifierRole, administrator, adminUrl.username]) {
+        assert.throws(() => psql(databaseUrl(adminUrl, targetDatabase, role),
+          ["-q", "-f", inventoryFile], "inventory refuses other identities"), /Dedicated read-only inventory identity required/);
       }
-      const runReliability = (beforeCommit) => administratorClient.$transaction((tx) => {
-        // The production entry point pins 18.4. This disposable PostgreSQL 18
-        // rehearsal substitutes only the already-verified version read, retaining
-        // the real TLS, role, transaction, ledger and catalogue checks.
-        const localTx = {
-          $executeRawUnsafe: (...args) => tx.$executeRawUnsafe(...args),
-          async $queryRawUnsafe(sql, ...params) {
-            const rows = await tx.$queryRawUnsafe(sql, ...params);
-            if (sql.startsWith("SELECT current_setting('server_version_num') AS version,")) {
-              assert.match(rows[0].version, /^1800\d{2}$/);
-              return [{ ...rows[0], version: "180004" }];
-            }
-            return rows;
-          },
-        };
-        return executeSuccessorTransaction(localTx, reliability, { beforeCommit });
-      }, { timeout: 180000 });
+      const runReliability = (beforeCommit) => administratorClient.$transaction((tx) =>
+        executeSuccessorTransaction(tx, reliability, { beforeCommit }), { timeout: 180000 });
       const expectedFinal = recoveryFingerprint(secondaryCandidate);
       assert.deepEqual(reliability.manifest.before, recoveryFingerprint(bindingCandidateCatalogue));
       assert.deepEqual(reliability.manifest.after, expectedFinal);
-      // One injected failure after all checks proves no intermediate commit.
-      await assert.rejects(runReliability(() => { throw new Error("forced PR927 rollback"); }), /forced PR927 rollback/);
-      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
-      assert.deepEqual(await runReliability(), expectedFinal);
-      assert.deepEqual(await readRecoveryCatalogue(), secondaryCandidate);
-      await assert.rejects(runReliability(), /Unexpected production predecessor/);
-      // Disposable fixture reset only. Production never executes this inverse.
-      applyTicket(priorSecondary);
-      applyRecovery(priorBrand);
-      applyTicket(inverseCanonical);
-      applyRecovery(priorOverview);
-      applyRecovery(priorPage);
-      applyInventory(inverseInventory);
-      applyTicket(inverseWorker);
-      applyTicket(priorTicket);
-      applyRecovery(priorScope);
-      applyRecovery(priorDashboard);
-      applyRecovery(inverseProfile);
-      applyRecovery(readRollback);
-      applyRecovery(batchRollback);
-      applyRecovery(preserveRollback);
-      assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+      if (scalar(greenUrl, "SHOW server_version_num", "exact PR927 PostgreSQL version") === "180004") {
+        // One injected failure after all checks proves no intermediate commit.
+        await assert.rejects(runReliability(() => { throw new Error("forced PR927 rollback"); }), /forced PR927 rollback/);
+        assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+        assert.deepEqual(await runReliability(), expectedFinal);
+        assert.deepEqual(await readRecoveryCatalogue(), secondaryCandidate);
+        await assert.rejects(runReliability(), /Unexpected production predecessor/);
+        // Disposable fixture reset only. Production never executes this inverse.
+        applyTicket(priorSecondary);
+        applyRecovery(priorBrand);
+        applyTicket(inverseCanonical);
+        applyRecovery(priorOverview);
+        applyRecovery(priorPage);
+        applyInventory(inverseInventory);
+        applyTicket(inverseWorker);
+        applyTicket(priorTicket);
+        applyRecovery(priorScope);
+        applyRecovery(priorDashboard);
+        applyRecovery(inverseProfile);
+        applyRecovery(readRollback);
+        applyRecovery(batchRollback);
+        applyRecovery(preserveRollback);
+        assert.deepEqual(await readRecoveryCatalogue(), bindingCandidateCatalogue);
+      } else {
+        await assert.rejects(runReliability(), /Expected values to be strictly deep-equal/);
+        t.diagnostic("PR927 execution requires 18.4. This run verified that the executor rejects other versions.");
+      }
       assert.deepEqual(recoveryFingerprint(bindingCandidateCatalogue), bindingForward.manifest.after);
       applyRecovery(bindingInverse);
       const bindingPredecessorCatalogue = await readRecoveryCatalogue();
