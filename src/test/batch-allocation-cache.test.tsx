@@ -15,7 +15,7 @@ vi.mock("@/lib/api-client", () => ({ default: {
 
 afterEach(() => { cleanup(); clearDashboardReadCache(); vi.clearAllMocks(); });
 
-const source = { id: "source", name: "Source", licenseeId: "tenant-one", batchKind: "RECEIVED_PARENT" as const,
+const source = { id: "source", manufacturerId: null, name: "Source", licenseeId: "tenant-one", batchKind: "RECEIVED_PARENT" as const,
   startCode: "L0001", endCode: "L0150", totalCodes: 150, unassignedRemainingCodes: 150,
   printedAt: null, createdAt: "2026-03-01T00:00:00Z" };
 

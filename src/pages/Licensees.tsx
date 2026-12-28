@@ -34,7 +34,6 @@ export default function Licensees() {
     setStatusFilter,
     filtered,
     load,
-    exportCsv,
   } = useLicenseeDirectory(toast);
 
   const createFlow = useCreateLicenseeFlow({ toast, progress, load, setLicensees });
@@ -255,7 +254,7 @@ export default function Licensees() {
       licenseeId,
       name: "",
       email: "",
-      role: "MANUFACTURER",
+      role: "MANUFACTURER_ADMIN",
     });
     setIsUserOpen(true);
   };
@@ -280,7 +279,7 @@ export default function Licensees() {
     const res = await apiClient.inviteUser({
       name,
       email,
-      role: userForm.role === "LICENSEE_ADMIN" ? "LICENSEE_ADMIN" : "MANUFACTURER",
+      role: userForm.role,
       licenseeId: userForm.licenseeId,
     });
 
@@ -318,7 +317,7 @@ export default function Licensees() {
       description: inviteState.emailSent
         ? userForm.role === "LICENSEE_ADMIN"
           ? "The mail provider accepted the Licensee Admin invite."
-          : "The mail provider accepted the Manufacturer Admin invite."
+          : "The mail provider accepted the Manufacturer invite."
         : `${friendlyEmailDeliveryMessage(inviteState.emailErrorCode)} Copy the invite link or retry sending later.`,
       variant: inviteState.emailSent ? undefined : "destructive",
     });
@@ -465,7 +464,6 @@ export default function Licensees() {
         onDismissLatestInviteLink={clearLatestInviteLink}
         onRefresh={load}
         loading={loading}
-        onExportCsv={exportCsv}
         onOpenCreateDialog={openCreateDialog}
         search={search}
         onSearchChange={setSearch}

@@ -37,7 +37,10 @@ let dataRow = {
 
 const tx = {
   $executeRaw: async (strings, ...values) => {
-    throw new Error(`legacy context installer called: ${strings.join("?")}:${values.length}`);
+    events.push("local-plan");
+    assert.equal(strings.join("?"), "SET LOCAL plan_cache_mode = force_generic_plan");
+    assert.deepEqual(values, []);
+    return 0;
   },
   $queryRaw: async (strings, ...values) => {
     assert.equal(values[0], "A".repeat(43), "capability is the first database authority argument");
@@ -101,7 +104,7 @@ require.cache[cachePath] = {
 
 const {
   buildDashboardSnapshotBoundary,
-  canDeliverDashboardAuditDelta,
+  canDeliverDashboardAuditDelta, dashboardAuditRoutingKey,
   DashboardSnapshotAccessError,
   getDashboardSnapshot,
 } = require("../dist/services/dashboardSnapshotService");
@@ -147,7 +150,7 @@ const denied = (req) => assert.throws(
   });
 
   const manufacturerBoundary = buildDashboardSnapshotBoundary(request(actor({
-    role: UserRole.MANUFACTURER,
+    role: UserRole.MANUFACTURER_ADMIN,
     licenseeId: ids.tenant,
     orgId: ids.organization,
     authAssurance: "ADMIN_MFA",
@@ -173,7 +176,7 @@ const denied = (req) => assert.throws(
   denied(request(actor(), { originalUrl: "/api/analytics/risk-scores" }));
   denied(request(actor({ sessionStage: "MFA_BOOTSTRAP" })));
   assert.equal(buildDashboardSnapshotBoundary(request(actor({
-    role: UserRole.MANUFACTURER, authAssurance: "PASSWORD", mfaVerifiedAt: null,
+    role: UserRole.MANUFACTURER_ADMIN, authAssurance: "PASSWORD", mfaVerifiedAt: null,
   })), now).context.authAssurance, "password-verified", "manufacturer password plus email OTP sessions remain valid");
   denied(request(actor({
     role: UserRole.PLATFORM_SUPER_ADMIN,
@@ -215,7 +218,7 @@ const denied = (req) => assert.throws(
   assert(calls.cacheKeys.every((key) => !key.includes(ids.actor) && !key.includes(ids.tenant)));
   assert.strictEqual(calls.scopes[0][5], "GET /api/dashboard/stats");
   assert.strictEqual(calls.data[0][6], "a".repeat(32));
-  assert.deepStrictEqual(events.slice(0, 4), ["transaction-begin", "scope", "data", "transaction-end"]);
+  assert.deepStrictEqual(events.slice(0, 5), ["transaction-begin", "local-plan", "scope", "data", "transaction-end"]);
 
   const dataCallsBeforeDelta = calls.data.length;
   assert.strictEqual(await canDeliverDashboardAuditDelta(request(undefined, { requestId: "dashboard-delta-1" }), ids.tenant), true);
@@ -235,6 +238,10 @@ const denied = (req) => assert.throws(
     authAssurance: "ADMIN_MFA",
     mfaVerifiedAt: new Date().toISOString(),
   }), { requestId: "dashboard-delta-platform" });
+  assert.equal(dashboardAuditRoutingKey(request()), ids.tenant);
+  assert.equal(dashboardAuditRoutingKey(platformRequest), null);
+  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, query: { licenseeId: ids.foreign } }), ids.foreign);
+  assert.equal(dashboardAuditRoutingKey({ ...platformRequest, user: { role: UserRole.MANUFACTURER_ADMIN, licenseeId: ids.tenant } }), null);
   assert.strictEqual(await canDeliverDashboardAuditDelta(platformRequest, null), true, "global platform SSE preserves null-scope events");
 
   const dataCallsBeforeDeniedScope = calls.data.length;

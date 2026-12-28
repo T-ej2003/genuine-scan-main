@@ -71,8 +71,20 @@ const run = async () => {
   assert(started >= 0 && committed > started && created > committed);
   assert.equal(committedPayloadType, "ZPL");
   printerProfile = { ...printerProfile, commandLanguage: "AUTO", capabilitySummary: { languages: [], dpi: null } };
+  const { describePrintJobCreateFailure } = require("../dist/controllers/print-job/errorResponses");
+  const validClock = repository.readPrintingIssuanceTime;
+  repository.readPrintingIssuanceTime = async () => assert.fail("issued credentials before preflight");
+  for (const overrides of [{}, { capabilitySummary: null }, { capabilitySummary: { languages: ["EPL"], dpi: 300 } },
+    { activeLanguage: "EPL" }, { capabilitySummary: { languages: ["ZPL"], dpi: 203 } }]) {
+    printerProfile = { ...printerProfile, activeLanguage: null, capabilitySummary: {}, ...overrides };
+    await assert.rejects(createPrintJobRecords(params), error =>
+      /PRINTER_ZPL_PROFILE_UNVERIFIED/.test(error.message) && describePrintJobCreateFailure(error).status === 409);
+  }
+  assert.equal(describePrintJobCreateFailure(new Error("PRINTER_PAYLOAD_MISMATCH")).status, 500);
+  repository.readPrintingIssuanceTime = validClock;
+  printerProfile = { ...printerProfile, name: "ZDesigner ZT410-300dpi ZPL", capabilitySummary: { languages: ["ZPL"], dpi: 300 } };
   await createPrintJobRecords(params);
-  assert.equal(committedPayloadType, "JSON", "AUTO without a verified ZPL profile must store the renderer's JSON payload type");
+  assert.equal(committedPayloadType, "ZPL");
   printerProfile = { ...printerProfile, capabilitySummary: { languages: ["ZSIM"], dpi: 300 } };
   await createPrintJobRecords(params);
   assert.equal(committedPayloadType, "ZPL", "AUTO with a compatible ZSIM profile must store ZPL for dispatch");

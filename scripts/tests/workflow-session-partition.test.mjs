@@ -40,6 +40,11 @@ test("three-session partition assigns every reviewed workflow exactly once witho
 test("registered call paths generate all workflow dispositions from executable family evidence", () => {
   const evidence = buildRegisteredCallPathEvidence({ workflowsManifest: workflowManifest, partition, repoRoot });
   assert.equal(evidence.workflowCount, EXPECTED_WORKFLOW_COUNT);
+  assert.equal(evidence.workflows.length, 261);
+  assert.equal(evidence.historicalWorkflows.length, 70);
+  assert.equal(evidence.historicalWorkflows.flatMap(w => w.historicalEvidence).length, 104);
+  assert.deepEqual([...evidence.workflows, ...evidence.historicalWorkflows].map(w => w.workflowId).sort(),
+    workflows.map(w => w.id).sort());
   assert.equal(evidence.summary.applicationPathCertified, applicationPathCertificationFamilies.flatMap((family) => family.workflowIds).length);
   assert.equal(evidence.workflows.filter((row) => row.productionAccessPath.length === 0).length, 0);
   assert.equal(evidence.workflows.flatMap((row) => row.productionAccessPath).filter((row) => row.registration === "unregistered").length, 0);
@@ -54,8 +59,8 @@ test("session ownership is exhaustive and editable production and test files nev
   assert.equal(sessionB.coordinationBaseCommit, partition.coordinationBaseCommit);
   assert.equal(sessionC.coordinationBaseCommit, partition.coordinationBaseCommit);
   assert.equal(sessionA.workflowIds.length, 85);
-  assert.equal(sessionB.workflowIds.length, 169);
-  assert.equal(sessionC.workflowIds.length, 73);
+  assert.equal(sessionB.workflowIds.length, 169 + 3);
+  assert.equal(sessionC.workflowIds.length, 73 + 1);
   assert.equal(sessionA.productionFileCount, 40);
   assert.equal(sessionB.productionFileCount, 81);
   assert.equal(sessionC.productionFileCount, 30);
@@ -70,8 +75,8 @@ test("session ownership is exhaustive and editable production and test files nev
     "backend/src/controllers/licenseeController.ts",
     "backend/src/routes/index.ts",
   ]);
-  assert.deepEqual(partition.fileOwnership.sessionAAdditionalProductionFiles, ["backend/src/lib/canonicalDbContext.ts"]);
-  assert.deepEqual(partition.fileOwnership.sessionBOwnedSharedFiles, ["backend/src/middleware/auth.ts"]);
+  assert.deepEqual(partition.fileOwnership.sessionAAdditionalProductionFiles, ["backend/src/lib/canonicalDbContext.ts", "backend/src/services/scanLogReportingService.ts"]);
+  assert.deepEqual(partition.fileOwnership.sessionBOwnedSharedFiles, ["backend/src/middleware/auth.ts", "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts"]);
   assert.deepEqual(partition.fileOwnership.sessionCOwnedSharedFiles, [
     "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts",
     "backend/src/controllers/incidentController.ts",
@@ -99,7 +104,8 @@ test("Session B is isolated from global generation, certification and staging st
   for (const file of sessionB.integrationOwnerOnlyFiles) assert.ok(sessionA.productionFiles.includes(file) || sessionC.productionFiles.includes(file));
   for (const file of sessionB.existingTestFiles) assert.ok(fs.existsSync(path.join(repoRoot, file)), file);
   assert.equal(partition.validationSummary.sessionBWorkflowOwnershipPreserved, true);
-  assert.equal(partition.validationSummary.sessionBWorkflowSetSha256, "d492dfd7bf33676e158e91330528358554457d11ca3646f72b7a98f3c132a240");
+  assert.equal(partition.validationSummary.sessionBWorkflowSetSha256, "3a1b3dda61d233f74d956dd20279bc44c7804e9a2222e1c6a69786c842e92655");
+  assert.equal(partition.validationSummary.originalSessionBWorkflowSetSha256, "d492dfd7bf33676e158e91330528358554457d11ca3646f72b7a98f3c132a240");
 });
 
 test("Session C owns exact administration, governance and operator families and remains isolated", () => {
@@ -111,7 +117,7 @@ test("Session C owns exact administration, governance and operator families and 
     "c-03-governance-policies-incidents-compliance",
     "c-04-operator-recovery-startup-migration-cli",
   ]);
-  assert.deepEqual(sessionC.workflowFamilies.map((family) => family.workflowIds.length), [12, 15, 45, 1]);
+  assert.deepEqual(sessionC.workflowFamilies.map((family) => family.workflowIds.length), [12, 15 + 1, 45, 1]);
   for (const requiredBoundary of [
     "documents/security/rls-program/generated/**",
     "scripts/rls/generate-*.mjs",

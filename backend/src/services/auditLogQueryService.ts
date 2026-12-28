@@ -11,6 +11,7 @@ export type AuditLogQueryFilters = {
   limit: number;
   offset: number;
   cursor?: string;
+  view?: "recent";
   entityType?: string;
   entityId?: string;
   entityIds?: string[];
@@ -121,9 +122,7 @@ export const buildAuditLogBoundary = (
 };
 
 export const queryAuditLogs = async (
-  tx: CanonicalTransactionClient,
-  filters: AuditLogQueryFilters,
-  boundary: AuditLogBoundary
+  tx: CanonicalTransactionClient, filters: AuditLogQueryFilters, boundary: AuditLogBoundary
 ) => {
   const context = boundary.context;
   if (!context.licenseeId || filters.licenseeId && filters.licenseeId !== context.licenseeId) {
@@ -142,14 +141,16 @@ export const queryAuditLogs = async (
   if (filters.from && filters.to) clauses.push({ createdAt: { gte: new Date(filters.from), lte: new Date(filters.to) } });
   const cursor = filters.cursor ? decodeDateCursor(filters.cursor) : null;
   if (cursor) {
-    clauses.push({
-      OR: [
-        { createdAt: { lt: new Date(cursor.createdAt) } },
-        { createdAt: new Date(cursor.createdAt), id: { lt: cursor.id } },
-      ],
-    });
+    const createdAt = new Date(cursor.createdAt);
+    clauses.push({ OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: cursor.id } }] });
   }
   const where: Prisma.AuditLogWhereInput = { AND: clauses };
+
+  const recent = filters.view === "recent" && filters.limit === 5 && !filters.offset;
+  // Only tenant + hidden-action predicates. RLS underestimates matches and favors a full bitmap scan and sort.
+  if (recent && context.role === UserRole.LICENSEE_ADMIN && clauses.length === 2 && !filters.action) {
+    await tx.$executeRaw`SET LOCAL enable_sort = off`;
+  }
   const [logs, total] = await Promise.all([
     tx.auditLog.findMany({
       where,
@@ -168,7 +169,7 @@ export const queryAuditLogs = async (
       take: filters.limit,
       skip: filters.cursor ? 0 : filters.offset,
     }),
-    filters.cursor ? Promise.resolve<number | null>(null) : tx.auditLog.count({ where }),
+    filters.cursor || recent ? Promise.resolve<number | null>(null) : tx.auditLog.count({ where }),
   ]);
   const platformDetails = boundary.isPlatformAdmin && logs.length
     ? await tx.$queryRaw<Array<{ id: string; ipAddress: string | null; userAgent: string | null; userId: string | null; userName: string | null }>>`

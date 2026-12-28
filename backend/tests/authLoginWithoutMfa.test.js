@@ -112,6 +112,7 @@ mockModule("services/auth/refreshTokenService.js", {
     };
   },
   revokeAllUserRefreshTokens: async () => null,
+  revokeRefreshTokenById: async () => false,
   revokeRefreshTokenByRaw: async () => null,
 });
 mockModule("services/auth/authenticatedSessionCapabilityService.js", {
@@ -161,6 +162,7 @@ mockModule("services/auth/sessionRiskService.js", {
 });
 
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 
@@ -201,14 +203,15 @@ mockModule("services/auth/mfaService.js", {
   createAdminMfaChallenge: async () => null,
 });
 
-const { issueSessionAfterInviteActivation, loginWithPassword, refreshSession } = require("../dist/services/auth/authService");
+mockModule("services/auditLogOutboxService.js", { queueAuditLogOutbox: async () => {} });
+const { issueSessionAfterInviteActivation, loginWithPassword, refreshSession, logoutSession } = require("../dist/services/auth/authService");
 
 const baseUser = {
   id: "user-1",
   email: "ops@example.com",
   name: "Ops User",
   passwordHash: "hash",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   failedLoginAttempts: 0,
@@ -222,7 +225,11 @@ const baseUser = {
 };
 
 const run = async () => {
-  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER]) {
+  for (const role of [UserRole.MANUFACTURER, UserRole.MANUFACTURER_USER]) {
+    prismaUser = { ...baseUser, role };
+    await assert.rejects(loginWithPassword({ email: prismaUser.email, password: "correct-password", requestId: "legacy" }), /Account is disabled/);
+  }
+  for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER_ADMIN]) {
     prismaUser = { ...baseUser, role, licenseeId: "licensee-1", orgId: "org-1" };
     for (const enabled of [false, true]) {
       mockedMfaStatus = { enabled, enrolled: enabled, methods: enabled ? ["TOTP"] : [], preferredMethod: enabled ? "TOTP" : null, lastUsedAt: enabled ? new Date() : null };
@@ -234,7 +241,10 @@ const run = async () => {
       assert.ok(result.refreshToken, `${role} must receive a refresh credential`);
       assert.strictEqual(JSON.stringify(mockedMfaStatus), factorSnapshot, `${role} existing factor state must remain unchanged`);
       refreshDecision = null;
-      const refreshed = await refreshSession({ rawRefreshToken: "password-refresh", ipHash: "ip-hash", userAgent: "agent", requestId: `refresh-${role}-${enabled}` });
+      const refreshed = await refreshSession({ checkBudget: async (actor, session) => {
+        assert.equal(actor, prismaUser.id);
+        assert.equal(session, "2026-03-16T11:00:00.000Z");
+      }, rawRefreshToken: "password-refresh", ipHash: "ip-hash", userAgent: "agent", requestId: `refresh-${role}-${enabled}` });
       assert.strictEqual(refreshed.ok, true);
       assert.strictEqual(refreshed.sessionStage, "ACTIVE", `${role} password refresh must remain active`);
       assert.strictEqual(refreshed.auth?.authAssurance, "PASSWORD");
@@ -289,6 +299,9 @@ const run = async () => {
   riskStepUp = false;
   riskBlock = false;
 
+  await assert.rejects(logoutSession({
+    userId: baseUser.id, sessionId: "raced-session", databaseSessionCapability: "verified",
+  }, prismaMock), { name: "CanonicalAuthDenial" });
   console.log("temporary-role password login and privileged-role MFA policy tests passed");
 };
 

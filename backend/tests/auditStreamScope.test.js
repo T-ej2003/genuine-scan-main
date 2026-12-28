@@ -1,13 +1,12 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 let listener = null;
-for (const module of ["config/database", "services/manufacturerScopeService", "services/auditCsvExportService", "lib/canonicalDbContext", "services/fraudReportQueryService", "services/auditLogQueryService", "rls-waves/session-c/c02/auditTraceRepository", "rls-waves/session-b/b01/canonicalAuthContext"]) {
+for (const module of ["config/database", "services/auditCsvExportService", "lib/canonicalDbContext", "services/fraudReportQueryService", "services/auditLogQueryService", "rls-waves/session-c/c02/auditTraceRepository", "rls-waves/session-b/b01/canonicalAuthContext"]) {
   const id = require.resolve(`../dist/${module}`);
-  require.cache[id] = { id, filename: id, loaded: true, exports: { resolveAccessibleLicenseeIdsForUser: async () => [] } };
+  require.cache[id] = { id, filename: id, loaded: true, exports: {} };
 }
 const audit = require.resolve("../dist/services/auditService");
 require.cache[audit] = { id: audit, filename: audit, loaded: true, exports: { onAuditLog: (callback) => { listener = callback; return () => { listener = null; }; } } };
-const { streamLogs } = require("../dist/controllers/auditController");
 const A = "11111111-1111-4111-8111-111111111111", B = "22222222-2222-4222-8222-222222222222";
 
 // Keep the real SSE middleware and controller; stub cryptography/DB hydration only.
@@ -25,10 +24,6 @@ for (const [module, exports] of Object.entries({
     },
   },
   "services/auth/cookieTokenProtectionService": { openCookieToken: (value) => ["corrupt-cookie", "unavailable-key-cookie"].includes(value) ? null : value },
-  "services/manufacturerScopeService": {
-    isManufacturerRole: () => false, isPlatformRole: (role) => role === "SUPER_ADMIN",
-    isLicenseeAdminRole: (role) => role === "LICENSEE_ADMIN",
-  },
   "services/accessControlService": { isDisabledUserRecord: () => false },
   "services/auth/authService": {}, "controllers/authControllerShared": {},
   "rls-waves/session-b/b01/canonicalAuthContext": {
@@ -43,6 +38,7 @@ for (const [module, exports] of Object.entries({
   const id = require.resolve(`../dist/${module}`);
   require.cache[id] = { id, filename: id, loaded: true, exports };
 }
+const { streamLogs } = require("../dist/controllers/auditController");
 const { authenticate, authenticateAnySession, authenticateSSE } = require("../dist/middleware/auth");
 
 test("expired hydration transactions are unavailable, not invalid sessions", async () => {

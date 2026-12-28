@@ -30,3 +30,21 @@ it("retrieves the 101st batch without discarding count or sharing a tenant/page 
   await waitFor(() => expect(result.current.data?.rows[0]?.id).toBe("tenant-two-0"));
   expect(apiClient.getBatches).toHaveBeenCalledTimes(3);
 });
+
+it("never shares list projections between the Licensee overview and detailed callers", async () => {
+  const child = { id: "child", name: "Assigned", manufacturerId: "factory", batchKind: "MANUFACTURER_CHILD",
+    licenseeId: "tenant", startCode: "1", endCode: "9", totalCodes: 9, printedAt: null, createdAt: "2026-01-01" };
+  vi.mocked(apiClient.getBatches).mockImplementation(async (options) => ({
+    success: true, data: [{ ...child, ...(options?.overview ? { printDetail: "deferred" } : { printableCodes: 7 }) }],
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result, rerender } = renderHook((overview) => useBatches("tenant", true, 0, overview), { wrapper, initialProps: true });
+  await waitFor(() => expect(result.current.data?.rows[0]).toHaveProperty("printDetail", "deferred"));
+  expect(result.current.data?.rows[0]).not.toHaveProperty("printableCodes");
+  rerender(false);
+  await waitFor(() => expect(result.current.data?.rows[0]).toHaveProperty("printableCodes", 7));
+  rerender(true);
+  expect(result.current.data?.rows[0]).not.toHaveProperty("printableCodes");
+  expect(apiClient.getBatches).toHaveBeenCalledTimes(2);
+});

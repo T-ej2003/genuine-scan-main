@@ -50,6 +50,7 @@ const fraudReportIdParamSchema = z.object({
 export const auditLogQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional(),
   offset: z.coerce.number().int().min(0).max(20_000).optional(),
+  view: z.literal("recent").optional(),
   cursor: z.string().trim().max(512).optional(),
   entityType: z.string().trim().max(120).optional(),
   entityId: z.string().trim().max(160).optional(),
@@ -209,9 +210,7 @@ export const streamLogs = async (req: AuthRequest, res: Response) => {
   const isSuper = isAuditSuperUser(req.user.role);
   const isManufacturer = isAuditManufacturerUser(req.user.role);
   const linkedLicenseeIds =
-    req.user.role === UserRole.MANUFACTURER ||
-    req.user.role === UserRole.MANUFACTURER_ADMIN ||
-    req.user.role === UserRole.MANUFACTURER_USER
+    isManufacturer
       ? await resolveAccessibleLicenseeIdsForUser(req.user)
       : [];
   const tenantId = req.user.licenseeId;

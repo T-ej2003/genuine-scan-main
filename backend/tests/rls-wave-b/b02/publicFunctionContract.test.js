@@ -16,6 +16,7 @@ const publicFunctions = [
   "accept_customer_ownership_transfer",
   "begin_customer_passkey",
   "cancel_customer_ownership_transfer",
+  "capture_csp_report",
   "claim_customer_ownership",
   "complete_public_support_delivery",
   "complete_request_access_delivery",
@@ -48,6 +49,10 @@ test("B02 public repository exposes only the reviewed static app_public contract
       `${name} must be called exactly once from a static tagged query`
     );
   }
+  const sql = fs.readFileSync(path.join(sourceRoot, "publicVerificationFunctions.sql"), "utf8");
+  assert.match(sql, /CREATE OR REPLACE FUNCTION app_public\.capture_csp_report\(p_reports jsonb,p_request_id text\)/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION app_public\.capture_csp_report\(jsonb,text\) FROM PUBLIC/);
+  assert(publicSource.includes('SELECT * FROM app_public.capture_csp_report(${JSON.stringify(reports)}::jsonb,${requestId(id)})'));
   const actual = [...new Set([...publicSource.matchAll(/app_public\.([a-z_]+)\(/g)].map((match) => match[1]))].sort();
   assert.deepEqual(actual, [...publicFunctions].sort());
   assert.doesNotMatch(publicSource, /\$queryRawUnsafe|\$executeRawUnsafe|Prisma\.raw|\bany\[\]/);

@@ -61,6 +61,7 @@ const allocationRows = [
 
 const tx = {
   async $executeRaw(strings, ...values) {
+    assert.match(state.queryCalls.at(-1).sql, /app_auth\.require_authenticated_session/);
     state.contextCalls.push({ sql: strings.join("?"), values });
     return 1;
   },
@@ -81,7 +82,10 @@ const tx = {
         assurance: "PASSWORD",
       }];
     }
-    if (sql.includes("batch_operational_scope")) return [{ scope_fingerprint: fingerprint }];
+    if (sql.includes("batch_operational_scope")) {
+      if (state.changeScope && ++state.scopeReads === 2) return [{ scope_fingerprint: "f".repeat(32) }];
+      return [{ scope_fingerprint: fingerprint }];
+    }
     if (sql.includes("batch_operational_rows")) {
       return (values[5] === "GET /api/qr/batches" ? [batchRow] : allocationRows)
         .map((row_data) => ({ row_data }));
@@ -115,6 +119,13 @@ const mockModule = (relativePath, exportsValue) => {
     exports: exportsValue,
   };
 };
+const observed = [];
+const timing = require("../dist/observability/reliabilityStageTiming");
+const originalTime = timing.timeReliabilityStage;
+timing.timeReliabilityStage = (id, route, stage, work) => {
+  if (id === "diagnostic.map.1") observed.push([route, stage]);
+  return originalTime(id, route, stage, work);
+};
 mockModule("config/database.js", { __esModule: true, default: runner, prisma: runner });
 mockModule("utils/logger.js", {
   logger: { info() {}, warn() {}, error() {}, debug() {} },
@@ -141,7 +152,7 @@ const manufacturer = {
   ...tenant,
   userId: ids.manufacturer,
   email: "manufacturer@mscqr.test",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   linkedLicenseeIds: [ids.licenseeA],
@@ -265,8 +276,11 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
     batchId: ids.batch,
     requestedLicenseeId: null,
     requestId: "request.map.1",
+    diagnosticRequestId: "diagnostic.map.1",
     databaseSessionCapability: "B".repeat(43),
   });
+  assert.deepEqual(observed, ["transaction", "capability", "scope", "rows", "enrichment"]
+    .map(stage => ["GET /api/qr/batches/:id/allocation-map", stage]));
   assert.equal(state.transactions.length, allocationStart + 1, "allocation map uses exactly one transaction");
   assert.deepEqual(state.transactions.at(-1), {
     isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
@@ -280,7 +294,9 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
   assert.equal(Object.hasOwn(allocation.allocationMap.selectedBatch, "rootBatch"), false,
     "allocation-map response does not gain list-only root relation fields");
 
-  assert.equal(state.contextCalls.length, 0, "legacy caller-selected context is never installed");
+  assert.deepEqual(state.contextCalls, Array.from({ length: 3 }, () => ({
+    sql: "SET LOCAL plan_cache_mode = force_generic_plan", values: [],
+  })), "only verified list and map transactions select a local plan, without caller-supplied context");
 
   const listQueries = state.queryCalls.filter((call) =>
     call.values[2] === "request.list.1" && call.values[5] === "GET /api/qr/batches"
@@ -304,6 +320,18 @@ const boundary = (user, overrides = {}) => buildBatchOperationalReadBoundary({
   assert(mapQueries.every((call) => call.values[3] === mapQueries[0].values[3]), "map functions share one audit id");
   assert(mapQueries.every((call) => call.values[6] === ids.batch),
     "map scope and rows are bound to the authorized focus batch");
+
+  batchRow._parentInventory = {
+    statusCounts: { dormant: 1, active: 0, activated: 0, allocated: 0, printed: 0, redeemed: 0, blocked: 0, scanned: 0 },
+    startCode: "A-0001", endCode: "A-0001",
+  };
+  state.changeScope = true;
+  state.scopeReads = 0;
+  await assert.rejects(getScopedBatchAllocationMapPayload({
+    user: tenant, batchId: ids.batch, requestedLicenseeId: null, requestId: "request.map.changed",
+    databaseSessionCapability: "B".repeat(43),
+  }), /Batch allocation scope changed during read/);
+  assert.equal(state.scopeReads, 2);
 
   const serviceRoot = path.join(__dirname, "../src/services");
   const readSource = fs.readFileSync(path.join(serviceRoot, "stagingRlsBatchReadService.ts"), "utf8");

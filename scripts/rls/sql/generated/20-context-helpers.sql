@@ -8,8 +8,8 @@ DO $$ BEGIN
     AND target_environment='certification'
     AND deployment_id='cert'
     AND green_database=current_database()
-    AND source_contract_sha256='577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
-    AND package_role_marker='mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0'
+    AND source_contract_sha256='6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0'
+    AND package_role_marker='mscqr-full-rls-clean-room:certification:6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0'
     AND administrator_role='certification-administrator'
 
     AND phase='ownership-installed'
@@ -24,7 +24,7 @@ DO $$ BEGIN
     ('mscqr_rls_cert_worker', true),
     ('mscqr_rls_cert_scheduled', true),
     ('mscqr_rls_cert_operator', true),
-    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:577818a977471d15b66e806d101a4c766a7cc3177fe8d33a4192d5a647a084f0')
+    ('mscqr_rls_cert_migration', true)) spec(role_name,expected_login) ON spec.role_name=r.rolname WHERE r.rolcanlogin IS DISTINCT FROM spec.expected_login OR r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR obj_description(r.oid,'pg_authid')<>'mscqr-full-rls-clean-room:certification:6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0')
   THEN RAISE EXCEPTION 'managed role attributes or package markers drifted'; END IF;
 
   IF false THEN
@@ -93,7 +93,27 @@ CREATE FUNCTION app_rls.actor_scope_valid() RETURNS boolean LANGUAGE sql STABLE 
   END
 $$;
 
-CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+CREATE FUNCTION app_rls.operational_manufacturer_memberships()
+RETURNS TABLE ("licenseeId" text, "orgId" text, "isPrimary" boolean, "updatedAt" timestamp without time zone)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls ROWS 100 AS $fn$
+DECLARE prior_loading text := current_setting('app.operational_scope_loading',true);
+BEGIN
+  -- Check home and selected memberships together, then restore the selector
+  -- before returning to the caller. Only the bound actor's live links qualify.
+  PERFORM set_config('app.operational_scope_loading','1',true);
+  RETURN QUERY
+  SELECT ml."licenseeId",l."orgId",ml."isPrimary",ml."updatedAt"
+  FROM public."ManufacturerLicenseeLink" ml
+  JOIN public."Licensee" l ON l."id"=ml."licenseeId"
+  JOIN public."Organization" o ON o."id"=l."orgId"
+  WHERE ml."manufacturerId"=app_rls.current_user_id()
+    AND ml."manufacturerId"=app_rls.current_manufacturer_id()
+    AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+  PERFORM set_config('app.operational_scope_loading',coalesce(prior_loading,''),true);
+END
+$fn$;
+
+CREATE FUNCTION app_rls.dashboard_verified_scope(requested_licensee_id text, OUT fingerprint text, OUT selected_org text) RETURNS record
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
 DECLARE
   selector text := NULLIF(btrim(requested_licensee_id),'');
@@ -147,7 +167,7 @@ BEGIN
          WHERE o."id"=app_rls.current_organization_id() AND o."isActive"=TRUE
        )
     THEN RAISE EXCEPTION 'dashboard access denied: tenant live organization'; END IF;
-    RETURN md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id()));
+    fingerprint := md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id())); RETURN;
   END IF;
 
   IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
@@ -156,19 +176,16 @@ BEGIN
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'dashboard access denied: manufacturer scope'; END IF;
     SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"),
-           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(l."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
-      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
-    FROM public."ManufacturerLicenseeLink" ml
-    JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-    JOIN public."Organization" o ON o."id"=l."orgId"
-    WHERE ml."manufacturerId"=app_rls.current_user_id()
-      AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector),
+           min(ml."orgId") FILTER (WHERE ml."licenseeId"=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked,selected_org
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
        OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
        OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
        OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'dashboard access denied'; END IF;
-    RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint));
+    fingerprint := md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint)); RETURN;
   END IF;
 
   IF app_rls.current_manufacturer_id() IS NOT NULL OR app_rls.current_organization_id() IS NOT NULL
@@ -178,7 +195,14 @@ BEGIN
        WHERE l."id"=selector AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
      ))
   THEN RAISE EXCEPTION 'dashboard access denied: platform scope'; END IF;
-  RETURN md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global')));
+  fingerprint := md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global'))); RETURN;
+END
+$function$;
+
+CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
+BEGIN
+  RETURN (SELECT s.fingerprint FROM app_rls.dashboard_verified_scope(requested_licensee_id) s);
 END
 $function$;
 
@@ -191,7 +215,10 @@ BEGIN
   IF audit_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR route_surface NOT IN ('GET /api/dashboard/stats','GET /api/events/dashboard')
   THEN RAISE EXCEPTION 'dashboard access denied: request attribution'; END IF;
-  fingerprint := app_rls.dashboard_scope_fingerprint(requested_licensee_id);
+  -- Derive the selected manufacturer's audit organization from the same live membership rows.
+  SELECT s.fingerprint,coalesce(s.selected_org,audit_organization_id)
+    INTO STRICT fingerprint,audit_organization_id
+    FROM app_rls.dashboard_verified_scope(requested_licensee_id) s;
   IF app_rls.current_licensee_id() IS NOT NULL AND audit_organization_id IS NULL THEN
     SELECT l."orgId" INTO audit_organization_id
     FROM public."Licensee" l JOIN public."Organization" o ON o."id"=l."orgId"
@@ -274,62 +301,68 @@ BEGIN
       AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
   END IF;
 
-  SELECT count(*) INTO manufacturers
-  FROM public."User" u
-  WHERE u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE
-    AND (
-      (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."id"=app_rls.current_user_id())
-      OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL)
-      OR ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND app_rls.current_licensee_id() IS NOT NULL AND (
-        u."licenseeId"=app_rls.current_licensee_id()
-        OR EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml WHERE ml."manufacturerId"=u."id" AND ml."licenseeId"=app_rls.current_licensee_id())
-      ))
-    );
-
-  SELECT count(*) INTO total_batches
-  FROM public."Batch" b
-  WHERE (
-    (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-      SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-      JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-      JOIN public."Organization" o ON o."id"=l."orgId"
-      WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=b."licenseeId"
-        AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-        AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
-    ))
-    OR (app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND b."licenseeId"=app_rls.current_licensee_id())
-    OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (app_rls.current_licensee_id() IS NULL OR b."licenseeId"=app_rls.current_licensee_id()))
-  );
+  IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+    SELECT count(*) INTO manufacturers
+    FROM public."User" u
+    WHERE u."id"=app_rls.current_user_id()
+      AND u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE;
+    SELECT count(*) INTO total_batches
+    FROM public."Batch" b
+    WHERE b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
+        SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+        WHERE ml."licenseeId"=b."licenseeId"
+          AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
+      );
+  ELSE
+    SELECT count(*) INTO manufacturers
+    FROM public."User" u
+    WHERE u."role" IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u."isActive"=TRUE
+      AND (
+        (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL)
+        OR ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND app_rls.current_licensee_id() IS NOT NULL AND (
+          u."licenseeId"=app_rls.current_licensee_id()
+          OR EXISTS (SELECT 1 FROM public."ManufacturerLicenseeLink" ml WHERE ml."manufacturerId"=u."id" AND ml."licenseeId"=app_rls.current_licensee_id())
+        ))
+      );
+    SELECT count(*) INTO total_batches
+    FROM public."Batch" b
+    WHERE (app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND b."licenseeId"=app_rls.current_licensee_id())
+       OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (app_rls.current_licensee_id() IS NULL OR b."licenseeId"=app_rls.current_licensee_id()));
+  END IF;
 
   rollup_authoritative:=FALSE;
-  SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
-         count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
-         count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
-         count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
-    INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
-  FROM (
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') AND qcode."licenseeId"=app_rls.current_licensee_id()
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND EXISTS (
+  IF app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode
+    WHERE EXISTS (
       SELECT 1 FROM public."Batch" b WHERE b."id"=qcode."batchId" AND b."manufacturerId"=app_rls.current_user_id()
     ) AND EXISTS (
-      SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-      JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-      JOIN public."Organization" o ON o."id"=l."orgId"
-      WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=qcode."licenseeId"
-        AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
+      SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+      WHERE ml."licenseeId"=qcode."licenseeId"
         AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
-    )
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL
-    UNION ALL
-    SELECT qcode."status" FROM public."QRCode" qcode
-    WHERE app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NOT NULL
-      AND qcode."licenseeId"=app_rls.current_licensee_id()
-  ) qcode;
+    );
+  ELSIF app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_licensee_id() IS NULL THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode;
+  ELSIF app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') THEN
+    SELECT count(*),count(*) FILTER (WHERE qcode."status"='DORMANT'),count(*) FILTER (WHERE qcode."status"='ACTIVE'),
+           count(*) FILTER (WHERE qcode."status"='ACTIVATED'),count(*) FILTER (WHERE qcode."status"='ALLOCATED'),
+           count(*) FILTER (WHERE qcode."status"='PRINTED'),count(*) FILTER (WHERE qcode."status"='REDEEMED'),
+           count(*) FILTER (WHERE qcode."status"='BLOCKED'),count(*) FILTER (WHERE qcode."status"='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode
+    WHERE qcode."licenseeId"=app_rls.current_licensee_id();
+  ELSE
+    RAISE EXCEPTION 'dashboard access denied: actor role';
+  END IF;
   IF NOT coalesce(clock_timestamp()<app_rls.operational_read_session_deadline(),FALSE) THEN
     RAISE EXCEPTION 'dashboard access denied: session expired during snapshot';
   END IF;
@@ -347,6 +380,9 @@ DECLARE
   membership_count bigint;
   primary_count bigint;
   membership_fingerprint text;
+  actor_licensee_linked boolean;
+  actor_organization_linked boolean;
+  selector_linked boolean;
 BEGIN
   IF NOT ((current_user='mscqr_rls_cert_auth_owner' AND (SELECT app_rls.operational_read_session_valid()) AND clock_timestamp()<(SELECT app_rls.operational_read_session_deadline())) AND app_rls.attributed_request() AND app_rls.current_purpose()='batch-operational-read' AND app_rls.current_request_id() ~ '^[A-Za-z0-9._:-]{1,128}$' AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')) AND app_rls.current_assurance() IN ('password-verified','mfa-verified','step-up-verified','dual-approved-break-glass')) OR (app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND app_rls.current_assurance() IN ('mfa-verified','step-up-verified','dual-approved-break-glass'))))
      OR app_rls.current_user_id() IS NULL OR app_rls.current_role() IS NULL
@@ -388,35 +424,14 @@ BEGIN
        OR app_rls.current_organization_id() IS NOT NULL
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
-    SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId")
-      INTO membership_count,primary_count,membership_fingerprint
-    FROM public."ManufacturerLicenseeLink" ml
-    JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-    JOIN public."Organization" o ON o."id"=l."orgId"
-    WHERE ml."manufacturerId"=app_rls.current_user_id()
-      AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+    SELECT count(*),count(*) FILTER (WHERE ml."isPrimary"),string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"),
+           bool_or(ml."licenseeId"=actor_licensee_id),bool_or(ml."orgId"=actor_organization_id),bool_or(ml."licenseeId"=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
-       OR (actor_licensee_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=actor_licensee_id
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
-       OR (actor_organization_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND l."orgId"=actor_organization_id
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
-       OR (selector IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public."ManufacturerLicenseeLink" ml
-         JOIN public."Licensee" l ON l."id"=ml."licenseeId"
-         JOIN public."Organization" o ON o."id"=l."orgId"
-         WHERE ml."manufacturerId"=app_rls.current_user_id() AND ml."licenseeId"=selector
-           AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE
-       ))
+       OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
+       OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
+       OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
     RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint,route_surface,coalesce(focus_id,'list')));
   END IF;
@@ -441,12 +456,7 @@ BEGIN
     RETURN EXISTS (SELECT 1 FROM public."Batch" b WHERE b."id"=candidate_batch_id AND (
       ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id())
       OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))
     ));
@@ -455,12 +465,7 @@ BEGIN
   FROM public."Batch" f WHERE f."id"=focus_id AND (
     ((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND f."licenseeId"=app_rls.current_licensee_id())
     OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND f."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=f."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=f."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))
   );
@@ -508,7 +513,7 @@ $function$;
 
 CREATE FUNCTION app_rls.batch_operational_rows(audit_id text,requested_licensee_id text,route_surface text,focus_batch_id text,expected_scope_fingerprint text,page_limit integer,page_offset integer)
 RETURNS TABLE(row_data jsonb) LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,app_rls SET jit=off AS $function$
-DECLARE fingerprint text; focus_licensee_id text; source_batch_id text;
+DECLARE fingerprint text; focus_licensee_id text; source_batch_id text; overview boolean;
 BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
   IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR page_limit IS NULL OR page_offset IS NULL
@@ -521,6 +526,9 @@ BEGIN
     FROM public."Batch" f WHERE f."id"=focus_batch_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   END IF;
+  -- This affects projection only. No setting can grant access to additional rows.
+  overview := focus_batch_id IS NULL AND app_rls.current_role()='LICENSEE_ADMIN'
+    AND current_setting('app.batch_overview',true) IS NOT DISTINCT FROM 'on';
   RETURN QUERY
   WITH page AS MATERIALIZED (
   SELECT b."id" AS id,b."manufacturerId" AS manufacturer_id,
@@ -538,12 +546,7 @@ BEGIN
   LEFT JOIN public."Batch" parent_b ON parent_b."id"=b."parentBatchId"
   LEFT JOIN public."Batch" root_b ON root_b."id"=b."rootBatchId"
   WHERE (focus_batch_id IS NULL AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))))
      OR (focus_batch_id IS NOT NULL AND b."licenseeId"=focus_licensee_id
@@ -555,7 +558,18 @@ BEGIN
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
   OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
   ), parent_counts AS (
-    SELECT qr."batchId" AS batch_id,count(*) AS total
+    SELECT qr."batchId" AS batch_id,count(*) AS total,
+      jsonb_build_object('statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE qr.status='DORMANT'),
+        'active',count(*) FILTER (WHERE qr.status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE qr.status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE qr.status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE qr.status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE qr.status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE qr.status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE qr.status='SCANNED')),
+      'startCode',coalesce(min(qr."displayCode") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),min(qr."code") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE'))),
+      'endCode',coalesce(max(qr."displayCode") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),max(qr."code") FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')))) AS inventory
     FROM page p JOIN public."QRCode" qr ON qr."batchId"=p.id
     WHERE p.manufacturer_id IS NULL
     GROUP BY qr."batchId"
@@ -567,14 +581,23 @@ BEGIN
     ) child GROUP BY child.chunk
   ), child_summaries AS (
     SELECT summary.*
-    FROM child_groups g CROSS JOIN LATERAL app_rls.batch_reservable_qr_summaries(
-      audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+    FROM child_groups g CROSS JOIN LATERAL (
+      -- Retain the same ordered child IDs for the page join, without computing print fields.
+      SELECT id AS batch_id,NULL::bigint AS item_count,NULL::text AS start_code,NULL::text AS end_code,NULL::jsonb AS accounting
+      FROM unnest(g.batch_ids) id WHERE overview
+      UNION ALL
+      SELECT * FROM app_rls.batch_reservable_qr_summaries(
+        audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+      ) WHERE NOT overview
     ) summary
   )
-  SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
+  SELECT p.data || CASE WHEN p.manufacturer_id IS NOT NULL AND overview
+    THEN '{}'::jsonb ELSE jsonb_build_object('_count',jsonb_build_object('qrCodes',
     CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
       ELSE (cs.accounting->>'totalAllocated')::bigint END
-  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+  )) END || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
+       THEN jsonb_build_object('_parentInventory',pc.inventory) ELSE '{}'::jsonb END
+  || CASE WHEN overview OR cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
     '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
       'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
   ) END
@@ -601,12 +624,7 @@ BEGIN
   END IF;
   RETURN QUERY SELECT count(*) FROM public."Batch" b
   WHERE (focus_batch_id IS NULL AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 ))))
      OR (focus_batch_id IS NOT NULL AND b."licenseeId"=focus_licensee_id
@@ -675,24 +693,14 @@ BEGIN
   IF focus_id IS NULL THEN
     SELECT count(*) INTO allowed_count FROM public."Batch" b
     WHERE b."id"=ANY(batch_ids) AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND b."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND b."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=b."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=b."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 )));
   ELSE
     WITH focus AS MATERIALIZED (
       SELECT f."licenseeId",coalesce(f."rootBatchId",f."parentBatchId",f."id") AS source_id
       FROM public."Batch" f WHERE f."id"=focus_id AND (((app_rls.current_role() IN ('LICENSEE_ADMIN','ORG_ADMIN') OR app_rls.current_role() IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')) AND f."licenseeId"=app_rls.current_licensee_id()) OR (app_rls.current_role() IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND f."manufacturerId"=app_rls.current_user_id() AND EXISTS (
-  SELECT 1 FROM public."ManufacturerLicenseeLink" scope_ml
-  JOIN public."Licensee" scope_l ON scope_l."id"=scope_ml."licenseeId"
-  JOIN public."Organization" scope_o ON scope_o."id"=scope_l."orgId"
-  WHERE scope_ml."manufacturerId"=app_rls.current_user_id()
-    AND scope_ml."licenseeId"=f."licenseeId"
-    AND scope_l."isActive"=TRUE AND scope_l."suspendedAt" IS NULL AND scope_o."isActive"=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml."licenseeId"=f."licenseeId"
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml."licenseeId"=app_rls.current_licensee_id())
 )))
     )
@@ -800,6 +808,8 @@ GRANT EXECUTE ON FUNCTION app_rls.current_assurance() TO "mscqr_rls_cert_auth_ow
 GRANT EXECUTE ON FUNCTION app_rls.current_request_id() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.current_purpose() TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.attributed_request() TO "mscqr_rls_cert_auth_owner";
+GRANT EXECUTE ON FUNCTION app_rls.operational_manufacturer_memberships() TO "mscqr_rls_cert_auth_owner";
+GRANT EXECUTE ON FUNCTION app_rls.dashboard_verified_scope(text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_scope_fingerprint(text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.authorize_dashboard_snapshot(text,text,text) TO "mscqr_rls_cert_auth_owner";
 GRANT EXECUTE ON FUNCTION app_rls.dashboard_snapshot_scope(text,text,text) TO "mscqr_rls_cert_auth_owner";
@@ -1429,7 +1439,7 @@ BEGIN
     INTO t FROM public."RefreshToken" rt WHERE rt."tokenHash"=ANY(p_hashes) FOR UPDATE;
   PERFORM app_auth.b01_bind_predecessor(t.id,t."userId",t."orgId",'claim');
   SELECT usr.id,usr.email,usr.name,usr.role,usr."orgId",usr."licenseeId",usr.status,usr."isActive",usr."disabledAt",usr."deletedAt",usr."emailVerifiedAt" INTO u FROM public."User" usr WHERE usr.id=t."userId";
-  IF NOT FOUND OR NOT u."isActive" OR u."status"::text<>'ACTIVE' OR u."disabledAt" IS NOT NULL OR u."deletedAt" IS NOT NULL THEN
+  IF NOT FOUND OR u.role::text IN ('MANUFACTURER','MANUFACTURER_USER') OR NOT u."isActive"  OR u."status"::text<>'ACTIVE' OR u."disabledAt" IS NOT NULL OR u."deletedAt" IS NOT NULL THEN
     PERFORM set_config('app.b01_operation','account-unavailable',true);
     UPDATE public."RefreshToken" rt SET "revokedAt"=p_checked_at,"revokedReason"='ACCOUNT_UNAVAILABLE',"lastUsedAt"=p_checked_at
       WHERE rt."userId"=t."userId" AND rt."revokedAt" IS NULL;
@@ -1454,7 +1464,7 @@ BEGIN
   IF t."rotationRequestId" IS NOT NULL AND t."rotationRequestId" IS DISTINCT FROM p_request_id THEN
     RETURN QUERY SELECT 'REVOKED',t.id,t."userId",NULL,NULL,NULL,NULL,NULL,t."expiresAt",t."authenticatedAt",t."mfaVerifiedAt"; RETURN;
   END IF;
-  IF u.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+  IF u.role::text='MANUFACTURER_ADMIN' THEN
     SELECT l.id INTO selected_licensee FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId" JOIN public."Organization" o ON o.id=l."orgId"
       WHERE ml."manufacturerId"=u.id AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive" ORDER BY ml."isPrimary" DESC,ml."createdAt",ml."licenseeId" LIMIT 1;
     IF selected_licensee IS NULL THEN
@@ -1480,7 +1490,7 @@ CREATE OR REPLACE FUNCTION app_auth.load_refresh_session_state(
   p_token_id text,p_hashes text[],p_requested_licensee_id text,p_requested_scope_version text,p_checked_at timestamp without time zone,p_request_id text
 ) RETURNS TABLE("userId" text,"email" text,"name" text,"role" text,"legacyLicenseeId" text,"legacyOrganizationId" text,"emailVerifiedAt" timestamp without time zone,"sessionLicenseeId" text,"sessionOrganizationId" text,"scopeVersion" text,"selectedLicenseeId" text,"selectedLicenseeName" text,"selectedLicenseePrefix" text,"selectedLicenseeBrandName" text,"selectedLicenseeOrganizationId" text,"linkedLicensees" jsonb,"mfaRequired" boolean,"mfaEnabled" boolean,"mfaEnrolled" boolean,"mfaLastUsedAt" timestamp without time zone,"mfaMethods" text[],"mfaPreferredMethod" text)
 LANGUAGE plpgsql SECURITY DEFINER VOLATILE SET search_path=pg_catalog,public AS $fn$
-DECLARE t record; u record; selected record; links jsonb; mfa_enabled boolean; mfa_last timestamp without time zone; methods text[];
+DECLARE t record; u record; selected record; linked record; selected_found boolean:=false; links jsonb:='[]'::jsonb; mfa_enabled boolean; mfa_last timestamp without time zone; methods text[];
 BEGIN
   PERFORM app_auth.b01_bind_bearer(p_hashes,p_request_id);
   SELECT rt.id,rt."userId",rt."orgId",rt."revokedAt",rt."expiresAt",rt."rotationRequestId"
@@ -1488,7 +1498,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'B01_REFRESH_BEARER_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM app_auth.b01_bind_predecessor(t.id,t."userId",t."orgId",'load-state');
   IF t."revokedAt" IS NOT NULL OR t."expiresAt"<=p_checked_at OR t."rotationRequestId" IS DISTINCT FROM p_request_id THEN RAISE EXCEPTION 'B01_REFRESH_BEARER_DENIED' USING ERRCODE='42501'; END IF;
-  SELECT usr.id,usr.email,usr.name,usr.role,usr."orgId",usr."licenseeId",usr.status,usr."isActive",usr."disabledAt",usr."deletedAt",usr."emailVerifiedAt" INTO u FROM public."User" usr WHERE usr.id=t."userId" AND usr."isActive" AND usr."status"::text='ACTIVE' AND usr."disabledAt" IS NULL AND usr."deletedAt" IS NULL;
+  SELECT usr.id,usr.email,usr.name,usr.role,usr."orgId",usr."licenseeId",usr.status,usr."isActive",usr."disabledAt",usr."deletedAt",usr."emailVerifiedAt" INTO u FROM public."User" usr WHERE usr.id=t."userId" AND usr.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND usr."isActive" AND usr."status"::text='ACTIVE' AND usr."disabledAt" IS NULL AND usr."deletedAt" IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'B01_REFRESH_BEARER_DENIED' USING ERRCODE='42501'; END IF;
   SELECT coalesce(bool_or(x.enabled),false),max(x."lastUsedAt"),coalesce(array_agg(DISTINCT x.method) FILTER (WHERE x.enabled),'{}'::text[]) INTO mfa_enabled,mfa_last,methods FROM (
     SELECT amc."isEnabled" AS enabled,amc."lastUsedAt",'TOTP'::text AS method FROM public."AdminMfaCredential" amc WHERE amc."userId"=u.id
@@ -1496,12 +1506,30 @@ BEGIN
     UNION ALL SELECT TRUE,umf."lastUsedAt",umf.type FROM public."UserMfaFactor" umf WHERE umf."userId"=u.id AND umf."disabledAt" IS NULL AND umf.type IN ('TOTP','WEBAUTHN')
   ) x;
   IF EXISTS (SELECT 1 FROM public."UserBackupCode" ubc WHERE ubc."userId"=u.id AND ubc."usedAt" IS NULL) AND 'TOTP'=ANY(methods) THEN methods:=array_append(methods,'BACKUP_CODE'); END IF;
-  IF u.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
-    SELECT l.id,l.name,l.prefix,l."brandName",l."orgId",ml."isPrimary",ml."updatedAt" INTO selected FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId" JOIN public."Organization" o ON o.id=l."orgId"
-      WHERE ml."manufacturerId"=u.id AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive" AND (p_requested_licensee_id IS NULL OR l.id=p_requested_licensee_id) ORDER BY ml."isPrimary" DESC,ml."createdAt",ml."licenseeId" LIMIT 1;
-    IF NOT FOUND THEN RAISE EXCEPTION 'MANUFACTURER_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+  IF u.role::text='MANUFACTURER_ADMIN' THEN
+    -- The bearer binds the actor. Only their live links can select an organization for this lookup.
+    FOR linked IN
+      SELECT l.id,l.name,l.prefix,l."brandName",l."orgId",ml."isPrimary",ml."updatedAt"
+      FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId"
+      WHERE ml."manufacturerId"=u.id AND l."isActive" AND l."suspendedAt" IS NULL
+      ORDER BY ml."isPrimary" DESC,ml."createdAt",ml."licenseeId"
+    LOOP
+      PERFORM set_config('app.b01_organization_id',linked."orgId",true);
+      IF NOT EXISTS (SELECT 1 FROM public."Organization" o WHERE o.id=linked."orgId" AND o."isActive") THEN
+        CONTINUE;
+      END IF;
+      IF NOT selected_found AND (p_requested_licensee_id IS NULL OR linked.id=p_requested_licensee_id) THEN
+        selected:=linked;
+        selected_found:=true;
+      END IF;
+      links:=links || jsonb_build_array(jsonb_build_object(
+        'id',linked.id,'name',linked.name,'prefix',linked.prefix,'brandName',linked."brandName",
+        'orgId',linked."orgId",'isPrimary',linked."isPrimary",
+        'scopeVersion',to_char(linked."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+    END LOOP;
+    PERFORM set_config('app.b01_organization_id',coalesce(t."orgId",''),true);
+    IF NOT selected_found THEN RAISE EXCEPTION 'MANUFACTURER_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
     IF p_requested_licensee_id IS NOT NULL AND (p_requested_scope_version IS NULL OR to_char(selected."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')<>p_requested_scope_version) THEN RAISE EXCEPTION 'MANUFACTURER_SCOPE_STALE' USING ERRCODE='42501'; END IF;
-    SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name,'prefix',l.prefix,'brandName',l."brandName",'orgId',l."orgId",'isPrimary',ml."isPrimary",'scopeVersion',to_char(ml."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ORDER BY ml."isPrimary" DESC,ml."createdAt",ml."licenseeId"),'[]'::jsonb) INTO links FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId" JOIN public."Organization" o ON o.id=l."orgId" WHERE ml."manufacturerId"=u.id AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive";
     IF p_requested_licensee_id IS NOT NULL THEN PERFORM app_auth.b01_audit('MANUFACTURER_SCOPE_SWITCH',t.id,p_checked_at); END IF;
     RETURN QUERY SELECT u.id,u.email,u.name,u.role::text,u."licenseeId",u."orgId",u."emailVerifiedAt",selected.id,selected."orgId",to_char(selected."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),selected.id,selected.name,selected.prefix,selected."brandName",selected."orgId",links,FALSE,mfa_enabled,mfa_enabled,mfa_last,methods,CASE WHEN 'WEBAUTHN'=ANY(methods) THEN 'WEBAUTHN' WHEN 'TOTP'=ANY(methods) THEN 'TOTP' ELSE NULL END;
   ELSE
@@ -1601,7 +1629,7 @@ BEGIN
     WHERE rt.id=p_token_id AND rt."tokenHash"=ANY(p_hashes) FOR UPDATE OF rt;
   IF NOT FOUND THEN RAISE EXCEPTION 'B01_REFRESH_FINALIZATION_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM app_auth.b01_bind_predecessor(t.id,t."userId",t."orgId",'finalize-successor');
-  SELECT usr.role::text INTO actor_role FROM public."User" usr WHERE usr.id=t."userId";
+  SELECT usr.role::text INTO actor_role FROM public."User" usr WHERE usr.id=t."userId" AND usr.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER');
   IF NOT FOUND THEN RAISE EXCEPTION 'B01_REFRESH_FINALIZATION_DENIED' USING ERRCODE='42501'; END IF;
   IF t."userId" IS DISTINCT FROM p_user_id OR t."revokedAt" IS NOT NULL OR t."expiresAt"<=p_finalized_at
      OR t."rotationRequestId" IS DISTINCT FROM p_request_id OR t."rotationCompletedAt" IS NOT NULL
@@ -1860,8 +1888,9 @@ BEGIN
     INTO actor_row FROM public."User" u WHERE u.id=candidate_user_ids[1];
   IF NOT FOUND OR actor_row.email<>invite_row.email OR NOT actor_row."isActive" OR actor_row.status<>'INVITED'::public."UserStatus"
      OR actor_row."disabledAt" IS NOT NULL OR actor_row."deletedAt" IS NOT NULL OR actor_row."emailVerifiedAt" IS NOT NULL
-     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN actor_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE actor_row.role::text END)
-        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE invite_row.role::text END)
+     OR invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_USER')
+     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE actor_row.role::text END)
+        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE invite_row.role::text END)
      OR (invite_row.role::text IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (actor_row."orgId" IS NOT NULL OR actor_row."licenseeId" IS NOT NULL))
      OR (invite_row.role::text NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (actor_row."orgId" IS DISTINCT FROM invite_row."orgId" OR actor_row."licenseeId" IS DISTINCT FROM invite_row."licenseeId"))
      OR (invite_row."manufacturerId" IS NOT NULL AND actor_row.id IS DISTINCT FROM invite_row."manufacturerId") THEN RETURN; END IF;
@@ -1885,7 +1914,7 @@ BEGIN
   END IF;
   RETURN QUERY SELECT invite_row.email,invite_row.role::text,
     CASE WHEN invite_row."usedAt" IS NULL THEN invite_row."expiresAt" ELSE challenge_expires_at END,licensee_name,
-    invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER'),invite_row.id,actor_row.id,challenge_id,challenge_created_at;
+    invite_row.role::text='MANUFACTURER_ADMIN',invite_row.id,actor_row.id,challenge_id,challenge_created_at;
 END
 $fn$;
 
@@ -1936,8 +1965,9 @@ BEGIN
   IF NOT FOUND OR actor_row.email<>invite_row.email OR NOT actor_row."isActive" OR actor_row.status<>'INVITED'::public."UserStatus"
      OR actor_row."disabledAt" IS NOT NULL OR actor_row."deletedAt" IS NOT NULL OR actor_row."passwordHash" IS NOT NULL
      OR EXISTS (SELECT 1 FROM public."User" u WHERE u.id=actor_row.id AND u."emailVerifiedAt" IS NOT NULL)
-     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN actor_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE actor_row.role::text END)
-        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE invite_row.role::text END)
+     OR invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_USER')
+     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE actor_row.role::text END)
+        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE invite_row.role::text END)
      OR (invite_row.role::text IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (actor_row."orgId" IS NOT NULL OR actor_row."licenseeId" IS NOT NULL))
      OR (invite_row.role::text NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND (actor_row."orgId" IS DISTINCT FROM invite_row."orgId" OR actor_row."licenseeId" IS DISTINCT FROM invite_row."licenseeId"))
      OR (invite_row."manufacturerId" IS NOT NULL AND actor_row.id IS DISTINCT FROM invite_row."manufacturerId") THEN RETURN; END IF;
@@ -2014,8 +2044,9 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM public."Organization" o WHERE o.id=invite_row."orgId" AND o."isActive")
      OR (invite_row."licenseeId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public."Licensee" l
           WHERE l.id=invite_row."licenseeId" AND l."orgId"=invite_row."orgId" AND l."isActive" AND l."suspendedAt" IS NULL))
-     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN actor_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE actor_row.role::text END)
-        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE invite_row.role::text END)
+     OR invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_USER')
+     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE actor_row.role::text END)
+        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE invite_row.role::text END)
      OR (invite_row."manufacturerId" IS NOT NULL AND invite_row."manufacturerId" IS DISTINCT FROM actor_row.id) THEN
     RETURN QUERY SELECT false,NULL::text,NULL::text,NULL::text; RETURN;
   END IF;
@@ -2073,8 +2104,9 @@ BEGIN
      OR (CASE WHEN actor_row.role::text IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN')
           THEN actor_row."orgId" IS NOT NULL OR actor_row."licenseeId" IS NOT NULL
           ELSE invite_row."orgId" IS DISTINCT FROM actor_row."orgId" OR invite_row."licenseeId" IS DISTINCT FROM actor_row."licenseeId" END)
-     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN actor_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE actor_row.role::text END)
-        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' WHEN invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN 'MANUFACTURER' ELSE invite_row.role::text END)
+     OR invite_row.role::text IN ('MANUFACTURER','MANUFACTURER_USER')
+     OR (CASE WHEN actor_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE actor_row.role::text END)
+        IS DISTINCT FROM (CASE WHEN invite_row.role::text IN ('LICENSEE_ADMIN','ORG_ADMIN') THEN 'LICENSEE_ADMIN' ELSE invite_row.role::text END)
      OR (invite_row."manufacturerId" IS NOT NULL AND invite_row."manufacturerId" IS DISTINCT FROM actor_row.id)
      OR NOT EXISTS (SELECT 1 FROM public."Organization" o WHERE o.id=invite_row."orgId" AND o."isActive")
      OR (invite_row."licenseeId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public."Licensee" l
@@ -2313,7 +2345,7 @@ BEGIN
   SELECT u.id,u.role::text AS role,u."orgId",u."licenseeId"
     INTO actor_row
     FROM public."User" u
-   WHERE u.id=session_row."userId" AND u."isActive"
+   WHERE u.id=session_row."userId" AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive"
      AND u.status='ACTIVE'::public."UserStatus"
      AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_SESSION_CAPABILITY_DENIED' USING ERRCODE='42501'; END IF;
@@ -2431,7 +2463,7 @@ BEGIN
      AND rt."sessionCapabilityHashVersion"='sha256-v1'
      AND rt."sessionCapabilityRevokedAt" IS NULL AND rt."sessionCapabilityExpiresAt">clock_timestamp()
      AND rt."revokedAt" IS NULL AND rt."expiresAt">clock_timestamp()
-     AND u."isActive" AND u.status='ACTIVE'::public."UserStatus"
+     AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive" AND u.status='ACTIVE'::public."UserStatus"
      AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_SESSION_CAPABILITY_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.auth_closure_operation','actor',true),
@@ -2441,7 +2473,7 @@ BEGIN
           set_config('app.auth_closure_organization_id',coalesce(actor."orgId",''),true),
           set_config('app.auth_closure_licensee_id',coalesce(actor."licenseeId",''),true);
   RETURN QUERY SELECT actor.session_id::text,actor.id::text,actor.role::text,actor."orgId"::text,
-    actor."licenseeId"::text,CASE WHEN actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN actor.id::text END,
+    actor."licenseeId"::text,CASE WHEN actor.role='MANUFACTURER_ADMIN' THEN actor.id::text END,
     CASE actor.assurance WHEN 'ADMIN_MFA' THEN 'mfa-verified' ELSE 'password-verified' END;
 END
 $fn$;
@@ -2463,7 +2495,7 @@ BEGIN
     IF p_requested_licensee_id IS DISTINCT FROM actor."licenseeId" OR p_requested_organization_id IS DISTINCT FROM actor."organizationId"
        OR NOT EXISTS (SELECT 1 FROM public."Licensee" l JOIN public."Organization" o ON o.id=l."orgId"
          WHERE l.id=actor."licenseeId" AND l."orgId"=actor."organizationId" AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive") THEN RETURN; END IF;
-  ELSIF actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+  ELSIF actor.role='MANUFACTURER_ADMIN' THEN
     IF p_requested_licensee_id IS NULL OR p_requested_organization_id IS NULL OR NOT EXISTS (
       SELECT 1 FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId"
       JOIN public."Organization" o ON o.id=l."orgId" WHERE ml."manufacturerId"=actor."userId"
@@ -2471,7 +2503,7 @@ BEGIN
         AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive") THEN RETURN; END IF;
   END IF;
   RETURN QUERY SELECT actor."userId"::text,actor.role::text,actor."organizationId"::text,
-    CASE WHEN actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN p_requested_licensee_id ELSE actor."licenseeId" END,
+    CASE WHEN actor.role='MANUFACTURER_ADMIN' THEN p_requested_licensee_id ELSE actor."licenseeId" END,
     actor."manufacturerId"::text,actor."authAssurance"::text;
 END
 $fn$;
@@ -2509,7 +2541,7 @@ BEGIN
     current_setting('app.auth_session_id',true),
     current_setting('app.request_id',true)
   );
-  IF actor.role NOT IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER')
+  IF actor.role<>'MANUFACTURER_ADMIN'
      OR p_purpose NOT IN ('manufacturer-bootstrap','manufacturer-scope-switch')
      OR (p_purpose='manufacturer-scope-switch' AND actor.role<>'MANUFACTURER_ADMIN')
      OR (p_requested_licensee_id IS NOT NULL AND p_requested_licensee_id !~* '^[0-9a-f-]{36}$')
@@ -2651,7 +2683,7 @@ BEGIN
   SELECT NULL::text AS id,NULL::text AS name,NULL::text AS prefix,NULL::text AS "brandName",NULL::text AS "orgId",NULL::timestamp AS "updatedAt" INTO selected;
   PERFORM set_config('app.auth_closure_operation','login-risk-read',true),set_config('app.auth_closure_user_id',user_id,true);
   SELECT u.id,u.email,u.name,u.role::text AS role,u."orgId",u."licenseeId",u."emailVerifiedAt"
-    INTO actor FROM public."User" u WHERE u.id=user_id AND u."isActive" AND u.status='ACTIVE'::public."UserStatus"
+    INTO actor FROM public."User" u WHERE u.id=user_id AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive" AND u.status='ACTIVE'::public."UserStatus"
       AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL AND u."emailVerifiedAt" IS NOT NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_LOGIN_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.auth_closure_organization_id',coalesce(actor."orgId",''),true),
@@ -2663,7 +2695,7 @@ BEGIN
       UNION ALL SELECT TRUE,"lastUsedAt",type FROM public."UserMfaFactor" WHERE "userId"=user_id AND "disabledAt" IS NULL AND type IN ('TOTP','WEBAUTHN')
     ) x;
   IF EXISTS (SELECT 1 FROM public."UserBackupCode" WHERE "userId"=user_id AND "usedAt" IS NULL) AND 'TOTP'=ANY(methods) THEN methods:=array_append(methods,'BACKUP_CODE'); END IF;
-  IF actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+  IF actor.role='MANUFACTURER_ADMIN' THEN
     SELECT l.id,l.name,l.prefix,l."brandName",l."orgId",ml."updatedAt" INTO selected
       FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId" JOIN public."Organization" o ON o.id=l."orgId"
       WHERE ml."manufacturerId"=user_id AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive"
@@ -2683,7 +2715,7 @@ BEGIN
   actor_state:=jsonb_build_object(
     'userId',actor.id,'email',actor.email,'name',actor.name,'role',actor.role,'legacyLicenseeId',actor."licenseeId",'legacyOrganizationId',actor."orgId",
     'emailVerifiedAt',actor."emailVerifiedAt",'sessionLicenseeId',selected.id,'sessionOrganizationId',CASE WHEN selected.id IS NULL THEN actor."orgId" ELSE selected."orgId" END,
-    'scopeVersion',CASE WHEN actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN to_char(selected."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+    'scopeVersion',CASE WHEN actor.role='MANUFACTURER_ADMIN' THEN to_char(selected."updatedAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
     'selectedLicenseeId',selected.id,'selectedLicenseeName',selected.name,'selectedLicenseePrefix',selected.prefix,'selectedLicenseeBrandName',selected."brandName",'selectedLicenseeOrganizationId',selected."orgId",
     'linkedLicensees',links,'mfaRequired',actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','ORG_ADMIN'),
     'mfaEnabled',mfa_enabled,'mfaEnrolled',mfa_enabled,'mfaLastUsedAt',mfa_last,'mfaMethods',methods,
@@ -2721,13 +2753,13 @@ BEGIN
   PERFORM set_config('app.auth_closure_request_id',p_request_id,true);
   UPDATE public."User" u SET "failedLoginAttempts"=0,"lockedUntil"=NULL,"lastLoginAt"=p_recorded_at,"updatedAt"=p_recorded_at,
     "passwordHash"=coalesce(p_password_hash,u."passwordHash")
-    WHERE u.id=user_id AND u."isActive" AND u.status='ACTIVE'::public."UserStatus" AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL
+    WHERE u.id=user_id AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive" AND u.status='ACTIVE'::public."UserStatus" AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL
     RETURNING u.role::text,u."orgId",u."licenseeId" INTO actor;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_LOGIN_RISK_DENIED' USING ERRCODE='42501'; END IF;
   INSERT INTO public."AuthSessionRiskSignal"(id,"userId","riskScore","riskLevel",reasons,"ipHash","userAgentHash","createdAt")
   VALUES (gen_random_uuid()::text,user_id,p_risk_score,p_risk_level::public."AuthRiskLevel",p_reasons,p_ip_hash,p_user_agent_hash,p_recorded_at);
   IF p_blocked_login THEN
-    IF wants_challenge OR actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') THEN
+    IF wants_challenge OR actor.role NOT IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','LICENSEE_ADMIN','MANUFACTURER_ADMIN') THEN
       RAISE EXCEPTION 'AUTH_LOGIN_RISK_DENIED' USING ERRCODE='42501';
     END IF;
     PERFORM set_config('app.auth_closure_operation','login-risk-block-audit',true),
@@ -2784,12 +2816,12 @@ BEGIN
           set_config('app.auth_closure_user_id',p_user_id,true),
           set_config('app.auth_closure_organization_id',coalesce(p_organization_id,''),true),set_config('app.auth_closure_token_id',token_id,true),
           set_config('app.auth_closure_token_hash',p_token_hash,true);
-  SELECT u.id,u.role::text AS role,u."orgId",u."licenseeId" INTO actor FROM public."User" u WHERE u.id=p_user_id AND u."isActive"
+  SELECT u.id,u.role::text AS role,u."orgId",u."licenseeId" INTO actor FROM public."User" u WHERE u.id=p_user_id AND u.role::text NOT IN ('MANUFACTURER','MANUFACTURER_USER') AND u."isActive"
     AND u.status='ACTIVE'::public."UserStatus" AND u."disabledAt" IS NULL AND u."deletedAt" IS NULL AND u."emailVerifiedAt" IS NOT NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'AUTH_LOGIN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
   IF actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN') AND p_organization_id IS NOT NULL THEN RAISE EXCEPTION 'AUTH_LOGIN_SESSION_DENIED' USING ERRCODE='42501';
   ELSIF actor.role IN ('LICENSEE_ADMIN','ORG_ADMIN') AND p_organization_id IS DISTINCT FROM actor."orgId" THEN RAISE EXCEPTION 'AUTH_LOGIN_SESSION_DENIED' USING ERRCODE='42501';
-  ELSIF actor.role IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND NOT EXISTS (
+  ELSIF actor.role='MANUFACTURER_ADMIN' AND NOT EXISTS (
     SELECT 1 FROM public."ManufacturerLicenseeLink" ml JOIN public."Licensee" l ON l.id=ml."licenseeId" JOIN public."Organization" o ON o.id=l."orgId"
     WHERE ml."manufacturerId"=actor.id AND l."orgId"=p_organization_id AND l."isActive" AND l."suspendedAt" IS NULL AND o."isActive")
   THEN RAISE EXCEPTION 'AUTH_LOGIN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
@@ -2929,10 +2961,25 @@ BEGIN
     current_setting('app.user_id',true),p_session_id,current_setting('app.request_id',true)
   );
   PERFORM set_config('app.auth_closure_operation','sensitive-session-read',true);
-  SELECT rt."authenticatedAt",rt."mfaVerifiedAt" INTO session_row
+  SELECT rt."authenticatedAt",rt."mfaVerifiedAt",rt."sessionCapabilityAssurance" INTO session_row
     FROM public."RefreshToken" rt
    WHERE rt.id=p_session_id AND rt."userId"=actor."userId"
      AND rt."revokedAt" IS NULL AND rt."expiresAt">p_checked_at;
+  -- Only the self-profile boundary can use password freshness in place of
+  -- the historical Licensee MFA predicate. Never use a caller-supplied role.
+  IF current_setting('app.purpose',true) = 'account-profile-update' THEN
+    RETURN QUERY SELECT coalesce(FOUND
+      AND session_row."authenticatedAt" BETWEEN p_checked_at-(p_max_password_age_minutes*interval '1 minute') AND p_checked_at
+      AND CASE
+        WHEN actor.role IN ('LICENSEE_ADMIN','MANUFACTURER_ADMIN')
+          THEN actor."authAssurance"='password-verified' AND session_row."sessionCapabilityAssurance"='PASSWORD'
+        WHEN actor.role IN ('SUPER_ADMIN','PLATFORM_SUPER_ADMIN','ORG_ADMIN')
+          THEN actor."authAssurance"='mfa-verified'
+            AND session_row."mfaVerifiedAt" BETWEEN p_checked_at-(p_max_mfa_age_minutes*interval '1 minute') AND p_checked_at
+        ELSE false
+      END, false);
+    RETURN;
+  END IF;
   RETURN QUERY SELECT FOUND
     AND session_row."authenticatedAt">=p_checked_at-(p_max_password_age_minutes*interval '1 minute')
     AND (
@@ -8498,6 +8545,28 @@ DECLARE actor record; result jsonb;
 BEGIN
   SELECT * INTO STRICT actor FROM app_rls.qr_bind_actor(p_capability,p_purpose,p_request_id,p_licensee_id);
   IF p_purpose<>'qr-code-stats' THEN RAISE EXCEPTION 'QR_BOUNDARY_DENIED' USING ERRCODE='42501'; END IF;
+  IF actor.role='LICENSEE_ADMIN' AND p_licensee_id=actor."licenseeId" THEN
+    -- Assignment is ownership, independent of lifecycle status. Mirror ASSIGN_MANUFACTURER
+    -- inventory predicates without locking. A mutation must still recheck under lock.
+    SELECT jsonb_build_object('total',coalesce(sum(cnt),0),'byStatus',coalesce(jsonb_object_agg(status,cnt),'{}'::jsonb),
+      'assignedToManufacturers',coalesce(sum(assigned),0),'availableToAllocate',coalesce(sum(available),0))
+    INTO result FROM (
+      SELECT inventory.status, sum(inventory.cnt) AS cnt,
+        sum(inventory.cnt) FILTER (WHERE b."manufacturerId" IS NOT NULL) AS assigned,
+        sum(inventory.eligible) FILTER (WHERE b.id IS NOT NULL AND b."manufacturerId" IS NULL
+          AND b."printedAt" IS NULL AND b."releasedAt" IS NULL) AS available
+      FROM (
+        SELECT q."batchId", q.status::text AS status, count(*) AS cnt,
+          count(*) FILTER (WHERE q.status IN ('DORMANT','ACTIVE','ALLOCATED')
+            AND q."printJobId" IS NULL AND q."displayCode" IS NOT NULL) AS eligible
+        FROM public."QRCode" q WHERE q."licenseeId"=p_licensee_id
+        GROUP BY q."batchId", q.status
+      ) inventory
+      LEFT JOIN public."Batch" b ON b.id=inventory."batchId" AND b."licenseeId"=p_licensee_id
+      GROUP BY inventory.status
+    ) s;
+    RETURN result;
+  END IF;
   SELECT jsonb_build_object('total',COALESCE(sum(cnt),0),'byStatus',COALESCE(jsonb_object_agg(status,cnt),'{}'::jsonb))
     INTO result FROM (SELECT status::text AS status,count(*) AS cnt FROM public."QRCode"
       WHERE p_licensee_id IS NULL OR "licenseeId"=p_licensee_id GROUP BY status) s;
@@ -12555,9 +12624,8 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS 
 DECLARE affected integer:=0; now_at timestamp without time zone:=transaction_timestamp();
   job_row record; session_row record; item_row record; job_expired boolean; job_uncertain boolean;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker' OR p_operation NOT IN ('EXPIRE_CONFIRMATIONS','RECONCILE_BATCHES','RECOVER_UNSUBMITTED')
-     OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_limit NOT BETWEEN 1 AND 1000
-  THEN RAISE EXCEPTION 'PRINTING_WORKER_DENIED' USING ERRCODE='42501'; END IF;
+  IF (session_user<>'mscqr_rls_cert_worker' OR p_operation NOT IN ('EXPIRE_CONFIRMATIONS','RECONCILE_BATCHES','RECOVER_UNSUBMITTED')
+     OR p_request_id !~* '^[0-9a-f-]{36}$' OR p_limit NOT BETWEEN 1 AND 1000) IS NOT FALSE THEN RAISE EXCEPTION 'PRINTING_WORKER_DENIED' USING ERRCODE='42501'; END IF;
   PERFORM set_config('app.printing_operation','printing-worker-'||lower(p_operation),true),
           set_config('app.printing_request_id',p_request_id,true);
   IF p_operation='RECOVER_UNSUBMITTED' THEN
@@ -17275,6 +17343,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-read',true),
           set_config('app.b03_licensee_id',CASE WHEN p_licensee_id='__platform_all__' THEN '' ELSE p_licensee_id END,true);
   WITH visible AS MATERIALIZED (
@@ -17336,6 +17407,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-detail',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT jsonb_build_object(
@@ -17389,6 +17463,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-update',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id FOR UPDATE;
@@ -17434,6 +17511,9 @@ BEGIN
   PERFORM 1 FROM app_rls.require_recent_mfa_session(
     current_setting('app.auth_session_id',true),clock_timestamp()::timestamp without time zone,30
   );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'B03_SUPPORT_TICKET_DENIED' USING ERRCODE='42501';
+  END IF;
   PERFORM set_config('app.b03_operation','support-ticket-message',true),
           set_config('app.b03_support_ticket_id',p_ticket_id,true);
   SELECT t.id,t."licenseeId" INTO ticket FROM public."SupportTicket" t WHERE t.id=p_ticket_id;
@@ -17808,12 +17888,12 @@ DECLARE stale record;
 DECLARE candidate record;
 DECLARE current_report record;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker'
+  IF (session_user<>'mscqr_rls_cert_worker'
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
      OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_batch_size NOT BETWEEN 1 AND 10
-     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60 THEN
+     OR p_attempted_at IS NULL OR abs(extract(epoch FROM (clock_timestamp()-p_attempted_at)))>60) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-claim',true);
@@ -17873,13 +17953,14 @@ CREATE OR REPLACE FUNCTION app_rls.b03_complete_support_response_email(
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
 DECLARE notification record;
 BEGIN
-  IF session_user<>'mscqr_rls_cert_worker'
+  IF (session_user<>'mscqr_rls_cert_worker'
      OR current_setting('app.system_identity',true)<>'identity-worker'
      OR current_setting('app.job_type',true)<>'SUPPORT_RESPONSE_EMAIL'
+     OR current_setting('app.request_id',true) !~* '^[0-9a-f-]{36}$'
      OR p_status NOT IN ('SENT','FAILED','UNKNOWN','DRY_RUN')
      OR p_claim_token !~* '^[0-9a-f-]{36}$'
      OR length(coalesce(p_error_code,''))>80
-     OR length(coalesce(p_provider_message_id,''))>191 THEN
+     OR length(coalesce(p_provider_message_id,''))>191) IS NOT FALSE THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_operation','support-email-complete',true),
@@ -17891,7 +17972,7 @@ BEGIN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   IF notification.data->>'emailState'=p_status THEN RETURN true; END IF;
-  IF notification.data->>'emailState'<>'CLAIMED' THEN
+  IF notification.data->>'emailState' IS DISTINCT FROM 'CLAIMED' THEN
     RAISE EXCEPTION 'B03_SUPPORT_EMAIL_WORKER_DENIED' USING ERRCODE='42501';
   END IF;
   PERFORM set_config('app.b03_support_report_id',notification.data->>'supportReportId',true),

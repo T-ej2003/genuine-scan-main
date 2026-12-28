@@ -106,8 +106,9 @@ export const createAdminOpsApi = (core: ApiClientCore) => ({
     return core.request(`/users/${id}${query}`, { method: "DELETE" });
   },
 
-  async getAuditLogs(opts?: { entityType?: string; entityId?: string; entityIds?: string[]; licenseeId?: string; purpose?: string; limit?: number; offset?: number; cursor?: string }) {
+  async getAuditLogs(opts?: { view?: "recent"; entityType?: string; entityId?: string; entityIds?: string[]; licenseeId?: string; purpose?: string; limit?: number; offset?: number; cursor?: string }) {
     const params = new URLSearchParams();
+    if (opts?.view) params.append("view", opts.view);
     if (opts?.entityType) params.append("entityType", opts.entityType);
     if (opts?.entityId) params.append("entityId", opts.entityId);
     if (opts?.entityIds?.length) params.append("entityIds", opts.entityIds.join(","));
@@ -165,12 +166,13 @@ export const createAdminOpsApi = (core: ApiClientCore) => ({
   streamDashboardEvents(
     onEvent: (payload: { channel?: string; type?: string; payload?: JsonRecord }) => void,
     onError?: () => void,
-    onOpen?: () => void
+    onOpen?: () => void,
+    changesOnly = false
   ) {
-    const url = `${BASE_URL}/events/dashboard`;
+    const url = `${BASE_URL}/events/dashboard${changesOnly ? "?view=changes" : ""}`;
 
     return subscribeManagedEventSource(
-      "dashboard:events",
+      changesOnly ? "dashboard:changes" : "dashboard:events",
       url,
       (event: MessageEvent) => {
         try {
@@ -206,9 +208,10 @@ export const createAdminOpsApi = (core: ApiClientCore) => ({
         }
         const payload = envelope?.payload || {};
         if (envelope?.type === "snapshot") {
-          const notifications = Array.isArray(payload.notifications) ? payload.notifications : [];
-          const unread = Number(payload.unread || 0);
-          const total = Number(payload.total || notifications.length);
+          const { notifications, unread } = payload;
+          if (!Array.isArray(notifications) || !Number.isSafeInteger(unread) || unread < 0) return;
+          const total = payload.total ?? notifications.length;
+          if (!Number.isSafeInteger(total) || total < 0) return;
           onEvent({
             kind: "snapshot",
             notifications,

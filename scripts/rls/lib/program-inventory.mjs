@@ -1,3 +1,5 @@
+import { validatePlatformSupport } from "./platform-support-contract.mjs";
+import { executorFor, publicExecutionOwners, validateExecutors } from "./execution-contracts.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -154,7 +156,18 @@ export const writeJson = (file, value) => {
 };
 export const rel = (file) => path.relative(repoRoot, file).split(path.sep).join("/");
 export const slug = (value) => value.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
-export const workflowIdFor = (workflow) => `workflow-${slug(`${workflow.executionSurface}:${workflow.sourceFile}:${workflow.function}`)}`;
+// 01004ae30 replaced these registered services with capability-bound repositories.
+// Keep their partition IDs. This does not register any access or command.
+const relocatedWorkflowIds = new Map([
+  ["internal:backend/src/rls-waves/session-c/c03/c03IncidentRepository.ts:applyIrIncidentActionInTransaction",
+    "workflow-internal-backend-src-services-ir-incident-actions-service-ts-apply-containment-action"],
+  ["internal:backend/src/rls-waves/session-b/b03/repositoryFunctions.ts:readScanLogs",
+    "workflow-internal-backend-src-services-scan-log-reporting-service-ts-list-scan-logs-for-reporting"],
+]);
+export const workflowIdFor = (workflow) => {
+  const key = canonicalWorkflowKey(workflow);
+  return relocatedWorkflowIds.get(key) ?? `workflow-${slug(key)}`;
+};
 export const hashId = (prefix, value) => `${prefix}-${crypto.createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
 
 const stripComments = (value) => value.replace(/\/\/.*$/gm, "");
@@ -318,7 +331,8 @@ export const buildTableManifest = () => {
     };
   }).sort((a, b) => a.id.localeCompare(b.id));
   const result = { schemaVersion: 2, generatedFrom: "backend/prisma/schema.prisma", generatedModelCount: models.length, classificationAuthority: "scripts/rls/lib/program-inventory.mjs", tables };
-  writeJson(tableManifestPath, result);
+  // Publish the schema and workflow projections together only after review.
+  // The schema scanner must not truncate manually reviewed table boundaries.
   return result;
 };
 
@@ -836,7 +850,7 @@ export const writeTableOwnershipReview = (tableManifest, graph) => {
 
 const ROUTE_GUARDS = ["authenticate", "requirePlatformAdmin", "requireLicenseeAdmin", "requireAnyAdmin", "requireManufacturer", "requireRecentAdminMfa", "requireRecentSensitiveAuth", "requireCustomerVerifyAuth", "optionalCustomerVerifyAuth", "enforceTenantIsolation", "requireCsrf"];
 let routeEvidenceByHandler;
-const routeEvidenceFor = (functionName) => {
+export const routeEvidenceFor = (functionName) => {
   if (!routeEvidenceByHandler) {
     const ts = require("typescript");
     routeEvidenceByHandler = new Map();
@@ -1008,6 +1022,10 @@ const assuranceForCommand = (workflow, actors, command, table, routeEvidence) =>
   if (actors.includes("operator-admin")) return "operator-approved";
   if (actors.includes("worker") || actors.includes("scheduled-job") || actors.includes("migration")) return "system-verified";
   if (actors.includes("pre-auth-runtime")) return /mfa|webauthn|challenge/.test(workflow.id) ? "mfa-bootstrap" : "none";
+  // Report submission only. Response, ticket administration and privileged actors keep their higher assurance.
+  if (workflow.id === "workflow-http-backend-src-controllers-support-issue-controller-ts-create-support-issue-report" &&
+      workflow.entryPoint === "http:createSupportIssueReport" && !guards.has("requireRecentAdminMfa") &&
+      !guards.has("requireRecentSensitiveAuth")) return "password-verified";
   if (guards.has("requireRecentSensitiveAuth")) return "step-up-verified";
   if (guards.has("requireRecentAdminMfa")) return "mfa-verified";
   if (command !== "SELECT" && (actors.some((actor) => ["platform-admin", "licensee-admin", "checker"].includes(actor)) || table.primaryCategory === "security-sensitive")) return "mfa-verified";
@@ -2080,7 +2098,14 @@ const operatorBoundary = (id, actionClass, environmentAvailability, actorClass, 
   allowScenarios: ["The exact allowlisted command runs with verified actor, assurance, environment, approval, ticket/purpose, target scope and unexpired authorization."],
   denyScenarios: ["Arbitrary SQL, missing or stale evidence, shared identity, foreign target, excessive rows, protected-column output, role/tenant elevation or owner reachability is denied."],
   implementationStatus: actionClass === "prohibited" ? "prohibited" : "contract-only-not-implemented",
-  certificationTests: ["Exact allow case", "Wrong environment and target denial", "Expired/missing approval denial", "Secret-output redaction", "Ownership/SET ROLE/BYPASSRLS denial", "Audit and retry proof"],
+  certificationTests: [
+    "Exact allow case",
+    "Wrong environment and target denial",
+    "Expired/missing approval denial",
+    "Secret-output redaction",
+    "Ownership/SET ROLE/BYPASSRLS denial",
+    "Audit and retry proof",
+  ],
   workflowIds: [],
   exactCommandRuleIds: [],
   arbitrarySqlAllowed: false,
@@ -2791,271 +2816,230 @@ const applyRuntimeImplementationAuthority = (workflowManifest) => {
   };
 };
 
-export const buildWorkflowManifest = () => {
+// A prohibited route survives as a negative contract, never as a delegated SELECT.
+const licenseeExportId = "workflow-http-backend-src-controllers-licensee-controller-ts-export-licensees-csv";
+export const deniedLicenseeExport = (previous, source, registrations) => {
+  assert.equal(previous?.id, licenseeExportId);
+  assert.equal(previous.implementationStatus, "inventory-only");
+  assert.equal(previous.platformReadExecutionBoundary, "none");
+  assert.equal(previous.platformReadScopeClass, "prohibited-platform-read");
+  assert.deepEqual(previous.commandsPerTable, [{ tableId: "table-licensee", commands: ["SELECT"] }]);
+  assert.deepEqual(registrations?.map(({ method, route, guards }) => ({ method, route, guards })), [
+    { method: "GET", route: "/licensees/export", guards: ["authenticate", "requirePlatformAdmin"] },
+  ]);
+  const ts = require("typescript");
+  const file = ts.createSourceFile("licenseeController.ts", source, ts.ScriptTarget.Latest, true);
+  assert.equal(file.parseDiagnostics.length, 0);
+  const declarations = file.statements.filter(statement => ts.isVariableStatement(statement) &&
+    statement.declarationList.declarations.some(d => d.name.getText(file) === "exportLicenseesCsv"));
+  assert.equal(declarations.length, 1);
+  const printer = ts.createPrinter({ removeComments: true });
+  const expected = ts.createSourceFile("deny.ts", `export const exportLicenseesCsv = (_req: AuthRequest, res: Response) =>
+    res.status(403).json({ success: false, error: "Licensee export is not permitted" });`, ts.ScriptTarget.Latest, true);
+  assert.equal(printer.printNode(ts.EmitHint.Unspecified, declarations[0], file),
+    printer.printNode(ts.EmitHint.Unspecified, expected.statements[0], expected), "licensee export must deny without directory access");
+  return { ...previous, currentDirectPrismaUsage: [], supportingEvidence: [] };
+};
+
+// Reconcile live registrations with reviewed authority. Re-inferring policy from
+// file names drops migrated controllers and assigns human roles to worker SQL.
+const digestRows = rows => crypto.createHash("sha256").update(JSON.stringify(rows.sort())).digest("hex");
+const addedOwners = new Set([
+  "workflow-internal-backend-src-rls-waves-session-b-b02-public-boundary-repository-ts-persist-public-csp-report",
+  "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-claim-support-response-emails",
+  "workflow-internal-backend-src-rls-waves-session-b-b03-repository-functions-ts-complete-support-response-email",
+  "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session",
+]);
+
+export function verifyReviewedCoverage(workflows, accesses) {
+  const ids = workflows.map(w => w.id);
+  assert.equal(new Set(ids).size, ids.length, "duplicate workflow");
+  assert.equal(digestRows(ids.filter(id => !addedOwners.has(id))),
+    "7cdcd74dcbe6beccebf7fe72d6e80216ce5872b19d66c813f6a6ff6ad9cbc295", "reviewed workflow identities changed");
+  assert.equal(digestRows(accesses.map(x => [x.sourceFile, x.function, x.command, x.tableId, x.method, x.executionSurface])),
+    "1ed0917198c29dc4436d5979b3402359e5cca7bf0b1065116378e4597d31b29b", "operation or authority changed, review required");
+}
+
+export function publishReviewed(files) {
+  const changes = [];
+  try {
+    for (const [file, data] of files) {
+      const before = fs.readFileSync(file, "utf8");
+      const after = typeof data === "string" ? data : JSON.stringify(data, null, 2) + "\n";
+      if (before === after) continue;
+      const temp = file + "." + process.pid + ".pending";
+      fs.writeFileSync(temp, after, { flag: "wx" });
+      changes.push({ file, before, after, temp });
+    }
+    for (const item of changes) {
+      assert.equal(fs.readFileSync(item.file, "utf8"), item.before, "concurrent inventory edit");
+      fs.renameSync(item.temp, item.file);
+      item.published = true;
+    }
+  } catch (error) {
+    for (const item of changes.reverse()) {
+      if (item.published && fs.readFileSync(item.file, "utf8") === item.after) {
+        fs.writeFileSync(item.temp, item.before, { flag: "wx" });
+        fs.renameSync(item.temp, item.file);
+      }
+      fs.rmSync(item.temp, { force: true });
+    }
+    throw error;
+  }
+}
+
+export const buildWorkflowManifest = (plan) => {
   const delegations = validateWorkflowDelegations({ repoRoot });
   const scan = scanProductionAccess();
-  const existing = readJson(workflowManifestPath, { schemaVersion: 1, workflows: [] });
-  const previous = new Map(existing.workflows.map((workflow) => [workflow.id, workflow]));
+  const { workflows: result, tables, commandSemantics: semantics } = manifests();
+  verifyReviewedCoverage(result.workflows, scan.accesses);
+  const schema = buildTableManifest();
+  assert.deepEqual(schema.tables.map(t => t.id), tables.tables.map(t => t.id));
+  for (const [idx, table] of tables.tables.entries()) table.schemaEvidence = schema.tables[idx].schemaEvidence;
+  const owners = new Map(result.workflows.map(w => [w.id, w]));
   const groups = new Map();
-  for (const access of scan.accesses) {
-    const delegation = resolveWorkflowDelegation(access, delegations);
-    const canonical = delegation?.canonical || { executionSurface: access.executionSurface, sourceFile: access.sourceFile, function: access.function };
-    const key = canonicalWorkflowKey(canonical);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ access, canonical, delegation });
-  }
-  const workflows = [...groups.entries()].map(([key, groupedAccesses]) => {
-    const accesses = groupedAccesses.map((item) => item.access);
-    const canonical = groupedAccesses[0].canonical;
-    const delegated = groupedAccesses.some((item) => item.delegation);
-    const id = workflowIdFor(canonical);
-    const legacyModuleId = "workflow-internal-backend-src-services-auth-refresh-token-service-ts-module";
-    const inheritedLegacyModule = id === "workflow-internal-backend-src-services-auth-refresh-token-service-ts-rotate-refresh-token"
-      && !previous.has(id)
-      && previous.has(legacyModuleId);
-    const old = previous.get(id) || (inheritedLegacyModule ? previous.get(legacyModuleId) : {}) || {};
-    const authenticatedEmailChange = id === "workflow-internal-backend-src-services-auth-email-verification-service-ts-request-email-change-verification";
-    const boundary = authenticatedEmailChange
-      ? "authenticated-context"
-      : old.authorizationBoundaryType || boundaryFor(path.join(repoRoot, canonical.sourceFile), canonical.function, canonical.executionSurface);
-    const tableCommands = [...new Set(accesses.flatMap((access) => expandCommands([access.command]).map((command) => `${access.tableId}:${command}`)))].sort().map((value) => { const index = value.lastIndexOf(":"); return { tableId: value.slice(0, index), commands: [value.slice(index + 1)] }; });
-    const mergedCommands = [...new Map(tableCommands.map((item) => [item.tableId, { tableId: item.tableId, commands: tableCommands.filter((candidate) => candidate.tableId === item.tableId).flatMap((candidate) => candidate.commands).sort() }])).values()];
-    const preAuth = boundary === "pre-auth-security-function";
-    const background = ["worker", "scheduled"].includes(canonical.executionSurface);
-    const systemSurface = ["startup", "cli"].includes(canonical.executionSurface);
-    return {
-      ...old,
-      id,
-      name: inheritedLegacyModule ? displayName(canonical.function) : old.name || displayName(canonical.function),
-      entryPoint: inheritedLegacyModule ? `${canonical.executionSurface}:${canonical.function}` : old.entryPoint || `${canonical.executionSurface}:${canonical.function}`,
-      executionSurface: canonical.executionSurface,
-      authenticationStage: authenticatedEmailChange ? "authenticated" : old.authenticationStage || (preAuth ? "pre-authentication" : background || ["cli", "startup"].includes(canonical.executionSurface) ? "system" : "authenticated"),
-      actorClasses: authenticatedEmailChange ? ["authenticated-user"] : old.actorClasses || (background ? ["system-job"] : preAuth ? ["anonymous-or-partially-authenticated"] : canonical.executionSurface === "cli" ? ["operator"] : ["authenticated-user"]),
-      canonicalSourceFiles: old.contextBoundaryStatus === "implemented" && !delegated
-        ? old.canonicalSourceFiles
-        : [...new Set([canonical.sourceFile, ...accesses.map((access) => access.sourceFile)])].sort(),
-      tablesTouched: mergedCommands.map((item) => item.tableId),
-      commandsPerTable: mergedCommands,
-      tenantScopeRule: old.tenantScopeRule || "unresolved; must be approved before implementation",
-      contextRequirements: old.contextRequirementsSource === "human-reviewed" ? old.contextRequirements : (preAuth ? ["named narrow SECURITY DEFINER function or approved empty-context denial"] : background ? ["approved restricted system identity", "job-bound tenant scope"] : systemSurface ? ["approved non-owning system or operator identity", "command-bound scope"] : ["transaction-local canonical actor context"]),
-      contextRequirementsSource: old.contextRequirementsSource || "generated-conservative",
-      authorizationBoundaryType: boundary,
-      expectedAllowedScenarios: old.expectedAllowedScenarios || ["Approved actor or system identity performs the named command within its recorded scope."],
-      expectedDeniedScenarios: old.expectedDeniedScenarios || ["Missing, forged, stale, or cross-tenant context is denied."],
-      preAuthSystemRequirements: old.preAuthSystemRequirements || (preAuth ? ["No direct table fallback; exact function grants and owner must be certified."] : background || systemSurface ? ["No superuser, ownership execution, or BYPASSRLS."] : []),
-      currentDirectPrismaUsage: accesses.map((access) => access.id),
-      currentCompatibilityStatus: old.currentCompatibilityStatus || "blocked-until-context-and-policy-proof",
-      implementationStatus: old.implementationStatus || "inventory-only",
-      requiredUnitTests: old.requiredUnitTests || ["Allowed and denied command contract for this canonical workflow."],
-      requiredDisposablePostgresqlTests: old.requiredDisposablePostgresqlTests || ["Exact role, context, command, cross-tenant denial, and empty-context denial."],
-      unresolvedDecisions: old.unresolvedDecisions || [background ? "decision-worker-identity-model" : preAuth ? "decision-pre-auth-boundary" : "decision-policy-command-semantics"],
-      supportingEvidence: accesses.map((access) => ({ accessId: access.id, source: `${access.sourceFile}:${access.line}`, registration: access.registrationEvidence, method: access.method })),
-    };
-  }).sort((a, b) => a.id.localeCompare(b.id));
-  const unregisteredPotentiallyDeadAccesses = scan.unregisteredAccesses.map(({ clientKind: _clientKind, ...access }) => access);
-  const result = { schemaVersion: 1, groupingRule: "One workflow per execution surface, canonical source file, and containing function; repeated table calls within that function remain one functional workflow.", generatedEvidence: { productionAccessSites: scan.accesses.length, testPathsExcluded: ["backend/tests", "scripts/tests"], registrations: scan.registrations, unregisteredPotentiallyDeadAccesses, unregisteredFiles: scan.unregisteredFiles }, workflows };
-  const tableManifest = readJson(tableManifestPath);
-  for (const table of tableManifest.tables) {
-    const touching = workflows.filter((workflow) => workflow.tablesTouched.includes(table.id));
-    table.productionRuntimeReaders = touching.filter((workflow) => workflow.commandsPerTable.find((item) => item.tableId === table.id)?.commands.some((command) => ["SELECT", "COUNT", "RAW_SQL"].includes(command))).map((workflow) => workflow.id);
-    table.productionRuntimeWriters = touching.filter((workflow) => workflow.commandsPerTable.find((item) => item.tableId === table.id)?.commands.some((command) => ["INSERT", "UPDATE", "DELETE", "UPSERT", "RAW_SQL"].includes(command))).map((workflow) => workflow.id);
-    table.requiredCommands = [...new Set(touching.flatMap((workflow) => workflow.commandsPerTable.find((item) => item.tableId === table.id)?.commands || []))].sort();
-    applyRuntimeCommandMatrix(table, workflows);
-    table.classificationEvidence = table.classificationEvidence.filter((evidence) => !evidence.startsWith("Production inventory:") && !evidence.startsWith("Canonical production sources:") && !evidence.startsWith("Registration proof:") && !evidence.startsWith("Existing read-role evidence:"));
-    table.classificationEvidence.push(`Production inventory: ${touching.length} canonical workflows, ${table.productionRuntimeReaders.length} reader workflows, ${table.productionRuntimeWriters.length} writer workflows, commands ${table.requiredCommands.join(", ") || "none"}.`);
-    const canonicalSources = [...new Set(touching.flatMap((workflow) => workflow.canonicalSourceFiles))].sort();
-    if (canonicalSources.length) table.classificationEvidence.push(`Canonical production sources: ${canonicalSources.slice(0, 8).join(", ")}${canonicalSources.length > 8 ? ` (+${canonicalSources.length - 8} more in workflows.json)` : ""}.`);
-    else {
-      const unregistered = scan.unregisteredAccesses.filter((access) => access.tableId === table.id);
-      table.classificationEvidence.push(`Registration proof: no active production workflow or registered package/startup entry accesses this table; ${unregistered.length} unregistered access site(s) are retained separately in workflows.json.`);
+  for (const x of scan.accesses) {
+    let ids = [workflowIdFor(resolveWorkflowDelegation(x, delegations)?.canonical ?? x)];
+    if (x.function === "reviewRequestAccess") {
+      const reviewed = namedFunctionContractFor("app_rls.b03_request_access_review");
+      assert.equal(x.method, "$function:app_rls.b03_request_access_review");
+      ids = reviewed.canonicalWorkflowIds.filter(id => x.command === "SELECT" || id.endsWith("-update-request-access-row"));
     }
-    if (READ_ROLE_MODELS.has(table.prismaModel)) table.classificationEvidence.push("Existing read-role evidence: documents/security/mscqr_staging_rls_candidate_templates_2026-07-09.sql includes this table in the reviewed SELECT-only baseline.");
+    assert(ids.length);
+    for (const id of ids) {
+      assert(owners.has(id) || addedOwners.has(id), id);
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(x);
+    }
   }
-  const manufacturerBootstrapBoundary = applyManufacturerBootstrapAuthority(result);
-  const platformReadScopeBoundary = applyPlatformReadScopeAuthority(result);
-  const policyAlertActorCeiling = applyPolicyAlertActorCeilingAuthority(result);
-  const publicReadContract = applyPublicReadContractAuthority(result);
+  const bindings = [...groups].flatMap(([id, rows]) => rows.map(x =>
+    [id, x.sourceFile, x.function, x.command, x.tableId, x.method, x.executionSurface]));
+  assert.equal(digestRows(bindings), "70248ee6a34e384bc45eabb153d6d849bfa698746fd0c7cc58726065af64b567", "reviewed workflow ownership changed");
+  const archived = [];
+  for (const w of owners.values()) {
+    if (groups.has(w.id)) continue;
+    w.historicalEvidence ??= w.supportingEvidence;
+    archived.push([w.id, w.historicalEvidence]);
+    w.supportingEvidence = [];
+    w.currentDirectPrismaUsage = [];
+  }
+  assert.equal(digestRows(archived), "ee79f6f7ff3dee6715cf54e3e66578a77eb1293c8a2deaf6ca7bfa14abe50ce7",
+    "retirement requires exact reviewed predecessor evidence");
+  deniedLicenseeExport(owners.get(licenseeExportId),
+    fs.readFileSync(path.join(repoRoot, "backend/src/controllers/licenseeController.ts"), "utf8"),
+    routeEvidenceFor("exportLicenseesCsv")?.registrations);
+  const replaced = new Set();
+  const nextRules = [];
+  for (const [id, accesses] of groups) {
+    const first = accesses[0];
+    const name = first.method.slice("$function:".length);
+    const operation = executorFor(name, first.sourceFile + ":" + first.function);
+    const ticket = id.includes("-b03-repository-functions-ts-") && /^app_rls\.b03_(list_support_tickets|get_support_ticket|update_support_ticket|add_support_ticket_message)$/.test(name);
+    const w = owners.get(id) ?? {
+      id, name: displayName(first.function), canonicalSourceFiles: [first.sourceFile],
+      entryPoint: "internal:" + first.function, executionSurface: "internal",
+      implementationStatus: "inventory-only", currentCompatibilityStatus: "blocked-until-context-and-policy-proof",
+      unresolvedDecisions: [], requiredUnitTests: ["Exact caller, executor, purpose and denial"],
+      requiredDisposablePostgresqlTests: ["Verify capability, tenant binding and forbidden commands"],
+    };
+    assert(!w.historicalEvidence, "reactivated owner requires review: " + id);
+    w.currentDirectPrismaUsage = accesses.map(x => x.id);
+    w.supportingEvidence = accesses.map(x => ({ accessId: x.id, source: x.sourceFile + ":" + x.line, registration: x.registrationEvidence, method: x.method }));
+    if (!operation && !ticket) continue;
+    owners.set(id, w);
+    const c = namedFunctionContractFor(name);
+    assert.deepEqual(accesses.map(x => [x.prismaModel, x.command]).sort(), [...c.tableCommands].sort(), name);
+    assert(accesses.every(x => x.method === "$function:" + name && c.repositoryCallers.includes(x.sourceFile + ":" + x.function)));
+    const worker = operation?.actor === "worker";
+    const actor = operation?.actor ?? "platform-admin";
+    const identityId = operation?.identity ?? "identity-authenticated-app";
+    const assurance = operation?.assurance ?? "mfa-verified";
+    const scope = operation?.scope ?? c.context + " " + c.inputAuthority;
+    const signature = name + "(" + c.signature + ")";
+    const required = ["Execute only " + signature, c.inputAuthority];
+    if (worker) w.workerBoundaryId = "worker-execute-" + name;
+    if (operation) w.executeOnly = operation;
+    Object.assign(w, {
+      authorizationBoundaryType: operation?.boundary ?? "platform-admin",
+      actorClasses: [actor], commandActorClasses: [actor], requiredAssurance: [assurance], runtimeIdentities: [identityId],
+      semanticStatus: "mapped", tenantScopeRule: scope, contextRequirements: required,
+      authenticationStage: worker ? "system" : actor === "pre-auth-runtime" ? "pre-authentication" : "authenticated",
+      contextRequirementsSource: c.definitionLocation, expectedAllowedScenarios: [scope],
+      expectedDeniedScenarios: ["Invalid proof, wrong executor, foreign scope, replay or direct table access"],
+      tablesTouched: [...new Set(accesses.map(x => x.tableId))].sort(), commandRuleIds: [],
+    });
+    w.commandsPerTable = w.tablesTouched.map(tableId => ({ tableId,
+      commands: accesses.filter(x => x.tableId === tableId).map(x => x.command).sort() }));
+    replaced.add(id);
+    for (const x of accesses) {
+      const table = tables.tables.find(t => t.id === x.tableId);
+      const rule = buildCommandRule({ table, workflow: w, command: x.command, actors: [actor], identityId, assurance });
+      Object.assign(rule, {
+        allowedColumns: [], requiresNamedFunction: true, namedFunctionSignatures: [signature],
+        authorizationBoundary: worker ? "restricted-worker" : "named-function",
+        requiresRestrictedWorkerBoundary: worker, scopeRule: scope, requiresAuditEvent: true,
+        allowScenarios: w.expectedAllowedScenarios, denyScenarios: w.expectedDeniedScenarios,
+        supportingEvidence: [first.sourceFile, c.definitionLocation],
+      });
+      if (worker) rule.workerBoundaryId = w.workerBoundaryId;
+      if (x.command === "DELETE") {
+        assert.equal(name, "app_public.delete_customer_passkey");
+        rule.hardDeleteSemantics = "actor self-delete";
+      }
+      nextRules.push(rule);
+      w.commandRuleIds.push(rule.id);
+    }
+    w.commandRuleIds.sort();
+  }
+  assert([...addedOwners].every(id => owners.has(id)));
+  result.workflows = [...owners.values()].sort((a,b) => a.id.localeCompare(b.id));
+  result.generatedEvidence = { ...result.generatedEvidence, productionAccessSites: scan.accesses.length,
+    registrations: scan.registrations, unregisteredFiles: scan.unregisteredFiles,
+    unregisteredPotentiallyDeadAccesses: scan.unregisteredAccesses.map(({clientKind, ...x}) => x) };
+  const retained = semantics.rules.filter(r => {
+    if (!r.supportingWorkflowIds.some(id => replaced.has(id))) return true;
+    assert.equal(r.supportingWorkflowIds.length, 1);
+    return false;
+  });
+  const byId = new Map([...retained, ...nextRules].map(r => [r.id, r]));
+  assert.equal(byId.size, retained.length + nextRules.length, "duplicate command rule");
+  const previous = new Set(semantics.rules.map(r => r.id));
+  semantics.rules = [...semantics.rules.filter(r => byId.has(r.id)).map(r => byId.get(r.id)),
+    ...nextRules.filter(r => !previous.has(r.id)).sort((a,b) => a.id.localeCompare(b.id))];
+  validateExecutors(result.workflows, semantics.rules);
+  for (const t of tables.tables) {
+    const rules = semantics.rules.filter(r => r.tableId === t.id);
+    const bound = nextRules.filter(r => r.tableId === t.id);
+    if (!bound.length) continue;
+    t.commandRuleIds = rules.map(r => r.id).sort();
+    for (const [key, read] of [["productionRuntimeReaders", true], ["productionRuntimeWriters", false]]) {
+      const owners = bound.filter(r => (r.command === "SELECT") === read).flatMap(r => r.supportingWorkflowIds);
+      t[key] = [...new Set([...t[key].filter(id => !replaced.has(id)), ...owners])].sort();
+    }
+    if (t.id === "table-invite-activation-challenge") {
+      assert(rules.some(r => r.command === "INSERT" && r.runtimeIdentities.includes("identity-pre-auth-app")));
+      assert(!rules.some(r => r.command === "INSERT" && r.runtimeIdentities.includes("identity-authenticated-app")));
+      const app = t.allowedCommandsByIdentity.find(g => g.identityId === "identity-authenticated-app");
+      app.commands = app.commands.filter(cmd => cmd !== "INSERT");
+    }
+    // Intake SELECT now belongs to the proof-bound pre-auth function.
+    if (t.id === "table-customer-trust-intake") {
+      assert(rules.some(r => r.command === "SELECT" && r.runtimeIdentities.includes("identity-pre-auth-app")));
+      assert(!rules.some(r => r.command === "SELECT" && r.runtimeIdentities.includes("identity-authenticated-app")));
+      const app = t.allowedCommandsByIdentity.find(g => g.identityId === "identity-authenticated-app");
+      app.commands = app.commands.filter(cmd => cmd !== "SELECT");
+    }
+  }
   applyRuntimeImplementationAuthority(result);
   applyApplicationPathCertificationEvidence(result);
-  for (const workflow of result.workflows.filter((item) => item.contextBoundaryStatus === "implemented" && item.sameTransactionGuarantee === true)) {
-    workflow.protectedQueryClient = "transaction-client-only";
-  }
+  const inputs = { ...manifests(), tables, workflows: result, commandSemantics: semantics };
   validateProtectedTransactionClients(result, scan);
-  for (const table of tableManifest.tables) applyRuntimeCommandMatrix(table, result.workflows);
-  const commandManifest = buildCommandSemantics(tableManifest, result);
-  const preAuthManifest = buildPreAuthBoundary(result, commandManifest, tableManifest);
-  const workerManifest = buildWorkerBoundaryManifest(result, commandManifest, tableManifest);
-  writeCommandSemanticsReview(commandManifest, tableManifest, result);
-  writePreAuthBoundaryReview(preAuthManifest, result.workflows);
-  writeJson(workerBoundariesPath, workerManifest);
-  writeWorkerIdentityReview(workerManifest);
-  writeWorkerIdentityAuthority(workerManifest);
-  writeJson(commandSemanticsPath, commandManifest);
-  writeJson(workflowManifestPath, result);
-  writeJson(tableManifestPath, tableManifest);
-  const graph = buildPolicyDependencyGraph(tableManifest);
-  writeTableOwnershipReview(tableManifest, graph);
-
-  const decisionManifest = readJson(decisionManifestPath);
-  if (decisionManifest) {
-    for (const decision of decisionManifest.decisions) {
-      if (decision.id === "decision-policy-command-semantics") {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.affectedWorkflows = workflows.map((workflow) => workflow.id);
-        decision.affectedTables = tableManifest.tables.filter((table) => table.forceRlsTarget).map((table) => table.id);
-        decision.resolution = {
-          authority: "documents/security/rls-program/command-semantics.json",
-          rules: commandManifest.rules.length,
-          forceRlsTables: tableManifest.tables.filter((table) => table.forceRlsTarget).length,
-          workflowsMapped: workflows.filter((workflow) => workflow.semanticStatus === "mapped").length,
-          commandVocabulary: [...policyCommands],
-          guarantees: ["No wildcard command, actor, or runtime identity", "INSERT and UPDATE have allowed/protected columns and WITH CHECK semantics", "Every DELETE records a default prohibition and any exact exception", "Lifecycle, assurance, named-function, worker, approval, and audit boundaries are explicit"],
-        };
-        continue;
-      }
-      if (decision.id === "decision-pre-auth-boundary") {
-        const selected = workflows.filter((workflow) => workflow.preAuthBoundary);
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.affectedWorkflows = selected.map((workflow) => workflow.id);
-        decision.affectedTables = [...new Set(selected.flatMap((workflow) => workflow.tablesTouched))].sort();
-        decision.resolution = { authority: "documents/security/rls-program/pre-auth-functions.json", selectedWorkflows: selected.length, exactFunctions: preAuthManifest.functions.length, movedBehindContext: selected.filter((workflow) => workflow.preAuthBoundary.boundaryMode === "ordinary-authenticated-context").length, operatorOnly: 0, retired: 0, guarantees: preAuthManifest.securityInvariants };
-        continue;
-      }
-      if (decision.id === "decision-worker-identity-model") {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.affectedWorkflows = workerManifest.boundaries.flatMap((boundary) => boundary.workflowIds);
-        decision.affectedTables = [...new Set(workerManifest.boundaries.flatMap((boundary) => [...boundary.tablesRead, ...boundary.tablesWritten]))].sort();
-        decision.resolution = { authority: "documents/security/rls-program/worker-boundaries.json", boundaries: workerManifest.boundaries.length, workerWorkflows: workerManifest.boundaries.filter((item) => item.runtimeIdentity === "identity-worker").length, scheduledWorkflows: workerManifest.boundaries.filter((item) => item.runtimeIdentity === "identity-scheduled-job").length, namedFunctions: workerManifest.boundaries.filter((item) => item.namedFunctionRequirement.required).length, guarantees: workerManifest.securityInvariants };
-        continue;
-      }
-      if (decision.id === manufacturerBootstrapBoundary.decisionId) {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.selectedBoundary = manufacturerBootstrapBoundary.boundaryType;
-        decision.affectedWorkflows = [...manufacturerBootstrapBoundary.supportingWorkflows];
-        decision.affectedTables = manufacturerBootstrapBoundary.authoritativeTables.map((entry) => entry.tableId);
-        decision.resolution = {
-          authority: "documents/security/rls-program/manufacturer-bootstrap-boundary.json",
-          boundaryId: manufacturerBootstrapBoundary.id,
-          boundaryType: manufacturerBootstrapBoundary.boundaryType,
-          implementationForm: manufacturerBootstrapBoundary.implementationForm.type,
-          requiredAssurance: manufacturerBootstrapBoundary.requiredAssurance,
-          runtimeImplementationPending: true,
-          postgresqlCertificationPending: true,
-          guarantees: [
-            "User.id and User.role are verified before membership reads",
-            "Client licensee input only narrows a freshly verified membership set",
-            "Blank scope never means all",
-            "Multiple memberships use deterministic fail-closed selection",
-            "No secret, platform-admin or full-tenant projection",
-            "Scope switching requires MFA, request attribution, fresh transaction and audit",
-          ],
-        };
-        continue;
-      }
-      if (decision.id === platformReadScopeBoundary.decisionId) {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.selectedBoundary = platformReadScopeBoundary.id;
-        decision.affectedWorkflows = [...platformReadScopeBoundary.affectedWorkflows];
-        decision.affectedTables = [...new Set(platformReadScopeBoundary.workflowClassifications.flatMap((classification) => classification.tableProjections.map((projection) => projection.tableId)))].sort();
-        decision.resolution = {
-          authority: "documents/security/rls-program/platform-read-scope-boundary.json",
-          boundaryId: platformReadScopeBoundary.id,
-          approvedScopeClasses: platformReadScopeBoundary.approvedScopeClasses.map((item) => item.class),
-          purposeCodes: platformReadScopeBoundary.purposeCodes.map((item) => item.code),
-          affectedWorkflows: platformReadScopeBoundary.affectedWorkflows.length,
-          runtimeImplementationPending: true,
-          postgresqlCertificationPending: true,
-          guarantees: [
-            "Platform-admin role alone never authorizes a read",
-            "Blank scope denies unless the exact dedicated aggregate is selected",
-            "Raw global row listing and broad licensee export are prohibited",
-            "Every allowed read has fresh assurance, allowlisted purpose, exact projection, bounds and immutable attribution",
-            "Incident response requires an active expiring incident authorization",
-            "Catalog and database diagnostics remain exact operator procedures",
-          ],
-        };
-        continue;
-      }
-      if (decision.id === policyAlertActorCeiling.decisionId) {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.selectedBoundary = policyAlertActorCeiling.id;
-        decision.affectedWorkflows = [...policyAlertActorCeiling.affectedWorkflows];
-        decision.affectedTables = [...new Set(policyAlertActorCeiling.workflowClassifications.flatMap((classification) => classification.tableCommandProjections.map((projection) => projection.tableId)))].sort();
-        decision.resolution = {
-          authority: "documents/security/rls-program/policy-alert-actor-ceiling.json",
-          boundaryId: policyAlertActorCeiling.id,
-          alertClasses: policyAlertActorCeiling.alertClasses.map((item) => item.class),
-          affectedWorkflows: policyAlertActorCeiling.affectedWorkflows.length,
-          runtimeImplementationPending: true,
-          postgresqlCertificationPending: true,
-          guarantees: [
-            "No generic alert administrator or platform role wildcard",
-            "Licensee and manufacturer visibility is bounded by authoritative tenant and actor rows",
-            "Platform and incident access requires bounded scope, fresh assurance, purpose and attribution",
-            "Only acknowledgement and one-way incident escalation have approved PolicyAlert transitions",
-            "Assignment, resolution, suppression, public access, human worker impersonation and direct operator table access are prohibited",
-          ],
-        };
-        continue;
-      }
-      if (decision.id === publicReadContract.decisionId) {
-        decision.status = "resolved";
-        decision.resolvedAt = "2026-07-16";
-        decision.selectedBoundary = publicReadContract.id;
-        decision.affectedWorkflows = [...publicReadContract.affectedWorkflows];
-        decision.affectedTables = [...new Set(publicReadContract.workflowClassifications.flatMap((classification) => {
-          const profile = classification.projectionProfile ? publicReadContract.projectionProfiles[classification.projectionProfile] : [];
-          return profile.map((entry) => entry.tableId);
-        }))].sort();
-        decision.resolution = {
-          authority: "documents/security/rls-program/public-read-contract.json",
-          boundaryId: publicReadContract.id,
-          publicAccessClasses: publicReadContract.publicAccessClasses,
-          affectedWorkflows: publicReadContract.affectedWorkflows.length,
-          workflowLevelAuthorizationFrozen: true,
-          nextStage: "full-system-runtime-implementation",
-          runtimeImplementationPending: true,
-          postgresqlCertificationPending: true,
-          guarantees: [
-            "No generic public or anonymous database read",
-            "Signed-token failure cannot fall back to raw QR lookup",
-            "Reference, email and internal IDs are not public proof",
-            "Caller tenant, role and routing fields establish no authority",
-            "Public projections, rate limits, replay, expiry and generic failures are exact",
-            "All public protected-table work remains named-function contract-only until full-system certification",
-          ],
-        };
-        continue;
-      }
-      decision.affectedWorkflows = workflows.filter((workflow) => workflow.unresolvedDecisions.includes(decision.id)
-        || decision.id === "decision-runtime-role-split"
-        || (decision.id === "decision-operator-administration" && workflow.authorizationBoundaryType === "operator-break-glass")).map((workflow) => workflow.id);
-      decision.affectedTables = tableManifest.tables.filter((table) => table.unresolvedDecisions.includes(decision.id)
-        || decision.id === "decision-table-ownership-classification"
-        || decision.id === "decision-object-ownership-chain"
-        || decision.affectedWorkflows.some((workflowId) => table.productionRuntimeReaders.includes(workflowId) || table.productionRuntimeWriters.includes(workflowId))).map((table) => table.id);
-    }
-    const identityManifest = readJson(identityManifestPath);
-    const ownershipManifest = buildObjectOwnershipManifest(tableManifest, identityManifest, preAuthManifest, workerManifest);
-    applyObjectOwnershipAuthority(ownershipManifest, tableManifest, identityManifest, decisionManifest);
-    const operatorManifest = buildOperatorBoundaryManifest(result, commandManifest);
-    applyOperatorAuthority(operatorManifest, result, commandManifest, tableManifest, identityManifest, decisionManifest);
-    writeJson(objectOwnershipChainPath, ownershipManifest);
-    writeObjectOwnershipReview(ownershipManifest);
-    writeJson(operatorBoundariesPath, operatorManifest);
-    writeOperatorAdministrationReview(operatorManifest);
-    writeJson(commandSemanticsPath, commandManifest);
-    writeJson(workflowManifestPath, result);
-    writeJson(tableManifestPath, tableManifest);
-    writeJson(identityManifestPath, identityManifest);
-    writeJson(decisionManifestPath, decisionManifest);
-  }
+  validatePlatformSupport(result.workflows, fs.readFileSync(path.join(repoRoot, "backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql"), "utf8"));
+  validateWorkerBoundaries(inputs.workerBoundaries, result, semantics, inputs.identities, tables);
+  validatePlatformReadScopeBoundary(inputs.platformReadScopeBoundary, result, semantics, tables, inputs.decisions, inputs.operatorBoundaries);
+  validatePublicReadContract(inputs.publicReadContract, result, semantics, tables, inputs.decisions, inputs.preAuthFunctions);
+  const context = plan ? plan(inputs, false) : [];
+  publishReviewed([[tableManifestPath, tables], [commandSemanticsPath, semantics], [workflowManifestPath, result], ...context]);
   return result;
 };
 
@@ -3411,7 +3395,7 @@ export const validatePublicReadContract = (boundary, workflowManifest, commandMa
       || workflow.preAuthBoundary?.boundaryMode === "exact-security-definer-function")
     .map((workflow) => workflow.id)
     .sort();
-  assert.deepEqual([...boundary.affectedWorkflows].sort(), publicCandidateWorkflowIds, "public or pre-auth workflow lacks an exact public class");
+  assert.deepEqual([...boundary.affectedWorkflows, ...publicExecutionOwners(workflowManifest.workflows, commandManifest.rules)].sort(), publicCandidateWorkflowIds, "public or pre-auth workflow lacks an exact public class");
   assert.equal(new Set(boundary.routeClassifications.flatMap((item) => [item.primaryClass])).size, classes.length, "not every public class has an exact route disposition");
   assert.equal(boundary.publicActorModel.humanActorContextExists, false, "public boundary installs a fake human actor");
   assert.equal(boundary.publicActorModel.callerContextTrusted, false, "public boundary trusts caller context");
@@ -3671,7 +3655,10 @@ export const validateWorkerBoundaries = (manifest, workflowManifest, commandMani
     }
     assert(boundary.allowedScenarios.length && boundary.deniedScenarios.length && boundary.p2TestRequirements.length, `${boundary.id} lacks scenarios or P2 tests`);
   }
-  for (const rule of commandManifest.rules.filter((rule) => rule.requiresRestrictedWorkerBoundary || rule.actorClasses.some((actor) => ["worker", "scheduled-job"].includes(actor)))) assert(boundaryIds.has(rule.workerBoundaryId), `${rule.id} references worker access without a worker-boundary ID`);
+  // Existing worker jobs and EXECUTE-only repository transitions have distinct
+  // contracts. The latter cannot inherit direct job DML or caller privileges.
+  const executionIds = validateExecutors(workflowManifest.workflows, commandManifest.rules);
+  for (const rule of commandManifest.rules.filter((rule) => rule.requiresRestrictedWorkerBoundary || rule.actorClasses.some((actor) => ["worker", "scheduled-job"].includes(actor)))) assert(boundaryIds.has(rule.workerBoundaryId) || (executionIds.has(rule.workerBoundaryId) && rule.supportingWorkflowIds.length === 1 && workflowManifest.workflows.some(w => w.id === rule.supportingWorkflowIds[0] && w.executeOnly && w.workerBoundaryId === rule.workerBoundaryId)), `${rule.id} references worker access without a worker-boundary ID`);
   for (const identityId of ["identity-worker", "identity-scheduled-job"]) {
     const identity = identities.get(identityId);
     assert.deepEqual(new Set(identity.approvedWorkerBoundaryIds), new Set(manifest.boundaries.filter((boundary) => boundary.runtimeIdentity === identityId).map((boundary) => boundary.id)), `${identityId} boundary allowlist drifted`);

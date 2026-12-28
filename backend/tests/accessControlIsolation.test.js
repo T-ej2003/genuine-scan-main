@@ -114,7 +114,7 @@ const createResponse = () => ({
   const manufacturerUser = {
     userId: "manufacturer-a",
     email: "m@example.com",
-    role: UserRole.MANUFACTURER,
+    role: UserRole.MANUFACTURER_ADMIN,
     licenseeId: "lic-a",
     orgId: "org-a",
     linkedLicenseeIds: ["lic-a"],

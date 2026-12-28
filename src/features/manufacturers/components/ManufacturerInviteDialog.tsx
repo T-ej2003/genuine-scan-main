@@ -55,7 +55,7 @@ export function ManufacturerInviteDialog({
         <DialogHeader>
           <DialogTitle>Invite manufacturer</DialogTitle>
           <DialogDescription>
-            Add a manufacturer admin with a one-time activation link and printer setup access.
+            Add a Manufacturer with a one-time activation link and printer setup access.
           </DialogDescription>
         </DialogHeader>
 
@@ -155,7 +155,7 @@ export function ManufacturerInviteDialog({
             {!isSuperAdmin ? (
               <div className="space-y-1 rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
                 <Label className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Role</Label>
-                <div className="font-medium text-foreground">Manufacturer Admin</div>
+                <div className="font-medium text-foreground">Manufacturer</div>
               </div>
             ) : null}
 

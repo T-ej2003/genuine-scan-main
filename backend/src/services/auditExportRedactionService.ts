@@ -5,10 +5,7 @@ export const hiddenActionsForNonSuper = ["CUSTOMER_FRAUD_REPORT", "CUSTOMER_FRAU
 export const isAuditSuperUser = (role?: UserRole | null) =>
   role === UserRole.SUPER_ADMIN || role === UserRole.PLATFORM_SUPER_ADMIN;
 
-export const isAuditManufacturerUser = (role?: UserRole | null) =>
-  role === UserRole.MANUFACTURER ||
-  role === UserRole.MANUFACTURER_ADMIN ||
-  role === UserRole.MANUFACTURER_USER;
+export { isManufacturerRole as isAuditManufacturerUser } from "./manufacturerScopeService";
 
 export const coerceAuditDetails = (details: unknown): Record<string, any> => {
   if (!details || typeof details !== "object" || Array.isArray(details)) return {};

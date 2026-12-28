@@ -146,7 +146,7 @@ const run = async () => {
     /Access denied to this licensee/
   );
 
-  queryResult = [actorRow({ role: "MANUFACTURER" })];
+  queryResult = [actorRow({ role: "MANUFACTURER_ADMIN" })];
   await assert.rejects(
     () => withC03ActorTransaction(boundary(), async () => null),
     /Access denied/

@@ -60,7 +60,7 @@ assert(
   "audit CSV export must require the approved platform-admin MFA ceiling before tenant isolation"
 );
 assert(
-  auditRoutesSource.includes('"/logs", auditLogsReadPreAuthRouteLimiter, authenticate, requireAuditViewer, requireRecentAdminMfa, enforceTenantIsolation,'),
+  auditRoutesSource.includes('"/logs", auditReadIpLimiter, auditLogsReadPreAuthRouteLimiter, authenticate, requireAuditViewer, requireRecentAdminMfa, enforceTenantIsolation,'),
   "audit log reads must require the approved MFA ceiling before tenant isolation"
 );
 assert(
@@ -113,6 +113,12 @@ assert(authRoutesSource.includes('router.get("/auth/mfa/status", sessionReadIpLi
 assert(authRoutesSource.includes("const secureSessionPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth secure-session limiter");
 assert(authRoutesSource.includes("const mfaPreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth MFA limiter");
 assert(authRoutesSource.includes("const adminInvitePreAuthRouteLimiter = createSharedRateLimiter("), "auth routes should define a shared pre-auth invite limiter");
+assert(auditRoutesSource.includes('buildPublicActorRateLimitKey(req, "audit.logs-read:pre-auth", browserCredential)'),
+  "audit read admission must separate cookie sessions on shared networks");
+for (const scope of ["realtime.dashboard-read", "realtime.dashboard-stream", "realtime.notifications-read", "printer-agent.events"]) {
+  assert(realtimeRoutesSource.includes(`buildPublicActorRateLimitKey(req, "${scope}:pre-auth", browserCredential)`),
+    `${scope} must separate cookie sessions sharing a browser version`);
+}
 assert(realtimeRoutesSource.includes("const dashboardReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth dashboard read limiter");
 assert(realtimeRoutesSource.includes("const printerAgentHeartbeatPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "realtime routes should define a shared pre-auth printer heartbeat limiter");
 assert(governanceRoutesSource.includes("const governanceReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter("), "governance routes should define a shared pre-auth governance read limiter");
@@ -157,14 +163,14 @@ assert.strictEqual(
 assert(!authSecurityControllerSource.includes("console.error"), "auth security controllers must not serialize raw WebAuthn errors");
 
 [
-  '"/dashboard/stats", dashboardReadPreAuthRouteLimiter, authenticate,',
-  '"/dashboard/attention-queue", dashboardReadPreAuthRouteLimiter, authenticate,',
-  '"/events/dashboard", dashboardStreamPreAuthRouteLimiter, authenticateSSE,',
-  '"/events/notifications", notificationReadPreAuthRouteLimiter, authenticateSSE,',
-  '"/notifications", notificationReadPreAuthRouteLimiter, authenticate,',
+  '"/dashboard/stats", dashboardReadIpLimiter, dashboardReadPreAuthRouteLimiter, authenticate,',
+  '"/dashboard/attention-queue", dashboardReadIpLimiter, dashboardReadPreAuthRouteLimiter, authenticate,',
+  '"/events/dashboard", dashboardStreamIpLimiter, dashboardStreamPreAuthRouteLimiter, authenticateSSE, enforceTenantIsolation, dashboardStreamRouteLimiter, dashboardStreamActorLimiter, dashboardEvents',
+  '"/events/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticateSSE,',
+  '"/notifications", notificationReadIpLimiter, notificationReadPreAuthRouteLimiter, authenticate,',
   '"/notifications/read-all", notificationMutationPreAuthRouteLimiter, authenticate, notificationMutationRouteLimiter,',
-  '"/manufacturer/printer-agent/status", printerAgentReadPreAuthRouteLimiter, authenticate,',
-  '"/manufacturer/printer-agent/events", printerAgentStreamPreAuthRouteLimiter, authenticateSSE,',
+  '"/manufacturer/printer-agent/status", printerAgentReadIpLimiter, printerAgentReadPreAuthRouteLimiter, authenticate, requireManufacturer, enforceTenantIsolation, printerAgentReadRouteLimiter, printerAgentReadActorLimiter,',
+  '"/manufacturer/printer-agent/events", printerAgentStreamIpLimiter, printerAgentStreamPreAuthRouteLimiter, authenticateSSE,',
   '"/manufacturer/printer-agent/heartbeat", printerAgentHeartbeatPreAuthRouteLimiter, authenticate,',
 ].forEach((pattern) => {
   assert(realtimeRoutesSource.includes(pattern), `realtime route contract missing: ${pattern}`);
@@ -181,7 +187,7 @@ assert(!authSecurityControllerSource.includes("console.error"), "auth security c
 });
 
 [
-  '"/logs", auditLogsReadPreAuthRouteLimiter, authenticate,',
+  '"/logs", auditReadIpLimiter, auditLogsReadPreAuthRouteLimiter, authenticate,',
   '"/logs/export", auditLogsExportPreAuthRouteLimiter, authenticate,',
   '"/stream", auditStreamPreAuthRouteLimiter, authenticateSSE, requireAuditViewer, requireRecentAdminMfa,',
   '"/fraud-reports", auditFraudReportsReadPreAuthRouteLimiter, authenticate,',
@@ -244,6 +250,20 @@ const server = createBackendApp().listen(0, '127.0.0.1', async () => {
     const postInstall = await fetch(url.replace('/maintenance/evidence', '/maintenance/postinstall'), {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'a'.repeat(64) }) });
     assert.strictEqual(postInstall.status, 401, 'post-install release evidence must require manufacturer authentication');
+
+    // Identical user agents cannot pool cookies. Invalid credentials still
+    // fail authentication and rotating them cannot evade the IP ceiling.
+    const stream = async (credential) => {
+      const result = await fetch(new URL('/api/events/dashboard', url), {
+        headers: { cookie: 'aq_access=' + credential, 'user-agent': 'shared-factory' },
+      });
+      await result.arrayBuffer();
+      return result.status;
+    };
+    for (let i = 0; i < 30; i++) assert.equal(await stream('invalid-a'), 401);
+    assert.equal(await stream('invalid-a'), 429);
+    for (let i = 0; i < 29; i++) assert.equal(await stream('other-' + i), 401);
+    assert.equal(await stream('another'), 429);
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally { server.close(); }
 });

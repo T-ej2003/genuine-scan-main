@@ -169,6 +169,7 @@ export async function rotateRefreshToken<TRotated = undefined, TConsumed = TRota
   const presentedHashCandidates = buildTokenHashCandidates(input.rawToken);
 
   return getB01PreAuthPrisma().$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
     const claim = await claimRefreshTokenRotation(tx, {
       tokenHashCandidates: presentedHashCandidates,
       checkedAt: now,

@@ -50,6 +50,23 @@ const batch = {
   await enrichBatchSummaries([batch], db, boundary);
   assert.equal(fallbackCalls, 2, "a true mismatch still checks live QR status");
 
+  const projection = { statusCounts: allocated.inventoryCounts, startCode: "L0011", endCode: "L0150" };
+  const noQuery = { async $queryRaw() { assert.fail("complete parent should need no enrichment"); } };
+  const projected = { ...batch, parentInventory: projection };
+  assert.deepEqual(await enrichBatchSummaries([projected], noQuery, boundary), [allocated]);
+  for (const invalid of [
+    { ...projection, endCode: null },
+    { ...projection, statusCounts: { dormant: 130 } },
+    { ...projection, statusCounts: { ...projection.statusCounts, dormant: 129 } },
+  ]) {
+    assert.deepEqual(await enrichBatchSummaries([{ ...batch, parentInventory: invalid }], db, boundary), [allocated]);
+  }
+  assert.equal(fallbackCalls, 5);
+  const exhausted = { statusCounts: { ...projection.statusCounts, dormant: 0, blocked: 130 }, startCode: null, endCode: null };
+  const [empty] = await enrichBatchSummaries([{ ...batch, parentInventory: exhausted }], noQuery, boundary);
+  assert.equal(empty.unassignedRemainingCodes, 0);
+  assert.equal(empty.inventoryCounts.blocked, 130);
+
   const parent = { ...batch, _count: { qrCodes: 140 } };
   const childId = "40000000-0000-4000-8000-000000000704";
   const child = { ...batch, id: childId, manufacturerId: "40000000-0000-4000-8000-000000000705", totalCodes: 1, _count: { qrCodes: 1 } };

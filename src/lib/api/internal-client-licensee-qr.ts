@@ -57,15 +57,6 @@ export const createLicenseeQrApi = (core: ApiClientCore) => ({
     });
   },
 
-  async exportLicenseesCsv() {
-    const headers: Record<string, string> = {};
-    if (core.getToken()) headers["Authorization"] = `Bearer ${core.getToken()}`;
-
-    const response = await fetch(`${BASE_URL}/licensees/export`, { headers, credentials: "include" });
-    if (!response.ok) throw new Error(`Export failed: HTTP ${response.status}`);
-    return response.blob();
-  },
-
   async allocateQRRange(payload: { licenseeId: string; startNumber: number; endNumber: number }) {
     return core.request("/qr/ranges/allocate", { method: "POST", body: JSON.stringify(payload) });
   },
@@ -98,13 +89,19 @@ export const createLicenseeQrApi = (core: ApiClientCore) => ({
     return core.request(`/qr/codes${query}`);
   },
 
-  async getQRStats(licenseeId?: string) {
-    const query = licenseeId ? `?licenseeId=${encodeURIComponent(licenseeId)}` : "";
+  async getQRStats(licenseeId?: string, view?: "overview") {
+    const params = new URLSearchParams();
+    if (licenseeId) params.set("licenseeId", licenseeId);
+    if (view) params.set("view", view);
+    const query = params.size ? "?" + params : "";
     return controlledDashboardGet(`qr:stats:${query}`, () => core.request(`/qr/stats${query}`));
   },
 
-  async getDashboardStats(licenseeId?: string) {
-    const query = licenseeId ? `?licenseeId=${encodeURIComponent(licenseeId)}` : "";
+  async getDashboardStats(licenseeId?: string, view?: "overview" | "daily") {
+    const params = new URLSearchParams();
+    if (licenseeId) params.set("licenseeId", licenseeId);
+    if (view) params.set("view", view);
+    const query = params.size ? "?" + params : "";
     return controlledDashboardGet(`dashboard:stats:${query}`, () => core.request(`/dashboard/stats${query}`));
   },
 
@@ -127,11 +124,12 @@ export const createLicenseeQrApi = (core: ApiClientCore) => ({
     return response.blob();
   },
 
-  async getBatches(options?: { licenseeId?: string; limit?: number; offset?: number }) {
+  async getBatches(options?: { overview?: boolean; licenseeId?: string; limit?: number; offset?: number }) {
     const params = new URLSearchParams();
     if (options?.limit != null) params.append("limit", String(options.limit));
     if (options?.offset != null) params.append("offset", String(options.offset));
     if (options?.licenseeId) params.append("licenseeId", options.licenseeId);
+    if (options?.overview) params.append("view", "overview");
     const query = params.toString() ? `?${params.toString()}` : "";
     return controlledDashboardGet(`qr:batches:${query}`, () => core.request<any[]>(`/qr/batches${query}`), {
       ttlMs: 20_000,

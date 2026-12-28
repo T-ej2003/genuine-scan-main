@@ -131,7 +131,7 @@ const buildUser = (role: UserRole): User => ({
         ? "Brand User"
         : "Factory User",
   role,
-  rawRole: role.toUpperCase(),
+  rawRole: role === "manufacturer" ? "MANUFACTURER_ADMIN" : role.toUpperCase(),
   emailVerifiedAt: null,
   pendingEmail: null,
   pendingEmailRequestedAt: null,
@@ -201,10 +201,10 @@ describe("Dashboard shell nav visibility", () => {
     expect(screen.queryByText("Advanced")).not.toBeInTheDocument();
   });
 
-  it("shows only authorized Manufacturer Admin shell navigation", () => {
+  it("shows only authorized Manufacturer shell navigation", () => {
     renderShellForRole("manufacturer");
 
-    expect(screen.getAllByText("Manufacturer Admin").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Manufacturer").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/printing ready/i).length).toBeGreaterThan(0);
     expect(screen.queryByText("Licensee Admin")).not.toBeInTheDocument();
     expectNavLabels(["Overview", "Batches", "Printing", "Scans", "History", "Settings"]);

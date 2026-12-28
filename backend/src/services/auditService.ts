@@ -27,34 +27,34 @@ export type TransactionalAuditLogInput = Omit<AuditLogInput, "userId" | "orgId" 
 
 type Listener = (log: any) => void;
 
-const listeners = new Set<Listener>();
+// Retain IDs once per process, never the event payload or a subscriber reference.
+const listeners = new Map<string, Map<number, Listener>>();
+let subscriptionId = 0;
+const delivered = new Map<string, { through: number; expires: number }>();
 const AUDIT_LOG_CHANNEL = "mscqr:realtime:audit-log";
 let auditChannelReady = false;
-
-export const onAuditLog = (cb: Listener) => {
+export const onAuditLog = (cb: Listener, licenseeId?: string | null) => {
   if (!auditChannelReady) {
     auditChannelReady = true;
     void subscribeRedisJson(AUDIT_LOG_CHANNEL, (payload) => {
       if (!payload || payload.origin === getRedisInstanceId()) return;
+      if (typeof payload.log?.id !== "string" || !payload.log.id.trim()) {
+        console.warn("Audit stream received an invalid audit ID");
+        return;
+      }
       emitAuditLog(payload.log);
     });
   }
-  // A live subscriber sees each durable audit ID once, including outbox replay.
-  // FIFO expiry is amortized O(1) and exceeds the maximum two-day outbox lifetime.
-  const seen = new Map<string, number>();
-  const listener: Listener = (log) => {
-    const now = Date.now();
-    for (const [id, expires] of seen) { if (expires > now) break; seen.delete(id); }
-    if (seen.has(log.id)) return;
-    seen.set(log.id, now + 172_800_000);
-    cb(log);
+  const key = licenseeId?.trim().toLowerCase() || "";
+  const bucket = listenerBucket(key);
+  const id = ++subscriptionId;
+  bucket.set(id, cb);
+  return () => {
+    if (!bucket.delete(id)) return false;
+    if (!bucket.size) listeners.delete(key);
+    if (!listeners.size) delivered.clear();
+    return true;
   };
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-};
-
-const emitAuditLog = (log: any) => {
-  for (const cb of listeners) cb(log);
 };
 
 // Outbox consumption already inserts the audit row; these actions have no trace
@@ -320,3 +320,41 @@ export const getAuditLogs = async (opts: {
   const nextCursor = logs.length === opts.limit ? encodeDateCursor(logs[logs.length - 1]) : null;
   return { logs, total, nextCursor };
 };
+
+function listenerBucket(key: string) {
+  const bucket = listeners.get(key) ?? new Map<number, Listener>();
+  listeners.set(key, bucket);
+  return bucket;
+}
+
+function* matchingListeners(licenseeId: unknown) {
+  const all = listeners.get("");
+  if (all) yield* all;
+  const key = typeof licenseeId === "string" ? licenseeId.trim().toLowerCase() : "";
+  const scoped = key && listeners.get(key);
+  if (scoped) yield* scoped;
+}
+
+function emitAuditLog(log: any) {
+  if (!listeners.size) return;
+  const now = Date.now();
+  for (const [id, entry] of delivered) {
+    if (entry.expires > now) break;
+    delivered.delete(id);
+  }
+  const previous = delivered.get(log.id)?.through ?? 0;
+  const through = subscriptionId;
+  if (previous === through) return;
+  // Renew only when a new subscriber can see this durable ID.
+  delivered.delete(log.id);
+  delivered.set(log.id, { through, expires: now + 172_800_000 });
+  for (const [id, cb] of matchingListeners(log.licenseeId)) {
+    if (id <= previous || id > through) continue;
+    try {
+      const result: unknown = cb(log);
+      if (result instanceof Promise) void result.catch(() => console.warn("Audit stream listener failed"));
+    } catch {
+      console.warn("Audit stream listener failed");
+    }
+  }
+}

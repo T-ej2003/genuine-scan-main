@@ -133,9 +133,12 @@ export const getOrComputeVersionedCache = async <T>(
     return existing;
   }
   logger.debug("read_cache_miss", { namespace, scopeKey, storeType });
-  const computed = (async () => compute())().finally(() => inFlight.delete(cacheKey));
-  inFlight.set(cacheKey, computed);
-  const value = await computed;
-  await redis.set(cacheKey, JSON.stringify(value), "EX", Math.max(1, ttlSec));
-  return value;
+  // A Redis miss can arrive after computation but before SET has published the result.
+  const published = (async () => {
+    const value = await compute();
+    await redis.set(cacheKey, JSON.stringify(value), "EX", Math.max(1, ttlSec));
+    return value;
+  })().finally(() => inFlight.delete(cacheKey));
+  inFlight.set(cacheKey, published);
+  return published;
 };

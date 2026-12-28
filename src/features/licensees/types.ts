@@ -72,7 +72,7 @@ export type CreateUserForm = {
   licenseeId: string;
   name: string;
   email: string;
-  role: "LICENSEE_ADMIN" | "MANUFACTURER";
+  role: "LICENSEE_ADMIN" | "MANUFACTURER_ADMIN";
 };
 
 export type AllocateRangeForm = {

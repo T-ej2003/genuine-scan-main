@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "./manufacturerScopeService";
 import { PrintJobStatus, UserRole } from "@prisma/client";
 
 import { AuthRequest } from "../middleware/auth";
@@ -76,10 +77,10 @@ export const canUserReceivePrintJobEvent = (req: AuthRequest, event: PrintJobRea
     const scopedLicenseeId = getEffectiveLicenseeId(req);
     return !scopedLicenseeId || scopedLicenseeId === event.licenseeId;
   }
-  if (user.role === UserRole.MANUFACTURER || user.role === UserRole.MANUFACTURER_ADMIN || user.role === UserRole.MANUFACTURER_USER) {
+  if (isManufacturerRole(user.role)) {
     return user.userId === event.manufacturerId;
   }
-  return Boolean(user.licenseeId && event.licenseeId && user.licenseeId === event.licenseeId);
+  return Boolean((user.role === UserRole.LICENSEE_ADMIN || user.role === UserRole.ORG_ADMIN) && user.licenseeId && event.licenseeId && user.licenseeId === event.licenseeId);
 };
 
 export const isRealtimeTerminalPrintStatus = (status?: string | null) =>

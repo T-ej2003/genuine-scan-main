@@ -16,7 +16,7 @@ const run = async () => {
     email: "user@example.com",
     passwordHash: "hash",
     name: "User",
-    role: "MANUFACTURER",
+    role: "MANUFACTURER_ADMIN",
     licenseeId: null,
     orgId: null,
     status: "ACTIVE",

@@ -1,3 +1,4 @@
+import { batchListForRequest } from "./batch-list";
 import type { Page, Route } from "@playwright/test";
 
 export type FrontendRole = "super_admin" | "licensee_admin" | "manufacturer";
@@ -19,7 +20,7 @@ const roleUser = (role: FrontendRole) => {
       ? "SUPER_ADMIN"
       : role === "licensee_admin"
         ? "LICENSEE_ADMIN"
-        : "MANUFACTURER";
+        : "MANUFACTURER_ADMIN";
 
   const name =
     role === "super_admin"
@@ -79,6 +80,8 @@ const batchRows = [
     licensee: { id: "licensee-acme", name: "Acme Brand", prefix: "ACM" },
     manufacturerId: "manufacturer-p0-user",
     manufacturer: { id: "manufacturer-p0-user", name: "Acme Factory", email: "factory@acme.example" },
+    batchKind: "MANUFACTURER_CHILD",
+    printedAt: null,
     totalCodes: 5000,
     startCode: "ACM-P0-0001",
     endCode: "ACM-P0-5000",
@@ -134,7 +137,6 @@ const routePayload = (path: string) => {
   if (path === "/dashboard/attention-queue") return { success: true, data: [] };
   if (path.startsWith("/notifications")) return { success: true, data: { items: [], unreadCount: 0, total: 0 } };
   if (path === "/qr/stats") return { success: true, data: qrStats };
-  if (path.startsWith("/qr/batches")) return { success: true, data: batchRows };
   if (path.startsWith("/qr/requests")) {
     return {
       success: true,
@@ -252,6 +254,7 @@ export async function installP0TrustMocks(page: Page, options: TrustMockOptions 
       authenticated = false;
       return json(route, { success: true, data: { cleared: true } });
     }
+    if (path === "/qr/batches") return json(route, { success: true, data: batchListForRequest(route, batchRows) });
     return json(route, routePayload(path));
   };
 

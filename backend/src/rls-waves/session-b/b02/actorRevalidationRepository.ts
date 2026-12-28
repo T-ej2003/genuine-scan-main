@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "../../../services/manufacturerScopeService";
 import { Prisma, UserRole, UserStatus } from "@prisma/client";
 
 type B02Db = Prisma.TransactionClient;
@@ -51,13 +52,8 @@ export type B02ManufacturerScope = {
   scopeVersion: string;
 };
 
-const manufacturerRoles = new Set<UserRole>([
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER,
-]);
 
-export const isB02ManufacturerRole = (role: UserRole) => manufacturerRoles.has(role);
+export const isB02ManufacturerRole = (role: UserRole) => isManufacturerRole(role);
 
 export const loadB02ManufacturerScope = async (
   tx: B02Db,

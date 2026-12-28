@@ -9,7 +9,7 @@ import { hashPassword } from "../services/auth/passwordService";
 import { isValidEmailAddress, normalizeEmailAddress } from "../utils/email";
 import { hashIp, normalizeUserAgent } from "../utils/security";
 import {
-  MANUFACTURER_ROLES,
+  isRetiredManufacturerRole,
   isManufacturerRole,
   isPlatformRole,
   normalizeLinkedLicensees,
@@ -232,9 +232,8 @@ export const getUsers = async (req: AuthRequest, res: Response) => {
     const queryLicenseeId = (req.query.licenseeId as string | undefined) || undefined;
     const includeInactive = String(req.query.includeInactive || "false").toLowerCase() === "true";
     const rawRoleFilter = String(req.query.role || "").trim();
-    const roleFilter = rawRoleFilter === "MANUFACTURER"
-      ? UserRole.MANUFACTURER_ADMIN
-      : Object.values(UserRole).includes(rawRoleFilter as UserRole)
+    if (isRetiredManufacturerRole(rawRoleFilter)) return res.status(400).json({ success: false, error: "Unsupported role" });
+    const roleFilter = Object.values(UserRole).includes(rawRoleFilter as UserRole)
         ? rawRoleFilter as UserRole
         : undefined;
     const { limit, offset } = parsePagination(req.query as Record<string, unknown>);

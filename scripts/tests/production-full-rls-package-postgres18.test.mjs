@@ -1,3 +1,5 @@
+import { verifyRestrictedWorkers } from "./helpers/restricted-worker-probes.mjs";
+import { verifySupportTickets } from "./helpers/support-ticket-probes.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -352,13 +354,448 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const collectionDigests = Object.fromEntries(["routines", "tables", "policies", "schemas", "roles"]
         .map((collection) => [collection, crypto.createHash("sha256").update(JSON.stringify(canaryCatalogue[collection])).digest("hex")]));
       t.diagnostic(JSON.stringify({ principalInvariantCatalogue: { rawDifferences, collectionDigests } }));
-      const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const canonicalCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
       const recoveryForward = readSuccessorPackage("forward", root, "printing-recovery-centre");
       const recoveryRollback = readSuccessorPackage("rollback", root, "printing-recovery-centre");
       const readRecoveryCatalogue = async () => hashProductionRlsCatalogue(await collectCatalogueRows(verifier));
       const recoveryFingerprint = (objects) => Object.fromEntries(Object.entries(objects).map(([name, rows]) => [name, canonicalSha256(rows)]));
       const applyRecovery = (pkg, tail = "COMMIT;") => psql(greenUrl, ["-q", "-c",
         `BEGIN;\n${pkg.statements.join("\n")}\n${tail}`], "apply certified catalogue transition");
+      const readReviewPath = path.join(root, "documents/security/rls-program/operational-read-performance-review");
+      const readManifest = JSON.parse(fs.readFileSync(path.join(readReviewPath, "manifest.json"), "utf8"));
+      assert.equal(readManifest.evidenceKind, "DISPOSABLE_RLS_SUCCESSOR_REHEARSAL");
+      assert.equal(readManifest.productionAuthorized, false);
+      const profilePath = path.join(root, "documents/security/rls-program/profile-assurance-review");
+      const profile = JSON.parse(fs.readFileSync(path.join(profilePath, "manifest.json"), "utf8"));
+      assert.equal(profile.productionAuthorized, false);
+      // Governance evidence changed the source marker only. Verify every SQL byte
+      // against the frozen profile predecessor before rehearsing its transitions.
+      const evidence = JSON.parse(fs.readFileSync(path.join(profilePath, "../workflow-evidence-successor.json"), "utf8"));
+      assert.equal(evidence.productionAuthorized, false);
+      assert.deepEqual(profile.sourceContractSha256, { before: readManifest.sourceContractSha256.after, after: evidence.sourceContractSha256.before });
+      const dashboardPath = path.join(profilePath, "../dashboard-qr-review");
+      const dashboard = JSON.parse(fs.readFileSync(path.join(dashboardPath, "manifest.json"), "utf8"));
+      assert.equal(dashboard.productionAuthorized, false);
+      const scopePath = path.join(profilePath, "../dashboard-scope-review");
+      const scope = JSON.parse(fs.readFileSync(path.join(scopePath, "manifest.json"), "utf8"));
+      assert.equal(scope.productionAuthorized, false);
+      assert.deepEqual(dashboard.sourceContractSha256, { before: evidence.sourceContractSha256.after, after: scope.sourceContractSha256.before });
+      const ticketPath = path.join(profilePath, "../support-mfa-review");
+      const ticket = JSON.parse(fs.readFileSync(path.join(ticketPath, "manifest.json"), "utf8"));
+      assert.equal(ticket.productionAuthorized, false);
+      const workerPath = path.join(profilePath, "../worker-guard-review");
+      const workerGuard = JSON.parse(fs.readFileSync(path.join(workerPath, "manifest.json"), "utf8"));
+      assert.equal(workerGuard.productionAuthorized, false);
+      assert.deepEqual(ticket.sourceContractSha256, { before: scope.sourceContractSha256.after, after: workerGuard.sourceContractSha256.before });
+      const inventoryPath = path.join(profilePath, "../inventory-gate-review");
+      const inventory = JSON.parse(fs.readFileSync(path.join(inventoryPath, "manifest.json"), "utf8"));
+      assert.equal(inventory.productionAuthorized, false);
+      const pagePath = path.join(profilePath, "../parent-page-review");
+      const page = JSON.parse(fs.readFileSync(path.join(pagePath, "manifest.json"), "utf8"));
+      assert.equal(page.productionAuthorized, false);
+      assert.deepEqual(inventory.sourceContractSha256, { before: workerGuard.sourceContractSha256.after, after: page.sourceContractSha256.before });
+      const overviewPath = path.join(profilePath, "../licensee-overview-review");
+      const overview = JSON.parse(fs.readFileSync(path.join(overviewPath, "manifest.json"), "utf8"));
+      assert.equal(overview.productionAuthorized, false);
+      const canonicalPath = path.join(profilePath, "../canonical-manufacturer-review");
+      const canonical = JSON.parse(fs.readFileSync(path.join(canonicalPath, "manifest.json"), "utf8"));
+      assert.equal(canonical.productionAuthorized, false);
+      const brandPath = path.join(profilePath, "../brand-membership-review");
+      const brand = JSON.parse(fs.readFileSync(path.join(brandPath, "manifest.json"), "utf8"));
+      assert.equal(brand.productionAuthorized, false);
+      const secondaryPath = path.join(profilePath, "../secondary-brand-refresh-review");
+      const secondary = JSON.parse(fs.readFileSync(path.join(secondaryPath, "manifest.json"), "utf8"));
+      assert.equal(secondary.productionAuthorized, false);
+      assert.deepEqual(secondary.sourceContractSha256, { before: brand.sourceContractSha256.after, after: sourceContractSha256 });
+      assert.equal(brand.sourceContractSha256.before, canonical.sourceContractSha256.after);
+      assert.equal(canonical.sourceContractSha256.before, overview.sourceContractSha256.after);
+      assert.equal(overview.sourceContractSha256.before, page.sourceContractSha256.after);
+      const ticketChange = (direction, directory = ticketPath, manifest = ticket) => {
+        const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
+        return { statements: [sql] };
+      };
+      const forwardCanonical = ticketChange("forward", canonicalPath, canonical);
+      const inverseCanonical = ticketChange("rollback", canonicalPath, canonical);
+      const definitions = pkg => pkg.statements[0].trimEnd().split(/\n\n(?=CREATE OR REPLACE FUNCTION app_)/);
+      assert.equal(definitions(forwardCanonical).length, 16);
+      assert.equal(definitions(inverseCanonical).length, 16);
+      const nextSecondary = ticketChange("forward", secondaryPath, secondary);
+      const priorSecondary = ticketChange("rollback", secondaryPath, secondary);
+      const nextTicket = ticketChange("forward"), priorTicket = ticketChange("rollback");
+      const forwardWorker = ticketChange("forward", workerPath, workerGuard);
+      const inverseWorker = ticketChange("rollback", workerPath, workerGuard);
+      const workerDefinitions = pkg => pkg.statements[0].trim().replaceAll("mscqr_prd_rls_phase2_worker", "mscqr_rls_cert_worker")
+        .split(/\n\n(?=CREATE OR REPLACE FUNCTION app_rls\.)/);
+      assert.equal(workerDefinitions(forwardWorker).length, 3);
+      assert.equal(workerDefinitions(inverseWorker).length, 3);
+      const dashboardChange = (direction, directory = dashboardPath, manifest = dashboard) => {
+        const sql = fs.readFileSync(path.join(directory, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), manifest.sqlSha256[direction]);
+        return { statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;", sql, "RESET ROLE;"] };
+      };
+      const installDefinition = pkg => pkg.statements[1].trimEnd().replace("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
+      const nextDashboard = dashboardChange("forward"), priorDashboard = dashboardChange("rollback");
+      const nextScope = dashboardChange("forward", scopePath, scope);
+      const priorScope = dashboardChange("rollback", scopePath, scope);
+      const scopeDefinitions = pkg => pkg.statements[1].split(/\n(?:DROP FUNCTION|REVOKE ALL)/)[0]
+        .replaceAll("CREATE OR REPLACE FUNCTION", "CREATE FUNCTION");
+      const scopeArgs = "requested_licensee_id text, OUT fingerprint text, OUT selected_org text";
+      const nextBrand = dashboardChange("forward", brandPath, brand);
+      const priorBrand = dashboardChange("rollback", brandPath, brand);
+      const nextOverview = dashboardChange("forward", overviewPath, overview);
+      const priorOverview = dashboardChange("rollback", overviewPath, overview);
+      const nextPage = dashboardChange("forward", pagePath, page);
+      const priorPage = dashboardChange("rollback", pagePath, page);
+      const forwardInventory = ticketChange("forward", inventoryPath, inventory);
+      const inverseInventory = ticketChange("rollback", inventoryPath, inventory);
+      const predicates = pkg => pkg.statements[0].trim().replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_")
+        .split(";\n").map(sql => sql.replace(/^ALTER POLICY /, "CREATE POLICY ")
+          .replace(' ON public."QRCode" USING ', ' ON public."QRCode" AS PERMISSIVE FOR SELECT TO "mscqr_rls_cert_auth_owner" USING ')
+          .replace(/;$/, ""));
+      assert.equal(predicates(forwardInventory).length, 4);
+      const generatedSql = sqlBackup;
+      const sqlFiles = fs.readdirSync(generatedSql).filter(name => name.endsWith(".sql")).sort();
+      assert.deepEqual(sqlFiles, Object.keys(evidence.predecessorSqlSha256).sort());
+      for (const name of sqlFiles) {
+        let restored = fs.readFileSync(path.join(generatedSql, name), "utf8");
+        if (name === "20-context-helpers.sql") {
+          const parts = restored.split(nextSecondary.statements[0].trimEnd());
+          assert.equal(parts.length, 2);
+          restored = parts.join(priorSecondary.statements[0].trimEnd());
+        }
+        const beforeSecondary = restored.replaceAll(sourceContractSha256, secondary.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeSecondary).digest("hex"), secondary.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          assert.equal(restored.split(installDefinition(nextBrand)).length, 2);
+          restored = restored.replace(installDefinition(nextBrand), () => installDefinition(priorBrand));
+        }
+        const beforeBrand = restored.replaceAll(sourceContractSha256, brand.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeBrand).digest("hex"), brand.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          for (const [index, definition] of definitions(forwardCanonical).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => definitions(inverseCanonical)[index]);
+          }
+        }
+        if (name === "50-certification-fixtures.sql") {
+          assert.equal(restored.split("'MANUFACTURER_ADMIN'").length, 5);
+          restored = restored.replaceAll("'MANUFACTURER_ADMIN'", "'MANUFACTURER'");
+        }
+        const beforeCanonical = restored.replaceAll(sourceContractSha256, canonical.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeCanonical).digest("hex"), canonical.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          const overviewParts = restored.split(installDefinition(nextOverview));
+          assert.equal(overviewParts.length, 2);
+          assert.equal(installDefinition(priorOverview), installDefinition(nextPage));
+          restored = overviewParts.join(installDefinition(priorOverview));
+        }
+        const beforeOverview = restored.replaceAll(sourceContractSha256, overview.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforeOverview).digest("hex"), overview.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          const parts = restored.split(installDefinition(nextPage));
+          assert.equal(parts.length, 2);
+          restored = parts.join(installDefinition(priorPage));
+        }
+        const beforePage = restored.replaceAll(sourceContractSha256, page.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(beforePage).digest("hex"), page.predecessorSqlSha256[name], name);
+        if (name === "30-policies.sql") {
+          for (const [index, definition] of predicates(forwardInventory).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => predicates(inverseInventory)[index]);
+          }
+        }
+        const prior = restored.replaceAll(sourceContractSha256, inventory.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(prior).digest("hex"), inventory.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          for (const [index, definition] of workerDefinitions(forwardWorker).entries()) {
+            assert.equal(restored.split(definition).length, 2);
+            restored = restored.replace(definition, () => workerDefinitions(inverseWorker)[index]);
+          }
+        }
+        const predecessor = restored.replaceAll(sourceContractSha256, workerGuard.sourceContractSha256.before);
+        assert.equal(crypto.createHash("sha256").update(predecessor).digest("hex"), workerGuard.predecessorSqlSha256[name], name);
+        if (name === "20-context-helpers.sql") {
+          assert.equal(restored.split(nextTicket.statements[0]).length, 2);
+          restored = restored.replace(nextTicket.statements[0], () => priorTicket.statements[0]);
+          assert.ok(restored.includes(scopeDefinitions(nextScope)));
+          restored = restored.replace(scopeDefinitions(nextScope), () => scopeDefinitions(priorScope))
+            .replace('GRANT EXECUTE ON FUNCTION app_rls.dashboard_verified_scope(text) TO "mscqr_rls_cert_auth_owner";\n', "");
+          const parts = restored.split(installDefinition(nextDashboard));
+          assert.equal(parts.length, 2);
+          restored = parts.join(installDefinition(priorDashboard));
+        }
+        if (name === "40-post-apply-verification.sql") {
+          const row = `('app_rls'::text,'dashboard_verified_scope'::text,'${scopeArgs}'::text),`;
+          assert.equal(restored.split(row).length, 5);
+          restored = restored.replaceAll(row, "");
+        }
+        restored = restored
+          .replaceAll(sourceContractSha256, profile.sourceContractSha256.after);
+        assert.equal(crypto.createHash("sha256").update(restored).digest("hex"), evidence.predecessorSqlSha256[name], name);
+      }
+      const profileIdentity = "app_rls.require_recent_sensitive_session(p_session_id text, p_checked_at timestamp without time zone, p_max_password_age_minutes integer, p_max_mfa_age_minutes integer)";
+      const profileChange = (direction) => {
+        const sql = fs.readFileSync(path.join(profilePath, direction + ".sql"), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), profile.sqlSha256[direction]);
+        return { statements: [sql] };
+      };
+      const forwardProfile = profileChange("forward"), inverseProfile = profileChange("rollback");
+      const dashboardIdentity = "app_rls.dashboard_snapshot_data(audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text)";
+      const scopeIdentities = [
+        "app_rls.authorize_dashboard_snapshot(audit_id text, requested_licensee_id text, route_surface text)",
+        "app_rls.dashboard_scope_fingerprint(requested_licensee_id text)",
+        `app_rls.dashboard_verified_scope(${scopeArgs})`,
+      ];
+      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "B03 support assurance"), true);
+      // The existing auth owner lacks schema CREATE. Exercise replacements only
+      // in this disposable initializer, without changing runtime or owner grants.
+      const applyTicket = (pkg, tail = "COMMIT;") => psql(databaseUrl(adminUrl, targetDatabase, adminUrl.username),
+        ["-q", "-c", "BEGIN;\n" + pkg.statements[0] + "\n" + tail], "disposable ticket transition");
+      const verifyGuard = () => verifyRestrictedWorkers(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "restricted worker"));
+      const secondaryCandidate = hashProductionRlsCatalogue(canonicalCatalogue);
+      applyTicket(priorSecondary);
+      const brandCandidate = await readRecoveryCatalogue();
+      assert.notDeepEqual(secondaryCandidate, brandCandidate);
+      assert.throws(() => applyTicket(nextSecondary, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyTicket(nextSecondary);
+        assert.deepEqual(await readRecoveryCatalogue(), secondaryCandidate);
+      }
+      applyTicket(priorSecondary);
+      assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
+      applyRecovery(priorBrand);
+      const canonicalCandidate = await readRecoveryCatalogue();
+      assert.notDeepEqual(brandCandidate, canonicalCandidate);
+      assert.throws(() => applyRecovery(nextBrand, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyRecovery(nextBrand);
+        assert.deepEqual(await readRecoveryCatalogue(), brandCandidate);
+      }
+      applyRecovery(priorBrand);
+      assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
+      applyTicket(inverseCanonical);
+      const overviewCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const overviewCandidate = hashProductionRlsCatalogue(overviewCatalogue);
+      assert.notDeepEqual(canonicalCandidate, overviewCandidate);
+      assert.throws(() => applyTicket(forwardCanonical, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        applyTicket(forwardCanonical);
+        assert.deepEqual(await readRecoveryCatalogue(), canonicalCandidate);
+      }
+      applyTicket(inverseCanonical);
+      assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
+      applyRecovery(priorOverview);
+      const pageCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const pageCandidate = hashProductionRlsCatalogue(pageCatalogue);
+      assert.notDeepEqual(overviewCandidate, pageCandidate);
+      assert.throws(() => applyRecovery(nextOverview, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextOverview);
+        assert.deepEqual(await readRecoveryCatalogue(), overviewCandidate);
+      }
+      applyRecovery(priorOverview);
+      assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
+      applyRecovery(priorPage);
+      const candidateCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const inventoryCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      assert.notDeepEqual(pageCandidate, inventoryCandidate);
+      assert.throws(() => applyRecovery(nextPage, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextPage);
+        assert.deepEqual(await readRecoveryCatalogue(), pageCandidate);
+      }
+      applyRecovery(priorPage);
+      assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
+      verifyGuard();
+      const applyInventory = (pkg, tail) => applyTicket({
+        statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;\n" + pkg.statements[0]],
+      }, tail);
+      applyInventory(inverseInventory);
+      const workerCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const workerCandidate = hashProductionRlsCatalogue(workerCatalogue);
+      assert.notDeepEqual(inventoryCandidate, workerCandidate);
+      assert.throws(() => applyInventory(forwardInventory, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyInventory(forwardInventory);
+        assert.deepEqual(await readRecoveryCatalogue(), inventoryCandidate);
+      }
+      applyInventory(inverseInventory);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      verifyGuard();
+      // Release rollback retains both security corrections. Rehearse reverting
+      // the independent scope change with the guards still active.
+      applyRecovery(priorScope);
+      verifySupportTickets(sql => scalar(databaseUrl(adminUrl, targetDatabase, adminUrl.username), sql, "rollback ticket guard"));
+      verifyGuard();
+      applyRecovery(nextScope);
+      assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      // Historical inverses below are disposable-only, never a release rollback.
+      applyTicket(inverseWorker);
+      const ticketCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const ticketCandidate = hashProductionRlsCatalogue(ticketCatalogue);
+      const workerIdentities = [
+        "app_rls.b03_claim_support_response_emails(p_attempted_at timestamp without time zone, p_batch_size integer)",
+        "app_rls.b03_complete_support_response_email(p_notification_id text, p_claim_token text, p_status text, p_error_code text, p_provider_message_id text)",
+        "app_rls.printing_worker_reconcile(p_operation text, p_request_id text, p_limit integer)",
+      ];
+      assert.throws(() => applyTicket(forwardWorker, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyTicket(forwardWorker);
+        assert.deepEqual(await readRecoveryCatalogue(), workerCandidate);
+      }
+      applyTicket(inverseWorker);
+      assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
+      applyTicket(priorTicket);
+      const scopeCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const scopeCandidate = hashProductionRlsCatalogue(scopeCatalogue);
+      const ticketIdentities = [
+        "app_rls.b03_add_support_ticket_message(p_ticket_id text, p_message text, p_is_internal boolean, p_created_at timestamp without time zone, p_request_id text)",
+        "app_rls.b03_get_support_ticket(p_ticket_id text, p_request_id text)",
+        "app_rls.b03_list_support_tickets(p_licensee_id text, p_status text, p_priority text, p_search text, p_limit integer, p_offset integer, p_request_id text)",
+        "app_rls.b03_update_support_ticket(p_ticket_id text, p_status text, p_assigned_to_user_id text, p_set_assignee boolean, p_changed_at timestamp without time zone, p_request_id text)",
+      ];
+      const withoutTicketBodies = catalogue => {
+        const isTicket = identity => ticketIdentities.includes(identity);
+        const rows = catalogue.securityRoutines.filter(row => isTicket(appOnlyRequirementIdentity("routines", row)));
+        assert.equal(rows.length, 4);
+        const metadata = rows.map(({ definition, body, ...rest }) => rest);
+        const { routines, ...rest } = hashProductionRlsCatalogue(catalogue);
+        return { ...rest, metadata, routines: routines.filter(row => !isTicket(row.identity)) };
+      };
+      assert.deepEqual(withoutTicketBodies(ticketCatalogue), withoutTicketBodies(scopeCatalogue));
+      assert.notDeepEqual(ticketCandidate.routines, scopeCandidate.routines);
+      assert.throws(() => applyTicket(nextTicket, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyTicket(nextTicket);
+        assert.deepEqual(await readRecoveryCatalogue(), ticketCandidate);
+      }
+      applyTicket(priorTicket);
+      assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
+      assert.equal(scalar(greenUrl, `SELECT NOT p.prosecdef AND p.proowner='mscqr_prd_rls_phase2_owner'::regrole
+        AND NOT has_function_privilege('mscqr_prd_rls_phase2_app',p.oid,'EXECUTE')
+        AND has_function_privilege('mscqr_prd_rls_phase2_auth_owner',p.oid,'EXECUTE')
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='app_rls' AND p.proname='dashboard_verified_scope' AND p.pronargs=1`, "private scope helper"), "t");
+      applyRecovery(priorScope);
+      const dashboardCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const dashboardCandidate = hashProductionRlsCatalogue(dashboardCatalogue);
+      const unchangedScope = objects => ({ ...objects, routines: objects.routines.filter(row => !scopeIdentities.includes(row.identity)) });
+      assert.deepEqual(unchangedScope(scopeCandidate), unchangedScope(dashboardCandidate));
+      assert.throws(() => applyRecovery(nextScope, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), dashboardCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextScope);
+        assert.deepEqual(await readRecoveryCatalogue(), scopeCandidate);
+      }
+      applyRecovery(priorScope);
+      assert.deepEqual(await readRecoveryCatalogue(), dashboardCandidate);
+      applyRecovery(priorDashboard);
+      const profileCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const profileCandidate = hashProductionRlsCatalogue(profileCatalogue);
+      const withoutDashboardBody = catalogue => {
+        const rows = catalogue.securityRoutines.filter(row => appOnlyRequirementIdentity("routines", row) === dashboardIdentity);
+        assert.equal(rows.length, 1);
+        const [{ definition, body, ...metadata }] = rows;
+        const { routines, ...rest } = hashProductionRlsCatalogue(catalogue);
+        return { ...rest, metadata, routines: routines.filter(row => row.identity !== dashboardIdentity) };
+      };
+      assert.deepEqual(withoutDashboardBody(dashboardCatalogue), withoutDashboardBody(profileCatalogue));
+      assert.notDeepEqual(dashboardCandidate.routines, profileCandidate.routines);
+      assert.throws(() => applyRecovery(nextDashboard, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), profileCandidate);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(nextDashboard);
+        assert.deepEqual(await readRecoveryCatalogue(), dashboardCandidate);
+      }
+      applyRecovery(priorDashboard);
+      assert.deepEqual(await readRecoveryCatalogue(), profileCandidate);
+      applyRecovery(inverseProfile);
+      const membershipCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const membership = hashProductionRlsCatalogue(membershipCatalogue);
+      const unchanged = (objects) => ({ ...objects, routines: objects.routines.filter(row => row.identity !== profileIdentity) });
+      assert.deepEqual(unchanged(profileCandidate), unchanged(membership));
+      const profileMetadata = (catalogue) => {
+        const rows = catalogue.securityRoutines.filter(row => appOnlyRequirementIdentity("routines", row) === profileIdentity);
+        assert.equal(rows.length, 1);
+        const [{ definition, body, ...metadata }] = rows;
+        return metadata;
+      };
+      assert.deepEqual(profileMetadata(profileCatalogue), profileMetadata(membershipCatalogue));
+      assert.notDeepEqual(profileCandidate.routines, membership.routines);
+      assert.throws(() => applyRecovery(forwardProfile, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), membership);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        applyRecovery(forwardProfile);
+        assert.deepEqual(await readRecoveryCatalogue(), profileCandidate);
+      }
+      applyRecovery(inverseProfile);
+      assert.deepEqual(await readRecoveryCatalogue(), membership);
+      assert.equal(readManifest.routines["app_rls.operational_manufacturer_memberships()"].before, null);
+      const readIdentities = [
+        "app_rls.operational_manufacturer_memberships()",
+        "app_rls.batch_operational_batch_allowed(candidate_batch_id text, focus_batch_id text)",
+        "app_rls.batch_operational_rows(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, page_limit integer, page_offset integer)",
+        "app_rls.batch_operational_total(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text)",
+        "app_rls.batch_reservable_qr_summaries(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, batch_ids text[])",
+        "app_rls.batch_scope_fingerprint(requested_licensee_id text, route_surface text, focus_batch_id text)",
+        "app_rls.dashboard_scope_fingerprint(requested_licensee_id text)",
+        "app_rls.dashboard_snapshot_data(audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text)",
+      ];
+      assert.deepEqual(Object.keys(readManifest.routines), readIdentities);
+      const readChange = (direction) => {
+        const sql = fs.readFileSync(path.join(readReviewPath, `${direction}.sql`), "utf8");
+        assert.equal(crypto.createHash("sha256").update(sql).digest("hex"), readManifest.sqlSha256[direction]);
+        return { statements: ["SET LOCAL ROLE mscqr_prd_rls_phase2_owner;", sql, "RESET ROLE;"] };
+      };
+      const readForward = readChange("forward"), readRollback = readChange("rollback");
+      const readCandidate = membership;
+      assert.equal(scalar(greenUrl, `SELECT NOT p.prosecdef AND p.proowner='mscqr_prd_rls_phase2_owner'::regrole
+            AND NOT has_function_privilege('mscqr_prd_rls_phase2_app',p.oid,'EXECUTE')
+            AND has_function_privilege('mscqr_prd_rls_phase2_auth_owner',p.oid,'EXECUTE')
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='app_rls' AND p.proname='operational_manufacturer_memberships' AND p.pronargs=0`, "private membership projection"), "t");
+      applyRecovery(readRollback);
+      const readPredecessorCatalogue = await collectAppOnlyDatabaseCatalogue(verifier);
+      const readPredecessor = hashProductionRlsCatalogue(readPredecessorCatalogue);
+      for (const collection of ["tables", "policies", "schemas", "roles"]) {
+        assert.deepEqual(readCandidate[collection], readPredecessor[collection]);
+      }
+      assert.deepEqual(readCandidate.routines.filter(({ identity }) => !readIdentities.includes(identity)),
+        readPredecessor.routines.filter(({ identity }) => !readIdentities.includes(identity)));
+      const readMetadata = (catalogue, direction) => readIdentities.map((identity) => {
+        const rows = catalogue.securityRoutines.filter(row => appOnlyRequirementIdentity("routines", row) === identity);
+        if (identity === "app_rls.operational_manufacturer_memberships()" && direction === "before") {
+          assert.equal(rows.length, 0);
+          return null;
+        }
+        assert.equal(rows.length, 1);
+        const [{ definition, body, ...metadata }] = rows;
+        assert.equal(crypto.createHash("sha256").update(definition).digest("hex"), readManifest.routines[identity][direction]);
+        if (identity === "app_rls.operational_manufacturer_memberships()") {
+          return null;
+        }
+        return metadata;
+      });
+      assert.deepEqual(readMetadata(membershipCatalogue, "after"), readMetadata(readPredecessorCatalogue, "before"));
+      assert.throws(() => applyRecovery(readForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
+      assert.deepEqual(await readRecoveryCatalogue(), readPredecessor);
+      applyRecovery(readForward);
+      assert.deepEqual(await readRecoveryCatalogue(), readCandidate);
+      applyRecovery(readForward);
+      assert.deepEqual(await readRecoveryCatalogue(), readCandidate);
+      applyRecovery(readRollback);
+      assert.deepEqual(await readRecoveryCatalogue(), readPredecessor);
+      t.diagnostic(JSON.stringify({ operationalReadDelta: { routines: readIdentities,
+        before: recoveryFingerprint(readPredecessor), after: recoveryFingerprint(readCandidate),
+        forward: true, inverse: true, repeatedForward: true, injectedRollback: true,
+      } }));
       // Prove the stopped-upgrade delta separately before reconstructing the
       // frozen printing catalogue transitions below.
       const bindingName = "printing_upgrade_device_binding";
@@ -383,7 +820,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       const batchForward = batchChange("forward"), batchRollback = batchChange("rollback");
       assert.deepEqual(batchForward.manifest.before, batchRollback.manifest.after);
       assert.deepEqual(batchForward.manifest.after, batchRollback.manifest.before);
-      const batchCandidate = hashProductionRlsCatalogue(candidateCatalogue);
+      const batchCandidate = readPredecessor;
       applyRecovery(batchRollback);
       const batchPredecessorCatalogue = await collectCatalogueRows(verifier);
       const preserveCandidate = hashProductionRlsCatalogue(batchPredecessorCatalogue);
@@ -401,7 +838,7 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         assert.equal(crypto.createHash("sha256").update(definition).digest("hex"), expectedDefinitionSha256);
         return metadata;
       };
-      assert.deepEqual(batchRoutine(candidateCatalogue, batchForward.manifest.after.functionDefinitionSha256),
+      assert.deepEqual(batchRoutine(readPredecessorCatalogue, batchForward.manifest.after.functionDefinitionSha256),
         batchRoutine(batchPredecessorCatalogue, batchForward.manifest.before.functionDefinitionSha256));
       assert.notDeepEqual(batchCandidate.routines.find(isBatchRoutine), preserveCandidate.routines.find(isBatchRoutine));
       assert.throws(() => applyRecovery(batchForward, "SELECT 1 / 0; COMMIT;"), /division by zero/);
@@ -534,10 +971,56 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
       assert.deepEqual(Object.fromEntries(Object.entries(requirements.objects).map(([key, rows]) =>
         [key, canonicalSha256(rows)])), combinedForward.manifest.after, "Canonical database must match the certified successor");
       const candidateRequirements = createAppOnlyRequirements({ ...context, catalogue: candidateCatalogue, packageChecksums });
-      const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, candidateRequirements);
+      const canonicalRequirements = createAppOnlyRequirements({ ...context, catalogue: canonicalCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(overviewCatalogue, canonicalRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      const overviewRequirements = createAppOnlyRequirements({ ...context, catalogue: overviewCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(pageCatalogue, overviewRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      const pageRequirements = createAppOnlyRequirements({ ...context, catalogue: pageCatalogue, packageChecksums });
+      assert.equal(compareAppOnlyRequirements(candidateCatalogue, pageRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(inventoryCandidate, pageRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [
+          "app_rls.batch_operational_rows(audit_id text, requested_licensee_id text, route_surface text, focus_batch_id text, expected_scope_fingerprint text, page_limit integer, page_offset integer)",
+        ],
+      });
+      const inventoryIdentities = [
+        "QRCode.printing_lifecycle_qrcode_select", "QRCode.printing_run_projection_qrcode_select",
+        "QRCode.qr_system_qrcode_select", "QRCode.tenant_directory_qrcode_select",
+      ];
+      assert.equal(compareAppOnlyRequirements(workerCatalogue, candidateRequirements).RLS_POLICIES, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(workerCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: inventoryIdentities,
+      });
+      assert.equal(compareAppOnlyRequirements(ticketCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(ticketCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities],
+      });
+      assert.deepEqual(classifyProductionRlsCatalogue(scopeCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities].sort(),
+      });
+      assert.equal(compareAppOnlyRequirements(scopeCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.equal(compareAppOnlyRequirements(dashboardCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(dashboardCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities].sort(),
+      });
+      assert.equal(compareAppOnlyRequirements(profileCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(profileCandidate, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity].sort(),
+      });
+      assert.equal(compareAppOnlyRequirements(membershipCatalogue, candidateRequirements).RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.deepEqual(classifyProductionRlsCatalogue(membership, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, dashboardIdentity, profileIdentity].sort(),
+      });
+      const readPredecessorCompatibility = compareAppOnlyRequirements(readPredecessorCatalogue, candidateRequirements);
+      assert.equal(readPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
+      assert.equal(readPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
+      assert.deepEqual(classifyProductionRlsCatalogue(readPredecessor, candidateRequirements), {
+        classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [...new Set([...inventoryIdentities, ...workerIdentities, ...ticketIdentities, ...scopeIdentities, ...readIdentities, profileIdentity])].sort(),
+      });
+      const batchRequirements = createAppOnlyRequirements({ ...context, catalogue: readPredecessorCatalogue, packageChecksums });
+      const batchPredecessorCompatibility = compareAppOnlyRequirements(batchPredecessorCatalogue, batchRequirements);
       assert.equal(batchPredecessorCompatibility.RLS_FUNCTIONS, "INCOMPATIBLE");
       assert.equal(batchPredecessorCompatibility.GENERATED_RLS_CONTRACT, "UNPROVEN");
-      assert.deepEqual(classifyProductionRlsCatalogue(preserveCandidate, candidateRequirements), {
+      assert.deepEqual(classifyProductionRlsCatalogue(preserveCandidate, batchRequirements), {
         classification: RLS_PROBE_CLASSIFICATIONS.UNEXPECTED, deltaObjects: [batchIdentity],
       });
       securityRebaselineCanonical = createSecurityRebaselineInventory({ kind: "CANONICAL", protectedMainSha: sourceSha, candidateSourceSha: context.candidateSourceSha,
@@ -1597,7 +2080,16 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         psql(greenUrl, ["-q", "-c", `BEGIN;SET LOCAL ROLE mscqr_prd_rls_phase2_owner;
           ALTER POLICY b01_refreshtoken_select ON public."RefreshToken" USING (${refreshSelectUsing});RESET ROLE;COMMIT;`], "restore successor predicate drift");
       }
-      const currentB01Functions = fs.readFileSync(path.join(root, "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql"), "utf8");
+      let currentB01Functions = fs.readFileSync(path.join(root, "backend/src/rls-waves/session-b/b01/b01RefreshRotationFunctions.sql"), "utf8");
+      // Restore the historical catalogue used by the predecessor requirements.
+      assert(currentB01Functions.includes(nextSecondary.statements[0].trimEnd()));
+      currentB01Functions = currentB01Functions.replace(nextSecondary.statements[0].trimEnd(), () => priorSecondary.statements[0].trimEnd());
+      // At this point the rehearsal has already unwound the Manufacturer successor.
+      for (const [index, definition] of definitions(forwardCanonical).entries()) {
+        if (currentB01Functions.includes(definition)) {
+          currentB01Functions = currentB01Functions.replace(definition, () => definitions(inverseCanonical)[index]);
+        }
+      }
       psql(greenUrl, ["-q", "-c", `BEGIN;
         SET LOCAL ROLE mscqr_prd_rls_phase2_auth_owner;
         ${currentB01Functions}
@@ -1908,17 +2400,20 @@ test("approved production package executes on disposable PostgreSQL 18 and rollb
         pkg: combinedPackage, cli: path.join(root, "backend/node_modules/prisma/build/index.js") });
       assert.equal(await administratorClient.$transaction(tx => combinedC02Runtime.migrationState(tx, combinedPackage)), true);
       assert.deepEqual(await combinedC02Runtime.verifyCommittedCatalogue({ client: administratorClient, pkg: combinedPackage }), combinedPackage.successorCatalogue);
-      // The fixed historical installer runs against its reviewed grant and policy source.
-      const grantFile = path.join(sqlRoot, "21-runtime-grants.sql");
-      const reviewedB03Grants = run("git", ["show", `${reviewedB03}:scripts/rls/sql/generated/21-runtime-grants.sql`]);
+      // Bind functions, grants and policies to the same frozen revision.
+      // Keep the fixture inside this checkout for the installer's git-show proof.
+      const historicalRoot = fs.mkdtempSync(path.join(root, ".b03-history-"));
       let packageB03;
       try {
-        fs.writeFileSync(grantFile, reviewedB03Grants);
-        fs.writeFileSync(policyFile, reviewedB03Policies);
-        packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor });
+        const directory = "scripts/rls/sql/generated";
+        fs.mkdirSync(path.join(historicalRoot, directory), { recursive: true });
+        for (const name of ["20-context-helpers.sql", "21-runtime-grants.sql", "30-policies.sql"]) {
+          const source = run("git", ["show", reviewedB03 + ":" + directory + "/" + name]);
+          fs.writeFileSync(path.join(historicalRoot, directory, name), source);
+        }
+        packageB03 = buildB03DeltaPackage({ predecessor: oldRequirements, successor: c02Successor, repositoryRoot: historicalRoot });
       } finally {
-        fs.writeFileSync(grantFile, currentGrants);
-        fs.writeFileSync(policyFile, currentPolicySource);
+        fs.rmSync(historicalRoot, { recursive: true, force: true });
       }
       assert.equal(packageB03.mutations.length, 44);
       for (const stage of ["after-temporary-grant", "after-1", "after-22", "after-44"]) {

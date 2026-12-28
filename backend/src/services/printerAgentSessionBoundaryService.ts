@@ -617,9 +617,10 @@ export const handleTrustedSessionProgressMessage = async (
     chunk.terminal = "FAIL";
   }
   if (terminal) {
-    await bumpCacheNamespaceVersion("print-jobs").catch(() => {
+    const bumps = await Promise.allSettled([bumpCacheNamespaceVersion("print-jobs"), bumpCacheNamespaceVersion("dashboard-snapshot")]);
+    if (bumps.some(result => result.status === "rejected")) {
       logger.warn("Print-receipt cache invalidation failed", { printJobId: chunk.jobId, operation: terminal });
-    });
+    }
   }
   // Retain only a bounded receipt window; evicted identities fail closed.
   const completed = [...state.chunks].filter(([, receipt]) => receipt.terminal);

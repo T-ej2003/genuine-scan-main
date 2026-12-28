@@ -166,3 +166,82 @@ test('QR rollback names the exact IP-attributed audit function signatures', () =
     assert(sql.includes(`DROP FUNCTION IF EXISTS app_rls.${signature};`));
   }
 });
+
+test('audit replay only reaches subscriptions opened since the original delivery', () => {
+  const first = [], second = [];
+  const receive = () => subscriber({ origin: 'other-instance', log: { id: 'replayed' } });
+  const stopRejected = onAuditLog(async () => { throw new Error("aborted"); });
+  const stopBroken = onAuditLog(() => { throw new Error("closed stream"); });
+  const stopFirst = onAuditLog(log => first.push(log.id));
+  receive();
+  const stopSecond = onAuditLog(log => second.push(log.id));
+  try {
+    receive();
+    receive();
+    assert.deepEqual(first, ['replayed']);
+    assert.deepEqual(second, ['replayed']);
+  } finally {
+    stopRejected();
+    stopBroken();
+    stopFirst();
+    stopSecond();
+  }
+  receive();
+  assert.equal(first.length + second.length, 2);
+});
+
+test('out-of-order audit IDs expire independently and unsubscribe clears replay state', (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const seen = [];
+  const listen = () => onAuditLog(log => seen.push(log.id));
+  const send = id => subscriber({ origin: 'other-instance', log: { id } });
+  const stop = listen();
+  try {
+    send('newer');
+    now++;
+    send('older');
+    now = 48 * 60 * 60 * 1000;
+    send('older');
+    send('newer');
+    assert.deepEqual(seen, ['newer', 'older', 'newer']);
+  } finally { stop(); }
+  const reconnect = listen();
+  try {
+    send('older');
+    assert.equal(seen.length, 4);
+  } finally { reconnect(); }
+});
+
+test('invalid Redis audit IDs cannot occupy replay slots or reach listeners', () => {
+  const seen = [];
+  const stop = onAuditLog(log => seen.push(log.id));
+  try {
+    for (const log of [null, {}, { id: 1 }, { id: ' ' }]) subscriber({ origin: 'other-instance', log });
+    const id = crypto.randomUUID();
+    subscriber({ origin: 'other-instance', log: { id } });
+    subscriber({ origin: 'other-instance', log: { id } });
+    assert.deepEqual(seen, [id]);
+  } finally { stop(); }
+});
+
+test('tenant routing preserves unfiltered consumers, late replay and disconnect ownership', () => {
+  const seen = [];
+  const listen = (label, tenant) => onAuditLog(log => seen.push([label, log.id]), tenant);
+  const send = (id, licenseeId) => subscriber({ origin: 'other-instance', log: { id, licenseeId } });
+  const all = listen('all'), a = listen('a', 't1'), b = listen('b', 't2');
+  try {
+    send('r1', ' T1 ');
+    send('r2', null);
+    send('r3', 't2');
+    a();
+    const next = listen('next', 't1');
+    try {
+      a();
+      send('r1', 't1');
+      send('r1', 't1');
+      assert.deepEqual(seen.filter(([k]) => k === 'all').map(([, id]) => id), ['r1', 'r2', 'r3']);
+      assert.deepEqual(seen.filter(([k]) => k !== 'all'), [['a', 'r1'], ['b', 'r3'], ['next', 'r1']]);
+    } finally { next(); }
+  } finally { all(); a(); b(); }
+});

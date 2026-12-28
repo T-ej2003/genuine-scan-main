@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "./manufacturerScopeService";
 import { Prisma, TraceEventType, UserRole } from "@prisma/client";
 import prisma from "../config/database";
 import { CanonicalDbContext, CanonicalTransactionClient } from "../lib/canonicalDbContext";
@@ -9,7 +10,6 @@ import { redactAuditDetails } from "./auditExportRedactionService";
 const backfillState = new Map<string, number>();
 const BACKFILL_COOLDOWN_MS = 5 * 60_000;
 const platformRoles = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.PLATFORM_SUPER_ADMIN]);
-const manufacturerRoles = new Set<UserRole>([UserRole.MANUFACTURER, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER]);
 
 export class TraceTimelineAccessError extends Error {
   constructor(message: string, readonly statusCode = 403) {
@@ -41,7 +41,7 @@ export const buildTraceTimelineBoundary = (
   const requestedLicenseeId = String(query.licenseeId || "").trim();
   const requestedManufacturerId = String(query.manufacturerId || "").trim();
   const isPlatform = platformRoles.has(user?.role);
-  const isManufacturer = manufacturerRoles.has(user?.role);
+  const isManufacturer = isManufacturerRole(user?.role);
   if (!userId || !normalizedRequestId || user?.sessionStage !== "ACTIVE") {
     throw new TraceTimelineAccessError("Authenticated actor context is required", 401);
   }

@@ -1,3 +1,4 @@
+import { browserCredential } from "../../middleware/sessionRateLimit";
 import { Router, type Request, type RequestHandler } from "express";
 
 import { authenticate, authenticateSSE, requireRecentSensitiveAuth } from "../../middleware/auth";
@@ -43,7 +44,7 @@ const dashboardReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "realtime.dashboard-read:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "realtime.dashboard-read:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("realtime.dashboard-read:pre-auth", "Too many dashboard refreshes. Please wait before retrying."),
 });
 
@@ -62,7 +63,7 @@ const dashboardStreamPreAuthRouteLimiter: RequestHandler = createSharedRateLimit
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "realtime.dashboard-stream:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "realtime.dashboard-stream:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("realtime.dashboard-stream:pre-auth", "Too many dashboard event stream requests. Please wait before retrying."),
 });
 
@@ -82,7 +83,7 @@ const notificationReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "realtime.notifications-read:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "realtime.notifications-read:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("realtime.notifications-read:pre-auth", "Too many notification reads. Please wait before retrying."),
 });
 
@@ -121,7 +122,7 @@ const printerAgentReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "printer-agent.status:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "printer-agent.status:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("printer-agent.status:pre-auth", "Too many printer status requests. Please wait before retrying."),
 });
 
@@ -140,7 +141,7 @@ const printerAgentStreamPreAuthRouteLimiter: RequestHandler = createSharedRateLi
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "printer-agent.events:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+    buildPublicActorRateLimitKey(req, "printer-agent.events:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("printer-agent.events:pre-auth", "Too many printer event stream requests. Please wait before retrying."),
 });
 
@@ -274,71 +275,71 @@ export const createRealtimeReadRoutes = () => {
 
   router.get(
     "/dashboard/stats",
+    dashboardReadIpLimiter,
     dashboardReadPreAuthRouteLimiter,
     authenticate,
     enforceTenantIsolation,
     dashboardReadRouteLimiter,
-    dashboardReadIpLimiter,
     dashboardReadActorLimiter,
     getDashboardStats
   );
   router.get(
     "/dashboard/attention-queue",
+    dashboardReadIpLimiter,
     dashboardReadPreAuthRouteLimiter,
     authenticate,
     enforceTenantIsolation,
     dashboardReadRouteLimiter,
-    dashboardReadIpLimiter,
     dashboardReadActorLimiter,
     getDashboardAttentionQueue
   );
   router.get(
     "/events/dashboard",
+    dashboardStreamIpLimiter,
     dashboardStreamPreAuthRouteLimiter,
     authenticateSSE,
     enforceTenantIsolation,
     dashboardStreamRouteLimiter,
-    dashboardStreamIpLimiter,
     dashboardStreamActorLimiter,
     dashboardEvents
   );
   router.get(
     "/events/notifications",
+    notificationReadIpLimiter,
     notificationReadPreAuthRouteLimiter,
     authenticateSSE,
     notificationReadRouteLimiter,
-    notificationReadIpLimiter,
     notificationReadActorLimiter,
     notificationEvents
   );
   router.get(
     "/notifications",
+    notificationReadIpLimiter,
     notificationReadPreAuthRouteLimiter,
     authenticate,
     notificationReadRouteLimiter,
-    notificationReadIpLimiter,
     notificationReadActorLimiter,
     listNotifications
   );
   router.get(
     "/manufacturer/printer-agent/status",
+    printerAgentReadIpLimiter,
     printerAgentReadPreAuthRouteLimiter,
     authenticate,
     requireManufacturer,
     enforceTenantIsolation,
     printerAgentReadRouteLimiter,
-    printerAgentReadIpLimiter,
     printerAgentReadActorLimiter,
     getPrinterConnectionStatus
   );
   router.get(
     "/manufacturer/printer-agent/events",
+    printerAgentStreamIpLimiter,
     printerAgentStreamPreAuthRouteLimiter,
     authenticateSSE,
     requireManufacturer,
     enforceTenantIsolation,
     printerAgentStreamRouteLimiter,
-    printerAgentStreamIpLimiter,
     printerAgentStreamActorLimiter,
     printerConnectionEvents
   );
@@ -392,6 +393,7 @@ export {
   notificationReadRouteLimiter,
   notificationMutationRouteLimiter,
   printerAgentReadRouteLimiter,
+  printerAgentReadPreAuthRouteLimiter,
   printerAgentStreamRouteLimiter,
   printerAgentHeartbeatRouteLimiter,
 };

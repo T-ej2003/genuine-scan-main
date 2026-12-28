@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { aggregateBatchPrintAccounting, buildStableBatchOverviewRows, type BatchWorkspaceRow } from "@/lib/batch-workspace";
+import { buildLicenseeOverviewRows, aggregateBatchPrintAccounting, buildStableBatchOverviewRows, type BatchWorkspaceRow } from "@/lib/batch-workspace";
 
 describe("buildStableBatchOverviewRows", () => {
   it("reconciles a source across batch pages when given the complete allocation-map rows", () => {
@@ -156,4 +156,28 @@ describe("manufacturer workspace print accounting", () => {
       totalAllocated: 12, awaitingRecovery: 1, needsReconciliation: 1, complete: false,
     });
   });
+});
+
+it("groups Licensee assignments without inferring printing outcomes from quantities", () => {
+  const source: BatchWorkspaceRow = { id: "root", name: "Stock", licenseeId: "tenant", manufacturerId: null,
+    batchKind: "RECEIVED_PARENT", totalCodes: 20, unassignedRemainingCodes: 20,
+    printedAt: null, createdAt: "2026-01-01", startCode: "21", endCode: "40" };
+  const child: BatchWorkspaceRow = { ...source, id: "child", parentBatchId: source.id, manufacturerId: "factory",
+    batchKind: "MANUFACTURER_CHILD", manufacturer: { id: "factory", name: "Factory", email: "factory@example.invalid" },
+    startCode: "01", endCode: "10", totalCodes: 10, unassignedRemainingCodes: undefined };
+  const second = { ...child, id: "second", startCode: "11", endCode: "20" };
+  for (const page of [[], [source], [child, second], [source, child, second],
+    [{ ...source, totalCodes: 0, unassignedRemainingCodes: 0 }, child, second]]) {
+    const overview = buildLicenseeOverviewRows(page);
+    const detail = buildStableBatchOverviewRows(page.map(row => ({ ...row, printableCodes: 3, printedCodes: 5, redeemedCodes: 2 })));
+    expect(overview).toHaveLength(detail.length);
+    for (const [index, group] of overview.entries()) {
+      expect(detail[index]).toMatchObject(group);
+      expect(group).not.toHaveProperty("pendingPrintableCodes");
+      for (const allocation of [...group.allocations, ...group.manufacturerSummary]) {
+        expect(allocation).not.toHaveProperty("printableCodes");
+        expect(allocation).not.toHaveProperty("printedCodes");
+      }
+    }
+  }
 });

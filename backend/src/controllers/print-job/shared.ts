@@ -167,44 +167,28 @@ export const generatePrintJobNumber = () =>
   `PJ-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${randomBytes(4).toString("hex").toUpperCase()}`;
 
 export const notifySystemPrintEvent = async (params: {
+  databaseBoundary: B03AuthenticatedFunctionBoundary;
   licenseeId?: string | null;
   orgId?: string | null;
   type: string;
   title: string;
   body: string;
   data?: any;
-  channels?: NotificationChannel[];
-  databaseBoundary: B03AuthenticatedFunctionBoundary;
 }) => {
-  const channels = params.channels && params.channels.length > 0 ? params.channels : [NotificationChannel.WEB];
-
-  await Promise.allSettled([
-    createRoleNotifications({
-      databaseBoundary: params.databaseBoundary,
-      audience: NotificationAudience.SUPER_ADMIN,
-      type: params.type,
-      title: params.title,
-      body: params.body,
-      licenseeId: params.licenseeId || null,
-      orgId: params.orgId || null,
-      data: params.data || null,
-      channels,
-    }),
-    Promise.resolve([] as any[]),
-    params.orgId
-      ? createRoleNotifications({
-          databaseBoundary: params.databaseBoundary,
-          audience: NotificationAudience.MANUFACTURER,
-          licenseeId: params.licenseeId || null,
-          orgId: params.orgId,
-          type: params.type,
-          title: params.title,
-          body: params.body,
-          data: params.data || null,
-          channels: [NotificationChannel.WEB],
-        })
-      : Promise.resolve([] as any[]),
-  ]);
+  // Manufacturer-created jobs cannot request privileged B03 audiences.
+  // Never drop the organization restriction for this post-commit notice.
+  if (!params.orgId || !params.licenseeId) return;
+  await createRoleNotifications({
+    databaseBoundary: params.databaseBoundary,
+    audience: NotificationAudience.MANUFACTURER,
+    licenseeId: params.licenseeId,
+    orgId: params.orgId,
+    type: params.type,
+    title: params.title,
+    body: params.body,
+    data: params.data || null,
+    channels: [NotificationChannel.WEB],
+  });
 };
 
 export const handleIdempotencyError = (error: unknown, res: Response) => {

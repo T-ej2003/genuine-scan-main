@@ -500,7 +500,7 @@ export function LicenseeDialogs({
                     <SelectValue placeholder="Select role" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="MANUFACTURER">Manufacturer user</SelectItem>
+                    <SelectItem value="MANUFACTURER_ADMIN">Manufacturer user</SelectItem>
                     <SelectItem value="LICENSEE_ADMIN">Brand Admin</SelectItem>
                   </SelectContent>
                 </Select>

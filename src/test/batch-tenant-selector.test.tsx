@@ -76,7 +76,7 @@ it("keeps no-scope state when a previous brand request rejects and preserves lic
   unmount();
 
   const licenseeAdmin = renderHook(() => useBatchOperationsController({ ...base, role: "licensee_admin", userLicenseeId: "tenant-own" }), { wrapper });
-  await waitFor(() => expect(apiClient.getBatches).toHaveBeenCalledWith({ licenseeId: "tenant-own", limit: 100, offset: 0 }));
+  await waitFor(() => expect(apiClient.getBatches).toHaveBeenCalledWith({ licenseeId: "tenant-own", limit: 100, offset: 0, overview: true }));
   await waitFor(() => expect(licenseeAdmin.result.current.loading).toBe(false));
 });
 

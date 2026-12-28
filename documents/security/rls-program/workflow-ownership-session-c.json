@@ -36,6 +36,7 @@
     "workflow-internal-backend-src-rls-waves-session-c-c01-qr-system-repository-ts-read-codes",
     "workflow-internal-backend-src-rls-waves-session-c-c01-qr-system-repository-ts-read-inventory-projection",
     "workflow-internal-backend-src-rls-waves-session-c-c01-qr-system-repository-ts-read-stats",
+    "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session",
     "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle",
     "workflow-internal-backend-src-rls-waves-session-c-c03-c03-approval-repository-ts-approve-sensitive-approval-in-transaction",
     "workflow-internal-backend-src-rls-waves-session-c-c03-c03-approval-repository-ts-create-sensitive-approval-in-transaction",
@@ -111,6 +112,7 @@
         "workflow-http-backend-src-controllers-trace-policy-controller-ts-acknowledge-policy-alert-controller",
         "workflow-http-backend-src-controllers-trace-policy-controller-ts-get-policy-alerts-controller",
         "workflow-http-backend-src-controllers-trace-policy-controller-ts-update-policy-config-controller",
+        "workflow-internal-backend-src-rls-waves-session-c-c02-printing-connector-session-repository-ts-mutate-printing-connector-session",
         "workflow-internal-backend-src-rls-waves-session-c-c02-printing-lifecycle-repository-ts-reconcile-printing-lifecycle",
         "workflow-internal-backend-src-services-audit-service-ts-create-audit-log",
         "workflow-internal-backend-src-services-audit-service-ts-get-audit-logs",
@@ -189,6 +191,7 @@
     "backend/src/rls-waves/session-c/c01/administrationRepository.ts",
     "backend/src/rls-waves/session-c/c01/qrSystemRepository.ts",
     "backend/src/rls-waves/session-c/c02/auditTraceRepository.ts",
+    "backend/src/rls-waves/session-c/c02/printingConnectorSessionRepository.ts",
     "backend/src/rls-waves/session-c/c02/printingLifecycleRepository.ts",
     "backend/src/rls-waves/session-c/c03/c03ActorBoundary.ts",
     "backend/src/rls-waves/session-c/c03/c03ApprovalRepository.ts",
@@ -205,7 +208,6 @@
     "backend/src/services/forensicChainService.ts",
     "backend/src/services/fraudReportQueryService.ts",
     "backend/src/services/governanceService.ts",
-    "backend/src/services/ir/incidentActionsService.ts",
     "backend/src/services/ir/policyRuleEngineService.ts",
     "backend/src/services/manufacturerScopeService.ts",
     "backend/src/services/policyEngineService.ts",
@@ -245,13 +247,17 @@
     "backend/src/controllers/licenseeController.ts",
     "backend/src/lib/canonicalDbContext.ts",
     "backend/src/middleware/auth.ts",
-    "backend/src/routes/index.ts"
+    "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+    "backend/src/routes/index.ts",
+    "backend/src/services/scanLogReportingService.ts"
   ],
   "prohibitedSharedFiles": [
     "backend/src/controllers/licenseeController.ts",
     "backend/src/lib/canonicalDbContext.ts",
     "backend/src/middleware/auth.ts",
-    "backend/src/routes/index.ts"
+    "backend/src/rls-waves/session-b/b03/repositoryFunctions.ts",
+    "backend/src/routes/index.ts",
+    "backend/src/services/scanLogReportingService.ts"
   ],
   "forbiddenGlobalPathRules": [
     "documents/security/rls-program/*.json except the exact Session B and Session C wave-local result manifests",
@@ -269,7 +275,7 @@
   ],
   "waveLocalResultManifest": "documents/security/rls-program/waves/session-c-admin-governance-operator-result.json",
   "requiredBaseAncestor": "33cbe7ff019efefad242f654f0aa96c44c5b963c",
-  "workflowCount": 73,
+  "workflowCount": 74,
   "workflowFamilyCount": 4,
   "productionFileCount": 30,
   "existingTestFileCount": 21

@@ -252,6 +252,15 @@ describe("DashboardLayout printer connection dialog", () => {
 
   afterEach(() => setRequestCoordinatorScope(null));
 
+  it("loads the attention queue only when workspace activity is opened", async () => {
+    localStorageState.set(onboardingKey, "dismissed");
+    renderLayout(<MemoryRouter><DashboardLayout>Dashboard content</DashboardLayout></MemoryRouter>);
+    const activity = await screen.findByRole("button", { name: "Open workspace activity" });
+    expect(apiClient.getOperationalAttentionQueue).not.toHaveBeenCalled();
+    fireEvent.click(activity);
+    await waitFor(() => expect(apiClient.getOperationalAttentionQueue).toHaveBeenCalledTimes(1));
+  });
+
   it("directs the operator to printer setup when the previous diagnostic blocks printing", async () => {
     localStorageState.set(onboardingKey, "dismissed");
     vi.mocked(apiClient.getPrinterConnectionStatus).mockResolvedValue({

@@ -25,16 +25,16 @@ const licenseeFlow = fs.readFileSync(
 );
 const { normalizeInviteRole } = require("../dist/services/auth/inviteService");
 
-assert.equal(normalizeInviteRole("MANUFACTURER"), UserRole.MANUFACTURER_ADMIN);
+assert.throws(() => normalizeInviteRole("MANUFACTURER"), /Unsupported role/);
 assert.equal(normalizeInviteRole("MANUFACTURER_ADMIN"), UserRole.MANUFACTURER_ADMIN);
 assert.throws(() => normalizeInviteRole("MANUFACTURER_USER"), /Unsupported role/);
 assert.throws(() => normalizeInviteRole("ORG_ADMIN"), /Unsupported role/);
 assert.match(serviceSource, /const role = normalizeInviteRole\(input\.role\)/);
 assert.match(serviceSource, /requestedRole: role/);
-assert.match(directorySource, /rawRoleFilter === "MANUFACTURER"\s*\?\s*UserRole\.MANUFACTURER_ADMIN/);
+assert.match(directorySource, /isRetiredManufacturerRole\(rawRoleFilter\)/);
 assert.doesNotMatch(directorySql, /role_filter NOT IN \([^)]*'MANUFACTURER'/);
-assert.match(manufacturerHooks, /getUsers\(\{ licenseeId: scope, role: "MANUFACTURER" \}\)/);
-assert.match(manufacturerHooks, /inviteUser\(\{[\s\S]*?role: "MANUFACTURER"/);
-assert.match(licenseeFlow, /inviteUser\(\{[\s\S]*?role: "MANUFACTURER"/);
-
-console.log("Manufacturer transport compatibility tests passed");
+for (const flow of [manufacturerHooks, licenseeFlow]) {
+  assert.match(flow, /inviteUser\(\{[\s\S]*?role: "MANUFACTURER_ADMIN"/);
+  assert.doesNotMatch(flow, /role: "MANUFACTURER(_USER)?"/);
+}
+assert.match(manufacturerHooks, /getUsers\(\{ licenseeId: scope, role: "MANUFACTURER_ADMIN"/);

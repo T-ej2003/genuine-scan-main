@@ -3,26 +3,22 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recha
 import { cn } from '@/lib/utils';
 
 interface QRStatusChartProps {
-  data: {
-    dormant: number;
-    allocated: number;
-    printed: number;
-    scanned: number;
-  };
-  dormantLabel?: string;
-  selectedStatus?: "all" | "dormant" | "allocated" | "printed" | "scanned";
-  onStatusSelect?: (status: "all" | "dormant" | "allocated" | "printed" | "scanned") => void;
+  data: Array<{ key: ChartStatus; label: string; value: number; pct: number }>;
+  selectedStatus?: "all" | ChartStatus;
+  onStatusSelect?: (status: "all" | ChartStatus) => void;
 }
 
-type ChartStatus = "dormant" | "allocated" | "printed" | "scanned";
+const colors = {
+  dormant: 'hsl(215, 16%, 47%)',
+  allocated: 'hsl(199, 89%, 48%)',
+  printed: 'hsl(38, 92%, 50%)',
+  scanned: 'hsl(160, 84%, 39%)',
+  blocked: 'hsl(0, 72%, 51%)',
+};
+type ChartStatus = keyof typeof colors;
 
-export function QRStatusChart({ data, dormantLabel = "Ready", selectedStatus = "all", onStatusSelect }: QRStatusChartProps) {
-  const chartData = [
-    { key: "dormant" as ChartStatus, name: dormantLabel, value: data.dormant, color: 'hsl(215, 16%, 47%)' },
-    { key: "allocated" as ChartStatus, name: 'Assigned', value: data.allocated, color: 'hsl(199, 89%, 48%)' },
-    { key: "printed" as ChartStatus, name: 'Printed', value: data.printed, color: 'hsl(38, 92%, 50%)' },
-    { key: "scanned" as ChartStatus, name: 'Scanned', value: data.scanned, color: 'hsl(160, 84%, 39%)' },
-  ];
+export function QRStatusChart({ data, selectedStatus = "all", onStatusSelect }: QRStatusChartProps) {
+  const chartData = data.map(row => ({ ...row, name: row.label, color: colors[row.key] }));
   const total = chartData.reduce((acc, row) => acc + row.value, 0);
 
   return (
@@ -77,7 +73,6 @@ export function QRStatusChart({ data, dormantLabel = "Ready", selectedStatus = "
             All ({total.toLocaleString()})
           </button>
           {chartData.map((item) => {
-            const pct = total > 0 ? Math.round((item.value / total) * 100) : 0;
             const active = selectedStatus === item.key;
             return (
               <button
@@ -91,7 +86,7 @@ export function QRStatusChart({ data, dormantLabel = "Ready", selectedStatus = "
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {item.name} {item.value.toLocaleString()} ({pct}%)
+                {item.name} {item.value.toLocaleString()} ({item.pct}%)
               </button>
             );
           })}

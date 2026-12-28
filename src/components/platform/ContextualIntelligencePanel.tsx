@@ -138,7 +138,7 @@ export function ContextualIntelligencePanel({
           ].map(([label, value]) => (
             <div key={label} className="rounded-2xl border border-mscqr-border bg-white p-3">
               <p className="text-xs font-medium text-mscqr-secondary">{label}</p>
-              <p className="mt-2 text-xl font-semibold text-mscqr-primary">{Number(value).toLocaleString()}</p>
+              <p className="mt-2 text-xl font-semibold text-mscqr-primary">{queueSummary ? Number(value).toLocaleString() : "—"}</p>
             </div>
           ))}
         </div>

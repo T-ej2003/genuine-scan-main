@@ -1,3 +1,4 @@
+import { CanonicalAuthDenial } from "../../rls-waves/session-b/b01/canonicalAuthContext";
 import { Prisma, UserRole, UserStatus } from "@prisma/client";
 import { hashPassword, shouldRehashPassword, verifyPassword } from "./passwordService";
 import {
@@ -14,7 +15,7 @@ import {
 } from "./refreshTokenService";
 import { queueAuditLogOutbox } from "../auditLogOutboxService";
 import { assessAuthSessionRisk, persistAuthSessionRisk } from "./sessionRiskService";
-import { resolveManufacturerSessionScope } from "../manufacturerScopeService";
+import { isRetiredManufacturerRole, isManufacturerRole, resolveManufacturerSessionScope } from "../manufacturerScopeService";
 import { isVerifiedAccount } from "./emailVerificationService";
 import { createAdminMfaChallenge, getAdminMfaStatus } from "./mfaService";
 import { buildAdminMfaChallengeExpiry } from "./authDurationConfig";
@@ -69,8 +70,7 @@ export const isAdminMfaRequiredRole = (role: UserRole) =>
 export const isTemporaryPasswordOnlyRole = (role: UserRole) =>
   role === UserRole.LICENSEE_ADMIN || isManufacturerRole(role);
 
-export const isManufacturerRole = (role: UserRole) =>
-  role === UserRole.MANUFACTURER || role === UserRole.MANUFACTURER_ADMIN || role === UserRole.MANUFACTURER_USER;
+export { isManufacturerRole };
 
 export const getSensitiveActionStepUpMethod = (role: UserRole): StepUpMethod =>
   isAdminMfaRequiredRole(role) ? "ADMIN_MFA" : "PASSWORD_REAUTH";
@@ -171,7 +171,7 @@ const loadActiveSessionState = async (
       orgId: actor.licenseeOrgId || actor.orgId || "",
     } : null,
   };
-  if (isDisabledUser(user)) throw new Error("Account is disabled");
+  if (isRetiredManufacturerRole(user.role) || isDisabledUser(user)) throw new Error("Account is disabled");
 
   const mfaRequired = isAdminMfaRequiredRole(user.role);
   const mfaStatus = mfaRequired ? await getAdminMfaStatus(user.id, db) : null;
@@ -604,7 +604,7 @@ export const loginWithPassword = async (input: {
     throw new Error("Account temporarily locked. Try again later.");
   }
 
-  if (isDisabledUser(user)) {
+  if (isRetiredManufacturerRole(user.role) || isDisabledUser(user)) {
     throw new Error("Account is disabled. Contact administrator.");
   }
 
@@ -632,6 +632,7 @@ export const loginWithPassword = async (input: {
 
   const preAuthPrisma = getB01PreAuthPrisma();
   const bindPasswordSubject = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
     const bound = await lookupPasswordBootstrapUser(email, tx);
     if (!bound || bound.id !== user.id || bound.passwordHash !== user.passwordHash) {
       throw new Error("AUTH_LOGIN_SUBJECT_CHANGED");
@@ -789,6 +790,7 @@ export const issueSessionAfterInviteActivation = async (input: {
 };
 
 export const refreshSession = async (input: {
+  checkBudget: (userId: string, session: string) => Promise<void>;
   rawRefreshToken: string;
   ipHash: string | null;
   userAgent: string | null;
@@ -820,6 +822,8 @@ export const refreshSession = async (input: {
     userAgent: input.userAgent,
     requestId: input.requestId,
     decide: async ({ tx, token, tokenHashCandidates, now }) => {
+      // Authentication time survives rotation. Legacy sessions still share the account ceiling.
+      await input.checkBudget(token.userId, token.authenticatedAt?.toISOString() ?? token.id);
       const boundaryState = await loadRefreshSessionState(tx, {
         tokenId: token.id,
         tokenHashCandidates,
@@ -850,7 +854,7 @@ export const refreshSession = async (input: {
             mfaEnrolled: Boolean(mfaStatus?.enabled),
             reasons: ["MFA verification is required before refreshing this session."],
           },
-          orgId: state.sessionOrgId,
+          orgId: token.orgId,
           authenticatedAt: token.authenticatedAt || now,
           mfaVerifiedAt: null,
           expiresAt: new Date(now.getTime() + getMfaBootstrapTtlMinutes() * 60 * 1000),
@@ -863,7 +867,7 @@ export const refreshSession = async (input: {
       return {
         action: "rotate",
         value: { kind: "active", state, authAssurance, authenticatedAt, mfaVerifiedAt: token.mfaVerifiedAt },
-        orgId: state.sessionOrgId,
+        orgId: token.orgId,
         authenticatedAt,
         mfaVerifiedAt: token.mfaVerifiedAt,
       };
@@ -953,11 +957,12 @@ export const logoutSession = async (input: {
     initiatingUserId: input.userId,
     initiatingActorRoleSnapshot: input.actorRole,
   });
-  await revokeRefreshTokenById({
+  const revoked = await revokeRefreshTokenById({
     sessionId: input.sessionId,
     userId: input.userId,
     reason: "LOGOUT",
   }, db);
+  if (!revoked) throw new CanonicalAuthDenial();
 };
 
 export const disableUserSessions = async (

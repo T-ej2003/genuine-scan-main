@@ -19,6 +19,10 @@ const functions = [
   "lookup_invitation_token",
   "consume_invitation_token",
   "consume_email_verification_token",
+  // b01583ba4 introduced these independently reviewed activation operations.
+  "lookup_invite_activation_challenge",
+  "verify_invite_activation",
+  "resend_invite_activation",
 ];
 
 test("B01 pre-auth contracts are exact reviewed bearer boundaries", () => {
@@ -43,6 +47,9 @@ test("B01 pre-auth contracts are exact reviewed bearer boundaries", () => {
 test("generated package preserves exact grants and excludes unsafe authority", () => {
   for (const name of functions) {
     assert.match(generated, new RegExp(`CREATE OR REPLACE FUNCTION app_auth\\.${name}\\(`));
+    const grants = generated.split("\n").filter(line => line.startsWith(`GRANT EXECUTE ON FUNCTION app_auth.${name}(`));
+    assert.equal(grants.length, 1, name);
+    assert.ok(grants[0].endsWith(' TO "mscqr_rls_cert_preauth";'), name);
     assert.match(generated, new RegExp(`GRANT EXECUTE ON FUNCTION app_auth\\.${name}\\(`));
   }
   assert.doesNotMatch(`${generated}\n${runtimeGrants}`, /GRANT EXECUTE ON ALL FUNCTIONS|ALTER DEFAULT PRIVILEGES/i);
@@ -53,4 +60,18 @@ test("generated package preserves exact grants and excludes unsafe authority", (
   assert.match(source, /FOR UPDATE/);
   assert.match(source, /sessionCapabilityRevokedAt/);
   assert.match(source, /AuditLogOutbox/);
+});
+
+test("activation contracts bind only the exact pre-auth repository operation", () => {
+  const { workflows } = JSON.parse(read("documents/security/rls-program/workflows.json"));
+  const activation = validateNamedSqlFunctionContracts().filter(c => functions.includes(c.name) && c.name.includes("invite_activation"));
+  assert.equal(activation.length, 3);
+  for (const c of activation) {
+    const owners = workflows.filter(w => w.supportingEvidence.some(e => e.method === "$function:app_auth." + c.name));
+    assert.equal(owners.length, 1);
+    const [owner] = owners;
+    assert.deepEqual(c.canonicalWorkflowIds, [owner.id]);
+    assert.deepEqual(owner.runtimeIdentities, ["identity-pre-auth-app"]);
+    assert.deepEqual(c.repositoryCallers, ["backend/src/rls-waves/session-b/b01/preAuthRepository.ts:" + owner.entryPoint.slice("internal:".length)]);
+  }
 });

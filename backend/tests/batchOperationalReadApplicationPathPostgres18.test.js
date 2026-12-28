@@ -63,7 +63,7 @@ const tenantClaims = (overrides = {}) => ({
 const manufacturerClaims = (overrides = {}) => ({
   userId: ids.manufacturerA,
   email: "batch-manufacturer-a@example.invalid",
-  role: "MANUFACTURER",
+  role: "MANUFACTURER_ADMIN",
   orgId: null,
   licenseeId: null,
   linkedLicenseeIds: [ids.licenseeA, ids.licenseeB],
@@ -161,8 +161,8 @@ const main = async () => {
       ] });
       await tx.user.createMany({ data: [
         { id: ids.tenantA, email: "batch-tenant-a@example.invalid", name: "Batch Tenant A", role: "LICENSEE_ADMIN", orgId: ids.orgA, licenseeId: ids.licenseeA },
-        { id: ids.manufacturerA, email: "batch-manufacturer-a@example.invalid", name: "Batch Manufacturer A", role: "MANUFACTURER", orgId: ids.orgA, licenseeId: ids.licenseeA },
-        { id: ids.manufacturerB, email: "batch-manufacturer-b@example.invalid", name: "Batch Manufacturer B", role: "MANUFACTURER" },
+        { id: ids.manufacturerA, email: "batch-manufacturer-a@example.invalid", name: "Batch Manufacturer A", role: "MANUFACTURER_ADMIN", orgId: ids.orgA, licenseeId: ids.licenseeA },
+        { id: ids.manufacturerB, email: "batch-manufacturer-b@example.invalid", name: "Batch Manufacturer B", role: "MANUFACTURER_ADMIN" },
       ] });
       await tx.manufacturerLicenseeLink.createMany({ data: [
         { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA, isPrimary: true },
@@ -244,6 +244,26 @@ const main = async () => {
     assert.equal(tenantTail.data[0].remainingStartCode, "SRC-001");
     assert.equal(tenantTail.data[0].remainingEndCode, "SRC-002");
 
+    const overview = async (offset, limit = 2) => expectSuccess(await invoke(getBatches, {
+      user: tenantClaims(), requestId: success("batch-pg-overview-" + offset),
+      query: { view: "overview", limit: String(limit), offset: String(offset) }, originalUrl: "/api/qr/batches",
+    }), "licensee overview");
+    const first = await overview(0);
+    assert.deepEqual(first.meta, tenantPage.meta);
+    assert.deepEqual(first.data.map(row => row.id), tenantPage.data.map(row => row.id));
+    for (const [i, row] of first.data.entries()) {
+      assert.equal(row.printDetail, "deferred");
+      for (const key of ["_count", "printReadiness", "printAccounting", "printableCodes", "availableCodes", "inventoryCounts"])
+        assert(!Object.hasOwn(row, key), key);
+      for (const key of Object.keys(row).filter(key => key !== "printDetail"))
+        assert.deepEqual(row[key], tenantPage.data[i][key], key);
+    }
+    assert.deepEqual(await overview(2), tenantTail);
+    assert.deepEqual((await overview(1, 2)).data, [first.data[1], tenantTail.data[0]]);
+    const emptyPage = await overview(3);
+    assert.deepEqual(emptyPage.data, []);
+    assert.equal(emptyPage.meta.total, 3);
+
     const manufacturerAll = expectSuccess(await invoke(getBatches, {
       user: manufacturerClaims(), requestId: success("batch-pg-manufacturer-all"), originalUrl: "/api/qr/batches",
     }), "manufacturer all");
@@ -262,12 +282,40 @@ const main = async () => {
       scanned: 0, redeemed: 0, activePrintRun: false, complete: true,
     });
 
+    // The home organization differs from the selected linked brand. Validate
+    // both memberships without returning the home brand's inventory.
+    const secondary = () => ({
+      user: manufacturerClaims(), query: { licenseeId: ids.licenseeB }, originalUrl: "/api/qr/batches",
+    });
+    const selectedB = expectSuccess(await invoke(getBatches, {
+      ...secondary(), requestId: success("batch-pg-secondary"),
+    }), "manufacturer secondary");
+    assert.deepEqual(selectedB.data.map(row => row.id), [ids.foreign]);
+    assert.equal(selectedB.meta.total, 1);
+    const backToA = expectSuccess(await invoke(getBatches, {
+      user: manufacturerClaims(), query: { licenseeId: ids.licenseeA }, requestId: success("batch-pg-return-home"),
+      originalUrl: "/api/qr/batches",
+    }), "manufacturer home");
+    assert.deepEqual(backToA, manufacturerSelected);
+    const linkB = { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeB };
+    await bootstrap.manufacturerLicenseeLink.delete({ where: { manufacturerId_licenseeId: linkB } });
+    assert.equal((await invoke(getBatches, { ...secondary(), requestId: "batch-pg-secondary-revoked" })).status, 404);
+    await bootstrap.manufacturerLicenseeLink.create({ data: { ...linkB, isPrimary: false } });
+
     const platformSelected = expectSuccess(await invoke(getBatches, {
       user: platformClaims(), requestId: success("batch-pg-platform-selected"), query: { licenseeId: ids.licenseeA },
       originalUrl: "/api/qr/batches",
     }), "platform selected");
     assert.deepEqual(platformSelected.data.map((row) => row.id), [ids.childB, ids.childA, ids.source]);
     assert.equal(platformSelected.meta.total, 3);
+
+    for (const [user, expected] of [[manufacturerClaims(), manufacturerSelected], [platformClaims(), platformSelected]]) {
+      const response = expectSuccess(await invoke(getBatches, {
+        user, requestId: success("batch-pg-view-" + user.role), query: { licenseeId: ids.licenseeA, view: "overview" },
+        originalUrl: "/api/qr/batches",
+      }), "other roles retain detailed list");
+      assert.deepEqual(response, expected);
+    }
 
     const allocation = expectSuccess(await invoke(getBatchAllocationMap, {
       user: tenantClaims(), requestId: success("batch-pg-tenant-allocation"), params: { id: ids.childA },
@@ -300,6 +348,7 @@ const main = async () => {
     }
 
     const denied = [
+      ["batch-pg-overview-foreign", getBatches, { user: tenantClaims(), query: { view: "overview", licenseeId: ids.licenseeB }, originalUrl: "/api/qr/batches" }],
       ["batch-pg-foreign-scope", getBatches, { user: tenantClaims(), query: { licenseeId: ids.licenseeB }, originalUrl: "/api/qr/batches" }],
       ["batch-pg-foreign-focus", getBatchAllocationMap, { user: tenantClaims(), params: { id: ids.foreign }, originalUrl: `/api/qr/batches/${ids.foreign}/allocation-map` }],
       ["batch-pg-missing-platform-selector", getBatches, { user: platformClaims(), originalUrl: "/api/qr/batches" }],
@@ -339,6 +388,9 @@ const main = async () => {
     assert.equal((await invoke(getBatches, {
       user: tenantClaims(), requestId: "batch-pg-revoked-session", originalUrl: "/api/qr/batches",
     })).status, 404);
+    assert.equal((await invoke(getBatches, {
+      user: tenantClaims(), query: { view: "overview" }, requestId: "batch-pg-overview-revoked", originalUrl: "/api/qr/batches",
+    })).status, 404);
     await bootstrap.refreshToken.update({
       where: tenantSession, data: { sessionCapabilityRevokedAt: null },
     });
@@ -368,6 +420,7 @@ const main = async () => {
       user: manufacturerClaims(), requestId: "batch-pg-stale-membership", query: { licenseeId: ids.licenseeA },
       originalUrl: "/api/qr/batches",
     })).status, 404);
+    assert.equal((await invoke(getBatches, { ...secondary(), requestId: "batch-pg-home-revoked" })).status, 404);
     await bootstrap.manufacturerLicenseeLink.create({
       data: { manufacturerId: ids.manufacturerA, licenseeId: ids.licenseeA, isPrimary: true },
     });
@@ -464,13 +517,15 @@ const main = async () => {
       assert.deepEqual(rows[0].details?.workflowIds, workflowIds, `${requestId} covers the complete shared call path`);
     }
     for (const requestId of [
-      "batch-pg-foreign-scope", "batch-pg-foreign-focus", "batch-pg-missing-platform-selector",
+      "batch-pg-overview-foreign", "batch-pg-overview-revoked", "batch-pg-foreign-scope", "batch-pg-foreign-focus", "batch-pg-missing-platform-selector",
       "batch-pg-weak-platform", "batch-pg-forged-actor",
       "batch request with spaces", "batch-pg-inactive-actor", "batch-pg-expired-capability", "batch-pg-revoked-session", "batch-pg-stale-membership",
-      "batch-pg-malformed-context", "batch-pg-wrong-purpose",
+      "batch-pg-malformed-context", "batch-pg-wrong-purpose", "batch-pg-secondary-revoked", "batch-pg-home-revoked",
     ]) {
       assert(!auditRows.some((row) => row.details?.requestId === requestId), `${requestId} denial must not commit success attribution`);
     }
+    assert(auditRows.filter(row => row.details?.requestId === "batch-pg-secondary")
+      .every(row => row.orgId === ids.orgB && row.licenseeId === ids.licenseeB && row.userId === ids.manufacturerA));
     assert(auditRows.filter((row) => row.details?.requestId === "batch-pg-manufacturer-selected")
       .every((row) => row.orgId === ids.orgA && row.licenseeId === ids.licenseeA));
 

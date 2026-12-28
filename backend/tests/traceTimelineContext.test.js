@@ -173,7 +173,7 @@ const denied = (user, input, message, requestId = "request-denied") => {
 
   const manufacturer = await read(actor({
     userId: ids.manufacturer,
-    role: UserRole.MANUFACTURER,
+    role: UserRole.MANUFACTURER_ADMIN,
     licenseeId: null,
     linkedLicenseeIds: [ids.tenant],
   }), query({ licenseeId: ids.tenant, batchIds: [ids.actor, ids.manufacturer] }));
@@ -201,8 +201,8 @@ const denied = (user, input, message, requestId = "request-denied") => {
   denied(actor({ authAssurance: "unsupported" }), query(), "Unsupported");
   denied(actor({ userId: "" }), query(), "actor context");
   denied(actor(), query(), "actor context", "");
-  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER, linkedLicenseeIds: [ids.tenant] }), query({ licenseeId: ids.foreignTenant }), "licensee");
-  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER, linkedLicenseeIds: [ids.tenant] }), query({ licenseeId: ids.tenant, manufacturerId: ids.platform }), "manufacturer");
+  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER_ADMIN, linkedLicenseeIds: [ids.tenant] }), query({ licenseeId: ids.foreignTenant }), "licensee");
+  denied(actor({ userId: ids.manufacturer, role: UserRole.MANUFACTURER_ADMIN, linkedLicenseeIds: [ids.tenant] }), query({ licenseeId: ids.tenant, manufacturerId: ids.platform }), "manufacturer");
   denied(actor({ userId: ids.platform, role: UserRole.PLATFORM_SUPER_ADMIN, licenseeId: null }), query({ licenseeId: ids.tenant, purpose: "review" }), "MFA");
   denied(actor({ userId: ids.platform, role: UserRole.PLATFORM_SUPER_ADMIN, licenseeId: null, authAssurance: "ADMIN_MFA", mfaVerifiedAt: new Date().toISOString() }), query({ purpose: "review" }), "bounded licensee");
   denied(actor({ userId: ids.platform, role: UserRole.PLATFORM_SUPER_ADMIN, licenseeId: null, authAssurance: "ADMIN_MFA", mfaVerifiedAt: new Date().toISOString() }), query({ licenseeId: ids.tenant }), "purpose");

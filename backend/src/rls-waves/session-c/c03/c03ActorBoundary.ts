@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "../../../services/manufacturerScopeService";
 import { Prisma, UserRole } from "@prisma/client";
 
 import prisma from "../../../config/database";
@@ -96,11 +97,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const CAPABILITY_RE = /^[A-Za-z0-9_-]{43}$/;
 const REQUEST_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const platformRoles = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.PLATFORM_SUPER_ADMIN]);
-const manufacturerRoles = new Set<UserRole>([
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER,
-]);
 
 const verifyCapability = async (
   tx: Prisma.TransactionClient,
@@ -144,7 +140,7 @@ const verifyCapability = async (
     role,
     organizationId: actor.organizationId || null,
     licenseeId: actor.licenseeId || null,
-    manufacturerId: manufacturerRoles.has(role) ? actor.userId : null,
+    manufacturerId: isManufacturerRole(role) ? actor.userId : null,
     authAssurance: assurance,
     requestId,
     purpose,

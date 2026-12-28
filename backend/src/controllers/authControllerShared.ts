@@ -44,7 +44,7 @@ export const inviteSchema = z.object({
     .max(320)
     .refine((value) => isValidEmailAddress(value), "Invalid email format")
     .transform((value) => normalizeEmailAddress(value) as string),
-  role: z.string().trim().min(2),
+  role: z.enum(["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "SUPER_ADMIN", "PLATFORM_SUPER_ADMIN"]),
   name: z.string().trim().min(2).max(120).optional(),
   licenseeId: z.string().uuid().optional(),
   manufacturerId: z.string().uuid().optional(),

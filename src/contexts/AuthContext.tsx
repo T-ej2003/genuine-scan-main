@@ -29,8 +29,8 @@ const normalizeRole = (role: any): User["role"] => {
   const r = String(role || "").trim().toUpperCase();
   if (r === "SUPER_ADMIN" || r === "PLATFORM_SUPER_ADMIN") return "super_admin";
   if (r === "LICENSEE_ADMIN" || r === "ORG_ADMIN") return "licensee_admin";
-  if (r === "MANUFACTURER" || r === "MANUFACTURER_ADMIN" || r === "MANUFACTURER_USER") return "manufacturer";
-  return "manufacturer";
+  if (r === "MANUFACTURER_ADMIN") return "manufacturer";
+  throw new Error("Unsupported account role");
 };
 
 function normalizeUser(u: any): User {

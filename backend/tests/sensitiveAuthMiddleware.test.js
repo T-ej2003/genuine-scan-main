@@ -34,8 +34,7 @@ mockModule("services/auth/tokenService.js", {
 });
 
 mockModule("services/manufacturerScopeService.js", {
-  isManufacturerRole: (role) =>
-    role === UserRole.MANUFACTURER || role === UserRole.MANUFACTURER_ADMIN || role === UserRole.MANUFACTURER_USER,
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 
@@ -98,12 +97,13 @@ const runMiddleware = (user, middleware = requireRecentSensitiveAuth) =>
 
 const run = async () => {
   for (const middleware of [requireRecentAdminMfa, requireRecentSensitiveAuth]) {
-    for (const role of [
-      UserRole.LICENSEE_ADMIN,
-      UserRole.MANUFACTURER,
-      UserRole.MANUFACTURER_ADMIN,
-      UserRole.MANUFACTURER_USER,
-    ]) {
+    for (const role of [UserRole.MANUFACTURER, UserRole.MANUFACTURER_USER]) {
+      const retired = await runMiddleware({
+        userId: "legacy", role, sessionStage: "ACTIVE", authenticatedAt: new Date().toISOString(),
+      }, middleware);
+      assert.strictEqual(retired.statusCode, 403);
+    }
+    for (const role of [UserRole.LICENSEE_ADMIN, UserRole.MANUFACTURER_ADMIN]) {
       const stale = await runMiddleware({
         userId: `${role}-user`, role, sessionStage: "ACTIVE",
         authenticatedAt: new Date(Date.now() - 45 * 60_000).toISOString(),

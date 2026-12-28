@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { batchListForRequest } from "./helpers/batch-list";
 
 type Role = "LICENSEE_ADMIN" | "MANUFACTURER";
 
@@ -12,7 +13,7 @@ const userFor = (role: Role) => ({
   id: `${role.toLowerCase()}-visual-user`,
   email: role === "MANUFACTURER" ? "factory1@acme.com" : "admin@acme.com",
   name: role === "MANUFACTURER" ? "Acme Factory 1" : "Acme Admin",
-  role: role === "MANUFACTURER" ? "manufacturer" : "licensee_admin",
+  role: role === "MANUFACTURER" ? "MANUFACTURER_ADMIN" : role,
   licenseeId: "licensee-acme",
   orgId: "licensee-acme",
   licensee: { id: "licensee-acme", name: "Acme Corporation", prefix: "ACM", brandName: "Acme Corporation" },
@@ -170,7 +171,7 @@ async function mockClientApis(page: Page, role: Role = "LICENSEE_ADMIN") {
       },
     }),
   );
-  await page.route("**/api/qr/batches**", (route) => route.fulfill({ json: { success: true, data: batchRows } }));
+  await page.route("**/api/qr/batches**", (route) => route.fulfill({ json: { success: true, data: batchListForRequest(route, batchRows) } }));
   await page.route("**/api/manufacturers**", (route) =>
     route.fulfill({
       json: {
@@ -186,7 +187,7 @@ async function mockClientApis(page: Page, role: Role = "LICENSEE_ADMIN") {
     route.fulfill({
       json: {
         success: true,
-        data: [{ id: "manufacturer-1", name: "Acme Factory 1", email: "factory1@acme.com", role: "MANUFACTURER", isActive: true }],
+        data: [{ id: "manufacturer-1", name: "Acme Factory 1", email: "factory1@acme.com", role: "MANUFACTURER_ADMIN", isActive: true }],
       },
     }),
   );

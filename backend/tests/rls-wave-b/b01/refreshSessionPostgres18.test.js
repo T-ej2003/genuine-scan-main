@@ -76,7 +76,7 @@ const main = async () => {
     rotateRefreshToken,
   } = require("../../../dist/services/auth/refreshTokenService");
   const { hashRefreshToken, signAccessToken } = require("../../../dist/services/auth/tokenService");
-  const { sealCookieToken } = require("../../../dist/services/auth/cookieTokenProtectionService");
+  const { sealCookieToken, openCookieToken } = require("../../../dist/services/auth/cookieTokenProtectionService");
   const { createAuthenticatedSessionCapability } = require("../../../dist/services/auth/authenticatedSessionCapabilityService");
   const { createAuthRoutes } = require("../../../dist/routes/modules/authRoutes");
   const {
@@ -93,7 +93,7 @@ const main = async () => {
   const scopeVersion = now.toISOString();
   const sessionCapabilities = new Map();
 
-  const seedActor = async ({ id, active = true, membershipActive = true, mfaEnabled = false, role = "MANUFACTURER" }) => {
+  const seedActor = async ({ id, active = true, membershipActive = true, mfaEnabled = false, role = "MANUFACTURER_ADMIN" }) => {
     const tenantScoped = role.startsWith("MANUFACTURER") || ["LICENSEE_ADMIN", "ORG_ADMIN"].includes(role);
     const mfaRequired = ["ORG_ADMIN", "SUPER_ADMIN", "PLATFORM_SUPER_ADMIN"].includes(role);
     await admin.$executeRaw`
@@ -225,7 +225,10 @@ const main = async () => {
 
     await seedActor({ id: "actor-main", mfaEnabled: true });
     await seedToken({ id: "token-main", userId: "actor-main", rawToken: "raw-main", mfaVerifiedAt: now });
+    const planning = async db => (await db.$queryRaw`SELECT current_setting('plan_cache_mode') AS mode`)[0].mode;
+    const initialMode = await planning(preauth);
     const successful = await rotateWithCapability("raw-main", "request-main", async ({ tx, token, tokenHashCandidates, now: checkedAt }) => {
+      assert.equal(await planning(tx), "force_generic_plan");
       const state = await loadRefreshSessionState(tx, {
         tokenId: token.id,
         tokenHashCandidates,
@@ -245,6 +248,7 @@ const main = async () => {
         mfaVerifiedAt: token.mfaVerifiedAt,
       };
     });
+    assert.equal(await planning(preauth), initialMode);
     assert.equal(successful.ok, true);
     assert.equal(successful.rotated, true);
     assert.equal(successful.value, "actor-main");
@@ -276,6 +280,7 @@ const main = async () => {
       }),
       /injected protected follow-on failure/
     );
+    assert.equal(await planning(preauth), initialMode);
     const [{ activeAfterFollowOnFailure, successorsAfterFollowOnFailure }] = await admin.$queryRaw`
       SELECT
         count(*) FILTER (WHERE id='token-follow-on-failure' AND revoked_at IS NULL)::int AS "activeAfterFollowOnFailure",
@@ -312,13 +317,39 @@ const main = async () => {
     assert.equal(controllerActive, 1);
     assert.equal(controllerRotated, 1);
 
-    for (const role of ["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "MANUFACTURER_USER"]) {
+    // Successor credentials must not reset the original session's allowance.
+    let latest = controllerSuccess;
+    for (let attempt = 2; attempt <= 7; attempt++) {
+      const cookie = latest.setCookie.match(/aq_refresh=([^;]+)/);
+      assert(cookie);
+      const rawRefreshToken = openCookieToken(decodeURIComponent(cookie[1]), "auth.refresh");
+      assert(rawRefreshToken);
+      latest = await routeRequest({
+        method: "POST", route: "/auth/refresh", requestId: `rotation-budget-${attempt}`, rawRefreshToken,
+      });
+      assert.equal(latest.status, attempt <= 6 ? 200 : 429);
+    }
+    assert.equal(latest.body.scope, "account.refresh:session");
+    assert.equal(latest.setCookie, "");
+    const [afterLimit] = await admin.$queryRaw`
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE revoked_at IS NULL AND session_capability_revoked_at IS NULL
+          AND rotation_request_id IS NULL)::int AS active
+      FROM b01_refresh_wave.refresh_token WHERE user_id='controller-root'
+    `;
+    assert.deepEqual(afterLimit, { total: 7, active: 1 });
+
+    for (const role of ["LICENSEE_ADMIN", "MANUFACTURER_ADMIN", "MANUFACTURER_USER", "MANUFACTURER"]) {
       const id = `no-mfa-${role.toLowerCase()}`;
       await seedActor({ id, role });
       await seedToken({ id: `token-${id}`, userId: id, rawToken: `raw-${id}` });
       const response = await routeRequest({
         method: "POST", route: "/auth/refresh", requestId: `request-${id}`, rawRefreshToken: `raw-${id}`,
       });
+      if (role === "MANUFACTURER_USER" || role === "MANUFACTURER") {
+        assert.equal(response.status, 401);
+        continue;
+      }
       assert.equal(response.status, 200, `${role} must refresh without mandatory MFA`);
       assert.equal(response.body.data.auth.sessionStage, "ACTIVE");
       assert.equal(response.body.data.auth.mfaRequired, false);
@@ -444,6 +475,16 @@ const main = async () => {
     `;
     assert.equal(logoutReason, "LOGOUT");
     assert.equal(logoutOutbox, 1);
+    const duplicate = await routeRequest({
+      method: "POST", route: "/auth/logout", userId: "root-logout", sessionId: "root-logout-current",
+      requestId: "00000000-0000-4000-8000-000000000203",
+    });
+    assert.equal(duplicate.status, 401);
+    const [repeated] = await admin.$queryRaw`
+      SELECT count(*)::int AS writes FROM b01_refresh_wave.app_audit_outbox
+      WHERE request_id='00000000-0000-4000-8000-000000000203'
+    `;
+    assert.equal(repeated.writes, 0);
 
     await seedActor({ id: "root-revoke-all", role: "LICENSEE_ADMIN", mfaEnabled: true });
     await seedToken({

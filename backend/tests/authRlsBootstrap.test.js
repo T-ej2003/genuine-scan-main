@@ -22,7 +22,7 @@ let rehash = false;
 let verifyError = null;
 let failureError = null;
 let transactionCalls = 0;
-let contextWrites = 0;
+const rawStatements = [];
 let riskWrites = 0;
 const updates = [];
 const auditLogs = [];
@@ -31,7 +31,7 @@ const baseUser = () => ({
   email: "maker@example.com",
   passwordHash: "valid-hash",
   name: "Maker",
-  role: UserRole.MANUFACTURER,
+  role: UserRole.MANUFACTURER_ADMIN,
   licenseeId: null,
   orgId: null,
   status: UserStatus.ACTIVE,
@@ -53,7 +53,7 @@ const userStore = {
     return user;
   },
 };
-const tx = { user: userStore, $executeRaw: async () => { contextWrites += 1; } };
+const tx = { user: userStore, $executeRaw: async (sql, ...values) => { rawStatements.push([...sql, ...values]); } };
 
 mockModule("config/database.js", {
   __esModule: true,
@@ -132,6 +132,7 @@ mockModule("services/auth/sessionRiskService.js", {
   },
 });
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => ({ selectedLicensee: null, linkedLicensees: [], linkedLicenseeIds: [] }),
 });
 mockModule("services/auth/emailVerificationService.js", {
@@ -163,7 +164,7 @@ const errorMessage = async (promise) => {
 const run = async () => {
   user = null;
   transactionCalls = 0;
-  contextWrites = 0;
+  rawStatements.length = 0;
   auditLogs.length = 0;
   const unknown = await errorMessage(login("missing@example.com", wrongPassword));
   const unknownAudit = auditLogs.at(-1);
@@ -213,7 +214,7 @@ const run = async () => {
   updates.length = 0;
   riskWrites = 0;
   transactionCalls = 0;
-  contextWrites = 0;
+  rawStatements.length = 0;
   const result = await login(user.email, validPassword);
   assert.equal(result.sessionStage, "ACTIVE");
   assert.equal(result.databaseSessionCapability, "A".repeat(43));
@@ -224,7 +225,10 @@ const run = async () => {
   assert.equal(updates.length, 0, "successful auth state must not use direct Prisma mutation");
   assert.equal(riskWrites, 1, "the exact login-risk boundary performs the successful-login mutation once");
   assert.equal(transactionCalls, 2, "verified login uses one risk-read transaction and one atomic completion transaction");
-  assert.equal(contextWrites, 0, "login must not install caller-derived canonical context");
+  assert.deepEqual(rawStatements, [
+    ["SET LOCAL plan_cache_mode = force_generic_plan"],
+    ["SET LOCAL plan_cache_mode = force_generic_plan"],
+  ], "login may change only transaction-local planning and must not install caller-derived context");
 
   console.log("auth RLS bootstrap unit tests passed");
 };

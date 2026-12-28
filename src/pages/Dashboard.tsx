@@ -6,21 +6,18 @@ import { useAuth } from "@/contexts/AuthContext";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { ErrorState, LoadingState } from "@/components/mscqr/feedback-state";
 import { MotionPanel } from "@/components/mscqr/motion";
-import { PrintStateIndicator } from "@/components/mscqr/status";
 import { DashboardPagePattern } from "@/components/page-patterns/PagePatterns";
 import { QRStatusChart } from "@/components/dashboard/QRStatusChart";
 import { RecentActivityCard } from "@/components/dashboard/RecentActivityCard";
 import { QrCode, Building2, Factory, FileText, RefreshCw, ArrowRight, Boxes } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
-import { useDashboardAuditLogs, useDashboardStats } from "@/features/dashboard/hooks";
-import { buildOverviewLifecycleSteps } from "@/features/dashboard/presentation";
+import { useDailyScans, useDashboardAuditLogs, useDashboardStats } from "@/features/dashboard/hooks";
 import { applyAuditDeltaToCache, applyDashboardSnapshotToCache } from "@/features/dashboard/realtime-cache";
 import apiClient from "@/lib/api-client";
 import { useActivePrintSessionSuppression } from "@/lib/active-print-session";
@@ -33,11 +30,8 @@ import { queryKeys } from "@/lib/query-keys";
 import type { AuditLogDTO, DashboardStatsDTO, QrStatsDTO } from "../../shared/contracts/runtime/dashboard.ts";
 
 const STATS_POLL_MS = pollingPolicy.dashboardFallbackMs;
-type StatusFocus = "all" | "dormant" | "allocated" | "printed" | "scanned";
-type QrStatsDashboardExtras = QrStatsDTO & {
-  suspiciousScans?: number;
-  suspicious?: number;
-};
+type StatusFocus = "all" | "dormant" | "allocated" | "printed" | "scanned" | "blocked";
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user, refresh } = useAuth();
@@ -46,20 +40,26 @@ export default function Dashboard() {
   const queryClient = useQueryClient();
   const activePrintSuppressed = useActivePrintSessionSuppression();
   const securityScope = useSyncExternalStore(onRequestCoordinatorScopeChange, getAuthenticatedStreamScope, getAuthenticatedStreamScope);
+  const isLicensee = user?.rawRole === "LICENSEE_ADMIN";
   const isManufacturer = user?.role === "manufacturer";
   const scopedLicenseeId = isManufacturer ? undefined : user?.licenseeId;
   const canReadAuditFeed = Boolean(user?.licenseeId) &&
     (isManufacturer || user?.role === "super_admin" || user?.role === "licensee_admin");
-  const dashboardQuery = useDashboardStats(scopedLicenseeId, isManufacturer);
+  const business = isManufacturer || isLicensee;
+  const [liveUpdates, setLiveUpdates] = useState(true);
+  const [readyScope, setReadyScope] = useState<string | null>(null);
+  const waiting = business && liveUpdates && readyScope !== securityScope;
+  const daily = useDailyScans(scopedLicenseeId, business && !waiting && !activePrintSuppressed);
+  const dashboardQuery = useDashboardStats(scopedLicenseeId, isManufacturer, isLicensee, !waiting);
   const overviewSettled = !isManufacturer || dashboardQuery.isFetched;
   const auditLogsQuery = useDashboardAuditLogs(canReadAuditFeed && overviewSettled, 5, user?.licenseeId, isManufacturer);
+  const dailyRefetch = daily.refetch;
   const dashboardRefetch = dashboardQuery.refetch;
   const auditLogsRefetch = auditLogsQuery.refetch;
 
   const [liveSummary, setLiveSummary] = useState<DashboardStatsDTO | null>(null);
   const [liveQrStats, setLiveQrStats] = useState<QrStatsDTO | null>(null);
   const [liveLogs, setLiveLogs] = useState<AuditLogDTO[] | null>(null);
-  const [liveUpdates, setLiveUpdates] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [statusFocus, setStatusFocus] = useState<StatusFocus>("all");
@@ -95,7 +95,7 @@ export default function Dashboard() {
     }
 
     refreshInFlightRef.current = (async () => {
-      await dashboardRefetch();
+      await Promise.all([dashboardRefetch(), business ? dailyRefetch() : undefined]);
       if (canReadAuditFeed) {
         await auditLogsRefetch();
       }
@@ -104,7 +104,7 @@ export default function Dashboard() {
     });
 
     return refreshInFlightRef.current;
-  }, [activePrintSuppressed, auditLogsRefetch, canReadAuditFeed, dashboardRefetch]);
+  }, [activePrintSuppressed, auditLogsRefetch, canReadAuditFeed, dashboardRefetch, business, dailyRefetch]);
 
   useEffect(() => {
     const closeRealtime = () => {
@@ -120,7 +120,7 @@ export default function Dashboard() {
       setSseConnected(false);
     };
 
-    if (!liveUpdates || activePrintSuppressed || !overviewSettled) {
+    if (!liveUpdates || activePrintSuppressed) {
       setLiveSummary(null);
       setLiveQrStats(null);
       setLiveLogs(null);
@@ -172,7 +172,10 @@ export default function Dashboard() {
           setLiveSummary(null);
           setLiveQrStats(null);
           clearDashboardReadCache(["dashboard:stats", "qr:stats"]);
-          void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.stats(scopedLicenseeId) });
+          const queryKey = [...queryKeys.dashboard.stats(scopedLicenseeId), securityScope];
+          void queryClient.cancelQueries({ queryKey }).then(() => {
+            if (securityScope === getAuthenticatedStreamScope()) return queryClient.invalidateQueries({ queryKey });
+          });
         }
         if (refreshPrinting) {
           void queryClient.invalidateQueries({ queryKey: ["printing"] });
@@ -189,14 +192,30 @@ export default function Dashboard() {
     };
 
     const streamScope = securityScope;
+    // Register for changes before reading inventory. A delayed or unavailable
+    // stream must never prevent a REST read. Reconcile on a late handshake.
+    let started = false;
+    const startInventory = () => {
+      if (streamScope !== getAuthenticatedStreamScope()) return;
+      if (started) return scheduleSummaryRefresh("", "initial_race");
+      started = true;
+      clearDashboardReadCache(["dashboard:stats", "qr:stats"]);
+      setReadyScope(streamScope);
+    };
+    const fallback = business ? window.setTimeout(startInventory, 650) : undefined;
     stopSseRef.current = apiClient.streamDashboardEvents(
       (envelope) => {
         if (streamScope !== getAuthenticatedStreamScope()) return;
+        if (business && envelope?.type === "ready") {
+          window.clearTimeout(fallback);
+          startInventory();
+          return;
+        }
         if (envelope?.type === "session.expired") {
           void refreshAuthRef.current();
           return;
         }
-        if (envelope?.type === "snapshot") {
+        if (!business && envelope?.type === "snapshot") {
           lastAuthoritativeRefreshRef.current = Date.now();
           liveSummaryScopeRef.current = getAuthenticatedStreamScope();
           const payload = envelope?.payload || {};
@@ -251,13 +270,16 @@ export default function Dashboard() {
         sseOpenedRef.current = true;
         sseConnectedRef.current = true;
         setSseConnected(true);
-      }
+      },
+      business
     );
 
     return () => {
+      window.clearTimeout(fallback);
       closeRealtime();
+      setReadyScope(null);
     };
-  }, [activePrintSuppressed, auditLogsRefetch, canReadAuditFeed, isManufacturer, liveUpdates, overviewSettled, queryClient, refreshDashboard, scopedLicenseeId, securityScope, user?.role]);
+  }, [activePrintSuppressed, auditLogsRefetch, canReadAuditFeed, isManufacturer, liveUpdates, business, queryClient, refreshDashboard, scopedLicenseeId, securityScope, user?.role]);
 
   useEffect(() => {
     if (dashboardQuery.dataUpdatedAt) {
@@ -274,7 +296,7 @@ export default function Dashboard() {
   const logs = isManufacturer
     ? activityFailed ? [] : auditLogsQuery.data?.logs ?? []
     : (liveLogsScopeRef.current === currentScope ? liveLogs : null) ?? auditLogsQuery.data?.logs ?? [];
-  const loading = dashboardQuery.isLoading && !dashboardQuery.data && !currentLiveSummary && !currentLiveQrStats;
+  const loading = waiting || dashboardQuery.isLoading && !dashboardQuery.data && !currentLiveSummary && !currentLiveQrStats;
   const rawError = dashboardQuery.error instanceof Error ? dashboardQuery.error.message : null;
   const error = summary && !isManufacturer ? null : dashboardQuery.data?.summaryError || (
     rawError && /no token provided/i.test(rawError)
@@ -302,9 +324,8 @@ export default function Dashboard() {
     const printed = qrStats?.printed ?? by.PRINTED ?? 0;
     const scanned = qrStats?.scanned ?? (by.SCANNED ?? 0) + (by.REDEEMED ?? 0);
     return {
-      dormant: manufacturerTotal === undefined
-        ? qrStats?.dormant ?? (by.DORMANT ?? 0) + (by.ACTIVE ?? 0)
-        : manufacturerTotal - allocated - printed - scanned,
+      dormant: qrStats?.dormant ?? (by.DORMANT ?? 0) + (by.ACTIVE ?? 0),
+      blocked: by.BLOCKED ?? 0,
       allocated,
       printed,
       scanned,
@@ -312,52 +333,55 @@ export default function Dashboard() {
   }, [manufacturerTotal, qrStats]);
 
   const statusRows = useMemo(() => {
-    const total = qrStatusData.dormant + qrStatusData.allocated + qrStatusData.printed + qrStatusData.scanned;
-    return [
+    const rows = [
       {
         key: "dormant" as const,
-        label: isManufacturer ? "Other allocated" : "Not used yet",
+        label: "Dormant or active",
         value: qrStatusData.dormant,
-        description: isManufacturer ? "In other lifecycle states" : "Ready to assign to a batch",
+        description: "in dormant or active status",
         href: "/batches",
-        pct: total > 0 ? Math.round((qrStatusData.dormant / total) * 100) : 0,
       },
       {
         key: "allocated" as const,
-        label: "Assigned",
+        label: "Allocated or activated",
         value: qrStatusData.allocated,
-        description: isManufacturer ? "Assigned for production" : "Assigned to batches or manufacturers",
+        description: "in allocated or activated status",
         href: "/batches",
-        pct: total > 0 ? Math.round((qrStatusData.allocated / total) * 100) : 0,
       },
       {
         key: "printed" as const,
         label: "Printed",
         value: qrStatusData.printed,
-        description: "Printed and ready for customer scan",
+        description: "in printed status",
         href: "/batches",
-        pct: total > 0 ? Math.round((qrStatusData.printed / total) * 100) : 0,
       },
       {
         key: "scanned" as const,
-        label: "First scan completed",
+        label: "Scanned or redeemed",
         value: qrStatusData.scanned,
-        description: "Customer verifications completed",
+        description: "in scanned or redeemed status",
         href: APP_PATHS.scanActivity,
-        pct: total > 0 ? Math.round((qrStatusData.scanned / total) * 100) : 0,
+      },
+      {
+        key: "blocked" as const, label: "Blocked", value: qrStatusData.blocked,
+        description: "in blocked status", href: APP_PATHS.batches,
       },
     ];
-  }, [isManufacturer, qrStatusData]);
+    const total = rows.reduce((sum, row) => sum + row.value, 0);
+    // Allocate leftover percentage points to the largest fractional shares.
+    const result = rows.map(row => ({ ...row, pct: total ? Math.floor(100 * row.value / total) : 0 }));
+    if (total) {
+      const left = 100 - result.reduce((sum, row) => sum + row.pct, 0);
+      const ranked = [...result].sort((a, b) => (100 * b.value % total) - (100 * a.value % total) || a.value - b.value);
+      for (const row of ranked.slice(0, left)) row.pct++;
+    }
+    return result;
+  }, [qrStatusData]);
 
   const focusedRow = statusFocus === "all" ? null : statusRows.find((row) => row.key === statusFocus) || null;
-  const totalTracked = statusRows.reduce((acc, row) => acc + row.value, 0);
-  const fulfilled = qrStatusData.printed + qrStatusData.scanned;
-  const assignedOrPrinted = qrStatusData.allocated + fulfilled;
-  const fulfillmentPct = totalTracked > 0 ? Math.round(((isManufacturer ? fulfilled : assignedOrPrinted) / totalTracked) * 100) : 0;
-  const redemptionPct = fulfilled > 0 ? Math.round((qrStatusData.scanned / fulfilled) * 100) : 0;
-  const qrStatsExtras = qrStats as QrStatsDashboardExtras | null;
-  const scansToday = qrStats?.scansToday ?? dashboardQuery.data?.qrStats?.scansToday ?? null;
-  const qrLabelsAvailable = qrStatusData.dormant;
+  const printedPct = statusRows.find(row => row.key === "printed")!.pct;
+  const scannedPct = statusRows.find(row => row.key === "scanned")!.pct;
+  const scansToday = business ? daily.data ?? null : qrStats?.scansToday ?? null;
 
   const roleLabel = useMemo(() => getRoleDisplayLabel(user?.role, user?.rawRole), [user?.rawRole, user?.role]);
 
@@ -399,13 +423,13 @@ export default function Dashboard() {
             ctaLabel: "Open scope details",
             action: "scope" as const,
           }
-        : user?.role === "licensee_admin"
+        : isLicensee
           ? {
-              title: "Ready for batches",
-              value: qrStatusData.dormant,
+              title: "Allocated to Manufacturers",
+              value: qrStats?.assignedToManufacturers ?? "Unavailable",
               icon: Boxes,
               variant: "info" as const,
-              subtitle: "Labels waiting for a garment batch",
+              subtitle: "QR identities in Manufacturer batches",
               href: "/batches",
               ctaLabel: "View batches",
               action: "navigate" as const,
@@ -423,21 +447,21 @@ export default function Dashboard() {
 
     const items = [
       {
-        title: isManufacturer ? "Allocated QR labels" : "Unassigned QR labels",
-        value: isManufacturer ? manufacturerTotal ?? "Unavailable" : qrLabelsAvailable,
+        title: isManufacturer ? "Allocated QR labels" : "Total QR identities",
+        value: isManufacturer ? manufacturerTotal ?? "Unavailable" : qrStats?.total ?? "Unavailable",
         icon: QrCode,
         variant: "default" as const,
-        subtitle: isManufacturer ? "QR labels allocated to your batches" : `${qrStatusData.allocated.toLocaleString()} assigned to manufacturers`,
+        subtitle: isManufacturer ? "QR labels allocated to your batches" : "All current QR statuses",
         href: isManufacturer ? APP_PATHS.batches : APP_PATHS.scanActivity,
         ctaLabel: isManufacturer ? "View batches" : "View scans",
       },
       scopeCard,
       {
-        title: "Labels printed",
-        value: qrStatusData.printed,
+        title: isLicensee ? "Available to allocate" : "Printed status",
+        value: isLicensee ? qrStats?.availableToAllocate ?? "Unavailable" : qrStatusData.printed,
         icon: Factory,
         variant: "warning" as const,
-        subtitle: "QR labels confirmed as printed",
+        subtitle: isLicensee ? "Eligible identities in unassigned batches" : "Identities currently in printed status",
         href: isManufacturer ? APP_PATHS.auditHistory : APP_PATHS.batches,
         ctaLabel: isManufacturer ? "View print history" : "View batches",
       },
@@ -446,7 +470,7 @@ export default function Dashboard() {
         value: scansToday ?? "Unavailable",
         icon: FileText,
         variant: "success" as const,
-        subtitle: scansToday == null ? "Today's count is temporarily unavailable" : "Customer scans recorded today",
+        subtitle: scansToday == null ? "Today's count is temporarily unavailable" : "Scan events recorded today",
         href: APP_PATHS.scanActivity,
         ctaLabel: "View scans",
       },
@@ -458,12 +482,12 @@ export default function Dashboard() {
     });
   }, [
     activeLicenseesCount,
+    isLicensee,
     isManufacturer,
     manufacturerTotal,
     qrStatusData.dormant,
     qrStatusData.allocated,
     qrStatusData.printed,
-    qrLabelsAvailable,
     scansToday,
     summary,
     qrStats,
@@ -473,7 +497,6 @@ export default function Dashboard() {
   ]);
 
   const canViewAudit = user?.role === "super_admin" || user?.role === "licensee_admin" || user?.role === "manufacturer";
-  const overviewLifecycleSteps = useMemo(() => buildOverviewLifecycleSteps(qrStatusData, manufacturerTotal), [manufacturerTotal, qrStatusData]);
 
   if (loading) {
     return (
@@ -562,32 +585,6 @@ export default function Dashboard() {
           ))}
         </div>
 
-        {qrStats && <MotionPanel className="rounded-[1.75rem] border border-mscqr-border bg-mscqr-surface/92 p-5">
-          <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-mscqr-accent">QR label progress</p>
-              <h2 className="mt-2 text-xl font-semibold text-mscqr-primary">{isManufacturer ? "From allocation to customer scan" : "From request to customer scan"}</h2>
-            </div>
-            <PrintStateIndicator value={qrStatusData.printed > 0 ? "PRINT_CONFIRMED" : "PENDING"} label="print check" />
-          </div>
-          <div className={cn("grid gap-3", isManufacturer ? "md:grid-cols-4" : "md:grid-cols-5")}>
-            {overviewLifecycleSteps.map((step, index) => (
-              <div key={step.label} className="rounded-2xl border border-mscqr-border bg-mscqr-surface-elevated p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="flex size-8 items-center justify-center rounded-full bg-mscqr-accent-soft text-sm font-semibold text-mscqr-accent">
-                    {index + 1}
-                  </span>
-                  <Badge variant={step.state === "complete" ? "default" : step.state === "current" ? "secondary" : "outline"}>
-                    {step.state === "complete" ? "Ready" : step.state === "current" ? "In progress" : "Waiting"}
-                  </Badge>
-                </div>
-                <h3 className="mt-4 text-sm font-semibold text-mscqr-primary">{step.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-mscqr-secondary">{step.body}</p>
-              </div>
-            ))}
-          </div>
-        </MotionPanel>}
-
         <div className="grid items-start gap-6 lg:grid-cols-[0.9fr_1.1fr]">
           <Card className="self-start border-mscqr-border bg-mscqr-surface/92">
             <CardHeader>
@@ -618,17 +615,17 @@ export default function Dashboard() {
             <CardContent className="space-y-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-mscqr-secondary">{isManufacturer ? "Allocated labels printed or scanned" : "Labels assigned or printed"}</span>
-                  <span className="font-medium text-mscqr-primary">{fulfillmentPct}%</span>
+                  <span className="text-mscqr-secondary">Currently in printed status</span>
+                  <span className="font-medium text-mscqr-primary">{printedPct}%</span>
                 </div>
-                <Progress value={fulfillmentPct} />
+                <Progress value={printedPct} />
               </div>
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-mscqr-secondary">Printed labels with scans</span>
-                  <span className="font-medium text-mscqr-primary">{redemptionPct}%</span>
+                  <span className="text-mscqr-secondary">Currently scanned or redeemed</span>
+                  <span className="font-medium text-mscqr-primary">{scannedPct}%</span>
                 </div>
-                <Progress value={redemptionPct} />
+                <Progress value={scannedPct} />
               </div>
 
               <div className="space-y-2">
@@ -681,7 +678,7 @@ export default function Dashboard() {
                 {isManufacturer ? "Lifecycle status of QR labels allocated to your batches."
                   : "See how QR labels are moving through inventory, production, printing, and customer scans."}
               </p>
-              <QRStatusChart dormantLabel={isManufacturer ? "Other allocated" : undefined} data={qrStatusData} selectedStatus={statusFocus} onStatusSelect={setStatusFocus} />
+              <QRStatusChart data={statusRows} selectedStatus={statusFocus} onStatusSelect={setStatusFocus} />
             </CardContent>
           </Card>}
           <RecentActivityCard

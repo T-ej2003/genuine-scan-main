@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "../services/manufacturerScopeService";
 import { Response, NextFunction } from "express";
 import { UserRole } from "@prisma/client";
 import { AuthRequest } from "./auth";
@@ -17,7 +18,7 @@ const roleHasPermission = (role: UserRole, perm: Permission) => {
   const isOrgAdmin =
     r === "LICENSEE_ADMIN" || r === "ORG_ADMIN";
   const isManufacturer =
-    r === "MANUFACTURER" || r === "MANUFACTURER_ADMIN" || r === "MANUFACTURER_USER";
+    isManufacturerRole(role);
 
   if (perm === "platform:admin") return isPlatform;
   if (perm === "org:admin") return isPlatform || isOrgAdmin;
@@ -49,7 +50,7 @@ export const requireLicenseeAdmin = requireRole(
   UserRole.SUPER_ADMIN,
   UserRole.PLATFORM_SUPER_ADMIN
 );
-export const requireManufacturer = requireRole(UserRole.MANUFACTURER, UserRole.MANUFACTURER_ADMIN, UserRole.MANUFACTURER_USER);
+export const requireManufacturer = requireRole(UserRole.MANUFACTURER_ADMIN);
 export const requireAnyAdmin = requireRole(
   UserRole.SUPER_ADMIN,
   UserRole.PLATFORM_SUPER_ADMIN,
@@ -73,9 +74,7 @@ export const requireAuditViewer = requireRole(
   UserRole.PLATFORM_SUPER_ADMIN,
   UserRole.LICENSEE_ADMIN,
   UserRole.ORG_ADMIN,
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER
+  UserRole.MANUFACTURER_ADMIN
 );
 
 export const requireOpsUser = requireRole(
@@ -83,9 +82,7 @@ export const requireOpsUser = requireRole(
   UserRole.PLATFORM_SUPER_ADMIN,
   UserRole.LICENSEE_ADMIN,
   UserRole.ORG_ADMIN,
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER
+  UserRole.MANUFACTURER_ADMIN
 );
 
 export const requirePermission = (perm: Permission) => {

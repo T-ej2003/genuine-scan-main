@@ -381,7 +381,7 @@ export default function ManufacturersPage() {
               title={manufacturers.length === 0 ? "No manufacturers added yet" : "No manufacturers match this view"}
               description={
                 manufacturers.length === 0
-                  ? "Invite a manufacturer admin to start assigning batches and printing."
+                  ? "Invite a Manufacturer to start assigning batches and printing."
                   : "Adjust the search or status filter to see more manufacturers."
               }
               actionLabel={manufacturers.length === 0 ? "Invite manufacturer" : undefined}
@@ -434,8 +434,8 @@ export default function ManufacturersPage() {
                 {pendingAction?.type === "delete"
                   ? "This permanently removes the manufacturer record. Only continue if there are no linked batches or operational records that still need it."
                   : pendingAction?.type === "deactivate"
-                    ? "The manufacturer admin will lose active access until you restore the account."
-                    : "This will make the manufacturer admin active again and ready for assignments."}
+                    ? "The Manufacturer will lose active access until you restore the account."
+                    : "This will make the Manufacturer active again and ready for assignments."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

@@ -80,6 +80,7 @@ mockModule("services/auth/sessionRiskService.js", {
 });
 
 mockModule("services/manufacturerScopeService.js", {
+  ...require("../dist/services/manufacturerScopeService"),
   resolveManufacturerSessionScope: async () => {
     const selectedLicensee = {
       id: "licensee-1",
@@ -109,7 +110,7 @@ const run = async () => {
     id: "manufacturer-1",
     email: "manufacturer@example.com",
     name: "Manufacturer",
-    role: UserRole.MANUFACTURER,
+    role: UserRole.MANUFACTURER_ADMIN,
     licenseeId: "licensee-1",
     orgId: "org-1",
     emailVerifiedAt: new Date("2026-03-01T00:00:00.000Z"),

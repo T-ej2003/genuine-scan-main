@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { validatePlatformSupport } from "./lib/platform-support-contract.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { actorClasses, assuranceLevels, boundaries, categories, commands, manifests, parseSchema, policyCommands, policyDependencyGraphPath, scanProductionAccess, sharedApplyIsBlocked, surfaces, validateManufacturerBootstrapBoundary, validateObjectOwnershipChain, validateOperatorBoundaries, validatePlatformReadScopeBoundary, validatePolicyAlertActorCeiling, validatePreAuthFunctions, validateProtectedTransactionClients, validatePublicReadContract, validateRuntimeIdentities, validateWorkerBoundaries } from "./lib/program-inventory.mjs";
@@ -7,6 +8,7 @@ import { validateGeneratedPackage } from "./verify-full-rls-package.mjs";
 
 const { tables, workflows, identities, decisions, commandSemantics, preAuthFunctions, workerBoundaries, objectOwnershipChain, operatorBoundaries, systemBoundaries, manufacturerBootstrapBoundary, platformReadScopeBoundary, policyAlertActorCeiling, publicReadContract } = manifests();
 assert(tables && workflows && identities && decisions && commandSemantics && preAuthFunctions && workerBoundaries && objectOwnershipChain && operatorBoundaries && systemBoundaries && manufacturerBootstrapBoundary && platformReadScopeBoundary && policyAlertActorCeiling && publicReadContract, "all programme manifests must exist");
+validatePlatformSupport(workflows.workflows, fs.readFileSync("backend/src/rls-waves/session-b/b03/b03AuthenticatedFunctions.sql", "utf8"));
 const modelNames = parseSchema().map((model) => model.name);
 assert.deepEqual([...tables.tables.map((table) => table.prismaModel)].sort(), [...modelNames].sort(), "every Prisma model must appear exactly once");
 assert.equal(new Set(tables.tables.map((table) => table.id)).size, tables.tables.length, "table IDs must be unique");

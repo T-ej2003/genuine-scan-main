@@ -1,3 +1,4 @@
+import { createAdminOpsApi } from "@/lib/api/internal-client-admin-ops";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -55,6 +56,21 @@ describe("managed EventSource", () => {
     clearRequestCoordinator();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("never converts malformed notification snapshots into authoritative empty lists", () => {
+    const received = vi.fn();
+    const stop = createAdminOpsApi({} as Parameters<typeof createAdminOpsApi>[0]).streamNotifications(received);
+    const emit = (payload: unknown) => MockEventSource.instances[0].emit("realtime", {
+      channel: "notifications", type: "snapshot", payload,
+    });
+    emit({});
+    emit({ notifications: [], unread: -1, total: 0 });
+    emit({ notifications: [], unread: "0", total: 0 });
+    expect(received).not.toHaveBeenCalled();
+    emit({ notifications: [], unread: 0, total: 0 });
+    expect(received).toHaveBeenCalledOnce();
+    stop();
   });
 
   it("dedupes identical stream connections until the final subscriber closes", () => {

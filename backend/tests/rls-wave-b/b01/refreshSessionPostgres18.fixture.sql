@@ -373,7 +373,7 @@ BEGIN
   WHERE actor.id = v_token.user_id
   FOR SHARE;
 
-  IF NOT v_actor.active THEN
+  IF NOT v_actor.active OR v_actor.role IN ('MANUFACTURER','MANUFACTURER_USER') THEN
     UPDATE b01_refresh_wave.refresh_token
     SET revoked_at = p_checked_at, revoked_reason = 'ACCOUNT_UNAVAILABLE', last_used_at = p_checked_at
     WHERE user_id = v_actor.id AND revoked_at IS NULL;

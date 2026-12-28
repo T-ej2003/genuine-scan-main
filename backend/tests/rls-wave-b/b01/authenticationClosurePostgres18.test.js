@@ -117,6 +117,28 @@ async function main() {
   assert.equal(last(bootstrap, `SELECT count(*) FROM public."MfaLoginChallenge" WHERE "userId"='${ids.userB}'`), "0");
 
   assert.equal(last(preauth, `SELECT id FROM app_auth.issue_authenticated_session_capability('${primaryId}','${hash("a")}','${capabilities.primary}','PASSWORD',(transaction_timestamp()+interval '1 hour')::timestamp)`), primaryId);
+  const profileProbe = (purpose = "account-profile-update", id = primaryId) => `BEGIN;
+    SELECT "userId" FROM app_auth.require_authenticated_session('${capabilities.primary}','${purpose}','profile-freshness');
+    SELECT coalesce("authorized",false) FROM app_rls.require_recent_sensitive_session(
+      '${id}',clock_timestamp()::timestamp,30,30);
+    ROLLBACK;`;
+  assert.equal(last(app, profileProbe()), "t");
+  assert.equal(last(app, profileProbe("auth-me")), "f");
+  denied(app, profileProbe("account-profile-update", ids.userB));
+  psql(bootstrap, `UPDATE public."RefreshToken" SET "authenticatedAt"=now()-interval '31 minutes' WHERE id='${primaryId}'`);
+  assert.equal(last(app, profileProbe()), "f");
+  psql(bootstrap, `UPDATE public."RefreshToken" SET "authenticatedAt"=now() WHERE id='${primaryId}'`);
+  for (const role of ["ORG_ADMIN", "SUPER_ADMIN", "PLATFORM_SUPER_ADMIN"]) {
+    psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
+    assert.equal(last(app, profileProbe()), "f", role);
+  }
+  psql(bootstrap, `UPDATE public."User" SET role='LICENSEE_ADMIN' WHERE id='${ids.userA}'`);
+  assert.equal(last(app, profileProbe()), "t");
+  denied(app, profileProbe().replace(capabilities.primary, ""));
+  psql(bootstrap, `UPDATE public."RefreshToken" SET "sessionCapabilityRevokedAt"=now() WHERE id='${primaryId}'`);
+  denied(app, profileProbe());
+  psql(bootstrap, `UPDATE public."RefreshToken" SET "sessionCapabilityRevokedAt"=NULL WHERE id='${primaryId}'`);
+
   const loadedChallenge = JSON.parse(last(app, `BEGIN;
     SELECT "userId" FROM app_auth.require_authenticated_session('${capabilities.primary}','admin-mfa-login-complete','auth-mfa-load');
     SELECT app_rls.load_admin_mfa_challenge(ARRAY['${hash("d")}'],ARRAY['${hash("e")}'],transaction_timestamp()::timestamp)::text;
@@ -188,6 +210,14 @@ async function main() {
   `);
   for (const role of ["MANUFACTURER", "MANUFACTURER_USER"]) {
     psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
+    for (const purpose of ["manufacturer-bootstrap", "manufacturer-scope-switch", "auth-me"]) {
+      denied(app, `BEGIN; SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','${purpose}','retired-role'); ROLLBACK`,
+        /AUTH_SESSION_CAPABILITY_DENIED/);
+    }
+  }
+  {
+    const role = "MANUFACTURER_ADMIN";
+    psql(bootstrap, `UPDATE public."User" SET role='${role}' WHERE id='${ids.userA}'`);
     const requestId = `manufacturer-bootstrap-${role.toLowerCase()}`;
     const [principal, scope] = psql(app, `BEGIN;
       SELECT json_build_object('id',"userId",'role',role,'assurance',assurance)
@@ -203,10 +233,6 @@ async function main() {
       WHERE "authorityProvenance"->>'originalRequestId'='${requestId}' AND app_rls.b03_audit_record_valid(q)
         AND "initiatingUserId"='${ids.userA}' AND "initiatingActorRoleSnapshot"='${role}' AND "licenseeId"='${ids.licenseeA}'
         AND payload->>'action'='MANUFACTURER_BOOTSTRAP_READ'`), "1");
-    denied(app, `BEGIN;
-      SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-scope-switch','manufacturer-alias-switch');
-      SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeA}','${ids.orgA}','${scope.selectedLicensee.scopeVersion}','manufacturer-scope-switch',false);
-      ROLLBACK`, /MANUFACTURER_SCOPE_DENIED/);
     denied(app, `BEGIN;
       SELECT * FROM app_auth.require_authenticated_session('${capabilities.primary}','manufacturer-bootstrap','manufacturer-alias-foreign-tenant');
       SELECT app_rls.load_authenticated_manufacturer_scope('${ids.licenseeB}','${ids.orgB}','${scope.selectedLicensee.scopeVersion}','manufacturer-bootstrap',false);

@@ -71,14 +71,14 @@ export default function RolesPermissions() {
 
             <Card>
               <CardHeader className="space-y-1">
-                <CardTitle className="text-base">Manufacturer Admin</CardTitle>
+                <CardTitle className="text-base">Manufacturer</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm text-muted-foreground">
                 <p>
                   Operates production: create controlled print jobs, let the MSCQR connector or certified printer route claim and complete them, and monitor status for assigned batches only.
                 </p>
                 <p className="text-xs">
-                  Login role: <span className="font-mono">MANUFACTURER</span>.
+                  Login role: Manufacturer.
                 </p>
               </CardContent>
             </Card>

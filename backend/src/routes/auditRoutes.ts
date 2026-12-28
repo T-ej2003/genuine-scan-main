@@ -1,3 +1,4 @@
+import { browserCredential } from "../middleware/sessionRateLimit";
 import { Request, Router, type RequestHandler } from "express";
 import { authenticate, authenticateSSE, requireRecentAdminMfa } from "../middleware/auth";
 import { requireAuditViewer, requirePlatformAdmin } from "../middleware/rbac";
@@ -30,8 +31,7 @@ const auditLogsReadPreAuthRouteLimiter: RequestHandler = createSharedRateLimiter
   max: 45,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) =>
-    buildPublicActorRateLimitKey(req, "audit.logs-read:pre-auth", composeRequestResolvers(fromAuthorizationBearer, fromUserAgent)),
+  keyGenerator: (req) => buildPublicActorRateLimitKey(req, "audit.logs-read:pre-auth", browserCredential),
   handler: createRateLimitJsonHandler("audit.logs-read:pre-auth", "Too many audit read requests. Please wait before retrying."),
 });
 
@@ -172,13 +172,13 @@ export const createAuditReadRoutes = () => {
 
   router.get(
     "/logs",
+    auditReadIpLimiter,
     auditLogsReadPreAuthRouteLimiter,
     authenticate,
     requireAuditViewer,
     requireRecentAdminMfa,
     enforceTenantIsolation,
     auditReadRouteLimiter,
-    auditReadIpLimiter,
     auditReadActorLimiter,
     getLogs
   );

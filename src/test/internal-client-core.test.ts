@@ -26,6 +26,22 @@ describe("internal client core HTML error handling", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("does not rotate again when an earlier /me fails after coordinated refresh", async () => {
+    setRequestCoordinatorScope({ id: "actor" } as any);
+    const auth = createAuthApi(createApiClientCore());
+    let release!: (response: Response) => void;
+    globalThis.fetch = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve; }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { user: { id: "actor" } } }));
+    const pending = auth.getCurrentUser();
+    expect((await auth.refreshSession()).success).toBe(true);
+    const cancel = vi.fn();
+    release(new Response(new ReadableStream({ cancel }), { status: 401 }));
+    expect(await pending).toMatchObject({ status: 409, code: "REQUEST_SCOPE_CHANGED" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("publishes one authoritative session when concurrent requests refresh the cookies", async () => {
     const actor = { id: "actor", auth: { sessionId: "old", sessionStage: "ACTIVE" } };
     const rotated = { user: { ...actor, auth: { ...actor.auth, sessionId: "new" } } };

@@ -71,6 +71,7 @@ type BatchWithScope = {
   parentBatch?: { id: string; name: string } | null;
   rootBatch?: { id: string; name: string } | null;
   _count?: { qrCodes: number };
+  parentInventory?: { statusCounts: BatchInventoryCounts; startCode: string | null; endCode: string | null };
   reservableSummary?: ReservableQrCodeSummary;
 };
 
@@ -129,11 +130,12 @@ const namedRelation = (value: Prisma.JsonValue | undefined, field: string, inclu
   };
 };
 
-const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boolean): BatchWithScope => {
+const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boolean, overview = false): BatchWithScope => {
   const row = jsonRecord(value, "row_data");
   const manufacturerValue = fieldValue(row, "manufacturer");
   const manufacturer = manufacturerValue == null ? null : jsonRecord(manufacturerValue, "manufacturer");
-  const countRow = jsonRecord(fieldValue(row, "_count"), "_count");
+  const countRow = overview && row.manufacturerId ? undefined : jsonRecord(fieldValue(row, "_count"), "_count");
+  const parent = row._parentInventory === undefined ? undefined : jsonRecord(row._parentInventory, "_parentInventory");
   const summary = row._reservableSummary === undefined ? undefined
     : jsonRecord(row._reservableSummary, "_reservableSummary");
   const licensee = namedRelation(fieldValue(row, "licensee"), "licensee", true);
@@ -172,7 +174,12 @@ const batchFromFunction = (value: Prisma.JsonValue, includeLineageRelations: boo
       parentBatch: namedRelation(fieldValue(row, "parentBatch"), "parentBatch") as BatchWithScope["parentBatch"],
       rootBatch: namedRelation(fieldValue(row, "rootBatch"), "rootBatch") as BatchWithScope["rootBatch"],
     } : {}),
-    _count: { qrCodes: safeCount(countRow.qrCodes, "_count.qrCodes") },
+    ...(countRow && { _count: { qrCodes: safeCount(countRow.qrCodes, "_count.qrCodes") } }),
+    ...(parent ? { parentInventory: {
+      statusCounts: jsonRecord(fieldValue(parent, "statusCounts"), "_parentInventory.statusCounts") as BatchInventoryCounts,
+      startCode: nullableString(parent, "startCode"),
+      endCode: nullableString(parent, "endCode"),
+    } } : {}),
     ...(summary ? { reservableSummary: {
       count: safeCount(fieldValue(summary, "count"), "_reservableSummary.count"),
       startCode: nullableString(summary, "startCode"),
@@ -375,6 +382,16 @@ const buildCountMaps = async (
   const reservableSummaryMap = new Map<string, ReservableQrCodeSummary>();
   const countsMap = new Map<string, BatchInventoryCounts>();
   for (const batch of batches) {
+    // Only reuse a complete projection from the same authorized page. Older routines omit it.
+    if (!batch.manufacturerId && batch.parentInventory && !batch.reservableSummary) {
+      const { statusCounts, startCode, endCode } = batch.parentInventory;
+      const counts = completeProjectedInventory(batch, statusCounts);
+      if (counts && (counts.dormant + counts.active === 0
+        ? startCode === null && endCode === null : startCode !== null && endCode !== null)) {
+        countsMap.set(batch.id, counts);
+        unassignedRanges.push({ batch_id: batch.id, start_code: startCode, end_code: endCode });
+      }
+    }
     if (!batch.reservableSummary) continue;
     reservableSummaryMap.set(batch.id, batch.reservableSummary);
     // The same scoped print-accounting projection already counted this inventory.
@@ -384,7 +401,7 @@ const buildCountMaps = async (
   for (const ids of chunks) {
     const rollupIds = ids.filter((id) => !countsMap.has(id));
     if (rollupIds.length) rollups.push(...await readRollups(rollupIds));
-    const parentIds = ids.filter((id) => !manufacturerBatchIds.has(id));
+    const parentIds = rollupIds.filter((id) => !manufacturerBatchIds.has(id));
     // Older database revisions return only the count, so fetch any missing child summaries.
     const childIds = ids.filter((id) => manufacturerBatchIds.has(id) && !reservableSummaryMap.has(id));
     if (parentIds.length) unassignedRanges.push(...await readUnassignedRanges(parentIds));
@@ -482,7 +499,7 @@ export const enrichBatchSummaries = async (
     boundary
   );
 
-  return batches.map(({ reservableSummary: _internalSummary, ...batch }) => {
+  return batches.map(({ reservableSummary: _internalSummary, parentInventory: _parentInventory, ...batch }) => {
     const counts = countsMap.get(batch.id) || emptyCounts();
     const batchKind: BatchKind = batch.manufacturerId ? "MANUFACTURER_CHILD" : "RECEIVED_PARENT";
     const unassignedRemainingCodes = batchKind === "RECEIVED_PARENT" ? counts.dormant + counts.active : 0;
@@ -537,6 +554,7 @@ export const enrichBatchSummaries = async (
 };
 
 export const listBatchOperationalSummaries = async (params: {
+  overview?: boolean;
   boundary: BatchOperationalRepositoryBoundary;
   limit: number;
   offset: number;
@@ -580,7 +598,7 @@ export const listBatchOperationalSummaries = async (params: {
         CAST(${params.offset} AS integer)
       )
     `);
-    return rows.map((row) => batchFromFunction(row.row_data, true));
+    return rows.map((row) => batchFromFunction(row.row_data, true, params.overview));
   };
   const readTotal = async () => {
     const [row] = await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "total", () => params.db.$queryRaw<Array<{ total: bigint | number | string }>>`
@@ -599,13 +617,34 @@ export const listBatchOperationalSummaries = async (params: {
   const batches = await readBatches();
   const total = await readTotal();
   const authorizedBoundary = { ...params.boundary, scopeFingerprint };
-  return {
-    rows: batches.length ? await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "enrichment", () =>
-      enrichBatchSummaries(batches, params.db, authorizedBoundary)
-    ) : batches,
-    total,
-  };
+  // Keep the authorized SQL ordering, including families split across pages.
+  const detail = params.overview ? batches.filter(batch => !batch.manufacturerId) : batches;
+  const enriched = await timeReliabilityStage(params.boundary.diagnosticRequestId, params.boundary.routeSurface, "enrichment", () =>
+    enrichBatchSummaries(detail, params.db, authorizedBoundary)
+  );
+  if (!params.overview) return { rows: enriched, total };
+  const parents = new Map(enriched.map(batch => [batch.id, batch]));
+  const rows = batches.map(batch => {
+    if (!batch.manufacturerId) return parents.get(batch.id)!;
+    const { id, name, licenseeId, manufacturerId, parentBatchId, rootBatchId, startCode, endCode,
+      totalCodes, printedAt, createdAt, updatedAt, licensee, manufacturer } = batch;
+    return { id, name, licenseeId, manufacturerId, parentBatchId, rootBatchId, startCode, endCode,
+      totalCodes, printedAt, createdAt, updatedAt, licensee, manufacturer,
+      batchKind: "MANUFACTURER_CHILD" as const, printDetail: "deferred" as const };
+  });
+  return { rows, total };
 };
+
+async function bindAllocationScope(read: () => Promise<Array<{ scope_fingerprint: string }>>) {
+  const current = async () => fingerprint((await read())[0]?.scope_fingerprint);
+  const scopeFingerprint = await current();
+  return {
+    scopeFingerprint,
+    async revalidate() {
+      if (await current() !== scopeFingerprint) throw new Error("Batch allocation scope changed during read");
+    },
+  };
+}
 
 export const getBatchAllocationMap = async (
   batchId: string,
@@ -617,7 +656,7 @@ export const getBatchAllocationMap = async (
   ) {
     throw new Error("Invalid batch allocation-map boundary");
   }
-  const [scope] = await opts.db.$queryRaw<Array<{ scope_fingerprint: string }>>`
+  const { scopeFingerprint, revalidate } = await bindAllocationScope(() => timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "scope", () => opts.db.$queryRaw<Array<{ scope_fingerprint: string }>>`
     SELECT scope_fingerprint
     FROM app_rls.batch_operational_scope(
       ${opts.boundary.databaseSessionCapability}, ${opts.boundary.purpose}, ${opts.boundary.requestId},
@@ -626,9 +665,8 @@ export const getBatchAllocationMap = async (
       ${opts.boundary.routeSurface},
       ${batchId}
     )
-  `;
-  const scopeFingerprint = fingerprint(scope?.scope_fingerprint);
-  const rows = await opts.db.$queryRaw<Array<{ row_data: Prisma.JsonValue }>>`
+  `));
+  const rows = await timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "rows", () => opts.db.$queryRaw<Array<{ row_data: Prisma.JsonValue }>>`
     SELECT row_data
     FROM app_rls.batch_operational_rows(
       ${opts.boundary.databaseSessionCapability}, ${opts.boundary.purpose}, ${opts.boundary.requestId},
@@ -640,16 +678,19 @@ export const getBatchAllocationMap = async (
       CAST(${0} AS integer),
       CAST(${0} AS integer)
     )
-  `;
+  `);
   const relatedBatches = rows.map((row) => batchFromFunction(row.row_data, false));
   const focusBatch = relatedBatches.find((batch) => batch.id === batchId) || null;
   if (!focusBatch) return null;
 
+  // A projected family may need no further SQL. Rebind after retrieval, just
+  // as the list does via its total, so a revoked capability fails the read.
+  if (relatedBatches.some((batch) => batch.parentInventory)) {
+    await revalidate();
+  }
   const sourceBatchId = focusBatch.rootBatchId || focusBatch.parentBatchId || focusBatch.id;
-  const enriched = await enrichBatchSummaries(
-    relatedBatches,
-    opts.db,
-    { ...opts.boundary, scopeFingerprint }
+  const enriched = await timeReliabilityStage(opts.boundary.diagnosticRequestId, opts.boundary.routeSurface, "enrichment", () =>
+    enrichBatchSummaries(relatedBatches, opts.db, { ...opts.boundary, scopeFingerprint })
   );
   const sourceBatch = enriched.find((batch) => batch.id === sourceBatchId) || null;
   const selectedBatch = enriched.find((batch) => batch.id === focusBatch.id) || null;

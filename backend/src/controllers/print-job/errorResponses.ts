@@ -10,15 +10,12 @@ type PrintJobErrorCode =
   | "BATCH_ALREADY_RELEASED"
   | "QR_NOT_IN_PRINT_JOB" | "INVALID_STATE_TRANSITION"
   | "ACTIVE_PRINT_JOB_EXISTS" | "active_print_job_exists" | "RECOVERY_REQUIRED_BEFORE_NEW_PRINT"
-  | "batch_not_found"
-  | "batch_not_printable"
+  | "batch_not_found" | "batch_not_printable"
   | "internal_print_job_create_failed"
-  | "invalid_payload"
-  | "invalid_printer"
+  | "invalid_payload" | "invalid_printer"
   | "missing_printer_session"
   | "printer_mapping_missing"
-  | "printer_not_found"
-  | "printer_not_verified"
+  | "printer_not_found" | "printer_not_verified"
   | "printer_selection_mismatch"
   | "printer_status_unavailable"
   | "PRINTER_TEST_LABEL_REQUIRED" | "PRINTER_ATTESTATION_STALE"
@@ -131,18 +128,20 @@ const batchStateErrorCodes = new Set<PrintJobErrorCode>([
   "RECOVERY_REQUIRED_BEFORE_NEW_PRINT",
 ]);
 const reviewedSqlLifecycleErrors = {
+  PRINTING_BOUNDARY_DENIED: "Print inventory or printer is unavailable.",
   QR_NOT_IN_PRINT_JOB: "This sample QR does not belong to this print job.",
   PHYSICAL_CONFIRMATION_REQUIRED: "Verify a confirmed print run before recording a sample scan.",
   INVALID_STATE_TRANSITION: "This batch is not ready for a new print run. Review its lifecycle status before trying again.",
   PRINTER_ATTESTATION_STALE: "The printer connection is no longer ready. Refresh the connector and printer status before starting the print run.",
   ACTIVE_PRINT_JOB_EXISTS: "An active print run already exists for this batch. Review its status before starting another.",
   RECOVERY_REQUIRED_BEFORE_NEW_PRINT: "Open the earlier print run to complete recovery. Wait for the connector to verify printer recovery before starting another run.",
-} as const satisfies Partial<Record<PrintJobErrorCode, string>>;
+} as const satisfies Partial<Record<PrintJobErrorCode | "PRINTING_BOUNDARY_DENIED", string>>;
 const extractReviewedSqlLifecycleError = (error: any): keyof typeof reviewedSqlLifecycleErrors | null => {
-  if (error?.code !== "P2010" || error?.meta?.code !== "P0001") return null;
+  if (error?.code !== "P2010") return null;
   const match = /^ERROR:\s+([A-Z][A-Z0-9_]*)(?:\r?\n|$)/.exec(String(error?.meta?.message || ""));
   if (!match || !(match[1] in reviewedSqlLifecycleErrors)) return null;
-  return match[1] as keyof typeof reviewedSqlLifecycleErrors;
+  const expectedState = match[1] === "PRINTING_BOUNDARY_DENIED" ? "42501" : "P0001";
+  return error.meta?.code === expectedState ? match[1] as keyof typeof reviewedSqlLifecycleErrors : null;
 };
 export const isPhysicalOutcomeUnconfirmed = (error: any) =>
   error?.message === "PRINT_SESSION_NOT_ABANDONABLE" || (error?.code === "P2010" && error?.meta?.code === "P0001" &&
@@ -205,10 +204,11 @@ export const describePrintJobCreateFailure = (error: any, context?: PrintJobFail
   const reviewedSqlLifecycleError = extractReviewedSqlLifecycleError(error);
   if (reviewedSqlLifecycleError) {
     return {
-      status: 409,
+      status: reviewedSqlLifecycleError === "PRINTING_BOUNDARY_DENIED" ? 404 : 409,
       logReason: reviewedSqlLifecycleError.toLowerCase(),
       payload: withFailureContext({
-        code: reviewedSqlLifecycleError === "ACTIVE_PRINT_JOB_EXISTS" ? "active_print_job_exists" : reviewedSqlLifecycleError,
+        code: reviewedSqlLifecycleError === "PRINTING_BOUNDARY_DENIED" ? "batch_not_found"
+          : reviewedSqlLifecycleError === "ACTIVE_PRINT_JOB_EXISTS" ? "active_print_job_exists" : reviewedSqlLifecycleError,
         message: reviewedSqlLifecycleErrors[reviewedSqlLifecycleError],
       }, context),
     };

@@ -12,21 +12,20 @@ const mockModule = (relativePath, exportsValue) => {
 const createdQuantities = [];
 mockModule("config/database.js", {
   __esModule: true,
-  default: {
-    qrAllocationRequest: {
-      create: async ({ data }) => {
-        createdQuantities.push(data.quantity);
-        return { id: `request-${data.quantity}`, ...data };
-      },
-    },
-  },
+  default: {},
 });
 mockModule("services/auditService.js", { createAuditLog: async () => null });
 mockModule("services/notificationService.js", {
   createRoleNotifications: async () => null,
   createUserNotification: async () => null,
 });
-mockModule("rls-waves/session-c/c01/qrSystemRepository.js", { approveAllocationRequest: async () => ({}) });
+mockModule("rls-waves/session-c/c01/qrSystemRepository.js", {
+  createAllocationRequest: async (data) => {
+    assert.equal(data.licenseeId, "licensee-a");
+    createdQuantities.push(data.quantity);
+    return { id: `request-${data.quantity}`, ...data };
+  },
+});
 
 const response = () => ({
   statusCode: 200,
@@ -40,6 +39,7 @@ const response = () => ({
   const request = (quantity) => ({
     user: { userId: "licensee-admin", role: UserRole.LICENSEE_ADMIN, licenseeId: "licensee-a" },
     body: { quantity, batchName: "Release request" },
+    requestId: "allocation-limit-test", databaseSessionCapability: "B".repeat(43),
     ip: "127.0.0.1",
   });
 

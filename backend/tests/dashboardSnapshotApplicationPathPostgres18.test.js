@@ -55,7 +55,7 @@ const tenantClaims = (overrides = {}) => ({
 const manufacturerClaims = (overrides = {}) => ({
   userId: ids.manufacturerA,
   email: "manufacturer-a@example.invalid",
-  role: "MANUFACTURER",
+  role: "MANUFACTURER_ADMIN",
   orgId: ids.orgA,
   licenseeId: ids.licenseeA,
   linkedLicenseeIds: [ids.licenseeA, ids.licenseeB],
@@ -135,6 +135,7 @@ const main = async () => {
     const [snapshotFunction] = await bootstrap.$queryRawUnsafe("SELECT proconfig FROM pg_catalog.pg_proc WHERE oid='app_rls.dashboard_snapshot_data(text,text,text,text)'::regprocedure");
     assert(snapshotFunction?.proconfig?.includes("jit=off"), "dashboard data must avoid per-request RLS JIT compilation");
     await bootstrap.$transaction([
+      bootstrap.user.update({ where: { id: ids.manufacturerA }, data: { role: "MANUFACTURER_ADMIN" } }),
       bootstrap.user.create({ data: {
         id: ids.orgAdminA,
         email: "org-admin-dashboard@example.invalid",
@@ -219,7 +220,7 @@ const main = async () => {
       )
     `);
     const [expectedFingerprint] = await bootstrap.$queryRaw`
-      SELECT md5(concat_ws('|', 'manufacturer', ${ids.manufacturerA}, 'MANUFACTURER', 'all',
+      SELECT md5(concat_ws('|', 'manufacturer', ${ids.manufacturerA}, 'MANUFACTURER_ADMIN', 'all',
         string_agg(ml."licenseeId"||':'||ml."isPrimary"::text||':'||extract(epoch FROM ml."updatedAt")::text,',' ORDER BY ml."licenseeId"))) AS value
       FROM public."ManufacturerLicenseeLink" ml
       JOIN public."Licensee" l ON l.id=ml."licenseeId"
@@ -418,11 +419,11 @@ const main = async () => {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
       }
     }
-    await bootstrap.user.update({ where: { id: ids.manufacturerA }, data: { role: "MANUFACTURER_USER" } });
-    const manufacturerUser = await invoke(getDashboardStats, request(manufacturerClaims({ role: "MANUFACTURER_USER" }), success("dashboard-pg-manufacturer-user")));
-    assert.equal(manufacturerUser.status, 200);
-    assert.equal(manufacturerUser.body.data.qrStats.total, 2);
-    await bootstrap.user.update({ where: { id: ids.manufacturerA }, data: { role: "MANUFACTURER" } });
+    for (const role of ["MANUFACTURER_USER", "MANUFACTURER"]) {
+      await bootstrap.user.update({ where: { id: ids.manufacturerA }, data: { role } });
+      assert.equal((await invoke(getDashboardStats, request(manufacturerClaims({ role }), "dashboard-retired-" + role))).status, 404);
+    }
+    await bootstrap.user.update({ where: { id: ids.manufacturerA }, data: { role: "MANUFACTURER_ADMIN" } });
     await bootstrap.refreshToken.updateMany({ where: { userId: ids.manufacturerA }, data: { sessionCapabilityExpiresAt: new Date(0) } });
     assert.equal((await invoke(getDashboardStats, request(manufacturerClaims(), "dashboard-pg-expired-capability"))).status, 404);
     await bootstrap.refreshToken.updateMany({ where: { userId: ids.manufacturerA }, data: { sessionCapabilityExpiresAt: sessionExpiry } });

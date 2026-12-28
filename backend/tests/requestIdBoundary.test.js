@@ -79,7 +79,7 @@ logger.error = (message, meta) => { if (message === "Unhandled error") errors.pu
     tokenService.verifyAccessToken = () => ({
       userId: "11111111-1111-4111-8111-111111111111",
       sessionId: "22222222-2222-4222-8222-222222222222",
-      role: "MANUFACTURER",
+      role: "MANUFACTURER_ADMIN",
     });
     canonicalAuth.withDatabaseAuthenticatedSession = async (_claims, input) => {
       boundaryInput = input;

@@ -108,12 +108,6 @@ const isNewFormat = (data: CreateLicenseeInput): data is z.infer<typeof createLi
   return typeof (data as any).licensee === "object" && typeof (data as any).admin === "object";
 };
 
-const escapeCsv = (v: any) => {
-  if (v === null || v === undefined) return "";
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
 const mapIdempotencyError = (error: unknown) => {
   const msg = String((error as any)?.message || "");
   if (msg === "IDEMPOTENCY_KEY_IN_PROGRESS") {
@@ -439,61 +433,6 @@ export const deleteLicensee = async (req: AuthRequest, res: Response) => {
 
 export { resendLicenseeAdminInvite } from "./licenseeInviteController";
 
-export const exportLicenseesCsv = async (req: AuthRequest, res: Response) => {
-  try {
-    if (req.user?.role !== UserRole.SUPER_ADMIN && req.user?.role !== UserRole.PLATFORM_SUPER_ADMIN) {
-      return res.status(403).json({ success: false, error: "Insufficient permissions" });
-    }
-    const licensees = await readLicenseeDirectory({
-      capability: String(req.databaseSessionCapability || ""),
-      requestId: administrationRequestId(req),
-    }) as Array<{
-      id: string; name: string; prefix: string; isActive: boolean; description: string | null; createdAt: string;
-      _count: { users: number; qrCodes: number; batches: number };
-      latestRange: { startCode: string; endCode: string; totalCodes: number } | null;
-    }>;
-
-    const header = [
-      "id",
-      "name",
-      "prefix",
-      "isActive",
-      "description",
-      "usersCount",
-      "batchesCount",
-      "qrCodesCount",
-      "latestRangeStart",
-      "latestRangeEnd",
-      "latestRangeTotal",
-      "createdAt",
-    ];
-
-    const rows = licensees.map((l) => {
-      const latest = l.latestRange;
-      return [
-        l.id,
-        l.name,
-        l.prefix,
-        l.isActive,
-        l.description ?? "",
-        l._count.users,
-        l._count.batches,
-        l._count.qrCodes,
-        latest?.startCode ?? "",
-        latest?.endCode ?? "",
-        latest?.totalCodes ?? "",
-        l.createdAt,
-      ].map(escapeCsv);
-    });
-
-    const csv = header.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
-
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="licensees.csv"`);
-
-    return res.status(200).send(csv);
-  } catch (e) {
-    console.error("exportLicenseesCsv error:", e);
-    return res.status(500).json({ success: false, error: "Internal server error" });
-  }
-};
+// Keep the reserved route ahead of /:id. The directory read grants no bulk export.
+export const exportLicenseesCsv = (_req: AuthRequest, res: Response) =>
+  res.status(403).json({ success: false, error: "Licensee export is not permitted" });

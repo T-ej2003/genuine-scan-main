@@ -42,7 +42,12 @@ const dbSession = (query) => canonical.withDatabaseAuthenticatedSession(
   claims,
   { capability: "A".repeat(43), requestId: "aaaa5fab-7f42-474f-8014-e735a1fa8803", purpose: "auth-me" },
   async () => "allowed",
-  { $transaction: (callback) => callback({ $queryRaw: query }) },
+  { $transaction: (callback) => callback({
+    $queryRaw: query,
+    $executeRaw: async (sql, ...values) => {
+      assert.deepEqual([...sql, ...values], ["SET LOCAL plan_cache_mode = force_generic_plan"]);
+    },
+  }) },
 );
 const sqlError = (code, sqlstate, message) => Object.assign(new Error(message), { code, meta: { code: sqlstate, message } });
 const capabilityDenied = sqlError("P2010", "42501", "AUTH_SESSION_CAPABILITY_DENIED");
@@ -173,6 +178,7 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 const response = () => ({
+  setHeader() {},
   statusCode: 200,
   body: null,
   cleared: 0,
@@ -242,6 +248,13 @@ await authControllers.refresh(request(), forbiddenScopeRefresh);
 assert.equal(forbiddenScopeRefresh.statusCode, 403);
 assert.equal(forbiddenScopeRefresh.cleared, 0, "an invalid scope request must not revoke a valid session");
 assert.equal(forbiddenScopeRefresh.body.code, "AUTH_SCOPE_UNAVAILABLE");
+for (const [category, status] of [["MANUFACTURER_SCOPE_DENIED", 403], ["MANUFACTURER_SCOPE_STALE", 409]]) {
+  refreshError = sqlError("P2010", "42501", "ERROR: " + category);
+  const scopeResponse = response();
+  await authControllers.refresh(request(), scopeResponse);
+  assert.equal(scopeResponse.statusCode, status);
+  assert.equal(scopeResponse.cleared, 0);
+}
 for (const message of ["ERROR: B01_REFRESH_OPERATION_DENIED", "ERROR: unrelated B01_REFRESH_BEARER_DENIED detail"]) {
   refreshError = sqlError("P2010", "42501", message);
   const unrelatedRefresh = response();

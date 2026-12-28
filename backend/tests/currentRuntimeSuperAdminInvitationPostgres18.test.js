@@ -52,7 +52,8 @@ const tokenFromInviteLink = (link) => {
   return token;
 };
 const certifyB01AuditVisibility = (bootstrap, preauth, appUrl) => {
-  const row = (id, payload) => `('${id}','${JSON.stringify(payload).replaceAll("'", "''")}'::jsonb,transaction_timestamp())`;
+  // B03 derives the request UUID from the immutable row id on bare inserts.
+  const row = (payload) => `(gen_random_uuid()::text,'${JSON.stringify(payload).replaceAll("'", "''")}'::jsonb,transaction_timestamp())`;
   const exact = {
     userId: "b01-policy-user", action: "AUTH_REFRESH_MFA_CHALLENGE_REQUIRED",
     entityType: "RefreshToken", entityId: "b01-policy-successor",
@@ -74,7 +75,7 @@ const certifyB01AuditVisibility = (bootstrap, preauth, appUrl) => {
   ];
   psql(bootstrap, `
     INSERT INTO public."AuditLogOutbox" (id,payload,"updatedAt") VALUES
-      ${rows.map((payload, index) => row(`b01-policy-${index}`, payload)).join(",\n")};
+      ${rows.map(row).join(",\n")};
     CREATE OR REPLACE FUNCTION app_auth.b01_audit_visibility_probe(p_user text,p_token text,p_request text,p_operation text)
     RETURNS text[] LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $fn$
     BEGIN
@@ -131,6 +132,7 @@ async function main() {
   )::text FROM public."User" WHERE id='${ids.adminA}'`));
 
   process.env.NODE_ENV = "test";
+  process.env.WEB_APP_BASE_URL = "https://console.example.invalid";
   process.env.JWT_SECRET ||= "current-runtime-super-admin-invitation-test-secret";
   process.env.TOKEN_HASH_SECRET_CURRENT ||= "current-runtime-super-admin-invitation-token-secret";
   process.env.AUTH_MFA_ENCRYPTION_KEY ||= "current-runtime-super-admin-invitation-mfa-encryption";
@@ -154,6 +156,8 @@ async function main() {
   runtime.use(express.json());
   runtime.use((req, _res, next) => { req.requestId = `00000000-0000-4000-8000-${String(++requestNumber).padStart(12, "0")}`; next(); });
   runtime.use("/api", createAuthRoutes());
+  const browserBuild = process.env.MSCQR_LOCAL_INVITE_BROWSER_BUILD;
+  if (browserBuild) runtime.use(express.static(browserBuild));
   const server = await listen(runtime);
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const request = async (path, { method = "GET", body, jar, headers = {} } = {}) => {
@@ -387,13 +391,115 @@ async function main() {
       method: "POST", headers: tenantHeaders,
       body: { email: "phase4-manufacturer@synthetic.invalid", name: "Phase 4 Manufacturer", role: "MANUFACTURER_ADMIN", licenseeId: ids.licenseeA },
     });
-    assert.equal(inScopeInvite.response.status, 201, JSON.stringify(inScopeInvite.body));
+    assert.equal(inScopeInvite.response.status, 201);
     const foreignInvite = await request("/api/auth/invite", {
       method: "POST", headers: tenantHeaders,
       body: { email: "phase4-foreign@synthetic.invalid", name: "Foreign Manufacturer", role: "MANUFACTURER_ADMIN", licenseeId: ids.licenseeB },
     });
     assert.notEqual(foreignInvite.response.status, 201, "password assurance must not expand tenant invite authority");
     assert.equal(psql(bootstrap, "SELECT count(*) FROM public.\"User\" WHERE email='phase4-foreign@synthetic.invalid'"), "0", "denied foreign invite must not create an account");
+    {
+      const makerEmail = "phase4-manufacturer@synthetic.invalid";
+      const capturedFor = template => fs.readFileSync(path.join(emailCaptureDir, "emails.jsonl"), "utf8")
+        .trim().split("\n").map(JSON.parse).filter(m => m.template === template && m.toAddress === makerEmail);
+      const messageToken = (template, pathname) => {
+        const message = capturedFor(template).at(-1);
+        const link = message?.text.match(/https:\/\/console\.example\.invalid\/[^\s]+/g)
+          ?.map(value => new URL(value)).find(url => url.pathname === pathname);
+        assert(link && link.origin === process.env.WEB_APP_BASE_URL && link.searchParams.has("token"), "missing trusted email link");
+        return link.searchParams.get("token");
+      };
+      const makerInvite = (role, headers = tenantHeaders, licenseeId = ids.licenseeA) => request("/api/auth/invite", {
+        method: "POST", headers, body: { email: makerEmail, name: "Manufacturer", role, licenseeId, allowExistingInvitedUser: true },
+      });
+      const first = messageToken("invite", "/accept-invite");
+      assert.equal((await makerInvite("MANUFACTURER_ADMIN")).response.status, 201);
+      const replacement = messageToken("invite", "/accept-invite");
+      assert(first !== replacement);
+      const inspect = token => request("/api/auth/invite-preview?token=" + encodeURIComponent(token));
+      assert.equal((await inspect(first)).response.status, 400);
+      // Probe mismatched records through the governed service without consuming the shared preview route budget.
+      const { getInvitePreview } = require("../dist/services/auth/inviteService");
+      const pending = `FROM public."Invite" WHERE email='${makerEmail}' AND "usedAt" IS NULL`;
+      const id = psql(bootstrap, `SELECT id ${pending}`);
+      assert.match(id, /^[a-f0-9-]{36}$/);
+      const patch = set => psql(bootstrap, `UPDATE public."Invite" SET ${set} WHERE id='${id}'`);
+      const expires = psql(bootstrap, `SELECT "expiresAt" ${pending}`);
+      const makerId = psql(bootstrap, `SELECT id FROM public."User" WHERE email='${makerEmail}'`);
+      for (const [invalid, restore] of [
+        ["role='MANUFACTURER_USER'", "role='MANUFACTURER_ADMIN'"],
+        ["role='LICENSEE_ADMIN'", "role='MANUFACTURER_ADMIN'"],
+        [`"licenseeId"='${ids.licenseeB}'`, `"licenseeId"='${ids.licenseeA}'`],
+        [`"manufacturerId"='${ids.tenantAdmin}'`, `"manufacturerId"='${makerId}'`],
+        ['"expiresAt"=now()', `"expiresAt"='${expires}'`],
+      ]) {
+        patch(invalid);
+        await assert.rejects(getInvitePreview(replacement), /Invalid or expired invite token/);
+        patch(restore);
+      }
+      if (browserBuild) {
+        // Keep the captured URL in memory. Even the synthetic host must never receive a request.
+        const browser = await require("playwright").chromium.launch();
+        try {
+          const page = await browser.newPage({ serviceWorkers: "block" });
+          await page.route("**/*", async route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== process.env.WEB_APP_BASE_URL) return route.abort();
+            // Preserve the browser URL without forwarding the invite token to the static server.
+            const target = url.pathname === "/accept-invite" && route.request().isNavigationRequest()
+              ? "/index.html" : url.pathname + url.search;
+            const response = await route.fetch({ url: baseUrl + target, maxRedirects: 0 });
+            await route.fulfill({ response });
+          });
+          const href = capturedFor("invite").at(-1).text.match(/https:\/\/console\.example\.invalid\/accept-invite\?[^\s]+/)[0];
+          await page.goto(href);
+          await page.getByText("Manufacturer onboarding", { exact: true }).waitFor({ timeout: 10000 });
+          assert.equal(await page.getByText(makerEmail, { exact: true }).count(), 1);
+          assert.equal(await page.getByRole("link", { name: "Install Connector", exact: true }).first().getAttribute("href") ===
+            "/connector-download?inviteToken=" + encodeURIComponent(replacement), true);
+        } catch {
+          throw new Error("Captured Manufacturer activation did not reach the correct onboarding page");
+        } finally {
+          await browser.close();
+        }
+      }
+      const current = await inspect(replacement);
+      assert.equal(current.body.data?.role, "MANUFACTURER_ADMIN");
+      assert.equal(current.body.data.requiresConnector, true);
+      const setup = await request("/api/auth/accept-invite", { method: "POST",
+        body: { token: replacement, password: passwordB, confirmPassword: passwordB, name: "Manufacturer" } });
+      assert.equal(setup.response.status, 200);
+      const challengeId = setup.body.data.challengeId;
+      const code = capturedFor("invite_activation_code").at(-1)?.text.match(/\b\d{6}\b/)?.[0];
+      assert(code && challengeId);
+      const makerJar = cookieJar();
+      const verify = () => request("/api/auth/invite-activation/verify", { method: "POST", jar: makerJar, body: { challengeId, code } });
+      assert.equal((await verify()).response.status, 200);
+      assert.equal((await verify()).response.status, 400);
+      assert.equal((await inspect(replacement)).response.status, 400);
+      const maker = await request("/api/auth/me", { jar: makerJar });
+      assert.equal(maker.body.data?.role, "MANUFACTURER_ADMIN");
+      assert.equal(maker.body.data?.licenseeId, ids.licenseeA);
+      assert.equal((await makerInvite("MANUFACTURER_ADMIN")).body.data?.linkAction, "ALREADY_LINKED");
+      assert.equal((await makerInvite("MANUFACTURER_ADMIN", adminAHeaders, ids.licenseeB)).body.data?.linkAction, "LINKED_EXISTING");
+      assert.equal(capturedFor("invite").length, 2);
+      assert.equal(psql(bootstrap, `SELECT count(DISTINCT u.id)||':'||count(ml."licenseeId") FROM public."User" u
+        JOIN public."ManufacturerLicenseeLink" ml ON ml."manufacturerId"=u.id WHERE u.email='${makerEmail}'
+        AND u.role='MANUFACTURER_ADMIN' AND u.status='ACTIVE' AND u."emailVerifiedAt" IS NOT NULL`), "1:2");
+      for (const role of ["MANUFACTURER", "MANUFACTURER_USER"]) {
+        assert.equal((await makerInvite(role)).response.status, 400);
+      }
+      await request("/api/auth/forgot-password", { method: "POST", body: { email: makerEmail } });
+      const reset = messageToken("reset_password", "/reset-password");
+      const newPassword = passwordB + "x";
+      const resetOnce = () => request("/api/auth/reset-password", { method: "POST", body: { token: reset, password: newPassword } });
+      assert.equal((await resetOnce()).response.status, 200);
+      assert.equal((await resetOnce()).response.status, 400);
+      assert.equal((await request("/api/auth/me", { jar: makerJar })).response.status, 401);
+      const fresh = await request("/api/auth/login", { method: "POST", jar: cookieJar(), body: { email: makerEmail, password: newPassword } });
+      assert.equal(fresh.body.data?.auth?.authAssurance, "PASSWORD");
+      assert.equal(fresh.body.data?.auth?.sessionStage, "ACTIVE");
+    }
     const { getLogs } = require("../dist/controllers/auditController");
     const auditRead = async (licenseeId) => {
       const response = { status: 200, body: null };
@@ -418,4 +524,6 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().finally(async () => {
+  if (enabled && confirmed) await require("../dist/services/redisService").closeRedisConnections();
+}).catch((error) => { console.error(error); process.exitCode = 1; });

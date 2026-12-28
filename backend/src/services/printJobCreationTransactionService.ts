@@ -55,6 +55,12 @@ export const createPrintJobRecords = async (params: {
   const qrRows = Array.isArray(readiness.printableItems) ? readiness.printableItems.slice(0, params.quantity) : [];
   if (qrRows.length !== params.quantity) throw new Error(`NOT_ENOUGH_CODES:${qrRows.length}`);
   const payloadType = resolvePayloadType(printer);
+  // Match printing_create_job before signing. AUTO is not a JSON reservation mode.
+  if (printer.connectionType !== PrinterConnectionType.NETWORK_IPP) {
+    const expected = ["ZPL", "TSPL", "SBPL", "EPL", "DPL", "HONEYWELL_DP", "HONEYWELL_FINGERPRINT", "IPL", "CPCL"]
+      .includes(printer.commandLanguage) ? printer.commandLanguage : PrintPayloadType.ZPL;
+    if (payloadType !== expected) throw new Error("PRINTER_ZPL_PROFILE_UNVERIFIED:payload_incompatible");
+  }
   if (printer.connectionType === PrinterConnectionType.LOCAL_AGENT && payloadType === PrintPayloadType.ZPL) {
     const profile = classifyIndustrialZplPrinterProfile({
       printerName: printer.name,

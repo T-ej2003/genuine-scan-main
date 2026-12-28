@@ -113,7 +113,7 @@ describe("ConnectorDownload", () => {
       success: true,
       data: {
         email: "factory@example.com",
-        role: "MANUFACTURER",
+        role: "MANUFACTURER_ADMIN",
         expiresAt: "2026-03-13T20:00:00.000Z",
         licenseeName: "Acme Factory 1",
         requiresConnector: true,

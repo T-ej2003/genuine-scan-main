@@ -253,7 +253,7 @@ export function useCreateLicenseeFlow({
         const userRes = await apiClient.inviteUser({
           name: mfgName,
           email: mfgEmail,
-          role: "MANUFACTURER",
+          role: "MANUFACTURER_ADMIN",
           licenseeId,
         });
         if (!userRes.success) {

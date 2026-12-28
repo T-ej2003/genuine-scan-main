@@ -87,7 +87,7 @@ export function useManufacturerDirectory(licenseeId?: string, enabled = true, of
         : [];
 
       if (manufacturers.length === 0) {
-        const fallback = await apiClient.getUsers({ licenseeId: scope, role: "MANUFACTURER", limit: 100, offset });
+        const fallback = await apiClient.getUsers({ licenseeId: scope, role: "MANUFACTURER_ADMIN", limit: 100, offset });
         if (fallback.success) {
           manufacturerPage = fallback.meta;
           manufacturers = normalizeManufacturerRows(Array.isArray(fallback.data) ? fallback.data : []);
@@ -147,7 +147,7 @@ export function useInviteManufacturerMutation() {
       const response = await apiClient.inviteUser({
         email: input.email.trim().toLowerCase(),
         name: input.name.trim(),
-        role: "MANUFACTURER",
+        role: "MANUFACTURER_ADMIN",
         licenseeId: input.licenseeId,
         allowExistingInvitedUser: true,
       });

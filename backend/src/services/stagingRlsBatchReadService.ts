@@ -1,3 +1,4 @@
+import { isManufacturerRole } from "./manufacturerScopeService";
 import { randomUUID } from "node:crypto";
 
 import { Prisma, UserRole } from "@prisma/client";
@@ -28,11 +29,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 const tenantRoles = new Set<UserRole>([UserRole.LICENSEE_ADMIN, UserRole.ORG_ADMIN]);
-const manufacturerRoles = new Set<UserRole>([
-  UserRole.MANUFACTURER,
-  UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER,
-]);
 const platformRoles = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.PLATFORM_SUPER_ADMIN]);
 
 export type BatchOperationalRouteSurface =
@@ -58,6 +54,8 @@ export const assertBatchOperationalCapabilityActor = async (
   if (actor.userId !== user.userId || actor.role !== user.role) {
     throw new BatchOperationalReadAccessError();
   }
+  // List and map share nested actor plans, but each statement still checks live scope.
+  await db.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
 };
 
 export const runBatchOperationalReadTransaction = async <T>(
@@ -134,7 +132,7 @@ export const buildBatchOperationalReadBoundary = (
   }
 
   const tenant = tenantRoles.has(user.role);
-  const manufacturer = manufacturerRoles.has(user.role);
+  const manufacturer = isManufacturerRole(user.role);
   const platform = platformRoles.has(user.role);
   if (!tenant && !manufacturer && !platform) throw new BatchOperationalReadAccessError();
 
@@ -195,6 +193,7 @@ export const buildBatchOperationalReadBoundary = (
 };
 
 type LoadBatchListPayloadParams = {
+  overview?: boolean;
   user: AuthenticatedSessionClaims;
   requestedLicenseeId: unknown;
   requestId: unknown;
@@ -217,7 +216,10 @@ export const listScopedBatchReadPayload = async (params: LoadBatchListPayloadPar
         await timeReliabilityStage(boundary.repository.diagnosticRequestId, boundary.repository.routeSurface, "capability", () =>
           assertBatchOperationalCapabilityActor(db, boundary.repository, params.user)
         );
+        const overview = params.overview === true && params.user.role === UserRole.LICENSEE_ADMIN;
+        if (overview) await db.$executeRaw`SET LOCAL app.batch_overview = 'on'`;
         return listBatchOperationalSummaries({
+          overview,
           boundary: boundary.repository,
           limit: params.limit,
           offset: params.offset,

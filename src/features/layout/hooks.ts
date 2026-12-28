@@ -183,13 +183,6 @@ export function useDashboardNotificationCenter(userId?: string | null, limit = 2
   }, [securityScope]);
 
   useEffect(() => {
-    if (!userId) return;
-    if (activePrintSuppressed) return;
-    void loadNotifications({ force: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, activePrintSuppressed, securityScope]);
-
-  useEffect(() => {
     notificationsLiveRef.current = notificationsLive;
   }, [notificationsLive]);
 
@@ -213,14 +206,32 @@ export function useDashboardNotificationCenter(userId?: string | null, limit = 2
       clearNotificationsTimerRef.current = null;
     }
 
+    // The governed stream already sends the initial list. An open socket alone
+    // is not evidence of a snapshot, so bound the wait for the first payload.
+    let active = true;
+    let pending = true;
+    setNotificationsLoading(true);
+    const finishStartup = () => {
+      pending = false;
+      window.clearTimeout(timer);
+    };
+    const fallback = () => {
+      if (!active || !pending || securityScope !== getAuthenticatedStreamScope()) return;
+      finishStartup();
+      void loadNotifications({ force: true });
+    };
+    const timer = window.setTimeout(fallback, 500);
     const stop = apiClient.streamNotifications(
       (payload) => {
-        if (securityScope !== getAuthenticatedStreamScope()) return;
+        if (!active || securityScope !== getAuthenticatedStreamScope()) return;
         if (payload.kind === "auth_expired") {
+          finishStartup();
+          setNotificationsLoading(false);
           void refreshAuthRef.current();
           return;
         }
         if (payload.kind === "version") {
+          finishStartup();
           void loadNotifications({ force: true });
           return;
         }
@@ -228,6 +239,8 @@ export function useDashboardNotificationCenter(userId?: string | null, limit = 2
         const serverTime = Date.parse(String(parsed.serverTime || ""));
         if (Number.isFinite(serverTime) && serverTime < lastServerTimeRef.current) return;
         if (Number.isFinite(serverTime)) lastServerTimeRef.current = serverTime;
+        finishStartup();
+        setNotificationsLoading(false);
         const priorSignature = snapshotSignatureRef.current;
         applyNotificationSnapshot(parsed.notifications || [], Number(parsed.unread || 0), securityScope);
         if (snapshotSignatureRef.current !== priorSignature || resyncAttentionRef.current) {
@@ -236,9 +249,12 @@ export function useDashboardNotificationCenter(userId?: string | null, limit = 2
         }
       },
       () => {
+        if (!active) return;
         setNotificationsLive(false);
+        fallback();
       },
       () => {
+        if (!active) return;
         resyncAttentionRef.current = streamOpenedRef.current;
         streamOpenedRef.current = true;
         lastServerTimeRef.current = 0;
@@ -248,6 +264,9 @@ export function useDashboardNotificationCenter(userId?: string | null, limit = 2
     );
 
     return () => {
+      active = false;
+      window.clearTimeout(timer);
+      setNotificationsLoading(false);
       setNotificationsLive(false);
       stop();
     };

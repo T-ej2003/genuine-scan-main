@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -134,9 +135,21 @@ export const buildRegisteredCallPathEvidence = ({ workflowsManifest, partition, 
     assert(!assignments.has(assignment.workflowId), `${assignment.workflowId} has duplicate session assignments`);
     assignments.set(assignment.workflowId, assignment);
   }
+  const archived = workflowsManifest.workflows.filter(w => w.historicalEvidence);
+  const provenance = archived.map(w => [w.id, w.historicalEvidence]).sort();
+  assert.equal(crypto.createHash("sha256").update(JSON.stringify(provenance)).digest("hex"),
+    "ee79f6f7ff3dee6715cf54e3e66578a77eb1293c8a2deaf6ca7bfa14abe50ce7", "unknown archived workflow or altered historical evidence");
   const rows = workflowsManifest.workflows.map((workflow) => {
     const assignment = assignments.get(workflow.id);
     assert(assignment, `${workflow.id} has no session assignment`);
+    if (workflow.historicalEvidence) {
+      assert.deepEqual(workflow.supportingEvidence, []);
+      assert.deepEqual(workflow.currentDirectPrismaUsage, []);
+      assert(!workflow.applicationPathCertificationEvidence && !applicationPathCertificationFamilyFor(workflow.id));
+      assert.notEqual(workflow.contextBoundaryStatus, "implemented");
+      return { workflowId: workflow.id, sessionId: assignment.sessionId, waveId: assignment.waveId,
+        disposition: "historical-only", historicalEvidence: workflow.historicalEvidence };
+    }
     assert(workflow.supportingEvidence?.length, `${workflow.id} has no production access evidence`);
     assert(workflow.supportingEvidence.every((item) => ["registered-entrypoint", "reachable-from-registered-entrypoint"].includes(item.registration)), `${workflow.id} is not registered or reachable from a registered production entrypoint`);
     const family = applicationPathCertificationFamilyFor(workflow.id);
@@ -183,11 +196,13 @@ export const buildRegisteredCallPathEvidence = ({ workflowsManifest, partition, 
     ],
     workflowCount: rows.length,
     summary: {
+      historicalOnly: archived.length,
       applicationPathCertified: count("application-path-certified"),
       postgresqlApplicationPathPending: count("postgresql-application-path-pending"),
       frozenProductProhibited: count("frozen-product-prohibited"),
       implementationPending: count("implementation-pending"),
     },
-    workflows: rows,
+    historicalWorkflows: rows.filter(row => row.disposition === "historical-only"),
+    workflows: rows.filter(row => row.disposition !== "historical-only"),
   };
 };

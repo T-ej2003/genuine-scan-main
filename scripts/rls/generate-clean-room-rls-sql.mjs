@@ -492,6 +492,8 @@ const operationalReadInternalSignatures = [
   "app_rls.current_request_id()",
   "app_rls.current_purpose()",
   "app_rls.attributed_request()",
+  "app_rls.operational_manufacturer_memberships()",
+  "app_rls.dashboard_verified_scope(text)",
   "app_rls.dashboard_scope_fingerprint(text)",
   "app_rls.authorize_dashboard_snapshot(text,text,text)",
   "app_rls.dashboard_snapshot_scope(text,text,text)",
@@ -1042,8 +1044,36 @@ ${resetRole}
 UPDATE mscqr_rls_install.state SET phase='runtime-grants-installed' WHERE singleton;
 `;
 
+// Plan only the authorized QR path. A UNION plans all branches including their expanded RLS policies.
+const dashboardQrAggregate = `SELECT count(*),count(*) FILTER (WHERE qcode.${q("status")}='DORMANT'),count(*) FILTER (WHERE qcode.${q("status")}='ACTIVE'),
+           count(*) FILTER (WHERE qcode.${q("status")}='ACTIVATED'),count(*) FILTER (WHERE qcode.${q("status")}='ALLOCATED'),
+           count(*) FILTER (WHERE qcode.${q("status")}='PRINTED'),count(*) FILTER (WHERE qcode.${q("status")}='REDEEMED'),
+           count(*) FILTER (WHERE qcode.${q("status")}='BLOCKED'),count(*) FILTER (WHERE qcode.${q("status")}='SCANNED')
+      INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
+    FROM public."QRCode" qcode`;
+
 const dashboardSnapshotFunctionsSql = `
-CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+CREATE FUNCTION app_rls.operational_manufacturer_memberships()
+RETURNS TABLE ("licenseeId" text, "orgId" text, "isPrimary" boolean, "updatedAt" timestamp without time zone)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls ROWS 100 AS $fn$
+DECLARE prior_loading text := current_setting('app.operational_scope_loading',true);
+BEGIN
+  -- Check home and selected memberships together, then restore the selector
+  -- before returning to the caller. Only the bound actor's live links qualify.
+  PERFORM set_config('app.operational_scope_loading','1',true);
+  RETURN QUERY
+  SELECT ml."licenseeId",l."orgId",ml."isPrimary",ml."updatedAt"
+  FROM public."ManufacturerLicenseeLink" ml
+  JOIN public."Licensee" l ON l."id"=ml."licenseeId"
+  JOIN public."Organization" o ON o."id"=l."orgId"
+  WHERE ml."manufacturerId"=app_rls.current_user_id()
+    AND ml."manufacturerId"=app_rls.current_manufacturer_id()
+    AND l."isActive"=TRUE AND l."suspendedAt" IS NULL AND o."isActive"=TRUE;
+  PERFORM set_config('app.operational_scope_loading',coalesce(prior_loading,''),true);
+END
+$fn$;
+
+CREATE FUNCTION app_rls.dashboard_verified_scope(requested_licensee_id text, OUT fingerprint text, OUT selected_org text) RETURNS record
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
 DECLARE
   selector text := NULLIF(btrim(requested_licensee_id),'');
@@ -1097,7 +1127,7 @@ BEGIN
          WHERE o.${q("id")}=app_rls.current_organization_id() AND o.${q("isActive")}=TRUE
        )
     THEN RAISE EXCEPTION 'dashboard access denied: tenant live organization'; END IF;
-    RETURN md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id()));
+    fingerprint := md5(concat_ws('|','tenant',app_rls.current_user_id(),app_rls.current_role(),app_rls.current_licensee_id(),app_rls.current_organization_id())); RETURN;
   END IF;
 
   IF ${manufacturerRoles} THEN
@@ -1106,19 +1136,16 @@ BEGIN
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'dashboard access denied: manufacturer scope'; END IF;
     SELECT count(*),count(*) FILTER (WHERE ml.${q("isPrimary")}),string_agg(ml.${q("licenseeId")}||':'||ml.${q("isPrimary")}::text||':'||extract(epoch FROM ml.${q("updatedAt")})::text,',' ORDER BY ml.${q("licenseeId")}),
-           bool_or(ml.${q("licenseeId")}=actor_licensee_id),bool_or(l.${q("orgId")}=actor_organization_id),bool_or(ml.${q("licenseeId")}=selector)
-      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
-    FROM public.${q("ManufacturerLicenseeLink")} ml
-    JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-    JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-    WHERE ml.${q("manufacturerId")}=app_rls.current_user_id()
-      AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE;
+           bool_or(ml.${q("licenseeId")}=actor_licensee_id),bool_or(ml.${q("orgId")}=actor_organization_id),bool_or(ml.${q("licenseeId")}=selector),
+           min(ml.${q("orgId")}) FILTER (WHERE ml.${q("licenseeId")}=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked,selected_org
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
        OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
        OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
        OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'dashboard access denied'; END IF;
-    RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint));
+    fingerprint := md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint)); RETURN;
   END IF;
 
   IF app_rls.current_manufacturer_id() IS NOT NULL OR app_rls.current_organization_id() IS NOT NULL
@@ -1128,7 +1155,14 @@ BEGIN
        WHERE l.${q("id")}=selector AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
      ))
   THEN RAISE EXCEPTION 'dashboard access denied: platform scope'; END IF;
-  RETURN md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global')));
+  fingerprint := md5(concat_ws('|','platform',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'global'))); RETURN;
+END
+$function$;
+
+CREATE FUNCTION app_rls.dashboard_scope_fingerprint(requested_licensee_id text) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,app_rls AS $function$
+BEGIN
+  RETURN (SELECT s.fingerprint FROM app_rls.dashboard_verified_scope(requested_licensee_id) s);
 END
 $function$;
 
@@ -1141,7 +1175,10 @@ BEGIN
   IF audit_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
      OR route_surface NOT IN ('GET /api/dashboard/stats','GET /api/events/dashboard')
   THEN RAISE EXCEPTION 'dashboard access denied: request attribution'; END IF;
-  fingerprint := app_rls.dashboard_scope_fingerprint(requested_licensee_id);
+  -- Derive the selected manufacturer's audit organization from the same live membership rows.
+  SELECT s.fingerprint,coalesce(s.selected_org,audit_organization_id)
+    INTO STRICT fingerprint,audit_organization_id
+    FROM app_rls.dashboard_verified_scope(requested_licensee_id) s;
   IF app_rls.current_licensee_id() IS NOT NULL AND audit_organization_id IS NULL THEN
     SELECT l.${q("orgId")} INTO audit_organization_id
     FROM public.${q("Licensee")} l JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
@@ -1224,62 +1261,53 @@ BEGIN
       AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE;
   END IF;
 
-  SELECT count(*) INTO manufacturers
-  FROM public.${q("User")} u
-  WHERE u.${q("role")} IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u.${q("isActive")}=TRUE
-    AND (
-      (${manufacturerRoles} AND u.${q("id")}=app_rls.current_user_id())
-      OR (${platformRoles} AND app_rls.current_licensee_id() IS NULL)
-      OR ((${tenantAdminRoles} OR ${platformRoles}) AND app_rls.current_licensee_id() IS NOT NULL AND (
-        u.${q("licenseeId")}=app_rls.current_licensee_id()
-        OR EXISTS (SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml WHERE ml.${q("manufacturerId")}=u.${q("id")} AND ml.${q("licenseeId")}=app_rls.current_licensee_id())
-      ))
-    );
-
-  SELECT count(*) INTO total_batches
-  FROM public.${q("Batch")} b
-  WHERE (
-    (${manufacturerRoles} AND b.${q("manufacturerId")}=app_rls.current_user_id() AND EXISTS (
-      SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-      JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-      JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-      WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=b.${q("licenseeId")}
-        AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-        AND (app_rls.current_licensee_id() IS NULL OR ml.${q("licenseeId")}=app_rls.current_licensee_id())
-    ))
-    OR (${tenantAdminRoles} AND b.${q("licenseeId")}=app_rls.current_licensee_id())
-    OR (${platformRoles} AND (app_rls.current_licensee_id() IS NULL OR b.${q("licenseeId")}=app_rls.current_licensee_id()))
-  );
+  IF ${manufacturerRoles} THEN
+    SELECT count(*) INTO manufacturers
+    FROM public.${q("User")} u
+    WHERE u.${q("id")}=app_rls.current_user_id()
+      AND u.${q("role")} IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u.${q("isActive")}=TRUE;
+    SELECT count(*) INTO total_batches
+    FROM public.${q("Batch")} b
+    WHERE b.${q("manufacturerId")}=app_rls.current_user_id() AND EXISTS (
+        SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+        WHERE ml."licenseeId"=b."licenseeId"
+          AND (app_rls.current_licensee_id() IS NULL OR ml.${q("licenseeId")}=app_rls.current_licensee_id())
+      );
+  ELSE
+    SELECT count(*) INTO manufacturers
+    FROM public.${q("User")} u
+    WHERE u.${q("role")} IN ('MANUFACTURER','MANUFACTURER_ADMIN','MANUFACTURER_USER') AND u.${q("isActive")}=TRUE
+      AND (
+        (${platformRoles} AND app_rls.current_licensee_id() IS NULL)
+        OR ((${tenantAdminRoles} OR ${platformRoles}) AND app_rls.current_licensee_id() IS NOT NULL AND (
+          u.${q("licenseeId")}=app_rls.current_licensee_id()
+          OR EXISTS (SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml WHERE ml.${q("manufacturerId")}=u.${q("id")} AND ml.${q("licenseeId")}=app_rls.current_licensee_id())
+        ))
+      );
+    SELECT count(*) INTO total_batches
+    FROM public.${q("Batch")} b
+    WHERE (${tenantAdminRoles} AND b.${q("licenseeId")}=app_rls.current_licensee_id())
+       OR (${platformRoles} AND (app_rls.current_licensee_id() IS NULL OR b.${q("licenseeId")}=app_rls.current_licensee_id()));
+  END IF;
 
   rollup_authoritative:=FALSE;
-  SELECT count(*),count(*) FILTER (WHERE qcode.${q("status")}='DORMANT'),count(*) FILTER (WHERE qcode.${q("status")}='ACTIVE'),
-         count(*) FILTER (WHERE qcode.${q("status")}='ACTIVATED'),count(*) FILTER (WHERE qcode.${q("status")}='ALLOCATED'),
-         count(*) FILTER (WHERE qcode.${q("status")}='PRINTED'),count(*) FILTER (WHERE qcode.${q("status")}='REDEEMED'),
-         count(*) FILTER (WHERE qcode.${q("status")}='BLOCKED'),count(*) FILTER (WHERE qcode.${q("status")}='SCANNED')
-    INTO total_qr_codes,dormant,active,activated,allocated,printed,redeemed,blocked,scanned
-  FROM (
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${tenantAdminRoles} AND qcode.${q("licenseeId")}=app_rls.current_licensee_id()
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${manufacturerRoles} AND EXISTS (
+  IF ${manufacturerRoles} THEN
+    ${dashboardQrAggregate}
+    WHERE EXISTS (
       SELECT 1 FROM public.${q("Batch")} b WHERE b.${q("id")}=qcode.${q("batchId")} AND b.${q("manufacturerId")}=app_rls.current_user_id()
     ) AND EXISTS (
-      SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-      JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-      JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-      WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=qcode.${q("licenseeId")}
-        AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-        AND (app_rls.current_licensee_id() IS NULL OR ml.${q("licenseeId")}=app_rls.current_licensee_id())
-    )
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${platformRoles} AND app_rls.current_licensee_id() IS NULL
-    UNION ALL
-    SELECT qcode.${q("status")} FROM public.${q("QRCode")} qcode
-    WHERE ${platformRoles} AND app_rls.current_licensee_id() IS NOT NULL
-      AND qcode.${q("licenseeId")}=app_rls.current_licensee_id()
-  ) qcode;
+      SELECT 1 FROM app_rls.operational_manufacturer_memberships() ml
+      WHERE ml."licenseeId"=qcode."licenseeId"
+        AND (app_rls.current_licensee_id() IS NULL OR ml."licenseeId"=app_rls.current_licensee_id())
+    );
+  ELSIF ${platformRoles} AND app_rls.current_licensee_id() IS NULL THEN
+    ${dashboardQrAggregate};
+  ELSIF ${tenantAdminRoles} OR ${platformRoles} THEN
+    ${dashboardQrAggregate}
+    WHERE qcode."licenseeId"=app_rls.current_licensee_id();
+  ELSE
+    RAISE EXCEPTION 'dashboard access denied: actor role';
+  END IF;
   IF NOT coalesce(clock_timestamp()<app_rls.operational_read_session_deadline(),FALSE) THEN
     RAISE EXCEPTION 'dashboard access denied: session expired during snapshot';
   END IF;
@@ -1294,12 +1322,7 @@ const batchOperationalRequestId = `app_rls.current_request_id() ~ '^[A-Za-z0-9._
 const batchOperationalGate = (requestIdCheck) => `(${operationalSessionBinding} AND app_rls.attributed_request() AND app_rls.current_purpose()='batch-operational-read' AND ${requestIdCheck} AND ${batchOperationalAssurance})`;
 const batchOperationalBase = batchOperationalGate(batchOperationalRequestId);
 const batchOperationalLinkedLicensee = (licenseeExpression) => `EXISTS (
-  SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} scope_ml
-  JOIN public.${q("Licensee")} scope_l ON scope_l.${q("id")}=scope_ml.${q("licenseeId")}
-  JOIN public.${q("Organization")} scope_o ON scope_o.${q("id")}=scope_l.${q("orgId")}
-  WHERE scope_ml.${q("manufacturerId")}=app_rls.current_user_id()
-    AND scope_ml.${q("licenseeId")}=${licenseeExpression}
-    AND scope_l.${q("isActive")}=TRUE AND scope_l.${q("suspendedAt")} IS NULL AND scope_o.${q("isActive")}=TRUE
+  SELECT 1 FROM app_rls.operational_manufacturer_memberships() scope_ml WHERE scope_ml.${q("licenseeId")}=${licenseeExpression}
     AND (app_rls.current_licensee_id() IS NULL OR scope_ml.${q("licenseeId")}=app_rls.current_licensee_id())
 )`;
 const batchOperationalListBatchScope = (alias) => `(((${tenantAdminRoles} OR ${platformRoles}) AND ${alias}.${q("licenseeId")}=app_rls.current_licensee_id()) OR (${manufacturerRoles} AND ${alias}.${q("manufacturerId")}=app_rls.current_user_id() AND ${batchOperationalLinkedLicensee(`${alias}.${q("licenseeId")}`)}))`;
@@ -1316,6 +1339,9 @@ DECLARE
   membership_count bigint;
   primary_count bigint;
   membership_fingerprint text;
+  actor_licensee_linked boolean;
+  actor_organization_linked boolean;
+  selector_linked boolean;
 BEGIN
   IF NOT ${batchOperationalBase}
      OR app_rls.current_user_id() IS NULL OR app_rls.current_role() IS NULL
@@ -1357,35 +1383,14 @@ BEGIN
        OR app_rls.current_organization_id() IS NOT NULL
        OR app_rls.current_licensee_id() IS DISTINCT FROM selector
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
-    SELECT count(*),count(*) FILTER (WHERE ml.${q("isPrimary")}),string_agg(ml.${q("licenseeId")}||':'||ml.${q("isPrimary")}::text||':'||extract(epoch FROM ml.${q("updatedAt")})::text,',' ORDER BY ml.${q("licenseeId")})
-      INTO membership_count,primary_count,membership_fingerprint
-    FROM public.${q("ManufacturerLicenseeLink")} ml
-    JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-    JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-    WHERE ml.${q("manufacturerId")}=app_rls.current_user_id()
-      AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE;
+    SELECT count(*),count(*) FILTER (WHERE ml.${q("isPrimary")}),string_agg(ml.${q("licenseeId")}||':'||ml.${q("isPrimary")}::text||':'||extract(epoch FROM ml.${q("updatedAt")})::text,',' ORDER BY ml.${q("licenseeId")}),
+           bool_or(ml.${q("licenseeId")}=actor_licensee_id),bool_or(ml.${q("orgId")}=actor_organization_id),bool_or(ml.${q("licenseeId")}=selector)
+      INTO membership_count,primary_count,membership_fingerprint,actor_licensee_linked,actor_organization_linked,selector_linked
+    FROM app_rls.operational_manufacturer_memberships() ml;
     IF membership_count NOT BETWEEN 1 AND 100 OR primary_count>1
-       OR (actor_licensee_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-         JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-         JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-         WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=actor_licensee_id
-           AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-       ))
-       OR (actor_organization_id IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-         JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-         JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-         WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND l.${q("orgId")}=actor_organization_id
-           AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-       ))
-       OR (selector IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM public.${q("ManufacturerLicenseeLink")} ml
-         JOIN public.${q("Licensee")} l ON l.${q("id")}=ml.${q("licenseeId")}
-         JOIN public.${q("Organization")} o ON o.${q("id")}=l.${q("orgId")}
-         WHERE ml.${q("manufacturerId")}=app_rls.current_user_id() AND ml.${q("licenseeId")}=selector
-           AND l.${q("isActive")}=TRUE AND l.${q("suspendedAt")} IS NULL AND o.${q("isActive")}=TRUE
-       ))
+       OR (actor_licensee_id IS NOT NULL AND NOT coalesce(actor_licensee_linked,FALSE))
+       OR (actor_organization_id IS NOT NULL AND NOT coalesce(actor_organization_linked,FALSE))
+       OR (selector IS NOT NULL AND NOT coalesce(selector_linked,FALSE))
     THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
     RETURN md5(concat_ws('|','manufacturer',app_rls.current_user_id(),app_rls.current_role(),coalesce(selector,'all'),membership_fingerprint,route_surface,coalesce(focus_id,'list')));
   END IF;
@@ -1462,7 +1467,7 @@ $function$;`;
 const batchOperationalRowFunctionsSql = `
 CREATE FUNCTION app_rls.batch_operational_rows(audit_id text,requested_licensee_id text,route_surface text,focus_batch_id text,expected_scope_fingerprint text,page_limit integer,page_offset integer)
 RETURNS TABLE(row_data jsonb) LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,app_rls SET jit=off AS $function$
-DECLARE fingerprint text; focus_licensee_id text; source_batch_id text;
+DECLARE fingerprint text; focus_licensee_id text; source_batch_id text; overview boolean;
 BEGIN
   fingerprint := app_rls.authorize_batch_operational_read(audit_id,requested_licensee_id,route_surface,focus_batch_id);
   IF expected_scope_fingerprint IS DISTINCT FROM fingerprint OR page_limit IS NULL OR page_offset IS NULL
@@ -1475,6 +1480,9 @@ BEGIN
     FROM public.${q("Batch")} f WHERE f.${q("id")}=focus_batch_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'batch operational access denied'; END IF;
   END IF;
+  -- This affects projection only. No setting can grant access to additional rows.
+  overview := focus_batch_id IS NULL AND app_rls.current_role()='LICENSEE_ADMIN'
+    AND current_setting('app.batch_overview',true) IS NOT DISTINCT FROM 'on';
   RETURN QUERY
   WITH page AS MATERIALIZED (
   SELECT b.${q("id")} AS id,b.${q("manufacturerId")} AS manufacturer_id,
@@ -1501,7 +1509,18 @@ BEGIN
   LIMIT CASE WHEN focus_batch_id IS NULL THEN page_limit ELSE 2147483647 END
   OFFSET CASE WHEN focus_batch_id IS NULL THEN page_offset ELSE 0 END
   ), parent_counts AS (
-    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total
+    SELECT qr.${q("batchId")} AS batch_id,count(*) AS total,
+      jsonb_build_object('statusCounts',jsonb_build_object(
+        'dormant',count(*) FILTER (WHERE qr.status='DORMANT'),
+        'active',count(*) FILTER (WHERE qr.status='ACTIVE'),
+        'activated',count(*) FILTER (WHERE qr.status='ACTIVATED'),
+        'allocated',count(*) FILTER (WHERE qr.status='ALLOCATED'),
+        'printed',count(*) FILTER (WHERE qr.status='PRINTED'),
+        'redeemed',count(*) FILTER (WHERE qr.status='REDEEMED'),
+        'blocked',count(*) FILTER (WHERE qr.status='BLOCKED'),
+        'scanned',count(*) FILTER (WHERE qr.status='SCANNED')),
+      'startCode',coalesce(min(qr.${q("displayCode")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),min(qr.${q("code")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE'))),
+      'endCode',coalesce(max(qr.${q("displayCode")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')),max(qr.${q("code")}) FILTER (WHERE qr.status IN ('DORMANT','ACTIVE')))) AS inventory
     FROM page p JOIN public.${q("QRCode")} qr ON qr.${q("batchId")}=p.id
     WHERE p.manufacturer_id IS NULL
     GROUP BY qr.${q("batchId")}
@@ -1513,14 +1532,23 @@ BEGIN
     ) child GROUP BY child.chunk
   ), child_summaries AS (
     SELECT summary.*
-    FROM child_groups g CROSS JOIN LATERAL app_rls.batch_reservable_qr_summaries(
-      audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+    FROM child_groups g CROSS JOIN LATERAL (
+      -- Retain the same ordered child IDs for the page join, without computing print fields.
+      SELECT id AS batch_id,NULL::bigint AS item_count,NULL::text AS start_code,NULL::text AS end_code,NULL::jsonb AS accounting
+      FROM unnest(g.batch_ids) id WHERE overview
+      UNION ALL
+      SELECT * FROM app_rls.batch_reservable_qr_summaries(
+        audit_id,requested_licensee_id,route_surface,focus_batch_id,fingerprint,g.batch_ids
+      ) WHERE NOT overview
     ) summary
   )
-  SELECT p.data || jsonb_build_object('_count',jsonb_build_object('qrCodes',
+  SELECT p.data || CASE WHEN p.manufacturer_id IS NOT NULL AND overview
+    THEN '{}'::jsonb ELSE jsonb_build_object('_count',jsonb_build_object('qrCodes',
     CASE WHEN p.manufacturer_id IS NULL THEN coalesce(pc.total,0)
       ELSE (cs.accounting->>'totalAllocated')::bigint END
-  )) || CASE WHEN cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+  )) END || CASE WHEN pc.batch_id IS NOT NULL AND app_rls.batch_operational_batch_allowed(p.id,focus_batch_id)
+       THEN jsonb_build_object('_parentInventory',pc.inventory) ELSE '{}'::jsonb END
+  || CASE WHEN overview OR cs.batch_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
     '_reservableSummary',jsonb_build_object('count',cs.item_count,'startCode',cs.start_code,
       'endCode',cs.end_code,'accounting',cs.accounting-'statusCounts','statusCounts',cs.accounting->'statusCounts')
   ) END
@@ -2259,9 +2287,24 @@ if (authenticatedSessionContracts.length) {
   policyStatements.push(`CREATE POLICY ${q(userPolicyName)} ON public.${q("User")} AS PERMISSIVE FOR SELECT TO ${q(roleNames.authOwner)} USING ${authenticatedSessionUserPolicy};`);
   policyStatements.push(`COMMENT ON POLICY ${q(userPolicyName)} ON public.${q("User")} IS ${lit(JSON.stringify({ boundary: "authenticated-session-capability", ownerIdentity: "identity-auth-function-owner", scope: "locked capability-bound refresh row derives the sole user selector" }))};`);
 }
+// An uncorrelated subquery lets PostgreSQL skip inactive workflows once per
+// statement. Every original authorization and row predicate still runs when active.
+const inventoryContexts = new Map([
+  ["tenant_directory_qrcode_select", ["tenant_directory_operation"]],
+  ["qr_system_qrcode_select", ["qr_operation", "analytics_rollup_operation"]],
+  ["printing_lifecycle_qrcode_select", ["printing_session_id", "printing_operation"]],
+  ["printing_run_projection_qrcode_select", ["printing_operation"]],
+]);
+const inventoryPredicate = (name, predicate) => {
+  const keys = inventoryContexts.get(name);
+  if (!keys) return predicate;
+  const active = keys.map(key => `coalesce(current_setting('app.${key}',true),'') <> ''`).join(" OR ");
+  return `(SELECT ${active}) AND (${predicate})`;
+};
 for (const [table, command, rawPredicate] of operationalReadOwnerPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
   const policyName = shortName("tenant_directory", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} USING (${predicate});`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "tenant-directory-authenticated-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus live platform, tenant, or manufacturer-link scope" }))};`);
 }
@@ -2284,18 +2327,20 @@ for (const [table, command, rawPredicate] of administrationOwnerPolicies) {
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "c01-administration-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus operation-specific target" }))};`);
 }
 for (const [table, command, rawPredicate] of qrSystemOwnerPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app)).replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app)).replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
   const policyName = shortName("qr_system", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "qr-system-authenticated-capability", ownerIdentity: "identity-auth-function-owner", scope: "verified session plus operation and row-local QR scope" }))};`);
 }
 for (const [table, command, rawPredicate] of printingLifecycleOwnerPolicies) {
-  const predicate = rawPredicate
+  const boundPredicate = rawPredicate
     .replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner))
     .replaceAll("{{APP_ROLE}}", lit(roleNames.app))
     .replaceAll("{{WORKER_ROLE}}", lit(roleNames.worker));
   const policyName = shortName("printing_lifecycle", table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   const clause = command === "INSERT" ? `WITH CHECK (${predicate})` : command === "UPDATE" ? `USING (${predicate}) WITH CHECK (${predicate})` : `USING (${predicate})`;
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} ${clause};`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: "release-fix-5-printing-lifecycle", ownerIdentity: "identity-auth-function-owner", scope: "verified session or exact connector/worker operation plus row-local printing selector" }))};`);
@@ -2309,8 +2354,9 @@ if (terminalCertification) {
   }
 }
 for (const { contract, table, command, predicate: rawPredicate } of scopedPrintingPolicies) {
-  const predicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
+  const boundPredicate = rawPredicate.replaceAll("{{AUTH_OWNER}}", lit(roleNames.authOwner)).replaceAll("{{APP_ROLE}}", lit(roleNames.app));
   const policyName = shortName(contract.name, table, command);
+  const predicate = inventoryPredicate(policyName, boundPredicate);
   policyStatements.push(`CREATE POLICY ${q(policyName)} ON public.${q(table)} AS PERMISSIVE FOR ${command} TO ${q(roleNames.authOwner)} USING (${predicate});`);
   policyStatements.push(`COMMENT ON POLICY ${q(policyName)} ON public.${q(table)} IS ${lit(JSON.stringify({ boundary: contract.id, scope: "current manufacturer print scope" }))};`);
 }
@@ -2453,6 +2499,8 @@ const expectedRoutineIdentities = [
   ["app_rls", "current_request_id", ""],
   ["app_rls", "current_role", ""],
   ["app_rls", "current_user_id", ""],
+  ["app_rls", "operational_manufacturer_memberships", ""],
+  ["app_rls", "dashboard_verified_scope", "requested_licensee_id text, OUT fingerprint text, OUT selected_org text"],
   ["app_rls", "dashboard_scope_fingerprint", "requested_licensee_id text"],
   ["app_rls", "dashboard_snapshot_data", "audit_id text, requested_licensee_id text, route_surface text, expected_scope_fingerprint text"],
   ["app_rls", "dashboard_snapshot_scope", "audit_id text, requested_licensee_id text, route_surface text"],
@@ -3084,7 +3132,7 @@ const ids = {
 const fixtureSql = `\\set ON_ERROR_STOP on
 INSERT INTO public.${q("Organization")} (${q("id")},${q("name")},${q("updatedAt")}) VALUES ('${ids.orgA}','Cert Org A',now()),('${ids.orgB}','Cert Org B',now());
 INSERT INTO public.${q("Licensee")} (${q("id")},${q("orgId")},${q("name")},${q("prefix")},${q("updatedAt")}) VALUES ('${ids.licenseeA}','${ids.orgA}','Cert Licensee A','FRLCA',now()),('${ids.licenseeB}','${ids.orgB}','Cert Licensee B','FRLCB',now());
-INSERT INTO public.${q("User")} (${q("id")},${q("email")},${q("name")},${q("role")},${q("orgId")},${q("licenseeId")},${q("status")},${q("isActive")},${q("updatedAt")}) VALUES ('${ids.adminA}','admin-a@example.invalid','Admin A','LICENSEE_ADMIN','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.adminB}','admin-b@example.invalid','Admin B','LICENSEE_ADMIN','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.manufacturerA}','manufacturer-a@example.invalid','Manufacturer A','MANUFACTURER','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.manufacturerB}','manufacturer-b@example.invalid','Manufacturer B','MANUFACTURER','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.manufacturerLegacyALinkB}','manufacturer-linked-b@example.invalid','Manufacturer Linked B','MANUFACTURER','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.manufacturerLegacyBUnlinked}','manufacturer-unlinked-b@example.invalid','Manufacturer Unlinked B','MANUFACTURER','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.platformA}','platform-a@example.invalid','Platform A','PLATFORM_SUPER_ADMIN',NULL,NULL,'ACTIVE',true,now());
+INSERT INTO public.${q("User")} (${q("id")},${q("email")},${q("name")},${q("role")},${q("orgId")},${q("licenseeId")},${q("status")},${q("isActive")},${q("updatedAt")}) VALUES ('${ids.adminA}','admin-a@example.invalid','Admin A','LICENSEE_ADMIN','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.adminB}','admin-b@example.invalid','Admin B','LICENSEE_ADMIN','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.manufacturerA}','manufacturer-a@example.invalid','Manufacturer A','MANUFACTURER_ADMIN','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.manufacturerB}','manufacturer-b@example.invalid','Manufacturer B','MANUFACTURER_ADMIN','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.manufacturerLegacyALinkB}','manufacturer-linked-b@example.invalid','Manufacturer Linked B','MANUFACTURER_ADMIN','${ids.orgA}','${ids.licenseeA}','ACTIVE',true,now()),('${ids.manufacturerLegacyBUnlinked}','manufacturer-unlinked-b@example.invalid','Manufacturer Unlinked B','MANUFACTURER_ADMIN','${ids.orgB}','${ids.licenseeB}','ACTIVE',true,now()),('${ids.platformA}','platform-a@example.invalid','Platform A','PLATFORM_SUPER_ADMIN',NULL,NULL,'ACTIVE',true,now());
 INSERT INTO public.${q("ManufacturerLicenseeLink")} (${q("manufacturerId")},${q("licenseeId")},${q("isPrimary")},${q("updatedAt")}) VALUES ('${ids.manufacturerA}','${ids.licenseeA}',true,now()),('${ids.manufacturerB}','${ids.licenseeB}',true,now()),('${ids.manufacturerLegacyALinkB}','${ids.licenseeB}',false,now());
 INSERT INTO public.${q("RefreshToken")} (${q("id")},${q("orgId")},${q("userId")},${q("tokenHash")},${q("expiresAt")},${q("createdAt")}) VALUES ('${ids.refreshA}','${ids.orgA}','${ids.adminA}','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',now()+interval '1 day',now()),('${ids.refreshRollback}','${ids.orgA}','${ids.adminA}','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',now()+interval '1 day',now());
 INSERT INTO public.${q("Batch")} (${q("id")},${q("name")},${q("licenseeId")},${q("manufacturerId")},${q("startCode")},${q("endCode")},${q("totalCodes")},${q("updatedAt")}) VALUES ('${ids.batchA}','Batch A','${ids.licenseeA}','${ids.manufacturerA}','A1','A1',1,now()),('${ids.batchB}','Batch B','${ids.licenseeB}','${ids.manufacturerB}','B1','B1',1,now());
@@ -3226,7 +3274,7 @@ const implementationManifest = {
     columnPrivilegeCells: grants.reduce((sum, grant) => sum + grant.columns.length, 0),
     prismaMigrations: prismaMigrations.length,
     prismaEnums: prismaEnumNames.length,
-    registeredWorkflowCallPaths: registeredCallPathEvidence.workflowCount,
+    registeredWorkflowCallPaths: registeredCallPathEvidence.workflows.length,
     applicationPathCertifiedWorkflows: registeredCallPathEvidence.summary.applicationPathCertified,
   },
   roles: roleNames,

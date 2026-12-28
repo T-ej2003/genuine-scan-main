@@ -57,7 +57,7 @@ const checkEvent = (index, expectedRequestId = requestId) => {
     );
     assert.equal(events.length, count + 1, "unrelated failures emit nothing");
 
-    const validRow = { sessionId: "session", userId: "user", role: "MANUFACTURER" };
+    const validRow = { sessionId: "session", userId: "user", role: "MANUFACTURER_ADMIN" };
     assert.equal(await requireAuthenticatedSessionCapability({ $queryRaw: async () => [validRow] }, input), validRow);
     assert.equal(events.length, count + 1, "success emits nothing");
 

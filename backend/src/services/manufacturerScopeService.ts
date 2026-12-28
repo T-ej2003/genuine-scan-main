@@ -12,10 +12,12 @@ type ManufacturerScopeBoundaryClient = Pick<Prisma.TransactionClient, "$queryRaw
 const MAX_ELIGIBLE_MANUFACTURER_LINKS = 100;
 
 export const MANUFACTURER_ROLES: UserRole[] = [
-  UserRole.MANUFACTURER,
   UserRole.MANUFACTURER_ADMIN,
-  UserRole.MANUFACTURER_USER,
 ];
+
+// Persisted enum values only. Never promote a claim or historical account by alias.
+export const isRetiredManufacturerRole = (role: unknown) =>
+  role === UserRole.MANUFACTURER || role === UserRole.MANUFACTURER_USER;
 
 export const isManufacturerRole = (role?: UserRole | null) =>
   Boolean(role && MANUFACTURER_ROLES.includes(role));
