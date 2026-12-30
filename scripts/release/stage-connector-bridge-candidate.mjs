@@ -115,6 +115,29 @@ export function addUnpublishedCandidate(manifest, current, source, proof, instal
   return result;
 }
 
+export function readQualifiedUpgrade(qualified) {
+  const proof = json(qualified.read('upgrade-qualification.json'));
+  if (proof.nativeAcceptance) {
+    assert.equal(proof.nativeAcceptance.workflowSourceSha, qualified.workflowSha);
+    for (const [name, field] of [['upgrade', 'upgradeEvidenceSha256'], ['recovery', 'recoveryEvidenceSha256']]) {
+      const bytes = qualified.read(`native-acceptance/${name}.json`);
+      assert.equal(sha(bytes), proof.nativeAcceptance[field]);
+      const receipt = json(bytes);
+      assert.equal(receipt.sourceRuntimeSha256, proof.nativeAcceptance.sourceRuntimeSha256);
+      assert.equal(receipt.targetRuntimeSha256, proof.nativeAcceptance.targetRuntimeSha256);
+      assert.equal(receipt.actualInstaller, true);
+      assert.equal(receipt.processesSimulated, false);
+      assert.equal(receipt.physicalSubmissions, 0);
+      if (name === 'upgrade') assert.equal(receipt.installerExitCode, 0);
+      else assert.notEqual(receipt.installerExitCode, 0);
+      assert.equal(receipt.phase, name === 'upgrade' ? 'COMMITTED' : 'RESTORATION_VERIFIED');
+      assert.equal(receipt.runtimeSha256.toLowerCase(), name === 'upgrade'
+        ? proof.nativeAcceptance.targetRuntimeSha256 : proof.nativeAcceptance.sourceRuntimeSha256);
+    }
+  }
+  return proof;
+}
+
 export function authenticateBridgeCandidate(contract, directory) {
   const firstParents = new Set(git('rev-list', '--first-parent', 'FETCH_HEAD').split('\n'));
   for (const source of [contract.backendSourceSha, contract.connectorSourceSha]) {
@@ -150,7 +173,7 @@ export function authenticateBridgeCandidate(contract, directory) {
   const proof = contract.qualification.map(binding => {
     const qualified = fetchArchive(binding, firstParents, directory, `bridge-qualification-${binding.artifactId}`);
     assert.equal(qualified.name, `mscqr-upgrade-qualification-${source.version}`);
-    return json(qualified.read('upgrade-qualification.json'));
+    return readQualifiedUpgrade(qualified);
   });
   return { source, proof, installerSha256: sha(installer), installerPath, signaturePath };
 }

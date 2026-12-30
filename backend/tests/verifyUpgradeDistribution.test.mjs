@@ -38,9 +38,17 @@ function fixture(version = "2026.11.20.1") {
     apiOrigin: "https://mscqr.com", uiOrigin: "https://mscqr.com",
     workflowSourceSha: contract.workflowSourceSha, applicationSourceSha: contract.applicationSourceSha,
     signing: contract.signing, qualification: contract.qualification,
-    realMachineAcceptance: {reviewSha256: "1".repeat(64), sources: [{version: previousVersion,
-      runtimeSha256: "c".repeat(64), upgradeEvidenceSha256: "2".repeat(64), upgradeBackendAuditSha256: "3".repeat(64),
-      rollbackEvidenceSha256: "4".repeat(64), rollbackBackendAuditSha256: "5".repeat(64)}]},
+    versionPairAcceptance: [{
+      scope: 'windows-version-pair-v1', platform: 'win32', workflowSourceSha: '3'.repeat(40),
+      boundaryModel: 'signed-installers-native-processes;backend-simulated', physicalSubmissions: 0,
+      sourceInstallerSha256: sha(previousInstaller), sourceRuntimeSha256: 'c'.repeat(64),
+      targetInstallerSha256: contract.installerSha256, targetRuntimeSha256: 'e'.repeat(64),
+      upgradeEvidenceSha256: '2'.repeat(64), recoveryEvidenceSha256: '4'.repeat(64),
+      qualification: contract.qualification[0],
+      checks: { signedRuntimesExecuted: true, nativeUpgrade: true, interruptedRecovery: true,
+        identityPreserved: true, configurationPreserved: true, journalPreserved: true,
+        uncertainWorkProtected: true, backendAuthorizationContracts: true, actualInstallerUpgrade: true, actualInstallerRecovery: true },
+    }],
     sources: [{ version: previousVersion, runtimeSha256: "c".repeat(64),
       installerSha256: sha(previousInstaller), signedRunId: 5 }] };
   const staged = { ...source, releases: [{ ...pending, publishedAt: new Date().toISOString(),
@@ -84,8 +92,8 @@ for (const [name, tamper] of [
   ["wrong backend source", (f) => { f.certification.applicationSourceSha = f.contract.connectorSourceSha; }],
   ["wrong signed Connector source", (f) => { f.certification.targetSourceSha = f.contract.workflowSourceSha; }],
   ["wrong installer binding", (f) => { f.certification.signing = { ...f.contract.signing, artifactId: 7 }; }],
-  ["missing rollback review", (f) => { delete f.certification.realMachineAcceptance.sources[0].rollbackEvidenceSha256; }],
-  ["duplicate upgrade and rollback evidence", (f) => { f.certification.realMachineAcceptance.sources[0].rollbackEvidenceSha256 = f.certification.realMachineAcceptance.sources[0].upgradeEvidenceSha256; }],
+  ["missing rollback review", (f) => { delete f.certification.versionPairAcceptance[0].recoveryEvidenceSha256; }],
+  ["duplicate upgrade and rollback evidence", (f) => { f.certification.versionPairAcceptance[0].recoveryEvidenceSha256 = f.certification.versionPairAcceptance[0].upgradeEvidenceSha256; }],
   ["qualification-only artifact", (f) => { f.artifact.name = "mscqr-upgrade-qualification-2026.11.20.1"; }],
   ["missing certification metadata", (f) => { f.verify(); fs.rmSync(f.certificate); f.removeCertification(); }],
 ]) {
@@ -121,32 +129,18 @@ test("stages, packages, and verifies two independently qualified sources for eac
       assert.throws(() => addUnpublishedCandidate(manifest, published, signed, [proofs[0]], contract.installerSha256),
         /current production installer/);
       const candidate = addUnpublishedCandidate(manifest, published, signed, proofs, contract.installerSha256);
-      const passing = { result: "PASS", authenticatedReconnect: true, originalRegistrationPreserved: true,
-        configurationPreserved: true, journalAndReceiptsPreserved: true, uncertainWorkProtected: true, physicalSubmissions: 0 };
-      const review = {
-        scope: "real-machine-certified-upgrade", applicationSourceSha: binding.backendSourceSha,
-        target: { version, ...candidate.certification, signingRunId: binding.signing.runId, signingArtifactId: binding.signing.artifactId },
-        predecessors: candidate.sources.map((predecessor, index) => ({
-          predecessor, qualificationRunId: qualifications[index].runId, qualificationArtifactId: qualifications[index].artifactId,
-          upgrade: { ...passing, installedRuntimeSha256: signed.runtimeSha256,
-            evidenceSha256: sha(`upgrade ${index}`), backendAuditSha256: sha(`audit upgrade ${index}`) },
-          rollback: { ...passing, restoredRuntimeSha256: predecessor.runtimeSha256,
-            evidenceSha256: sha(`rollback ${index}`), backendAuditSha256: sha(`audit rollback ${index}`) },
-        })),
-      };
-      const certify = review => {
-        const bytes = Buffer.from(JSON.stringify(review));
-        return createUpgradeCertification(bytes, sha(bytes), candidate, binding, contract.workflowSourceSha);
-      };
-      const certification = certify(review);
-      const [first, second] = review.predecessors;
-      assert.throws(() => certify({ ...review, predecessors: [first] }), /every qualified source/);
-      assert.throws(() => certify({ ...review, predecessors: [first, { ...second,
-        predecessor: { ...second.predecessor, version: "2026.1.1" } }] }));
-      assert.throws(() => certify({ ...review, predecessors: [first, { ...second,
-        rollback: { ...second.rollback, restoredRuntimeSha256: older.runtimeSha256 } }] }));
-      assert.throws(() => certify({ ...review, predecessors: [first, { ...second,
-        rollback: { ...second.rollback, evidenceSha256: first.rollback.evidenceSha256 } }] }), /distinct/);
+      proofs.forEach((proof, index) => {
+        proof.nativeAcceptance = { ...f.certification.versionPairAcceptance[0],
+          sourceInstallerSha256: proof.sources[0].installerSha256, sourceRuntimeSha256: proof.sources[0].runtimeSha256,
+          upgradeEvidenceSha256: sha(`upgrade ${index}`), recoveryEvidenceSha256: sha(`recovery ${index}`) };
+        delete proof.nativeAcceptance.qualification;
+      });
+      const certify = records => createUpgradeCertification(candidate, binding, contract.workflowSourceSha, records);
+      const certification = certify(proofs);
+      assert.throws(() => certify(proofs.slice(0, 1)), /every source/);
+      const wrong = structuredClone(proofs);
+      wrong[1].nativeAcceptance.sourceRuntimeSha256 = older.runtimeSha256;
+      assert.throws(() => certify(wrong));
 
       f.setCertification(certification);
       f.staged.releases[0].certification = candidate.certification;

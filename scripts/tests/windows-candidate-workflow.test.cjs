@@ -163,13 +163,16 @@ test('upgrade qualification derives source digest without certifying publication
     'SOURCE_SHA256', 'TARGET_SHA256', '$matching.Count -ne 1', 'releases/manifest.json',
     '/api/public/connector/releases', 'upgradeSources', 'EXPECTED_SOURCE_RUNTIME_SHA256']) assert(authenticate.includes(required));
   assert.doesNotMatch(authenticate, /\b20\d{2}\.\d+\.\d+|offline-upgrade-compatibility/);
-  const source = job.steps.find(step => step.name === 'Verify signed source executable on disposable Windows host').run;
-  assert.match(source, /Get-FileHash -LiteralPath \$runtime -Algorithm SHA256/);
-  assert.match(source, /\$runtimeVersion -cne \$env:SOURCE_VERSION/);
+  const source = job.steps.find(step => step.name === 'Execute signed version-pair native Windows acceptance').run;
+  assert.match(source, /windowsConnectorNativePair.test.ps1/);
+  const nativeRunner = fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1', 'utf8');
+  assert.match(nativeRunner, /Get-AuthenticodeSignature/);
+  assert.match(nativeRunner, /\$reported -cne \$Version/);
+  assert.match(nativeRunner, /github-hosted/);
   const tests = job.steps.find(step => step.name === 'Run offline upgrade and no-replay regression fixtures').run;
   for (const required of ['windowsConnectorTransaction', 'windowsConnectorJournalBackup', 'windowsConnectorCertifiedSource']) assert(tests.includes(required));
   assert(job.steps.findIndex(step => step.name === 'Run offline upgrade and no-replay regression fixtures') <
-    job.steps.findIndex(step => step.name === 'Verify signed source executable on disposable Windows host'),
+    job.steps.findIndex(step => step.name === 'Execute signed version-pair native Windows acceptance'),
   'offline fixtures must run before the source installer starts its local connector');
   const stage = job.steps.find(step => step.name === 'Stage controlled upgrade qualification for review').run;
   assert.match(stage, /SOURCE_RUNTIME_SHA256/);
@@ -265,9 +268,9 @@ function Get-AuthenticodeSignature {
       ['standard omitted input derives digest', false, '', runtime, true],
       ['standard malformed', false, 'invalid', null, true],
       ['standard conflicting', false, wrong, null, true],
-      ['standard omitted without evidence', false, '', undefined, false],
-      ['standard supplied without evidence', false, wrong, undefined, false],
-      ['standard certificate for a different installer', false, runtime, undefined, 'wrong-installer'],
+      ['standard omitted without evidence', false, '', null, false],
+      ['standard supplied without evidence', false, wrong, null, false],
+      ['standard certificate for a different installer', false, runtime, null, 'wrong-installer'],
       ['isolated verified', true, runtime, runtime, false],
       ['isolated missing', true, '', null, false],
       ['isolated malformed', true, 'invalid', null, false],
@@ -278,6 +281,9 @@ function Get-AuthenticodeSignature {
       ['isolated artifact cannot serve as production target', false, '', null, false, { PRODUCTION_SOURCE: sha, CROSS_ORIGIN_PROOF: 'true' }],
     ]) {
       const dir = fs.mkdtempSync(path.join(root, 'case-'));
+      fs.mkdirSync(path.join(dir, 'native-acceptance'));
+      fs.writeFileSync(path.join(dir, 'native-acceptance/upgrade.json'), JSON.stringify({phase:'COMMITTED',actualInstaller:true,processesSimulated:false,physicalSubmissions:0,sourceRuntimeSha256:runtime,targetRuntimeSha256:runtime}));
+      fs.writeFileSync(path.join(dir, 'native-acceptance/recovery.json'), JSON.stringify({phase:'RESTORATION_VERIFIED',actualInstaller:true,processesSimulated:false,physicalSubmissions:0,sourceRuntimeSha256:runtime,targetRuntimeSha256:runtime}));
       const releases = path.join(dir, 'backend/local-print-agent/releases');
       fs.mkdirSync(releases, { recursive: true });
       fs.writeFileSync(path.join(releases, 'manifest.json'), JSON.stringify({ releases: [{ version: extraEnv?.FIXTURE_TARGET_VERSION || '2026.11.29.3', ...(record && {
@@ -365,7 +371,19 @@ test('certified upgrade packaging is protected, read-only and separate from sign
   const stage = packaging.steps.find(step => step.id === 'package');
   assert.equal(stage.run, 'node scripts/release/package-certified-connector-upgrade.mjs');
   assert.equal(stage.env.CONNECTOR_RELEASE_BINDING, '${{ inputs.connector_release_binding }}');
-  assert.equal(stage.env.REVIEWED_ACCEPTANCE_SHA256, '${{ inputs.reviewed_upgrade_acceptance_sha256 }}');
+  assert.equal(inputs.reviewed_upgrade_acceptance_sha256, undefined);
+  assert.equal(inputs.reviewed_upgrade_acceptance_base64, undefined);
+  const native = workflow.jobs['upgrade-qualification'].steps.find(step => step.name === 'Execute signed version-pair native Windows acceptance');
+  assert.match(native.run, /windowsConnectorNativePair.test.ps1/);
+  assert.match(native.run, /connectorMaintenanceAuthority.test.js/);
+  assert.match(native.run, /connectorMaintenanceJournalEvidence.test.js/);
+  const runner = fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1', 'utf8');
+  assert.match(runner, /Test-ActualInstallerPath/);
+  assert.match(runner, /MSCQRRECOVER=1/);
+  assert.match(runner, /Start-Process -FilePath \$TargetInstaller/);
+  assert.match(runner, /actualInstaller=\$true;processesSimulated=\$false/);
+  const staging = workflow.jobs['upgrade-qualification'].steps.find(step => step.name === 'Stage controlled upgrade qualification for review').run;
+  assert.match(staging, /Actual installer evidence is required/);
   const upload = packaging.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload.with.name, 'mscqr-upgrade-distribution-${{ steps.package.outputs.version }}');
   assert.equal(upload.with.path, '${{ runner.temp }}/upgrade-distribution/');

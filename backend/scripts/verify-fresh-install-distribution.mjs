@@ -31,23 +31,30 @@ export function bindCertifiedUpgradeManifest(manifest, certification) {
   return { ...manifest, releases: manifest.releases.map(release => release === record ? { ...record, certification: metadata } : release) };
 }
 
-export function verifyUpgradeAcceptanceEvidence(evidence, sources) {
-  assert.deepEqual(Object.keys(evidence).sort(), ["reviewSha256", "sources"]);
-  assert.match(evidence.reviewSha256, /^[a-f0-9]{64}$/);
-  assert.ok(Array.isArray(evidence.sources) && evidence.sources.length > 0);
-  const fields = ["rollbackBackendAuditSha256", "rollbackEvidenceSha256", "runtimeSha256",
-    "upgradeBackendAuditSha256", "upgradeEvidenceSha256", "version"];
-  for (const source of evidence.sources) assert.deepEqual(Object.keys(source).sort(), fields);
-  assert.deepEqual(evidence.sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })),
-    sources.map(({ version, runtimeSha256 }) => ({ version, runtimeSha256 })));
-  for (const [upgradeKey, rollbackKey] of [
-    ["upgradeEvidenceSha256", "rollbackEvidenceSha256"],
-    ["upgradeBackendAuditSha256", "rollbackBackendAuditSha256"],
-  ]) {
-    const digests = evidence.sources.flatMap(source => [source[upgradeKey], source[rollbackKey]]);
-    for (const digest of digests) assert.match(digest, /^[a-f0-9]{64}$/);
-    assert.equal(new Set(digests).size, digests.length, "Each predecessor needs distinct upgrade and rollback evidence");
-  }
+export function verifyUpgradeAcceptanceEvidence(evidence, source, target) {
+  assert.ok(evidence, 'Signed version-pair native Windows evidence is required');
+  assert.equal(evidence.scope, 'windows-version-pair-v1');
+  assert.equal(evidence.platform, 'win32');
+  assert.equal(evidence.boundaryModel, 'signed-installers-native-processes;backend-simulated');
+  assert.match(evidence.workflowSourceSha, /^[a-f0-9]{40}$/);
+  assert.equal(evidence.sourceRuntimeSha256, source.runtimeSha256);
+  assert.equal(evidence.sourceInstallerSha256, source.installerSha256);
+  assert.equal(evidence.targetRuntimeSha256, target.runtimeSha256);
+  assert.equal(evidence.targetInstallerSha256, target.installerSha256);
+  assert.equal(evidence.physicalSubmissions, 0);
+  for (const key of ['signedRuntimesExecuted', 'nativeUpgrade', 'interruptedRecovery',
+    'identityPreserved', 'configurationPreserved', 'journalPreserved', 'uncertainWorkProtected',
+    'backendAuthorizationContracts', 'actualInstallerUpgrade', 'actualInstallerRecovery']) assert.equal(evidence.checks[key], true, `Missing qualification: ${key}`);
+  assert.match(evidence.upgradeEvidenceSha256, /^[a-f0-9]{64}$/);
+  assert.match(evidence.recoveryEvidenceSha256, /^[a-f0-9]{64}$/);
+  assert.notEqual(evidence.upgradeEvidenceSha256, evidence.recoveryEvidenceSha256);
+  // The evidence format is artifact-level: no account, tenant, registration or device identifiers.
+  assert.deepEqual(Object.keys(evidence).filter(key => key !== 'qualification').sort(), [
+    'boundaryModel', 'checks', 'physicalSubmissions', 'platform', 'recoveryEvidenceSha256', 'scope',
+    'sourceInstallerSha256', 'sourceRuntimeSha256', 'targetInstallerSha256', 'targetRuntimeSha256',
+    'upgradeEvidenceSha256', 'workflowSourceSha',
+  ]);
+  assert.equal(Object.keys(evidence.checks).length, 10);
 }
 
 export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, artifact, run, contract) {
@@ -81,7 +88,13 @@ export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, art
     assert.deepEqual(certification.signing, contract.signing);
     assert.deepEqual(certification.qualification, contract.qualification);
     assert.equal(certification.sources.length, contract.qualification.length);
-    verifyUpgradeAcceptanceEvidence(certification.realMachineAcceptance, certification.sources);
+    assert.equal(certification.versionPairAcceptance.length, certification.sources.length);
+    certification.versionPairAcceptance.forEach((evidence, index) => {
+      assert.deepEqual(evidence.qualification, contract.qualification[index]);
+      verifyUpgradeAcceptanceEvidence(evidence, certification.sources[index], {
+        runtimeSha256: certification.targetRuntimeSha256, installerSha256: certification.targetInstallerSha256,
+      });
+    });
   }
   const source = upgrade ? bindCertifiedUpgradeManifest(base, certification) : base;
   const staged = read(path.join(distributionRoot, "manifest.json"));

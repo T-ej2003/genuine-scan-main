@@ -364,7 +364,7 @@ test("dedicated backend publisher is exact-SHA, environment-scoped, digest-first
   const sourceGate = steps.find((step) => step.name === "Require an exact merged main source").run;
   assert.match(sourceGate, /test "\$GITHUB_REF" = refs\/heads\/main/);
   assert.match(sourceGate, /test "\$GITHUB_SHA" = "\$\(git rev-parse FETCH_HEAD\)"/);
-  assert.equal(steps.find((step) => step.name === "Verify unpublished bridge permit inside the immutable image").if,
+  assert.equal(steps.find((step) => step.name === "Verify unpublished bridge metadata inside the immutable image").if,
     "inputs.connector_bridge_candidate_metadata");
   assert.match(JSON.stringify(backendPublisher), /Preserve current production connector download/);
   assert.match(JSON.stringify(backendPublisher), /verify-fresh-install-distribution[.]mjs/);

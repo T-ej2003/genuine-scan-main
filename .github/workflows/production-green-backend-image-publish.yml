@@ -355,17 +355,15 @@ jobs:
             verify_connector "$version" "$digest" "$latest_version" "$scope"
           done <<< "$preserved"
 
-      - name: Verify unpublished bridge permit inside the immutable image
+      - name: Verify unpublished bridge metadata inside the immutable image
         if: inputs.connector_bridge_candidate_metadata
         run: |
           set -euo pipefail
           docker run --rm -i --net none -v "$RUNNER_TEMP/bridge-candidate.json:/app/bridge-candidate.json:ro" --entrypoint node "$BACKEND_IMAGE" - <<'NODE'
           const assert = require('node:assert/strict');
-          const { randomUUID } = require('node:crypto');
           const { existsSync } = require('node:fs');
           const { version, certification, sources, backendSourceSha } = require('./bridge-candidate.json');
           const { getConnectorReleaseManifest } = require('./dist/services/connectorReleaseService');
-          const { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } = require('./dist/services/connectorUpgradeCertification');
           const manifest = getConnectorReleaseManifest();
           const current = manifest.releases.find(item => item.version === manifest.latestVersion);
           assert.equal(current.productionSignedAvailable, true);
@@ -376,32 +374,7 @@ jobs:
           assert.equal(release.productionSignedAvailable, false);
           assert.equal(Object.values(release.platforms).some(Boolean), false);
           assert.equal(existsSync(`/app/local-print-agent/releases/${version}`), false);
-          assert.equal(getConnectorUpgradeCertificationPermit(), null);
           assert.deepEqual(release.certification, certification);
-          const now = Date.now();
-          for (const predecessor of sources) {
-            const permit = {
-              attemptId: randomUUID(), manufacturerId: randomUUID(), tenantId: randomUUID(),
-              agentId: 'isolated-test-agent', deviceFingerprint: 'isolated-test-device',
-              printerId: randomUUID(), registrationId: randomUUID(),
-              sourceVersion: predecessor.version, sourceRuntimeSha256: predecessor.runtimeSha256,
-              targetVersion: version, targetRuntimeSha256: certification.runtimeSha256,
-              targetInstallerSha256: certification.installerSha256, targetSourceSha: certification.targetSourceSha,
-              backendSourceSha, issuedAt: new Date(now).toISOString(),
-              expiresAt: new Date(now + 60_000).toISOString(),
-            };
-            process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
-            const binding = { ...permit, sourceSha256: permit.sourceRuntimeSha256,
-              targetSha256: permit.targetRuntimeSha256, installerSha256: permit.targetInstallerSha256 };
-            assert.deepEqual(getConnectorUpgradeCertificationPermit(now), permit);
-            assert.equal(matchesConnectorUpgradeCertification(binding, now, true), true);
-            assert.equal(matchesConnectorUpgradeCertification({ ...binding, agentId: 'other-device' }, now, true), false);
-            assert.equal(matchesConnectorUpgradeCertification({ ...binding, sourceSha256: '0'.repeat(64) }, now, true), false);
-            assert.equal(matchesConnectorUpgradeCertification({ ...binding, registrationId: randomUUID() }, now, true), false);
-            assert.equal(getConnectorUpgradeCertificationPermit(now + 60_000), null);
-            process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ ...permit, backendSourceSha: certification.targetSourceSha });
-            if (backendSourceSha !== certification.targetSourceSha) assert.equal(getConnectorUpgradeCertificationPermit(now), null);
-          }
           NODE
 
       - name: Verify exact source labels and runtime provenance
@@ -506,7 +479,7 @@ jobs:
             metadata.connectorDistribution.connectorSourceSha = certification.targetSourceSha;
             metadata.connectorDistribution.applicationSourceSha = certification.applicationSourceSha;
             metadata.connectorDistribution.workflowSourceSha = certification.workflowSourceSha;
-            metadata.connectorDistribution.acceptanceReviewSha256 = certification.realMachineAcceptance.reviewSha256;
+            metadata.connectorDistribution.versionPairAcceptance = certification.versionPairAcceptance;
           }
           if (process.env.CONNECTOR_BRIDGE_CANDIDATE === "true") {
             metadata.unpublishedBridgeCandidate = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/bridge-candidate.json`));

@@ -73,14 +73,6 @@ on:
         description: "JSON binding for application source, signed Connector source, signing and hosted qualification artifacts for each source."
         required: false
         type: string
-      reviewed_upgrade_acceptance_base64:
-        description: "Redacted real-machine upgrade and rollback review, encoded as base64."
-        required: false
-        type: string
-      reviewed_upgrade_acceptance_sha256:
-        description: "SHA-256 of the exact reviewed acceptance JSON bytes."
-        required: false
-        type: string
   push:
     tags:
       - "connector-v*"
@@ -843,7 +835,8 @@ jobs:
           if-no-files-found: error
 
   upgrade-qualification:
-    name: Qualify signed source and target for offline upgrade testing
+    name: Certify signed version-pair native upgrade and interrupted recovery
+    timeout-minutes: 45
     if: github.event_name == 'workflow_dispatch' && inputs.execution_mode == 'qualify_upgrade'
     runs-on: windows-2022
     environment: production-signing
@@ -1070,7 +1063,35 @@ jobs:
           node --test backend/tests/connectorOfflineSourcePolicy.test.js backend/tests/windowsConnectorInstallerScript.test.js
           if ($LASTEXITCODE -ne 0) { throw 'Offline upgrade source contract tests failed.' }
 
+      - name: Execute signed version-pair native Windows acceptance
+        if: ${{ !inputs.qualification_only }}
+        shell: pwsh
+        env:
+          SOURCE_VERSION: ${{ inputs.upgrade_source_version }}
+          TARGET_VERSION: ${{ steps.target.outputs.target_version }}
+          TARGET_RUNTIME: ${{ steps.target.outputs.target_runtime_sha256 }}
+        run: |
+          if (!$env:TARGET_RUNTIME) {
+            throw 'The artifact-bound target runtime digest is required for native acceptance.'
+          }
+          & ./backend/tests/windowsConnectorNativePair.test.ps1 -SourceInstaller $env:SOURCE_INSTALLER `
+            -TargetInstaller $env:TARGET_INSTALLER -SourceVersion $env:SOURCE_VERSION -TargetVersion $env:TARGET_VERSION `
+            -SourceRuntimeSha256 $env:EXPECTED_SOURCE_RUNTIME_SHA256 -TargetRuntimeSha256 $env:TARGET_RUNTIME `
+            -EvidenceDirectory "$env:RUNNER_TEMP/native-acceptance"
+          if ($LASTEXITCODE -ne 0) { throw 'Native version-pair acceptance failed.' }
+          $sourceReceipt=Get-Content "$env:RUNNER_TEMP/native-acceptance/recovery.json" -Raw | ConvertFrom-Json
+          "EXPECTED_SOURCE_RUNTIME_SHA256=$($sourceReceipt.sourceRuntimeSha256)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          node --test backend/tests/connectorInstallerAuthority.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated installer authority contracts failed.' }
+          node backend/tests/connectorUpgradeDeviceProof.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Device authentication contracts failed.' }
+          node backend/tests/connectorMaintenanceAuthority.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Maintenance/reconciliation contracts failed.' }
+          node backend/tests/connectorMaintenanceJournalEvidence.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Journal no-replay contracts failed.' }
+
       - name: Verify signed source executable on disposable Windows host
+        if: inputs.qualification_only
         id: source
         shell: pwsh
         env:
@@ -1100,6 +1121,7 @@ jobs:
       - name: Stage controlled upgrade qualification for review
         shell: pwsh
         env:
+          QUALIFICATION_ONLY: ${{ inputs.qualification_only }}
           TARGET_VERSION: ${{ steps.target.outputs.target_version }}
           TARGET_SOURCE_SHA: ${{ steps.target.outputs.target_source_sha }}
           VERIFIED_TARGET_RUNTIME_SHA256: ${{ steps.target.outputs.target_runtime_sha256 }}
@@ -1108,8 +1130,9 @@ jobs:
           SOURCE_VERSION: ${{ inputs.upgrade_source_version }}
           SOURCE_RUN_ID: ${{ inputs.upgrade_source_run_id }}
           SOURCE_SHA256: ${{ inputs.upgrade_source_installer_sha256 }}
-          SOURCE_RUNTIME_SHA256: ${{ steps.source.outputs.runtime_sha256 }}
+          SOURCE_RUNTIME_SHA256: ${{ inputs.qualification_only && steps.source.outputs.runtime_sha256 || env.EXPECTED_SOURCE_RUNTIME_SHA256 }}
         run: |
+          if (!$env:VERIFIED_TARGET_RUNTIME_SHA256) {throw 'Missing authenticated target runtime digest.'}
           $qualification = @{scope='upgrade-qualification-only';targetVersion=$env:TARGET_VERSION;
             targetSourceSha=$env:TARGET_SOURCE_SHA;targetInstallerSha256=$env:TARGET_SHA256;
             targetSignedRunId=[long]$env:TARGET_RUN_ID;
@@ -1117,6 +1140,27 @@ jobs:
               installerSha256=$env:SOURCE_SHA256;signedRunId=[long]$env:SOURCE_RUN_ID})}
           if ($env:VERIFIED_TARGET_RUNTIME_SHA256) {
             $qualification.targetRuntimeSha256 = $env:VERIFIED_TARGET_RUNTIME_SHA256
+          }
+          if ($env:QUALIFICATION_ONLY -cne 'true') {
+            $upgrade=Get-Content "$env:RUNNER_TEMP/native-acceptance/upgrade.json" -Raw | ConvertFrom-Json
+            $recovery=Get-Content "$env:RUNNER_TEMP/native-acceptance/recovery.json" -Raw | ConvertFrom-Json
+            if ($upgrade.phase -cne 'COMMITTED' -or $recovery.phase -cne 'RESTORATION_VERIFIED') {throw 'Incomplete native transaction.'}
+            foreach ($receipt in @($upgrade,$recovery)) {
+              if ($receipt.actualInstaller -cne $true -or $receipt.processesSimulated -cne $false -or
+                  $receipt.physicalSubmissions -cne 0 -or $receipt.sourceRuntimeSha256 -cne $env:SOURCE_RUNTIME_SHA256 -or
+                  $receipt.targetRuntimeSha256 -cne $env:VERIFIED_TARGET_RUNTIME_SHA256) {throw 'Actual installer evidence is required.'}
+            }
+            $qualification.nativeAcceptance=@{
+              scope='windows-version-pair-v1';platform='win32';workflowSourceSha=$env:GITHUB_SHA;
+              boundaryModel='signed-installers-native-processes;backend-simulated';physicalSubmissions=0;
+              sourceRuntimeSha256=$env:SOURCE_RUNTIME_SHA256;sourceInstallerSha256=$env:SOURCE_SHA256;
+              targetRuntimeSha256=$env:VERIFIED_TARGET_RUNTIME_SHA256;targetInstallerSha256=$env:TARGET_SHA256;
+              upgradeEvidenceSha256=(Get-FileHash "$env:RUNNER_TEMP/native-acceptance/upgrade.json").Hash.ToLowerInvariant();
+              recoveryEvidenceSha256=(Get-FileHash "$env:RUNNER_TEMP/native-acceptance/recovery.json").Hash.ToLowerInvariant();
+              checks=@{signedRuntimesExecuted=$true;nativeUpgrade=$true;interruptedRecovery=$true;
+                identityPreserved=$true;configurationPreserved=$true;journalPreserved=$true;
+                uncertainWorkProtected=$true;backendAuthorizationContracts=$true;actualInstallerUpgrade=$true;actualInstallerRecovery=$true}
+            }
           }
           $qualification | ConvertTo-Json -Depth 6 | Set-Content "$env:RUNNER_TEMP\upgrade-qualification.json"
 
@@ -1126,10 +1170,12 @@ jobs:
           name: mscqr-upgrade-qualification-${{ steps.target.outputs.target_version }}
           path: |
             ${{ runner.temp }}/upgrade-qualification.json
+            ${{ runner.temp }}/native-acceptance/upgrade.json
+            ${{ runner.temp }}/native-acceptance/recovery.json
           if-no-files-found: error
 
   package-certified-upgrade:
-    name: Package reviewed certified upgrade without rebuilding the Connector
+    name: Package artifact-certified version pairs without rebuilding the Connector
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.execution_mode == 'package_certified_upgrade'
     runs-on: ubuntu-latest
     environment: production-signing
@@ -1144,13 +1190,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Bind reviewed acceptance to the signed production pair
+      - name: Bind native Windows qualification to the signed production pair
         id: package
         env:
           GH_TOKEN: ${{ github.token }}
           CONNECTOR_RELEASE_BINDING: ${{ inputs.connector_release_binding }}
-          REVIEWED_ACCEPTANCE_BASE64: ${{ inputs.reviewed_upgrade_acceptance_base64 }}
-          REVIEWED_ACCEPTANCE_SHA256: ${{ inputs.reviewed_upgrade_acceptance_sha256 }}
         run: node scripts/release/package-certified-connector-upgrade.mjs
       - uses: actions/upload-artifact@v7
         with:

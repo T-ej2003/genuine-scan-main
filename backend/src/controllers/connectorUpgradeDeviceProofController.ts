@@ -4,7 +4,6 @@ import { z } from "zod";
 import { AuthRequest } from "../middleware/auth";
 import { administerPrintingPrinter, readUpgradeDeviceBinding } from "../rls-waves/session-c/c02/printingLifecycleRepository";
 import { getConnectorReleaseManifest, isCertifiedUpgradeSource } from "../services/connectorReleaseService";
-import { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } from "../services/connectorUpgradeCertification";
 import { getRedisClient } from "../services/redisService";
 import { createUpgradeDeviceChallenge, upgradeAttemptKey, upgradeChallengeSchema, upgradePairingKey, upgradeProofKey, verifyUpgradeDeviceChallenge } from "../services/connectorUpgradeDeviceProof";
 
@@ -23,27 +22,6 @@ const newer = (target: string, source: string) => {
     if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
   }
   return false;
-};
-
-export const preflightConnectorUpgradeCertification = async (req: AuthRequest, res: Response) => {
-  res.setHeader("Cache-Control", "no-store");
-  try {
-    const input = z.object({ agentId: z.string().min(3), deviceFingerprint: z.string().min(8),
-      sourceVersion: version, sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-      targetVersion: version, installerSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
-    const permit = getConnectorUpgradeCertificationPermit();
-    const release = getConnectorReleaseManifest().releases.find(item => item.version === input.targetVersion);
-    if (!permit || release?.publishedAt !== null || release.productionSignedAvailable || release.platforms.windows ||
-        input.agentId !== permit.agentId || input.deviceFingerprint !== permit.deviceFingerprint ||
-        input.sourceVersion !== permit.sourceVersion || input.sourceSha256 !== permit.sourceRuntimeSha256 ||
-        input.targetVersion !== permit.targetVersion || input.installerSha256 !== permit.targetInstallerSha256 ||
-        !newer(input.targetVersion, input.sourceVersion)) throw new Error("CERTIFICATION_PREFLIGHT_DENIED");
-    // This is eligibility only. Manufacturer authentication and device proof
-    // remain mandatory before a maintenance authorization can be issued.
-    return res.json({ success: true });
-  } catch {
-    return res.status(403).json({ success: false, error: "Controlled upgrade certification is unavailable." });
-  }
 };
 
 export const trustedBinding = async (req: AuthRequest) => {
@@ -88,22 +66,11 @@ export const issueConnectorUpgradeChallenge = async (req: AuthRequest, res: Resp
     if (!sourceVersion) throw new Error("CONNECTOR_UPGRADE_STOPPED_BINDING_INVALID");
     const release = getConnectorReleaseManifest().releases.find(item => item.version === targetVersion);
     const certified = release?.publishedAt != null && release.productionSignedAvailable && release.platforms.windows?.installationScope === "certified-upgrade";
-    const unpublished = release?.publishedAt === null && !release.productionSignedAvailable && !release.platforms.windows;
-    const permit = getConnectorUpgradeCertificationPermit();
-    const certificationAttemptId = unpublished && permit &&
-      (!attemptId || attemptId === permit.attemptId) &&
-      (attemptId ? [permit.sourceVersion, targetVersion].includes(sourceVersion) : sourceVersion === permit.sourceVersion) &&
-      matchesConnectorUpgradeCertification({ ...stopped, ...binding, sourceVersion: permit.sourceVersion,
-        targetVersion, attemptId: permit.attemptId }, Date.now(), !!stopped)
-      ? permit.attemptId : null;
-    if (!certified && !certificationAttemptId)
-      throw new Error("CONNECTOR_UPGRADE_DEVICE_PROOF_INVALID");
+    if (!certified) throw new Error("CONNECTOR_UPGRADE_DEVICE_PROOF_INVALID");
     if (stopped && certified && (release.platforms.windows?.sha256 !== stopped.installerSha256 ||
         !isCertifiedUpgradeSource(targetVersion, stopped.sourceVersion, stopped.sourceSha256)))
       throw new Error("CONNECTOR_UPGRADE_SOURCE_NOT_CERTIFIED");
-    const id = attemptId || certificationAttemptId || (stopped && pairingId) || randomUUID();
-    if (certificationAttemptId && id !== certificationAttemptId)
-      throw new Error("CONNECTOR_UPGRADE_ATTEMPT_MISMATCH");
+    const id = attemptId || (stopped && pairingId) || randomUUID();
     let immutable = { ...binding, sourceVersion, targetVersion };
     if (attemptId) {
       if (Object.entries(binding).some(([key, value]) => previous[key] !== value) ||
@@ -154,8 +121,7 @@ export const verifyConnectorUpgradeProof = async (req: AuthRequest, res: Respons
       throw new Error("CONNECTOR_UPGRADE_DEVICE_PROOF_INVALID");
     const release = getConnectorReleaseManifest().releases.find(item => item.version === challenge.targetVersion);
     const certified = release?.publishedAt != null && release.productionSignedAvailable && release.platforms.windows?.installationScope === "certified-upgrade";
-    const unpublished = release?.publishedAt === null && !release.productionSignedAvailable && !release.platforms.windows;
-    if ((!certified && !(unpublished && matchesConnectorUpgradeCertification({ ...original, attemptId: challenge.attemptId }, Date.now(), !!stopped))) ||
+    if (!certified ||
         (stopped && certified && (release.platforms.windows?.sha256 !== stopped.installerSha256 ||
           !isCertifiedUpgradeSource(challenge.targetVersion, stopped.sourceVersion, stopped.sourceSha256))) ||
         !newer(challenge.targetVersion, original.sourceVersion))
