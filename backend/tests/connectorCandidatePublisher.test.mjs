@@ -12,10 +12,12 @@ test("signed distribution preserves reviewed certification candidate provenance"
     const packaging = path.join(backend, "local-print-agent/packaging");
     const releases = path.join(backend, "local-print-agent/releases");
     const legal = path.join(root, "documents/legal/connector");
-    for (const dir of [packaging, releases, legal, path.join(backend, "src/local-print-agent"), path.join(backend, "src/services")])
+    for (const dir of [packaging, releases, legal, path.join(backend, "scripts"), path.join(backend, "src/local-print-agent"), path.join(backend, "src/services")])
       fs.mkdirSync(dir, { recursive: true });
     for (const name of ["publish-windows-connector-release.mjs", "source-version.mjs"])
       fs.copyFileSync(new URL(`../local-print-agent/packaging/${name}`, import.meta.url), path.join(packaging, name));
+    fs.copyFileSync(new URL("../scripts/verify-fresh-install-distribution.mjs", import.meta.url),
+      path.join(backend, "scripts/verify-fresh-install-distribution.mjs"));
     fs.writeFileSync(path.join(backend, "src/local-print-agent/version.ts"),
       'export const LOCAL_PRINT_AGENT_SOURCE_VERSION = "2026.11.22.1";');
     fs.writeFileSync(path.join(backend, "src/services/localAgentProtocol.ts"),
