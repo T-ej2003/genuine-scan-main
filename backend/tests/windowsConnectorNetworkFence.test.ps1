@@ -49,9 +49,21 @@ public class NetworkProbe {
   & $program $ipv6 443
   $ipv6Routed=$LASTEXITCODE -eq 0
   Write-Host "NATIVE_EXTERNAL_IPV6_POSITIVE_CONTROL=$ipv6Routed"
+  # Real rule creation must be undone even when setup fails after creation.
+  & {
+    function Assert-MscqrQualificationNetworkFence {throw 'injected setup verification failure'}
+    try {Add-MscqrQualificationNetworkFence $name $program;throw 'Setup failure was not exercised'}
+    catch {if($_.Exception.Message -cne 'injected setup verification failure'){throw}}
+  }
+  if(@(Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction SilentlyContinue).Count) {throw 'Partial setup left a firewall rule behind.'}
+  & $program $external 443
+  if($LASTEXITCODE -ne 0){throw 'Partial setup cleanup did not restore connectivity.'}
   foreach($phase in @('fenced','restored')) {
     try {
       Add-MscqrQualificationNetworkFence $name $program
+      try {Remove-MscqrQualificationNetworkFence $name (Join-Path $directory 'unrelated.exe');throw 'Unrelated program cleanup was accepted'}
+      catch {if($_.Exception.Message -cne 'Unrelated firewall program refused.'){throw}}
+      Assert-MscqrQualificationNetworkFence $name $program
       foreach($target in @($external,$mapped,$ipv6)) {
         & $program $target 443
         if($LASTEXITCODE -eq 0){throw "External connection escaped the program fence: $target"}
