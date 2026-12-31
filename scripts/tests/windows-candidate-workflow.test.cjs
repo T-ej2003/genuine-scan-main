@@ -380,7 +380,7 @@ test('certified upgrade packaging is protected, read-only and separate from sign
   const runner = fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1', 'utf8');
   assert.match(runner, /Test-ActualInstallerPath/);
   assert.match(runner, /MSCQRRECOVER=1/);
-  assert.match(runner, /Start-Process -FilePath \$TargetInstaller/);
+  assert.match(runner, /Start-MscqrQualificationProcess \$TargetInstaller/);
   assert.match(runner, /actualInstaller=\$true;processesSimulated=\$false/);
   const staging = workflow.jobs['upgrade-qualification'].steps.find(step => step.name === 'Stage controlled upgrade qualification for review').run;
   assert.match(staging, /Actual installer evidence is required/);
@@ -417,7 +417,9 @@ if(($actual|ConvertTo-Json -Depth 30) -cne ($original|ConvertTo-Json -Depth 30))
     });
     const nativeRunner = fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1', 'utf8');
     assert.match(nativeRunner, /\$identity\.backendUrl='https:\/\/mscqr\.com'/);
-    assert.match(nativeRunner, /127\.0\.0\.1 mscqr\.com www\.mscqr\.com/);
+    assert.match(nativeRunner, /Initialize-MscqrQualificationTls/);
+    const qualification = fs.readFileSync('backend/tests/helpers/windowsConnectorQualification.ps1', 'utf8');
+    assert.match(qualification, /127\.0\.0\.1 mscqr\.com www\.mscqr\.com/);
     assert.match(nativeRunner, /RESTORATION_VERIFIED/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

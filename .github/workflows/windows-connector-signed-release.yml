@@ -1074,11 +1074,16 @@ jobs:
           if (!$env:TARGET_RUNTIME) {
             throw 'The artifact-bound target runtime digest is required for native acceptance.'
           }
-          & ./backend/tests/windowsConnectorNativePair.test.ps1 -SourceInstaller $env:SOURCE_INSTALLER `
-            -TargetInstaller $env:TARGET_INSTALLER -SourceVersion $env:SOURCE_VERSION -TargetVersion $env:TARGET_VERSION `
-            -SourceRuntimeSha256 $env:EXPECTED_SOURCE_RUNTIME_SHA256 -TargetRuntimeSha256 $env:TARGET_RUNTIME `
-            -EvidenceDirectory "$env:RUNNER_TEMP/native-acceptance"
-          if ($LASTEXITCODE -ne 0) { throw 'Native version-pair acceptance failed.' }
+          . ./backend/tests/helpers/windowsConnectorQualification.ps1
+          $fixtureId = [guid]::NewGuid().ToString('N')
+          $nativeTest = (Resolve-Path ./backend/tests/windowsConnectorNativePair.test.ps1).Path
+          $nativeArgs = @('-SourceInstaller', $env:SOURCE_INSTALLER, '-TargetInstaller', $env:TARGET_INSTALLER,
+            '-SourceVersion', $env:SOURCE_VERSION, '-TargetVersion', $env:TARGET_VERSION,
+            '-TargetRuntimeSha256', $env:TARGET_RUNTIME, '-EvidenceDirectory', "$env:RUNNER_TEMP/native-acceptance",
+            '-FixtureId', $fixtureId)
+          if ($env:EXPECTED_SOURCE_RUNTIME_SHA256) { $nativeArgs += @('-SourceRuntimeSha256', $env:EXPECTED_SOURCE_RUNTIME_SHA256) }
+          try { Invoke-MscqrQualificationScript $nativeTest $nativeArgs }
+          finally { Invoke-MscqrQualificationScript $nativeTest ($nativeArgs + '-CleanupOnly') -MaxSeconds 90 }
           $sourceReceipt=Get-Content "$env:RUNNER_TEMP/native-acceptance/recovery.json" -Raw | ConvertFrom-Json
           "EXPECTED_SOURCE_RUNTIME_SHA256=$($sourceReceipt.sourceRuntimeSha256)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           node --test backend/tests/connectorInstallerAuthority.test.js
