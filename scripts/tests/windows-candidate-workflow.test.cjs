@@ -7,6 +7,24 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/windows-connector-signed-release.yml'), 'utf8'));
 
+test('PR native installer execution has read-only artifacts and no release authority', () => {
+  const fixtures=yaml.load(fs.readFileSync('.github/workflows/windows-connector-repair-tests.yml','utf8'));
+  const job=fixtures.jobs['signed-native-pair'];
+  assert.deepEqual(job.permissions,{contents:'read',actions:'read'});
+  assert.equal(job.environment,undefined);
+  assert.equal(job.steps[0].with['persist-credentials'],false);
+  const text=JSON.stringify(job);
+  assert.doesNotMatch(text,/secrets\.|upload-artifact|id-token|production-signing|attest@/);
+  const execute=job.steps.find(step=>step.name?.startsWith('Execute real installers'));
+  assert.equal(execute.env,undefined,'Installer execution must not inherit the artifact reader token');
+  assert.match(execute.run,/Invoke-MscqrQualificationScript \$nativeTest \$nativeArgs/);
+  assert.match(execute.run,/finally.*CleanupOnly/);
+  assert.match(execute.run,/pr-native-acceptance/);
+  const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
+  assert.doesNotMatch(runner,/WriteAllText\(\$fence/);
+  assert.match(runner,/Assert-MscqrPrivatePath \$fence/);
+});
+
 test('candidate signing requires protected environment and cannot publish release files', () => {
   const job = workflow.jobs['build-sign-windows'];
   assert.equal(job.environment, 'production-signing');

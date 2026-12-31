@@ -77,8 +77,7 @@ function Test-ActualInstallerPath {
       $identity.backendUrl='https://mscqr.com';$identity.selectedPrinterId='qualification-no-physical-printer'
       [IO.File]::WriteAllText($stateFile,($identity|ConvertTo-Json -Depth 30))
       Add-Content -LiteralPath $environment -Value "`r`nNODE_EXTRA_CA_CERTS=$pem`r`nPRINT_AGENT_BACKEND_URL=https://mscqr.com`r`nPRINT_AGENT_SESSION_MODE=websocket"
-      $fence=Join-Path $stateRoot 'maintenance-fence.json'
-      [IO.File]::WriteAllText($fence,'{"version":1,"state":"FENCED"}')
+      # The signed offline bridge creates its own private maintenance fence.
       $journal=Join-Path $stateRoot 'dispatch-journal'
       New-Item -ItemType Directory -Path $journal -Force | Out-Null
       $reservationKey=& node -e "process.stdout.write(require('./backend/dist/local-print-agent/dispatchJournal').dispatchReservationKey('qualification-job','qualification-item','qualification-attempt'))"
@@ -125,6 +124,12 @@ function Test-ActualInstallerPath {
           if([DateTime]::UtcNow -gt $deadline){throw 'Actual installer did not reach the interruptible replacement checkpoint.'}
           if((Test-Path $transaction) -and (Get-Content $transaction -Raw|ConvertFrom-Json).phase -eq 'ACTIVATED'){break}
           Start-Sleep -Milliseconds 100
+        }
+        & {
+          . "$targetPayload\connector-upgrade-transaction.ps1"
+          $fence=Join-Path $stateRoot 'maintenance-fence.json'
+          Assert-MscqrPrivatePath $fence
+          if((Read-MscqrJson $fence).state -cne 'FENCED'){throw 'Actual installer did not retain the maintenance fence.'}
         }
         # Only the signed installer launched above and its descendants on this disposable runner.
         $installer.Kill($true)

@@ -90,3 +90,50 @@ jobs:
       - name: Test dispatch journal preservation
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1
+
+  signed-native-pair:
+    name: Historical signed installers on isolated Windows
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm --prefix backend ci --ignore-scripts
+      - run: npm --prefix backend run build
+      - name: Download checksum-pinned historical signed installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh run download 47718946061 --repo T-ej2003/genuine-scan-main --name mscqr-windows-candidate-2026.12.6.1-8e06bcd91aa0d905ec67c59108d3cfddc561aa9b --dir "$env:RUNNER_TEMP/native-source"
+          if($LASTEXITCODE -ne 0){throw 'Signed source artifact download failed.'}
+          gh run download 48591948073 --repo T-ej2003/genuine-scan-main --name mscqr-windows-historical-production-candidate-2026.12.10.1-b6a490d82db698c16a20ab6f4fb7870f249575f8 --dir "$env:RUNNER_TEMP/native-target"
+          if($LASTEXITCODE -ne 0){throw 'Signed target artifact download failed.'}
+          $source="$env:RUNNER_TEMP/native-source/MSCQR-Connector-Windows-2026.12.6.1.exe"
+          $target="$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe"
+          if((Get-FileHash $source).Hash.ToLowerInvariant() -cne 'b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8' -or
+             (Get-FileHash $target).Hash.ToLowerInvariant() -cne '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){throw 'Historical signed installer checksum mismatch.'}
+      - name: Execute real installers, interrupted recovery and final activation without release authority
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./backend/tests/helpers/windowsConnectorQualification.ps1
+          $nativeTest=(Resolve-Path ./backend/tests/windowsConnectorNativePair.test.ps1).Path
+          $nativeArgs=@('-SourceInstaller', "$env:RUNNER_TEMP/native-source/MSCQR-Connector-Windows-2026.12.6.1.exe",
+            '-TargetInstaller', "$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe",
+            '-SourceVersion', '2026.12.6.1', '-TargetVersion', '2026.12.10.1',
+            '-SourceRuntimeSha256', '3f3fe5962572cd9d9fefadbc69c8da04a6f6e16d192e3105473e2bd84ad0a539',
+            '-TargetRuntimeSha256', '172b06781ee0fb01e92bbf4a9a91496e72a1b18b7fa99291843a1358c73123c1',
+            '-EvidenceDirectory', "$env:RUNNER_TEMP/pr-native-acceptance", '-FixtureId', [guid]::NewGuid().ToString('N'))
+          try {Invoke-MscqrQualificationScript $nativeTest $nativeArgs}
+          finally {Invoke-MscqrQualificationScript $nativeTest ($nativeArgs+'-CleanupOnly') -MaxSeconds 90}
+          # PR receipts remain private to this disposable runner and cannot certify a release.
