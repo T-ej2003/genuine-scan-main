@@ -21,6 +21,50 @@ function Start-MscqrQualificationProcess([string]$File, [string[]]$Arguments, [s
   [Diagnostics.Process]::Start($info)
 }
 
+function Invoke-MscqrQualificationInstallerDiagnostic($Payload, $Live, $Installer, $Version) {
+  # Re-run only the failed preflight, using the unchanged signed helper and the installer's native shell.
+  $command = @'
+$ErrorActionPreference='Stop'
+$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
+$operation='load-helper'
+try {
+  . (Join-Path $payload 'connector-upgrade-transaction.ps1')
+  $operation='classify'
+  $candidate=Join-Path $payload 'bin\mscqr-local-print-agent.exe'
+  Get-MscqrInstallationClassification $env:USERPROFILE $live $candidate $version | Out-Null
+  $operation='acquire'
+  Acquire-MscqrUpgradeAuthorization $live $payload $installer (Join-Path (Split-Path $live) 'connector-upgrade\diagnostic-authorization.json') $version
+  [Console]::WriteLine('MSCQR DIAG preflight passed')
+} catch {
+  $file=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
+  $line=$_.InvocationInfo.ScriptLineNumber
+  if($file -notmatch '^connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1$'){$file='unknown'}
+  [Console]::WriteLine("MSCQR DIAG preflight $operation $file $line")
+  exit 1
+}
+'@
+  $bindings = @{
+    payload=$Payload;live=$Live;installer=$Installer;version=$Version
+  }
+  foreach($name in $bindings.Keys){$command='$'+$name+"='"+$bindings[$name].Replace("'","''")+"'`n"+$command}
+  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+  $shell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $probe=Start-MscqrQualificationProcess $shell @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-EncodedCommand',$encoded) -Capture
+  try {
+    $output=$probe.StandardOutput.ReadToEndAsync()
+    $null=$probe.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+    if(!$probe.WaitForExit(90000) -or !$output.Wait(2000)){throw 'Signed preflight diagnostic timed out.'}
+    foreach($line in ($output.Result -split '\r?\n')){
+      if($line -cmatch '^MSCQR DIAG preflight (?:passed|(?:load-helper|classify|acquire) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+)$'){
+        [Console]::WriteLine($line)
+      }
+    }
+  } finally {
+    if(!$probe.HasExited){$probe.Kill($true)}
+    $probe.Dispose()
+  }
+}
+
 function Invoke-MscqrQualificationScript($File, [string[]]$Arguments, [int]$MaxSeconds = 1200) {
   # The deadline lives outside the process that can hang, including during CreateProcess.
   $overall = [Diagnostics.Stopwatch]::StartNew()
@@ -49,6 +93,8 @@ function Invoke-MscqrQualificationScript($File, [string[]]$Arguments, [int]$MaxS
         Write-Host $value
       } elseif ($value -cmatch '^MSCQR (PASS|FAIL) [a-z0-9-]+ [0-9]+ms (?:[A-Za-z0-9]+ )?[0-9T:Z.+-]+$') {
         if ($Matches[1] -eq 'FAIL') { $failedOperation = $value }
+        Write-Host $value
+      } elseif ($value -cmatch '^MSCQR DIAG (?:installer-exit -?[0-9]+|installer-stage (?:signature|classify|repair|recover|prepare|Classify|Acquire|Prepare|Activate|Commit|Recover)|preflight (?:passed|(?:load-helper|classify|acquire) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+))$') {
         Write-Host $value
       }
       $line = $process.StandardOutput.ReadLineAsync()

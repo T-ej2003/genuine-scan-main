@@ -7,6 +7,35 @@ if($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER
 . "$PSScriptRoot\helpers\windowsConnectorNetworkFence.ps1"
 
 if (!$Mode) {
+  $diagnosticRoot=Join-Path $env:RUNNER_TEMP ('mscqr-installer-diagnostic-'+[guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory $diagnosticRoot | Out-Null
+  try {
+    foreach($failure in @('classify','acquire','none')) {
+      $fixture=@'
+function Get-MscqrInstallationClassification {
+  if('__FAILURE__' -eq 'classify'){throw 'Private fixture exception must not enter logs.'}
+}
+function Acquire-MscqrUpgradeAuthorization {
+  Write-Output 'Private fixture transport output must not enter logs.'
+  if('__FAILURE__' -eq 'acquire'){throw 'Private fixture exception must not enter logs.'}
+}
+'@
+      [IO.File]::WriteAllText((Join-Path $diagnosticRoot 'connector-upgrade-transaction.ps1'),$fixture.Replace('__FAILURE__',$failure))
+      $capture=[IO.StringWriter]::new()
+      $previousOutput=[Console]::Out
+      try {
+        [Console]::SetOut($capture)
+        Invoke-MscqrQualificationInstallerDiagnostic $diagnosticRoot $diagnosticRoot 'unused.exe' '2026.12.10.1'
+      } finally {[Console]::SetOut($previousOutput)}
+      $expected=if($failure -eq 'none'){'^MSCQR DIAG preflight passed\r?\n$'}else{"^MSCQR DIAG preflight $failure connector-upgrade-transaction\.ps1 [0-9]+\r?\n$"}
+      if($capture.ToString() -cnotmatch $expected){throw 'Installer diagnostics must retain only the operation and source location.'}
+      $capture.Dispose()
+    }
+    Write-Host 'PASS native-shell installer diagnostics preserve failure locations without private output.'
+  } finally {Remove-Item -LiteralPath $diagnosticRoot -Recurse -Force}
+}
+
+if (!$Mode) {
   $FixtureId = [guid]::NewGuid().ToString('N')
   $Directory = Join-Path $env:RUNNER_TEMP "mscqr-native-probe-$FixtureId"
   New-Item -ItemType Directory $Directory | Out-Null
