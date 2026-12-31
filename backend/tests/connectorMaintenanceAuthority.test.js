@@ -20,18 +20,6 @@ const attempt = { agentId: 'agent-test', deviceFingerprint: 'device-test', manuf
   sourceVersion: '2026.11.19.1', targetVersion: LOCAL_PRINT_AGENT_SOURCE_VERSION };
 const challenge = proofService.createUpgradeDeviceChallenge({ ...attempt, currentVersion: attempt.sourceVersion,
   attemptId: '33045895-4cb7-49ad-81da-0d412d73fa93' });
-const controlledCertification = process.env.MSCQR_TEST_CERTIFICATION === 'true';
-if (controlledCertification) {
-  const backendSourceSha = '1'.repeat(40);
-  process.env.GIT_SHA = backendSourceSha;
-  process.env.RELEASE_GIT_SHA = backendSourceSha;
-  process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({
-    ...attempt, attemptId: challenge.attemptId, sourceRuntimeSha256: hash('certified source'),
-    targetRuntimeSha256: hash('replacement'), targetInstallerSha256: hash('installer'),
-    targetSourceSha: '2'.repeat(40), backendSourceSha, issuedAt: new Date(Date.now() - 1000).toISOString(),
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  });
-}
 const proofSha256 = hash('verified-device-proof');
 const records = new Map([
   [proofService.upgradeProofKey(challenge.challengeId), JSON.stringify({ challenge, proofSha256,
@@ -59,15 +47,13 @@ const redis = { get: async key => records.get(key) || null,
 mock('services/redisService.js', { getRedisClient: async () => redisAvailable ? redis : null });
 mock('services/auth/cookieTokenProtectionService.js', { sealCookieToken: value => `sealed:${value}`,
   openCookieToken: value => value.startsWith('sealed:') ? value.slice(7) : null });
+let releasePublished = true;
 mock('services/connectorReleaseService.js', { getConnectorReleaseManifest: () => ({ releases: [{ version: attempt.targetVersion,
-  publishedAt: controlledCertification ? null : '2026-11-22T00:00:00.000Z',
-  productionSignedAvailable: !controlledCertification,
-  platforms: { windows: controlledCertification ? null : { installationScope: 'certified-upgrade', sha256: hash('installer') } },
-  certification: controlledCertification ? { targetSourceSha: '2'.repeat(40),
-    installerSha256: hash('installer'), runtimeSha256: hash('replacement'),
-    apiOrigin: 'https://mscqr.com', uiOrigin: 'https://mscqr.com',
-    upgradeSources: [{ version: attempt.sourceVersion, runtimeSha256: hash('certified source') }] } : null }] }),
-  isCertifiedUpgradeSource: (target, source, digest) => !controlledCertification && target === attempt.targetVersion &&
+  publishedAt: releasePublished ? '2026-11-22T00:00:00.000Z' : null,
+  productionSignedAvailable: releasePublished,
+  platforms: { windows: releasePublished ? { installationScope: 'certified-upgrade', sha256: hash('installer') } : null },
+}] }),
+  isCertifiedUpgradeSource: (target, source, digest) => releasePublished && target === attempt.targetVersion &&
     source === attempt.sourceVersion && digest === hash('certified source') });
 mock('controllers/connectorUpgradeDeviceProofController.js', { trustedBinding: async () => ({
   binding: { agentId: attempt.agentId, deviceFingerprint: attempt.deviceFingerprint,
@@ -144,6 +130,15 @@ const request = body => ({ body, params: { id: attempt.printerId }, user: { user
 
 (async () => {
   try {
+    releasePublished = false;
+    process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify({ agentId: attempt.agentId });
+    const unpublished = response();
+    await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId, checkpoint, binding }), unpublished);
+    assert.equal(unpublished.code, 409, 'unpublished binaries cannot obtain maintenance evidence through legacy permits');
+    assert.equal(authorizations, 0);
+    assert.equal(protectedEntries.length, 0);
+    delete process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT;
+    releasePublished = true;
     const accepted = response();
     await controller.issueVerifiedConnectorMaintenanceEvidence(request({ challengeId: challenge.challengeId, checkpoint, binding }), accepted);
     assert.equal(accepted.code, 200);

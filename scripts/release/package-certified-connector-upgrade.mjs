@@ -7,51 +7,25 @@ import { pathToFileURL } from 'node:url';
 import { authenticateBridgeCandidate, matchQualifiedCandidate, parseConnectorReleaseBinding } from './stage-connector-bridge-candidate.mjs';
 import { bindCertifiedUpgradeManifest, verifyUpgradeAcceptanceEvidence } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
 
-const digestPattern = /^[a-f0-9]{64}$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-export function createUpgradeCertification(reviewBytes, reviewSha256, candidate, binding, workflowSourceSha) {
-  assert.match(reviewSha256, digestPattern);
-  assert.equal(hash(reviewBytes), reviewSha256);
-  const review = JSON.parse(reviewBytes);
-  assert.equal(review.scope, 'real-machine-certified-upgrade');
-  assert.equal(review.applicationSourceSha, binding.backendSourceSha);
-  assert.deepEqual(review.target, { version: candidate.version, ...candidate.certification,
-    signingRunId: binding.signing.runId, signingArtifactId: binding.signing.artifactId });
-  const records = review.predecessors ?? [review];
-  assert.equal(records.length, candidate.sources.length, 'A native review is required for every qualified source');
-  assert.equal(binding.qualification.length, candidate.sources.length);
-  const sources = candidate.sources.map((predecessor, index) => {
-    const record = records[index];
-    const qualification = binding.qualification[index];
-    assert.deepEqual(record.predecessor, predecessor);
-    assert.equal(record.qualificationRunId, qualification.runId);
-    assert.equal(record.qualificationArtifactId, qualification.artifactId);
-    assert.equal(record.upgrade.result, 'PASS');
-    assert.equal(record.upgrade.installedRuntimeSha256, candidate.certification.runtimeSha256);
-    assert.equal(record.upgrade.authenticatedReconnect, true);
-    assert.equal(record.rollback.result, 'PASS');
-    assert.equal(record.rollback.restoredRuntimeSha256, predecessor.runtimeSha256);
-    for (const result of [record.upgrade, record.rollback]) {
-      assert.equal(result.originalRegistrationPreserved, true);
-      assert.equal(result.configurationPreserved, true);
-      assert.equal(result.journalAndReceiptsPreserved, true);
-      assert.equal(result.uncertainWorkProtected, true);
-      assert.equal(result.physicalSubmissions, 0);
-    }
-    return {
-      version: predecessor.version,
-      runtimeSha256: predecessor.runtimeSha256,
-      upgradeEvidenceSha256: record.upgrade.evidenceSha256,
-      upgradeBackendAuditSha256: record.upgrade.backendAuditSha256,
-      rollbackEvidenceSha256: record.rollback.evidenceSha256,
-      rollbackBackendAuditSha256: record.rollback.backendAuditSha256,
-    };
+export function createUpgradeCertification(candidate, binding, workflowSourceSha, proofs) {
+  assert.equal(proofs.length, candidate.sources.length, 'Native qualification is required for every source');
+  assert.equal(binding.qualification.length, proofs.length);
+  const sources = proofs.map((proof, index) => {
+    const predecessor = candidate.sources[index];
+    assert.deepEqual(proof.sources, [predecessor]);
+    assert.equal(proof.targetVersion, candidate.version);
+    assert.equal(proof.targetSourceSha, candidate.certification.targetSourceSha);
+    assert.equal(proof.targetSignedRunId, binding.signing.runId);
+    assert.equal(proof.targetInstallerSha256, candidate.certification.installerSha256);
+    assert.equal(proof.targetRuntimeSha256, candidate.certification.runtimeSha256);
+    const acceptance = proof.nativeAcceptance;
+    verifyUpgradeAcceptanceEvidence(acceptance, predecessor, candidate.certification);
+    return { ...acceptance, qualification: binding.qualification[index] };
   });
-  const realMachineAcceptance = { reviewSha256, sources };
-  verifyUpgradeAcceptanceEvidence(realMachineAcceptance, candidate.sources);
   return {
     scope: 'certified-upgrade',
     targetVersion: candidate.version,
@@ -65,23 +39,18 @@ export function createUpgradeCertification(reviewBytes, reviewSha256, candidate,
     sources: candidate.sources,
     applicationSourceSha: binding.backendSourceSha,
     workflowSourceSha,
-    realMachineAcceptance,
+    versionPairAcceptance: sources,
   };
 }
 
 function packageUpgrade() {
   const { GITHUB_SHA: workflowSourceSha, GITHUB_REF, GITHUB_ACTOR, RUNNER_TEMP,
-    CONNECTOR_RELEASE_BINDING, REVIEWED_ACCEPTANCE_BASE64, REVIEWED_ACCEPTANCE_SHA256 } = process.env;
+    CONNECTOR_RELEASE_BINDING } = process.env;
   assert.equal(GITHUB_REF, 'refs/heads/main');
   assert.equal(GITHUB_ACTOR, 'T-ej2003');
   assert.equal(git('rev-parse', 'HEAD'), workflowSourceSha);
   git('fetch', '--no-tags', 'origin', 'main');
   assert.equal(git('rev-parse', 'FETCH_HEAD'), workflowSourceSha);
-  assert.match(REVIEWED_ACCEPTANCE_BASE64 || '', /^[A-Za-z0-9+/]+={0,2}$/);
-  assert.ok(REVIEWED_ACCEPTANCE_BASE64.length <= 16384);
-  const reviewBytes = Buffer.from(REVIEWED_ACCEPTANCE_BASE64, 'base64');
-  assert.equal(reviewBytes.toString('base64'), REVIEWED_ACCEPTANCE_BASE64);
-  assert.equal(hash(reviewBytes), REVIEWED_ACCEPTANCE_SHA256);
   const binding = parseConnectorReleaseBinding(CONNECTOR_RELEASE_BINDING);
   const { source, proof, installerSha256, installerPath, signaturePath } = authenticateBridgeCandidate(binding, RUNNER_TEMP);
   const sourceRoot = path.join(RUNNER_TEMP, 'signed-connector-source');
@@ -90,7 +59,7 @@ function packageUpgrade() {
   const manifestPath = path.join(releaseRoot, 'manifest.json');
   const manifest = read(manifestPath);
   const candidate = matchQualifiedCandidate(source, proof, installerSha256);
-  const certification = createUpgradeCertification(reviewBytes, REVIEWED_ACCEPTANCE_SHA256, candidate, binding, workflowSourceSha);
+  const certification = createUpgradeCertification(candidate, binding, workflowSourceSha, proof);
   fs.writeFileSync(manifestPath, JSON.stringify(bindCertifiedUpgradeManifest(manifest, certification)));
   execFileSync(process.execPath, ['backend/local-print-agent/packaging/publish-windows-connector-release.mjs'], {
     cwd: sourceRoot, stdio: 'inherit', env: { ...process.env, CONNECTOR_RELEASE_VERSION: candidate.version,

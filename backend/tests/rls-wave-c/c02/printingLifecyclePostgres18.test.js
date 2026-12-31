@@ -2789,34 +2789,26 @@ COMMIT;`);
   const authority=generateKeyPairSync('ed25519');
   process.env.CONNECTOR_ISOLATION_AUTHORITY_PUBLIC_KEY_PEM=authority.publicKey.export({type:'spki',format:'pem'}).toString();
   const { getConnectorReleaseManifest } = require('../../../dist/services/connectorReleaseService');
-  const { getConnectorUpgradeCertificationPermit } = require('../../../dist/services/connectorUpgradeCertification');
   const releases = getConnectorReleaseManifest().releases;
   const bridge = releases.find(release => release.version === '2026.11.29.3');
   const recoveryRelease = releases.find(release => release.version === '2026.11.29.4');
-  const permitEnv = ['GIT_SHA', 'RELEASE_GIT_SHA', 'CONNECTOR_UPGRADE_CERTIFICATION_PERMIT'];
-  const previousPermitEnv = permitEnv.map(key => process.env[key]);
-  const backendSourceSha = process.env.GIT_SHA || hash('disposable-backend').slice(0, 40);
-  process.env.GIT_SHA = process.env.RELEASE_GIT_SHA = backendSourceSha;
-
-  const certifyHop = (identity, release, sourceVersion) => {
-    const candidate = release.certification;
-    const binding = {
-      ...identity, sourceVersion, targetVersion: release.version,
-      sourceSha256: candidate.upgradeSources.find(source => source.version === sourceVersion).runtimeSha256,
-      targetSha256: candidate.runtimeSha256, installerSha256: candidate.installerSha256,
-    };
-    const { attemptId, manufacturerId, tenantId, agentId, deviceFingerprint, printerId, registrationId } = binding;
-    const permit = {
-      attemptId, manufacturerId, tenantId, agentId, deviceFingerprint, printerId, registrationId,
-      sourceVersion, targetVersion: release.version, sourceRuntimeSha256: binding.sourceSha256,
-      targetRuntimeSha256: binding.targetSha256, targetInstallerSha256: binding.installerSha256,
-      targetSourceSha: candidate.targetSourceSha, backendSourceSha,
-      issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
-    };
-    process.env.CONNECTOR_UPGRADE_CERTIFICATION_PERMIT = JSON.stringify(permit);
-    assert.deepEqual(getConnectorUpgradeCertificationPermit(), permit, 'fixture must use the manifest-qualified upgrade hop');
-    return binding;
-  };
+  // Model a published version pair in the disposable backend, never a production device permit.
+  const releaseService = require('../../../dist/services/connectorReleaseService');
+  const originalManifest = releaseService.getConnectorReleaseManifest;
+  const originalSourcePolicy = releaseService.isCertifiedUpgradeSource;
+  const qualified = [bridge, recoveryRelease];
+  releaseService.getConnectorReleaseManifest = () => ({ releases: qualified.map(release => ({ ...release,
+    publishedAt: '2026-12-01T00:00:00Z', productionSignedAvailable: true,
+    platforms: { windows: { installationScope: 'certified-upgrade', sha256: release.certification.installerSha256 } },
+  })) });
+  releaseService.isCertifiedUpgradeSource = (target, source, digest) => qualified.some(release =>
+    release.version === target && release.certification.upgradeSources.some(item =>
+      item.version === source && item.runtimeSha256 === digest));
+  const certifyHop = (identity, release, sourceVersion) => ({
+    ...identity, sourceVersion, targetVersion: release.version,
+    sourceSha256: release.certification.upgradeSources.find(source => source.version === sourceVersion).runtimeSha256,
+    targetSha256: release.certification.runtimeSha256, installerSha256: release.certification.installerSha256,
+  });
   const preserveUnissuedSql = readFileSync(path.join(__dirname,
     "../../../../scripts/rls/production-successor/connector-upgrade-preserve-unissued/forward.sql"), "utf8")
     .replaceAll("mscqr_prd_rls_phase2_", "mscqr_rls_cert_");
@@ -2946,10 +2938,8 @@ COMMIT;`);
     await new Promise(resolve=>maintenanceServer.close(resolve));
     await require('../../../dist/services/redisService').closeRedisConnections();
     delete process.env.CONNECTOR_ISOLATION_AUTHORITY_PUBLIC_KEY_PEM;
-    for (const [index, key] of permitEnv.entries()) {
-      if (previousPermitEnv[index] === undefined) delete process.env[key];
-      else process.env[key] = previousPermitEnv[index];
-    }
+    releaseService.getConnectorReleaseManifest = originalManifest;
+    releaseService.isCertifiedUpgradeSource = originalSourcePolicy;
   }
 
   const stopJobId = "50000000-0000-4000-8000-000000000597";

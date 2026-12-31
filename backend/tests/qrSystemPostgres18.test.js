@@ -446,15 +446,22 @@ async function main(){
   // Five batches exceed a two-row page; UUID order disagrees with recency.
   const batchId=n=>`40000000-0000-4000-8000-${String(9500+n).padStart(12,'0')}`;
   const codeId=n=>`40000000-0000-4000-8000-${String(9600+n).padStart(12,'0')}`;
+  // One database-clock anchor keeps all rows recent and preserves the deliberate 4/5 timestamp tie.
+  const recencyAnchor=last(bootstrap,"SELECT (date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC')-interval '1 day')::text");
+  const recencyTime=n=>`('${recencyAnchor}'::timestamp+interval '${10+Math.min(n,4)} hours')`;
   for(let n=1;n<=5;n++) run(bootstrap,`
     INSERT INTO public."Batch"(id,name,"licenseeId","startCode","endCode","totalCodes","createdAt","updatedAt")
-      VALUES('${batchId(n)}','Recency ${n}','${ids.licenseeA}','RECENCY${n}','RECENCY${n}',1,'2026-10-01 ${String(10+Math.min(n,4)).padStart(2,'0')}:00:00',now());
+      VALUES('${batchId(n)}','Recency ${n}','${ids.licenseeA}','RECENCY${n}','RECENCY${n}',1,${recencyTime(n)},now());
     INSERT INTO public."QRCode"(id,code,"displayCode","licenseeId","batchId",status,"updatedAt")
       VALUES('${codeId(n)}','recency-secret-${n}','RECENCY${n}','${ids.licenseeA}','${batchId(n)}','PRINTED',now());
     INSERT INTO public."QrScanLog"(id,code,"qrCodeId","licenseeId","batchId",status,"isFirstScan","scannedAt")
-      VALUES('40000000-0000-4000-8000-${String(9800+n).padStart(12,'0')}','recency-secret-${n}','${codeId(n)}','${ids.licenseeA}','${batchId(n)}','PRINTED',true,'2026-10-01 ${String(10+Math.min(n,4)).padStart(2,'0')}:00:00');`);
+      VALUES('40000000-0000-4000-8000-${String(9800+n).padStart(12,'0')}','recency-secret-${n}','${codeId(n)}','${ids.licenseeA}','${batchId(n)}','PRINTED',true,${recencyTime(n)});`);
   run(bootstrap,`INSERT INTO public."VerificationDecision"(id,"qrCodeId","licenseeId","batchId","proofTier",outcome,"reasonCodes","riskBand","replacementStatus")
     VALUES('40000000-0000-4000-8000-000000009700','${codeId(4)}','${ids.licenseeA}','${batchId(4)}','SIGNED_LABEL','AUTHENTIC',ARRAY[]::text[],'LOW','NONE')`);
+  // A deliberately out-of-window event remains stored, but must not enter the default 90-day result.
+  const expiredLogId='40000000-0000-4000-8000-000000009800';
+  run(bootstrap,`INSERT INTO public."QrScanLog"(id,code,"qrCodeId","licenseeId","batchId",status,"isFirstScan","scannedAt")
+    VALUES('${expiredLogId}','recency-secret-1','${codeId(1)}','${ids.licenseeA}','${batchId(1)}','PRINTED',false,'${recencyAnchor}'::timestamp-interval '91 days')`);
   const batchPage=offset=>JSON.parse(last(app,analytics(caps.tenant,ids.licenseeA,{code:'RECENCY',limit:2,offset}))).batches;
   const firstPage=batchPage(0);assert.deepEqual(firstPage.map(b=>b.id),[batchId(4),batchId(5)]);
   assert(firstPage[0].createdAt>=firstPage[1].createdAt);assert.equal(firstPage[0].latestDecision.outcome,'AUTHENTIC');
@@ -468,6 +475,9 @@ async function main(){
   assert.deepEqual(logPage(0).map(e=>e.id),[logId(5),logId(4)]);
   assert.deepEqual(logPage(1).map(e=>e.id),[logId(4),logId(3)]);
   assert.deepEqual(logPage(2).map(e=>e.id),[logId(3),logId(2)]);
+  assert(!JSON.parse(last(app,analytics(caps.tenant,ids.licenseeA,{code:'RECENCY',limit:200}))).logs.some(e=>e.id===expiredLogId));
+  const historicalWindow=JSON.parse(last(bootstrap,`SELECT json_build_object('from','${recencyAnchor}'::timestamp-interval '92 days','to','${recencyAnchor}'::timestamp-interval '90 days')::text`));
+  assert.deepEqual(JSON.parse(last(app,analytics(caps.tenant,ids.licenseeA,{code:'RECENCY',...historicalWindow}))).logs.map(e=>e.id),[expiredLogId]);
 
   // Actual HTTP router/auth/tenant/MFA/capability chain; no database or Prisma mocks.
   run(bootstrap,`UPDATE public."RefreshToken" SET "authenticatedAt"=now(),"mfaVerifiedAt"=now() WHERE "userId" IN ('${ids.tenant}','${ids.platform}','${ids.platformSuper}','${ids.manufacturer}','${ids.orgAdmin}')`);

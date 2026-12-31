@@ -1,3 +1,35 @@
+## Current release certification: artifact-level version pairs
+
+Release eligibility no longer depends on production Manufacturer, printer or registration IDs.
+The historical device-permit instructions below are superseded; retain them as historical evidence only.
+
+- Reuse the existing signed installers and exact provenance bindings. Run `qualify_upgrade` on protected main
+  for each source-version/runtime to target-installer/runtime pair using the existing Windows signing workflow.
+- The disposable Windows job installs both signed artifacts and executes the unmodified target installer
+  against the installed source. It interrupts the owned installer after its durable `ACTIVATED` checkpoint,
+  invokes the supported `/MSCQRRECOVER=1` entry point, checks the restored source and retained evidence,
+  then requires a successful installer upgrade, real runtime reconnect and committed transaction.
+- Only the backend/Manufacturer authority is simulated using an isolated HTTPS/WebSocket fixture. The
+  signed installer, helper subprocesses, runtime processes, registry, filesystem replacement and recovery are
+  real. A temporary runner-only CA and hosts entries route production-origin bytes exclusively to loopback;
+  external runtime traffic is blocked. They are restored in `finally`. No production account or registration is
+  used. Existing device-proof and maintenance regressions independently test customer authorization.
+- The filesystem-only fixture remains diagnostic; packaging requires additional actual-installer receipts
+  (`actualInstaller=true`, `processesSimulated=false`, native exit code and committed/restored state).
+  Simulated orchestration cannot certify the installer or replace those receipts. This is not physical printing.
+- The job emits `nativeAcceptance` plus redacted upgrade/recovery receipts. No customer IDs, credentials,
+  Manufacturer permit or manually supplied real-machine review is a packaging input. Earlier hosted reports
+  without these native receipts cannot certify publication; preserve them as earlier evidence.
+- `package_certified_upgrade` authenticates the signing and qualification archives, receipt hashes, workflow
+  sources and exact pair before emitting the existing distribution artifact. Existing protected publication then
+  exposes the signed certified-upgrade installer through the ordinary Connector Download UI.
+- Every actual installation still independently authenticates its Manufacturer, proves device ownership, fences
+  dispatch, reconciles the complete journal, protects uncertain work and requires verified recovery/release.
+  Unsupported source hashes, unowned devices and unresolved invariants fail closed. Unpublished production
+  installations are denied; there is no device certification override.
+- Signed `2026.12.10.1` bytes may be reused if they pass this qualification. No runtime byte changes are made
+  by this release-policy correction. Windows execution and protected publication remain separate approvals.
+
 # Connector maintenance bridge Windows handoff
 
 Bridge version `2026.11.29.3`. Reserve `2026.11.29.4` or later for the recovery connector. The exact protected-main bridge source is `4f03dca98702d5ba6a61e9651c849ebce20120bd`. The signed `2026.11.24.1` source installer is from run `45599607765`. Compare the real installed executable SHA-256 and Authenticode identity to the runtime extracted by the existing `qualify_upgrade` workflow. Fresh-install certification run `45601340299` measured runtime SHA-256 `b1441b8b618645d36311e5ec9d02727c9e643f9618a2365e10ca94bcb001e704` with valid Authenticode from L&D Health Ltd. Read the real installed executable to establish that it matches this exact predecessor. The installer digest cannot substitute for the runtime digest. The compatibility allowlist admits this source version into qualification only. It does not certify or publish it.

@@ -9,7 +9,6 @@ import { verifyMaintenanceCheckpoint } from "../services/connectorUpgradeDeviceP
 import { requestConnectorMaintenanceHold } from "./connectorMaintenanceHoldController";
 import { trustedBinding } from "./connectorUpgradeDeviceProofController";
 import { getConnectorReleaseManifest, isCertifiedUpgradeSource } from "../services/connectorReleaseService";
-import { getConnectorUpgradeCertificationPermit, matchesConnectorUpgradeCertification } from "../services/connectorUpgradeCertification";
 import { getRedisClient } from "../services/redisService";
 import { LOCAL_AGENT_DIRECT_PROTOCOL_VERSION } from "../services/localAgentProtocol";
 import { openCookieToken, sealCookieToken } from "../services/auth/cookieTokenProtectionService";
@@ -131,10 +130,7 @@ export const issueVerifiedConnectorMaintenanceEvidence = async (req: AuthRequest
     const attempt = JSON.parse(attemptRaw);
     const release = getConnectorReleaseManifest().releases.find(item => item.version === challenge.targetVersion);
     const certified = release?.productionSignedAvailable && release.platforms.windows?.installationScope === "certified-upgrade";
-    const unpublished = release?.publishedAt === null && !release.productionSignedAvailable && !release.platforms.windows;
-    const certification = unpublished && matchesConnectorUpgradeCertification(input.binding, Date.now(), true)
-      ? getConnectorUpgradeCertificationPermit() : null;
-    const expectedInstallerSha256 = certified ? release.platforms.windows?.sha256 : certification?.targetInstallerSha256;
+    const expectedInstallerSha256 = certified ? release.platforms.windows?.sha256 : undefined;
     if (!expectedInstallerSha256 ||
         challenge.manufacturerId !== req.user.userId || challenge.printerId !== req.params.id ||
         ["agentId", "deviceFingerprint", "manufacturerId", "tenantId", "printerId", "registrationId"]
@@ -146,7 +142,7 @@ export const issueVerifiedConnectorMaintenanceEvidence = async (req: AuthRequest
         input.binding.targetVersion !== challenge.targetVersion ||
         input.binding.installerSha256 !== expectedInstallerSha256 ||
         typeof attempt.historicalSession !== "boolean" ||
-        !(certification || isCertifiedUpgradeSource(challenge.targetVersion, challenge.sourceVersion, String(input.binding.sourceSha256 || ""))) ||
+        !isCertifiedUpgradeSource(challenge.targetVersion, challenge.sourceVersion, String(input.binding.sourceSha256 || "")) ||
         input.binding.publicKeySha256 !== createHash("sha256").update(String(proof.publicKeyPem || "")).digest("hex") ||
         input.binding.protocolVersion !== LOCAL_AGENT_DIRECT_PROTOCOL_VERSION ||
         (attempt.fenceRequestId && input.binding.fenceRequestId !== attempt.fenceRequestId))
@@ -294,7 +290,7 @@ export const requestConnectorMaintenance = async (req: AuthRequest, res: Respons
           Object.entries(JSON.parse(attemptRaw)).some(([key, value]) => !["fenceRequestId", "historicalSession"].includes(key) && binding[key] !== value))
         throw new Error("CONNECTOR_UPGRADE_ATTEMPT_MISMATCH");
       const target = getConnectorReleaseManifest().releases.find(item => item.version === binding.targetVersion);
-      if (target?.publishedAt === null ? !matchesConnectorUpgradeCertification(binding, Date.now(), true) :
+      if (!target?.publishedAt || !target.productionSignedAvailable ||
           !isCertifiedUpgradeSource(binding.targetVersion, binding.sourceVersion, binding.sourceSha256))
         throw new Error("CONNECTOR_UPGRADE_SOURCE_NOT_CERTIFIED");
       // The database gate serializes AUTHORIZE and rejects a second live token.

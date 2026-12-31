@@ -20,7 +20,7 @@ test("frontend runtimes retain the exact signed security updates", () => {
       "busybox=1.37.0-r34", "busybox-binsh=1.37.0-r34", "ssl_client=1.37.0-r34",
       "c-ares=1.34.9-r0", "curl=8.23.0-r0", "libcurl=8.23.0-r0",
       "libcrypto3=3.5.10-r0", "libssl3=3.5.10-r0", "libexpat=2.11.0-r0", "libuuid=2.41.6-r1",
-      "libxml2=2.13.9-r2", "libxslt=1.1.43-r4", "musl=1.2.5-r24", "musl-utils=1.2.5-r24",
+      "libxml2=2.13.9-r2", "libxslt=1.1.43-r4", "musl=1.2.5-r25", "musl-utils=1.2.5-r25",
       "nghttp2-libs=1.69.0-r0", "pcre2=10.49-r0", "tiff=4.7.2-r0",
     );
     assert.deepEqual(pins.sort(), expected.sort(), `Unexpected vendor fixes in ${file}`);
