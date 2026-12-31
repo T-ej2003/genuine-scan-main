@@ -266,6 +266,10 @@ if($CleanupOnly) {
   exit 0
 }
 Invoke-MscqrQualificationStep native-preflight 30 {
+  # shortcut: reject these proven-broken bytes until the inputs name a corrected higher signed build.
+  if((Get-FileHash -LiteralPath $TargetInstaller).Hash.ToLowerInvariant() -ceq '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){
+    throw 'RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD'
+  }
 foreach($existing in @((Split-Path $live),$stateRoot,(Join-Path $env:USERPROFILE '.authenticqr'),$startup,$registry)) {
   if(Test-Path -LiteralPath $existing) {throw 'Native qualification requires an empty disposable installation.'}
 }

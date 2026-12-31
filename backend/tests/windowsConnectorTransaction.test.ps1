@@ -11,6 +11,45 @@ $realIdentityCheck = (Get-Command Assert-MscqrExistingIdentity).ScriptBlock
 $realIdentityEvidence = (Get-Command Get-MscqrIdentityEvidence).ScriptBlock
 $realSignedFileCheck = (Get-Command Assert-MscqrSignedFile).ScriptBlock
 $realVersionCheck = (Get-Command Get-MscqrRuntimeVersion).ScriptBlock
+if(!$nativePair -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+  # Only the initially absent canonical registration on an empty disposable runner is ours to remove.
+  $registryFixture='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
+  if(Test-Path -LiteralPath $registryFixture){throw 'Registry restoration fixture requires an empty disposable installation.'}
+  try {
+    New-Item -Path $registryFixture -Force | Out-Null
+    New-ItemProperty -LiteralPath $registryFixture -Name stale -Value 'discard' -PropertyType String | Out-Null
+    $readOnly=Get-Item -LiteralPath $registryFixture
+    try {
+      $rejected=$false
+      try {$readOnly.SetValue('probe','value')} catch {
+        if($_.Exception.GetBaseException() -isnot [UnauthorizedAccessException]){throw}
+        $rejected=$true
+      }
+      if(!$rejected){throw 'Expected historical Get-Item registry handle to reject mutation.'}
+    } finally {$readOnly.Dispose()}
+    $snapshot=@(
+      @{name='DisplayVersion';kind='String';value='2026.12.6.1'},
+      @{name='EstimatedSize';kind='DWord';value=42},
+      @{name='LargeValue';kind='QWord';value=[long]4294967297},
+      @{name='BinaryValue';kind='Binary';value=[byte[]]@(0,127,255)},
+      @{name='NoTypeValue';kind='None';value=[byte[]]@(1,2)},
+      @{name='MultiValue';kind='MultiString';value=[string[]]@('one','two')},
+      @{name='ExpandValue';kind='ExpandString';value='%TEMP%\MSCQR'},
+      @{name='';kind='String';value='default value'}
+    )|ConvertTo-Json -Depth 10|ConvertFrom-Json
+    Restore-MscqrUninstallSnapshot $snapshot
+    $restored=Get-Item -LiteralPath $registryFixture
+    try {
+      if('stale' -in $restored.GetValueNames()){throw 'Unexpected registry value survived restoration.'}
+      foreach($record in $snapshot){
+        $value=$restored.GetValue($record.name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if($restored.GetValueKind($record.name).ToString() -cne $record.kind -or
+           (@($value)|ConvertTo-Json -Compress) -cne (@($record.value)|ConvertTo-Json -Compress)){throw 'Registry type or value changed during restoration.'}
+      }
+    } finally {$restored.Dispose()}
+    Write-Host 'PASS real registry restoration: historical read-only failure reproduced; typed JSON snapshot restored.'
+  } finally {Microsoft.PowerShell.Management\Remove-Item -LiteralPath $registryFixture -Recurse -Force}
+}
 & {
   function Get-CimInstance {param($ClassName) return $fixtureProcesses}
   function Get-NetTCPConnection {param($LocalPort,$State) return $fixtureListeners}

@@ -14,7 +14,9 @@ test('PR native installer execution has read-only artifacts and no release autho
   assert.equal(job.environment,undefined);
   assert.equal(job.strategy['fail-fast'],false);
   assert.deepEqual(job.strategy.matrix.scenario,['sequential','upgrade-only']);
-  assert.equal(job.steps[0].with['persist-credentials'],false);
+  assert.equal(job.steps.find(step=>step.uses?.startsWith('actions/checkout@')).with['persist-credentials'],false);
+  assert.match(job.steps[0].run,/RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD/);
+  assert.equal(job.env.TARGET_INSTALLER_SHA256,'6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5');
   const text=JSON.stringify(job);
   assert.doesNotMatch(text,/secrets\.|upload-artifact|id-token|production-signing|attest@/);
   const execute=job.steps.find(step=>step.name?.startsWith('Execute real installers'));

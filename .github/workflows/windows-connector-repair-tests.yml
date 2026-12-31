@@ -78,6 +78,9 @@ jobs:
       - name: Test noninteractive qualification TLS and cleanup
         shell: pwsh
         run: ./backend/tests/windowsConnectorQualification.test.ps1
+      - name: Verify registry restoration under PowerShell 7
+        shell: pwsh
+        run: ./backend/tests/windowsConnectorTransaction.test.ps1
       - name: Test Windows runtime discovery and diagnostic replay protection
         run: |
           node backend/tests/localPrintAgentWindows.test.js
@@ -101,7 +104,15 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      TARGET_INSTALLER_SHA256: 6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5
     steps:
+      - name: Reject the proven recovery-defective target before downloading or executing it
+        shell: pwsh
+        run: |
+          if($env:TARGET_INSTALLER_SHA256 -ceq '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){
+            throw 'RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD: 53033456794 reproduced registry restoration failure; a higher signed target is required.'
+          }
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -125,7 +136,7 @@ jobs:
           $source="$env:RUNNER_TEMP/native-source/MSCQR-Connector-Windows-2026.12.6.1.exe"
           $target="$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe"
           if((Get-FileHash $source).Hash.ToLowerInvariant() -cne 'b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8' -or
-             (Get-FileHash $target).Hash.ToLowerInvariant() -cne '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){throw 'Historical signed installer checksum mismatch.'}
+             (Get-FileHash $target).Hash.ToLowerInvariant() -cne $env:TARGET_INSTALLER_SHA256){throw 'Historical signed installer checksum mismatch.'}
       - name: Verify independent authorization, journal and no-replay contracts
         shell: pwsh
         run: |

@@ -313,11 +313,22 @@ function Get-MscqrUninstallSnapshot([string]$Live) {
   return @($key.GetValueNames() | ForEach-Object { [pscustomobject]@{name=$_;kind=$key.GetValueKind($_).ToString();value=$key.GetValue($_,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)} })
 }
 function Restore-MscqrUninstallSnapshot($Snapshot) {
-  $path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
+  $subkey='Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
+  $path='HKCU:\'+$subkey
   if(-not (Test-Path -LiteralPath $path)) {New-Item -Path $path -Force | Out-Null}
-  $key=Get-Item -LiteralPath $path
-  foreach($name in $key.GetValueNames()) {if($name -notin @($Snapshot.name)){$key.DeleteValue($name)}}
-  foreach($record in $Snapshot) {$key.SetValue([string]$record.name,$record.value,[Microsoft.Win32.RegistryValueKind]$record.kind)}
+  # Get-Item returns a read-only RegistryKey even when this user may modify the registration.
+  $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey,$true)
+  if(-not $key){throw 'Owned uninstall registration could not be opened for restoration.'}
+  try {
+    foreach($name in $key.GetValueNames()) {if($name -notin @($Snapshot.name)){$key.DeleteValue($name)}}
+    foreach($record in $Snapshot) {
+      $kind=[Microsoft.Win32.RegistryValueKind]$record.kind
+      $value=$record.value
+      if($kind -in @([Microsoft.Win32.RegistryValueKind]::Binary,[Microsoft.Win32.RegistryValueKind]::None)){$value=[byte[]]@($value)}
+      elseif($kind -eq [Microsoft.Win32.RegistryValueKind]::MultiString){$value=[string[]]@($value)}
+      $key.SetValue([string]$record.name,$value,$kind)
+    }
+  } finally {$key.Dispose()}
 }
 function Get-MscqrUninstallDigest($Snapshot) {
   $json=ConvertTo-Json -InputObject @($Snapshot | Sort-Object name) -Depth 20 -Compress
