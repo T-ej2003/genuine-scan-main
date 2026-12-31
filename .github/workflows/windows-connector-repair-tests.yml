@@ -7,6 +7,11 @@ on:
       - 'backend/local-print-agent/packaging/sign-inno-file.ps1'
       - 'backend/local-print-agent/packaging/verify-extracted-windows-components.ps1'
       - 'backend/local-print-agent/packaging/publish-windows-connector-release.mjs'
+      - 'backend/local-print-agent/packaging/source-version.mjs'
+      - 'backend/scripts/verify-fresh-install-distribution.mjs'
+      - 'backend/tests/connectorCandidatePublisher.test.mjs'
+      - 'backend/tests/verifyFreshInstallDistribution.test.mjs'
+      - 'backend/tests/verifyUpgradeDistribution.test.mjs'
       - 'backend/scripts/create-connector-runtime-assets.mjs'
       - 'backend/src/services/connectorReleaseService.ts'
       - 'backend/tests/windowsConnector*test.ps1'
@@ -41,6 +46,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --test scripts/tests/windows-candidate-workflow.test.cjs
       - run: node backend/tests/connectorRuntimeAssets.test.js
+      - run: node --test backend/tests/verifyFreshInstallDistribution.test.mjs backend/tests/verifyUpgradeDistribution.test.mjs backend/tests/connectorCandidatePublisher.test.mjs
   windows-fixtures:
     runs-on: windows-2022
     steps:
