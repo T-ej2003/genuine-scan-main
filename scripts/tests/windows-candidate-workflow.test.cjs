@@ -17,6 +17,10 @@ test('source merge validation cannot sign, publish or substitute for signed acce
   assert(job.steps.some(step=>step.run?.includes('connector:windows:build-installer')));
   assert(job.steps.some(step=>step.run?.includes('--staged-root')));
   assert(job.steps.some(step=>step.run?.includes('development installer refuses') || step.name==='Verify development installer refuses installation'));
+  const refusal=job.steps.find(step=>step.name==='Verify development installer refuses installation').run;
+  assert.match(refusal,/FileMajorPart,\$info.FileMinorPart,\$info.FileBuildPart,\$info.FilePrivatePart/);
+  assert.match(refusal,/\$actualVersion -cne \$version/);
+  assert.match(refusal,/\$setup.ExitCode -ne 7/);
   const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
   assert.match(runner,/RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD/);
   assert.doesNotMatch(runner,/UpgradeOnly/);
