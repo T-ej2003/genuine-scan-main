@@ -114,7 +114,7 @@ jobs:
           $installers=@(Get-ChildItem backend/.connector-build/windows-installer-development/output/*DEVELOPMENT-unsigned.exe)
           if($installers.Count -ne 1){throw 'Expected exactly one development installer.'}
           $version=[regex]::Match((Get-Content backend/src/local-print-agent/version.ts -Raw),'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
-          if($installers[0].VersionInfo.FileVersion -cne $version){throw 'Development installer version metadata differs from source.'}
+          if($installers[0].VersionInfo.FileVersion -cne $version){throw "Development installer version mismatch: expected=$version actual=$($installers[0].VersionInfo.FileVersion)"}
           $setup=Start-MscqrQualificationProcess $installers[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
           try {
             if(!$setup.WaitForExit(60000) -or $setup.ExitCode -ne 7){throw 'Development installer did not refuse installation.'}

@@ -492,6 +492,9 @@ const run = async () => {
   assert(zippedInstallCmd.includes('set "MSCQR_PACKAGED_INSTALL=1"'), "Windows ZIP should ship the packaged installer entry point");
   assert(zippedReadme.includes("Printer Setup URL:"), "Windows ZIP README should include the printer setup handoff");
 
+  assert(fs.readFileSync(installerTemplatePath, 'utf8').includes('VersionInfoVersion=__MSCQR_CONNECTOR_VERSION__'),
+    'Installer PE version must bind to the same authoritative connector version');
+
   const stagedIndex = process.argv.indexOf('--staged-root');
   if (stagedIndex !== -1) {
     assert(process.platform === 'win32', 'Compiled Windows payload verification requires Windows');
