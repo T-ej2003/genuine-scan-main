@@ -10,7 +10,8 @@ if (!$Mode) {
   $diagnosticRoot=Join-Path $env:RUNNER_TEMP ('mscqr-installer-diagnostic-'+[guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory $diagnosticRoot | Out-Null
   try {
-    foreach($failure in @('classify','acquire','none')) {
+    foreach($case in @(@('classify','acquire'),@('acquire','acquire'),@('none','acquire'),@('recover','recover'),@('none','recover'))) {
+      $failure,$probeMode=$case
       $fixture=@'
 function Get-MscqrInstallationClassification {
   if('__FAILURE__' -eq 'classify'){throw 'Private fixture exception must not enter logs.'}
@@ -19,15 +20,22 @@ function Acquire-MscqrUpgradeAuthorization {
   Write-Output 'Private fixture transport output must not enter logs.'
   if('__FAILURE__' -eq 'acquire'){throw 'Private fixture exception must not enter logs.'}
 }
+function Read-MscqrJson {return [pscustomobject]@{stateFile='synthetic-state'}}
+function Assert-MscqrPrivatePath {}
+function Invoke-MscqrUpgradeTransaction {
+  if('__FAILURE__' -eq 'recover'){throw 'Private recovery exception must not enter logs.'}
+}
 '@
       [IO.File]::WriteAllText((Join-Path $diagnosticRoot 'connector-upgrade-transaction.ps1'),$fixture.Replace('__FAILURE__',$failure))
       $capture=[IO.StringWriter]::new()
       $previousOutput=[Console]::Out
       try {
         [Console]::SetOut($capture)
-        Invoke-MscqrQualificationInstallerDiagnostic $diagnosticRoot $diagnosticRoot 'unused.exe' '2026.12.10.1'
+        Invoke-MscqrQualificationInstallerDiagnostic $diagnosticRoot $diagnosticRoot 'unused.exe' '2026.12.10.1' $probeMode
       } finally {[Console]::SetOut($previousOutput)}
-      $expected=if($failure -eq 'none'){'^MSCQR DIAG preflight passed\r?\n$'}else{"^MSCQR DIAG preflight $failure connector-upgrade-transaction\.ps1 [0-9]+\r?\n$"}
+      $expected=if($failure -eq 'none'){
+        if($probeMode -eq 'recover'){'^MSCQR DIAG preflight recover-passed\r?\n$'}else{'^MSCQR DIAG preflight passed\r?\n$'}
+      }else{"^MSCQR DIAG preflight $failure connector-upgrade-transaction\.ps1 [0-9]+\r?\nMSCQR DIAG preflight-error [A-Za-z0-9]+ -?[0-9]+\r?\n$"}
       if($capture.ToString() -cnotmatch $expected){throw 'Installer diagnostics must retain only the operation and source location.'}
       $capture.Dispose()
     }

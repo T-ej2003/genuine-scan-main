@@ -492,6 +492,57 @@ const run = async () => {
   assert(zippedInstallCmd.includes('set "MSCQR_PACKAGED_INSTALL=1"'), "Windows ZIP should ship the packaged installer entry point");
   assert(zippedReadme.includes("Printer Setup URL:"), "Windows ZIP README should include the printer setup handoff");
 
+  assert(fs.readFileSync(installerTemplatePath, 'utf8').includes('VersionInfoVersion=__MSCQR_CONNECTOR_VERSION__'),
+    'Installer PE version must bind to the same authoritative connector version');
+
+  const stagedIndex = process.argv.indexOf('--staged-root');
+  if (stagedIndex !== -1) {
+    assert(process.platform === 'win32', 'Compiled Windows payload verification requires Windows');
+    const stage = path.resolve(process.argv[stagedIndex + 1]);
+    const build = path.dirname(stage);
+    const version = fs.readFileSync(path.join(__dirname, '../src/local-print-agent/version.ts'), 'utf8')
+      .match(/LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([^"]+)"/)[1];
+    const metadata = JSON.parse(fs.readFileSync(path.join(stage, 'installer-build.json'), 'utf8'));
+    assert(metadata.version === version && metadata.mode === 'development' && metadata.productionEligible === false,
+      'PR payload must be the current non-installable development build');
+    assert(metadata.maintenanceOrigin === 'MSCQR_DEVELOPMENT_UPGRADES_DISABLED', 'Development maintenance must remain disabled');
+    for (const name of ['install-startup-task.ps1', 'uninstall-startup-task.ps1', 'Install Connector.cmd',
+      'Uninstall Connector.cmd', 'README.txt', 'connector-upgrade-staging.ps1', 'connector-upgrade-backup.ps1',
+      'connector-upgrade-state.ps1', 'connector-upgrade-transaction.ps1']) {
+      const expected = fs.readFileSync(path.join(path.dirname(installerTemplatePath), name), 'utf8')
+        .replace(/__MSCQR_WEB_APP_BASE_URL__/g, 'http://127.0.0.1:5173')
+        .replace(/__MSCQR_WINDOWS_WRAPPER_UI_ORIGIN__/g, 'http://127.0.0.1:5173')
+        .replace(/__MSCQR_MAINTENANCE_API_ORIGIN__/g, metadata.maintenanceOrigin)
+        .replace(/__MSCQR_CONNECTOR_VERSION__/g, version);
+      assert(fs.readFileSync(path.join(stage, name), 'utf8') === expected, `Staged ${name} differs from corrected source`);
+    }
+    const expectedIss = '#define MSCQR_DEVELOPMENT_FIXTURE\n' + fs.readFileSync(installerTemplatePath, 'utf8')
+      .replace(/__MSCQR_CONNECTOR_VERSION__/g, version)
+      .replace(/__WINDOWS_STAGE_DIR__/g, stage.replace(/\\/g, '\\\\'))
+      .replace(/__WINDOWS_OUTPUT_DIR__/g, path.join(build, 'output').replace(/\\/g, '\\\\'))
+      .replace(/__MSCQR_BUILD_SUFFIX__/g, '-DEVELOPMENT');
+    assert(fs.readFileSync(path.join(build, `MSCQR-Connector-${version}.iss`), 'utf8') === expectedIss,
+      'Compiled Inno project differs from current source');
+    const temporary = fs.mkdtempSync(path.join(require('os').tmpdir(), 'mscqr-staged-runtime-'));
+    try {
+      const env = { ...process.env, PRINT_AGENT_STATE_FILE: path.join(temporary, 'agent-state.json'),
+        PRINT_AGENT_LOCK_DIR: path.join(temporary, 'locks') };
+      delete env.PRINT_AGENT_VERSION;
+      delete env.PRINT_AGENT_BUILD_VERSION;
+      const runtime = path.join(stage, 'bin/mscqr-local-print-agent.exe');
+      const invoke = argument => require('child_process').execFileSync(runtime, [argument], { env, timeout: 15000, encoding: 'utf8' }).trim();
+      assert(invoke('--version') === version, 'Compiled runtime version does not match authoritative source');
+      const initialized = JSON.parse(invoke('--initialize-state'));
+      const validated = JSON.parse(invoke('--validate-state'));
+      assert(initialized.agentId && initialized.deviceFingerprint && initialized.publicKeySha256,
+        'Compiled runtime did not initialize an identity');
+      for (const field of ['agentId', 'deviceFingerprint', 'publicKeySha256']) {
+        assert(validated[field] === initialized[field], `Compiled runtime changed ${field} during validation`);
+      }
+    } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+    console.log('PASS compiled source runtime, rendered payload and Inno build graph (not signed qualification)');
+  }
+
   console.log("windows connector installer script tests passed");
 };
 

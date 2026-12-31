@@ -6,6 +6,13 @@ function Invoke-MscqrQualificationStep($Name, [int]$Seconds, [scriptblock]$Body)
     & $Body
     [Console]::WriteLine("MSCQR PASS $Name $($timer.ElapsedMilliseconds)ms $([DateTime]::UtcNow.ToString('o'))")
   } catch {
+    if($_.Exception.Message -cmatch '^(?:RECOVERY|UPGRADE|RUNTIME|TRANSACTION|RECEIPT|FENCE|INTERRUPT)_[A-Z_]{1,64}$') {
+      [Console]::WriteLine("MSCQR DIAG check $($_.Exception.Message)")
+    }
+    $source=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
+    if($source -cin @('windowsConnectorNativePair.test.ps1','windowsConnectorQualification.ps1')) {
+      [Console]::WriteLine("MSCQR DIAG source $source $($_.InvocationInfo.ScriptLineNumber)")
+    }
     [Console]::WriteLine("MSCQR FAIL $Name $($timer.ElapsedMilliseconds)ms $($_.Exception.GetType().Name) $([DateTime]::UtcNow.ToString('o'))")
     throw
   }
@@ -21,14 +28,23 @@ function Start-MscqrQualificationProcess([string]$File, [string[]]$Arguments, [s
   [Diagnostics.Process]::Start($info)
 }
 
-function Invoke-MscqrQualificationInstallerDiagnostic($Payload, $Live, $Installer, $Version) {
-  # Re-run only the failed preflight, using the unchanged signed helper and the installer's native shell.
+function Invoke-MscqrQualificationInstallerDiagnostic($Payload, $Live, $Installer, $Version, [ValidateSet('acquire','recover')][string]$Mode='acquire') {
+  # Failure-only replay cannot satisfy acceptance; it exposes the unchanged signed helper's rejection location.
   $command = @'
 $ErrorActionPreference='Stop'
 $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
 $operation='load-helper'
 try {
   . (Join-Path $payload 'connector-upgrade-transaction.ps1')
+  if($probeMode -eq 'recover') {
+    $operation='recover'
+    $root=Join-Path (Split-Path $live) 'connector-upgrade'
+    Assert-MscqrPrivatePath (Join-Path $root 'transaction.json')
+    $journal=Read-MscqrJson (Join-Path $root 'transaction.json')
+    Invoke-MscqrUpgradeTransaction -Phase Recover -LiveDirectory $live -Payload $payload -Installer $installer -AuthFile (Join-Path $root 'authorization.json') -Version $version -StateFile $journal.stateFile -StartupFile (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\MSCQR Connector.vbs')
+    [Console]::WriteLine('MSCQR DIAG preflight recover-passed')
+    exit 0
+  }
   $operation='classify'
   $candidate=Join-Path $payload 'bin\mscqr-local-print-agent.exe'
   Get-MscqrInstallationClassification $env:USERPROFILE $live $candidate $version | Out-Null
@@ -40,11 +56,13 @@ try {
   $line=$_.InvocationInfo.ScriptLineNumber
   if($file -notmatch '^connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1$'){$file='unknown'}
   [Console]::WriteLine("MSCQR DIAG preflight $operation $file $line")
+  $cause=$_.Exception.GetBaseException()
+  [Console]::WriteLine("MSCQR DIAG preflight-error $($cause.GetType().Name) $($cause.HResult)")
   exit 1
 }
 '@
   $bindings = @{
-    payload=$Payload;live=$Live;installer=$Installer;version=$Version
+    payload=$Payload;live=$Live;installer=$Installer;version=$Version;probeMode=$Mode
   }
   foreach($name in $bindings.Keys){$command='$'+$name+"='"+$bindings[$name].Replace("'","''")+"'`n"+$command}
   $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -55,7 +73,7 @@ try {
     $null=$probe.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
     if(!$probe.WaitForExit(90000) -or !$output.Wait(2000)){throw 'Signed preflight diagnostic timed out.'}
     foreach($line in ($output.Result -split '\r?\n')){
-      if($line -cmatch '^MSCQR DIAG preflight (?:passed|(?:load-helper|classify|acquire) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+)$'){
+      if($line -cmatch '^MSCQR DIAG (?:preflight (?:passed|recover-passed|(?:load-helper|classify|acquire|recover) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+)|preflight-error [A-Za-z0-9]{1,64} -?[0-9]+)$'){
         [Console]::WriteLine($line)
       }
     }
@@ -94,7 +112,17 @@ function Invoke-MscqrQualificationScript($File, [string[]]$Arguments, [int]$MaxS
       } elseif ($value -cmatch '^MSCQR (PASS|FAIL) [a-z0-9-]+ [0-9]+ms (?:[A-Za-z0-9]+ )?[0-9T:Z.+-]+$') {
         if ($Matches[1] -eq 'FAIL') { $failedOperation = $value }
         Write-Host $value
-      } elseif ($value -cmatch '^MSCQR DIAG (?:installer-exit -?[0-9]+|installer-stage (?:signature|classify|repair|recover|prepare|Classify|Acquire|Prepare|Activate|Commit|Recover)|preflight (?:passed|(?:load-helper|classify|acquire) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+))$') {
+      } elseif (
+        $value -cmatch '^MSCQR DIAG (?:installer-exit -?[0-9]+|installer-stage (?:signature|classify|repair|recover|prepare|Classify|Acquire|Prepare|Activate|Commit|Recover))$' -or
+        $value -cmatch '^MSCQR DIAG preflight (?:passed|recover-passed|(?:load-helper|classify|acquire|recover) (?:connector-upgrade(?:-state|-backup|-staging|-transaction)?\.ps1|unknown) [0-9]+)$' -or
+        $value -cmatch '^MSCQR DIAG preflight-error [A-Za-z0-9]{1,64} -?[0-9]+$' -or
+        $value -cmatch '^MSCQR DIAG check (?:RECOVERY|UPGRADE|RUNTIME|TRANSACTION|RECEIPT|FENCE|INTERRUPT)_[A-Z_]{1,64}$' -or
+        $value -cmatch '^MSCQR DIAG source windowsConnector(?:NativePair\.test|Qualification)\.ps1 [0-9]+$' -or
+        $value -cmatch '^MSCQR DIAG phase (?:MISSING|INVALID|UNKNOWN|AUTHORIZED|STAGED|BACKED_UP|ABORTED|STOPPING|STOPPED|ACTIVATED|ROLLBACK|RESTORED|RESTORATION_FAILED|RESTORATION_VERIFIED|VERIFIED|COMMITTED|COMMITTED_FENCED)$' -or
+        $value -cmatch '^MSCQR DIAG exit (?:recovery|upgrade) -?[0-9]+$' -or
+        $value -cmatch '^MSCQR DIAG retained (?:identity|configuration|startup|journal) (?:matched|missing|changed)$' -or
+        $value -cmatch '^MSCQR DIAG (?:runtime-sha256 (?:[a-f0-9]{64}|MISSING|UNREADABLE)|descendants (?:waited|exited))$'
+      ) {
         Write-Host $value
       }
       $line = $process.StandardOutput.ReadLineAsync()

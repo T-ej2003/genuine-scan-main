@@ -11,6 +11,48 @@ $realIdentityCheck = (Get-Command Assert-MscqrExistingIdentity).ScriptBlock
 $realIdentityEvidence = (Get-Command Get-MscqrIdentityEvidence).ScriptBlock
 $realSignedFileCheck = (Get-Command Assert-MscqrSignedFile).ScriptBlock
 $realVersionCheck = (Get-Command Get-MscqrRuntimeVersion).ScriptBlock
+$realUninstallRead=(Get-Command Get-MscqrUninstallSnapshot).ScriptBlock
+$realUninstallRestore=(Get-Command Restore-MscqrUninstallSnapshot).ScriptBlock
+$script:sourceRegistryOwned=$false
+if(!$nativePair -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+  # Only the initially absent canonical registration on an empty disposable runner is ours to remove.
+  $registryFixture='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}_is1'
+  if(Test-Path -LiteralPath $registryFixture){throw 'Registry restoration fixture requires an empty disposable installation.'}
+  try {
+    New-Item -Path $registryFixture -Force | Out-Null
+    New-ItemProperty -LiteralPath $registryFixture -Name stale -Value 'discard' -PropertyType String | Out-Null
+    $readOnly=Get-Item -LiteralPath $registryFixture
+    try {
+      $rejected=$false
+      try {$readOnly.SetValue('probe','value')} catch {
+        if($_.Exception.GetBaseException() -isnot [UnauthorizedAccessException]){throw}
+        $rejected=$true
+      }
+      if(!$rejected){throw 'Expected historical Get-Item registry handle to reject mutation.'}
+    } finally {$readOnly.Dispose()}
+    $snapshot=@(
+      @{name='DisplayVersion';kind='String';value='2026.12.6.1'},
+      @{name='EstimatedSize';kind='DWord';value=42},
+      @{name='LargeValue';kind='QWord';value=[long]4294967297},
+      @{name='BinaryValue';kind='Binary';value=[byte[]]@(0,127,255)},
+      @{name='NoTypeValue';kind='None';value=[byte[]]@(1,2)},
+      @{name='MultiValue';kind='MultiString';value=[string[]]@('one','two')},
+      @{name='ExpandValue';kind='ExpandString';value='%TEMP%\MSCQR'},
+      @{name='';kind='String';value='default value'}
+    )|ConvertTo-Json -Depth 10|ConvertFrom-Json
+    Restore-MscqrUninstallSnapshot $snapshot
+    $restored=Get-Item -LiteralPath $registryFixture
+    try {
+      if('stale' -in $restored.GetValueNames()){throw 'Unexpected registry value survived restoration.'}
+      foreach($record in $snapshot){
+        $value=$restored.GetValue($record.name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if($restored.GetValueKind($record.name).ToString() -cne $record.kind -or
+           (@($value)|ConvertTo-Json -Compress) -cne (@($record.value)|ConvertTo-Json -Compress)){throw 'Registry type or value changed during restoration.'}
+      }
+    } finally {$restored.Dispose()}
+    Write-Host 'PASS real registry restoration: historical read-only failure reproduced; typed JSON snapshot restored.'
+  } finally {Microsoft.PowerShell.Management\Remove-Item -LiteralPath $registryFixture -Recurse -Force}
+}
 & {
   function Get-CimInstance {param($ClassName) return $fixtureProcesses}
   function Get-NetTCPConnection {param($LocalPort,$State) return $fixtureListeners}
@@ -118,11 +160,12 @@ function Get-CimInstance { param($ClassName) return @() }
 function Get-NetTCPConnection { param($LocalPort,$State) return @() }
 function Get-MscqrUninstallSnapshot {
   param($Live)
+  if($script:realRegistry){return & $realUninstallRead $Live}
   if($nativePair) {return @([pscustomobject]@{name='DisplayVersion';value=(Get-MscqrRuntimeVersion "$Live\bin\mscqr-local-print-agent.exe")})}
   $version=if([IO.File]::ReadAllText("$Live\bin\mscqr-local-print-agent.exe").StartsWith('replacement')) {$script:targetVersion} else {$script:sourceVersion}
   return @([pscustomobject]@{name='DisplayVersion';value=$version;kind='String'},[pscustomobject]@{name='fixture';value='fixture';kind='String'})
 }
-function Restore-MscqrUninstallSnapshot { param($Snapshot) }
+function Restore-MscqrUninstallSnapshot { param($Snapshot) if($script:realRegistry){& $realUninstallRestore $Snapshot} }
 function Invoke-MscqrMaintenance {
   param($Auth,$Action,$Binding)
   if ($script:injection -eq 'authorization') { throw 'fixture backend unavailable' }
@@ -175,7 +218,9 @@ $nativeOriginalUserProfile=$env:USERPROFILE
 try {
   $scenarios = @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','legacy-rollback','legacy-interrupted','offline-success','offline-interrupted','offline-missing-startup','missing-backend','mismatched-backend','authorization','stage','backup-flush','extra-startup','stop','start','locked','locked-helper','journal-full','verify','partial-unverified','restore-verify','interrupted','interrupted-activated','corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher','concurrent')
   if($nativePair) {$scenarios=@('success','interrupted-activated')}
+  elseif($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {$scenarios+='source-sequential'}
   foreach ($scenario in $scenarios) {
+    $script:realRegistry=$scenario -eq 'source-sequential'
     $offline=$scenario -like 'offline-*'
     $script:injection=$scenario; $script:consumed=$false; $script:processes=$(if($offline){0}else{1}); $script:backendReleased=$false; $script:failCommitStarts=0
     $script:sourceVersion=$(if($offline){'2026.11.6.2'}else{'2026.6.26'})
@@ -183,6 +228,11 @@ try {
     if ($scenario -in @('success','verify')) {
       $script:sourceVersion='2026.12.6.1'
       $script:targetVersion='2026.12.9.1'
+    }
+    if($script:realRegistry){
+      $script:sourceVersion='2026.12.6.1'
+      $sourceText=Get-Content "$PSScriptRoot\..\src\local-print-agent\version.ts" -Raw
+      $script:targetVersion=[regex]::Match($sourceText,'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
     }
     $case=Join-Path $fixture $scenario
     $live=Join-Path $case 'live'; $payload=Join-Path $case 'payload'
@@ -211,6 +261,20 @@ try {
     $stateAcl.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User)
     Set-Acl -LiteralPath $state -AclObject $stateAcl
     [IO.File]::WriteAllText("$live\unknown-pending.json",'preserve uncertain evidence')
+    if($script:realRegistry){
+      if(Test-Path -LiteralPath $registryFixture){throw 'Source sequential fixture refuses an existing installation.'}
+      New-Item -Path $registryFixture -Force | Out-Null
+      $script:sourceRegistryOwned=$true
+      foreach($property in @(
+        @('DisplayName','MSCQR Connector'),@('DisplayVersion',$script:sourceVersion),
+        @('InstallLocation',$live),@('UninstallString',('"'+$live+'\unins000.exe"'))
+      )){New-ItemProperty -LiteralPath $registryFixture -Name $property[0] -Value $property[1] -PropertyType String | Out-Null}
+      New-ItemProperty -LiteralPath $registryFixture -Name RetainedBinary -Value ([byte[]]@(0,127,255)) -PropertyType Binary | Out-Null
+      $env:USERPROFILE=$case
+      New-Item -ItemType Directory -Path "$case\.mscqr\dispatch-journal" -Force | Out-Null
+      [IO.File]::WriteAllText((Join-Path "$case\.mscqr\dispatch-journal" (('a'*64)+'.json')),'{"journalVersion":3,"state":"ATTEMPT_RESERVED","printJobId":"synthetic-job","printItemId":"synthetic-item","attemptId":"synthetic-attempt"}')
+      [IO.File]::WriteAllText((Join-Path $case 'maintenance-fence.json'),'{"version":1,"state":"FENCED"}')
+    }
     if($nativePair) {
       $env:USERPROFILE=$case
       Copy-Item -Path "$SourcePayload\*" -Destination $live -Recurse -Force
@@ -303,12 +367,15 @@ try {
     $journal="$case\connector-upgrade\transaction.json"
     [IO.File]::WriteAllText("$journal.next",'unrelated recovery evidence')
     if((Get-Content $journal -Raw|ConvertFrom-Json).phase -ne 'BACKED_UP') {throw 'real orchestration did not stage and back up'}
-    if($scenario -in @('interrupted','interrupted-activated','legacy-interrupted','offline-interrupted')) {
+    if($scenario -in @('interrupted','interrupted-activated','legacy-interrupted','offline-interrupted','source-sequential')) {
       # Persist the actual pre-replacement interruption state and execute the
       # same recovery entrypoint used by a subsequent installer process.
       $record=Get-Content $journal -Raw|ConvertFrom-Json
       Write-MscqrTransaction $journal $record 'STOPPED'; $script:processes=0
-      if($scenario -eq 'interrupted-activated') {[IO.File]::Replace("$case\connector-upgrade\stage\mscqr-local-print-agent.exe",$runtime,"$case\connector-upgrade\crash-displaced.exe")}
+      if($scenario -in @('interrupted-activated','source-sequential')) {
+        [IO.File]::Replace("$case\connector-upgrade\stage\mscqr-local-print-agent.exe",$runtime,"$case\connector-upgrade\crash-displaced.exe")
+        if($script:realRegistry){Write-MscqrTransaction $journal $record 'ACTIVATED'}
+      }
       Invoke-MscqrUpgradeTransaction -Phase Recover @args
     } elseif($scenario -in @('corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher')) {
       if($scenario -eq 'changed-identity') {[IO.File]::WriteAllText($state,'changed identity evidence')}
@@ -407,6 +474,26 @@ try {
         boundaryModel='native-filesystem-and-runtimes;services-simulated'}
       [IO.File]::WriteAllText((Join-Path $EvidenceDirectory "$name.json"),($receipt|ConvertTo-Json -Compress))
     }
+    if($script:realRegistry){
+      if((Get-MscqrUninstallDigest (Get-MscqrUninstallSnapshot $live)) -cne $binding.uninstallRegistrationSha256){throw 'Source recovery did not restore the real registry.'}
+      if((Get-Content (Join-Path $case 'maintenance-fence.json') -Raw|ConvertFrom-Json).state -cne 'FENCED'){throw 'Source recovery lost its fence.'}
+      $script:injection='none';$script:consumed=$false
+      $binding.attemptId=[guid]::NewGuid().ToString()
+      [IO.File]::WriteAllText($auth,(@{endpoint='https://isolated.example.invalid/api/connector-upgrade/handoff';binding=$binding;token='synthetic-new-attempt'}|ConvertTo-Json -Depth 10))
+      Invoke-MscqrUpgradeTransaction -Phase Prepare @args
+      Invoke-MscqrUpgradeTransaction -Phase Activate @args
+      # Model only Inno's version registration; the registry access and transaction remain real.
+      Set-ItemProperty -LiteralPath $registryFixture -Name DisplayVersion -Value $script:targetVersion
+      $script:backendReleased=$true
+      Invoke-MscqrUpgradeTransaction -Phase Commit @args
+      if((Get-Content $journal -Raw|ConvertFrom-Json).phase -cne 'COMMITTED' -or
+        (Get-FileHash $runtime).Hash -cne $binding.targetSha256 -or
+        (Get-FileHash $state).Hash -cne $binding.stateSha256 -or
+        (Get-FileHash "$live\agent.env").Hash -cne $binding.configurationSha256 -or
+        (Get-FileHash $startup).Hash -cne $binding.startupSha256 -or (Test-Path $auth)){throw 'Source subsequent upgrade did not commit preserved state.'}
+      Assert-MscqrDispatchJournalLive (Get-Content $journal -Raw|ConvertFrom-Json).dispatchJournal
+      Write-Host 'PASS source sequential ACTIVATED -> RESTORATION_VERIFIED -> new attempt -> COMMITTED (real filesystem/registry; signatures/backend/processes simulated; NOT signed qualification)'
+    }
     Write-Host "PASS transaction $scenario (external boundaries simulated)"
   }
   if($nativePair) {return}
@@ -466,6 +553,7 @@ try {
   $cleanupClock=[Diagnostics.Stopwatch]::StartNew()
   if($nativePair){[Console]::WriteLine("MSCQR START remove-transaction-fixtures 45s $([DateTime]::UtcNow.ToString('o'))")}
   $env:USERPROFILE=$nativeOriginalUserProfile
+  if($script:sourceRegistryOwned){Microsoft.PowerShell.Management\Remove-Item -LiteralPath $registryFixture -Recurse -Force}
   $resolved=[IO.Path]::GetFullPath($fixture)
   if(-not $resolved.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){throw 'unsafe fixture cleanup'}
   try {

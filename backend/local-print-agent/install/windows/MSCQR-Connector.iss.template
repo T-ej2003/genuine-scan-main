@@ -2,6 +2,7 @@
 AppId={{D9B7502F-CB24-4A65-B84F-A5D9390C0D8A}
 AppName=MSCQR Connector__MSCQR_BUILD_SUFFIX__
 AppVersion=__MSCQR_CONNECTOR_VERSION__
+VersionInfoVersion=__MSCQR_CONNECTOR_VERSION__
 AppPublisher=MSCQR
 DefaultDirName={localappdata}\MSCQR\local-print-agent
 DefaultGroupName=MSCQR Connector

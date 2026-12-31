@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertConnectorUpgradeTargetSupported } from "../../scripts/verify-fresh-install-distribution.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -30,6 +31,7 @@ const upgradeSources = process.env.WINDOWS_CONNECTOR_CERTIFIED_UPGRADE_SOURCES
   ? JSON.parse(process.env.WINDOWS_CONNECTOR_CERTIFIED_UPGRADE_SOURCES)
   : null;
 if (upgradeSources) {
+  assertConnectorUpgradeTargetSupported(version);
   if (freshInstallOnly || !Array.isArray(upgradeSources) || upgradeSources.length === 0 ||
       upgradeSources.some((source) => !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(source.version) ||
         !/^[a-f0-9]{64}$/.test(source.runtimeSha256) ||

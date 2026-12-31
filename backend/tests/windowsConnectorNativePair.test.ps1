@@ -24,22 +24,23 @@ $runtimePath=Join-Path $live 'bin\mscqr-local-print-agent.exe'
 . "$PSScriptRoot\helpers\windowsConnectorNetworkFence.ps1"
 . "$PSScriptRoot\helpers\windowsConnectorQualification.ps1"
 function Assert-SignedRuntime($Runtime,$Version,$Digest) {
+  if(!(Test-Path -LiteralPath $Runtime)){throw 'RUNTIME_MISSING'}
   $signature=Get-AuthenticodeSignature -LiteralPath $Runtime
   if($signature.Status -cne 'Valid' -or !$signature.TimeStamperCertificate -or
     $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne 'L&D Health Ltd' -or
-    ($Digest -and (Get-FileHash -LiteralPath $Runtime).Hash.ToLowerInvariant() -cne $Digest)) {throw 'Native signed runtime mismatch.'}
+    ($Digest -and (Get-FileHash -LiteralPath $Runtime).Hash.ToLowerInvariant() -cne $Digest)) {throw 'RUNTIME_SIGNATURE_OR_DIGEST_MISMATCH'}
   $process=Start-MscqrQualificationProcess $Runtime @('--version') -Capture
   try {
     $output=$process.StandardOutput.ReadToEndAsync()
     $null=$process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-    if(!$process.WaitForExit(15000) -or !$output.Wait(2000)){throw 'Signed runtime version timed out.'}
+    if(!$process.WaitForExit(15000) -or !$output.Wait(2000)){throw 'RUNTIME_VERSION_TIMEOUT'}
     $reported=$output.Result.Trim()
     $versionExit=$process.ExitCode
   } finally {
     if(!$process.HasExited){$process.Kill($true)}
     $process.Dispose()
   }
-  if($versionExit -ne 0 -or $reported -cne $Version) {throw 'Native runtime version mismatch.'}
+  if($versionExit -ne 0 -or $reported -cne $Version) {throw 'RUNTIME_VERSION_MISMATCH'}
 }
 function Stop-DisposableRuntime {
   foreach($process in @(Get-CimInstance Win32_Process | Where-Object Name -eq 'mscqr-local-print-agent.exe')) {
@@ -62,6 +63,24 @@ function Install-SignedPayload($Installer,$Version,$Digest) {
   Assert-SignedRuntime (Join-Path $live 'bin\mscqr-local-print-agent.exe') $Version $Digest
   Stop-DisposableRuntime
 }
+function Read-NativeTransaction($Path) {
+  if(!(Test-Path -LiteralPath $Path)){[Console]::WriteLine('MSCQR DIAG phase MISSING');throw 'TRANSACTION_MISSING'}
+  try {$value=Get-Content -LiteralPath $Path -Raw|ConvertFrom-Json}
+  catch {[Console]::WriteLine('MSCQR DIAG phase INVALID');throw 'TRANSACTION_INVALID'}
+  $phase=if($value.phase -cin @('AUTHORIZED','STAGED','BACKED_UP','ABORTED','STOPPING','STOPPED','ACTIVATED','ROLLBACK','RESTORED','RESTORATION_FAILED','RESTORATION_VERIFIED','VERIFIED','COMMITTED','COMMITTED_FENCED')){$value.phase}else{'UNKNOWN'}
+  [Console]::WriteLine("MSCQR DIAG phase $phase")
+  return $value
+}
+function Assert-NativeRetainedFiles($Before,$StateFile,$Environment,$Startup,$Stage) {
+  $failure=$null
+  foreach($file in $Before.Keys){
+    $kind=if($file -eq $StateFile){'identity'}elseif($file -eq $Environment){'configuration'}elseif($file -eq $Startup){'startup'}else{'journal'}
+    $result=if(!(Test-Path -LiteralPath $file)){'missing'}elseif((Get-FileHash -LiteralPath $file).Hash -cne $Before[$file]){'changed'}else{'matched'}
+    [Console]::WriteLine("MSCQR DIAG retained $kind $result")
+    if($result -ne 'matched' -and !$failure){$failure=$Stage+'_'+$kind.ToUpperInvariant()+'_MISMATCH'}
+  }
+  if($failure){throw $failure}
+}
 function Test-ActualInstallerPath {
   $stateFile=Join-Path $stateRoot 'local-print-agent-state.json'
   $transaction=Join-Path (Split-Path $live) 'connector-upgrade\transaction.json'
@@ -77,8 +96,7 @@ function Test-ActualInstallerPath {
       $identity.backendUrl='https://mscqr.com';$identity.selectedPrinterId='qualification-no-physical-printer'
       [IO.File]::WriteAllText($stateFile,($identity|ConvertTo-Json -Depth 30))
       Add-Content -LiteralPath $environment -Value "`r`nNODE_EXTRA_CA_CERTS=$pem`r`nPRINT_AGENT_BACKEND_URL=https://mscqr.com`r`nPRINT_AGENT_SESSION_MODE=websocket"
-      $fence=Join-Path $stateRoot 'maintenance-fence.json'
-      [IO.File]::WriteAllText($fence,'{"version":1,"state":"FENCED"}')
+      # The signed offline bridge creates its own private maintenance fence.
       $journal=Join-Path $stateRoot 'dispatch-journal'
       New-Item -ItemType Directory -Path $journal -Force | Out-Null
       $reservationKey=& node -e "process.stdout.write(require('./backend/dist/local-print-agent/dispatchJournal').dispatchReservationKey('qualification-job','qualification-item','qualification-attempt'))"
@@ -120,26 +138,79 @@ function Test-ActualInstallerPath {
                 Invoke-MscqrQualificationInstallerDiagnostic $targetPayload $live $TargetInstaller $TargetVersion
               }
             }
-            throw 'Actual installer exited before the interruptible replacement checkpoint.'
+            throw 'INTERRUPT_INSTALLER_EXITED'
           }
-          if([DateTime]::UtcNow -gt $deadline){throw 'Actual installer did not reach the interruptible replacement checkpoint.'}
+          if([DateTime]::UtcNow -gt $deadline){throw 'INTERRUPT_CHECKPOINT_TIMEOUT'}
           if((Test-Path $transaction) -and (Get-Content $transaction -Raw|ConvertFrom-Json).phase -eq 'ACTIVATED'){break}
           Start-Sleep -Milliseconds 100
         }
-        # Only the signed installer launched above and its descendants on this disposable runner.
+        & {
+          . "$targetPayload\connector-upgrade-transaction.ps1"
+          $fence=Join-Path $stateRoot 'maintenance-fence.json'
+          Assert-MscqrPrivatePath $fence
+          if((Read-MscqrJson $fence).state -cne 'FENCED'){throw 'FENCE_MISMATCH'}
+        }
+        # WaitForExit waits for the root only; verify the owned descendants have also exited.
+        $processes=@(Get-CimInstance Win32_Process)
+        $owned=@($processes|Where-Object ProcessId -eq $installer.Id)
+        if($owned.Count -ne 1){throw 'INTERRUPT_ROOT_NOT_RUNNING'}
+        do {
+          $children=@($processes|Where-Object {$_.ParentProcessId -in $owned.ProcessId -and $_.ProcessId -notin $owned.ProcessId})
+          $owned+=$children
+        } while($children.Count)
         $installer.Kill($true)
-        if(!$installer.WaitForExit(10000)){throw 'Owned installer did not terminate.'}
+        if(!$installer.WaitForExit(10000)){throw 'INTERRUPT_ROOT_TERMINATION_FAILED'}
+        $stopped=[DateTime]::UtcNow.AddSeconds(10)
+        $waited=$false
+        do {
+          $remaining=@(Get-CimInstance Win32_Process|Where-Object {$current=$_;@($owned|Where-Object {$_.ProcessId -eq $current.ProcessId -and $_.CreationDate -eq $current.CreationDate}).Count})
+          if(!$remaining.Count){break}
+          $waited=$true
+          Start-Sleep -Milliseconds 100
+        } while([DateTime]::UtcNow -lt $stopped)
+        if($remaining.Count){throw 'INTERRUPT_DESCENDANTS_STILL_RUNNING'}
+        [Console]::WriteLine(('MSCQR DIAG descendants '+$(if($waited){'waited'}else{'exited'})))
+        $interrupted=Read-NativeTransaction $transaction
+        if($interrupted.phase -cne 'ACTIVATED'){throw 'INTERRUPT_PHASE_MISMATCH'}
       } finally {if(!$installer.HasExited){$installer.Kill($true)};$installer.Dispose();Stop-DisposableRuntime}
     }
     Remove-Item -LiteralPath $interrupt
     Invoke-MscqrQualificationStep recover-interrupted-install 150 {
-      $recovery=Start-MscqrQualificationProcess $TargetInstaller ($arguments+@('/MSCQRRECOVER=1'))
+      try {$recovery=Start-MscqrQualificationProcess $TargetInstaller ($arguments+@('/MSCQRRECOVER=1'))}
+      catch {throw 'RECOVERY_LAUNCH_FAILED'}
       try {
-        if(!$recovery.WaitForExit(120000)){throw 'Actual installer recovery timed out.'}
-        $restored=Get-Content $transaction -Raw|ConvertFrom-Json
-        if($restored.phase -cne 'RESTORATION_VERIFIED' -or $recovery.ExitCode -eq 0){throw 'Recovery must restore and cancel the interrupted upgrade.'}
+        if(!$recovery.WaitForExit(120000)){throw 'RECOVERY_TIMEOUT'}
+        [Console]::WriteLine("MSCQR DIAG exit recovery $($recovery.ExitCode)")
+        $restored=Read-NativeTransaction $transaction
+        $runtimeDigest='MISSING'
+        if(Test-Path -LiteralPath "$live\bin\mscqr-local-print-agent.exe"){
+          try {$runtimeDigest=(Get-FileHash "$live\bin\mscqr-local-print-agent.exe").Hash.ToLowerInvariant()}
+          catch {$runtimeDigest='UNREADABLE'}
+        }
+        [Console]::WriteLine("MSCQR DIAG runtime-sha256 $runtimeDigest")
+        if($restored.phase -cne 'RESTORATION_VERIFIED'){
+          try {Assert-NativeRetainedFiles $before $stateFile $environment $startup RECOVERY} catch {}
+          # The replay can explain a failure but can never turn it into an acceptance pass.
+          try {Invoke-MscqrQualificationInstallerDiagnostic $targetPayload $live $TargetInstaller $TargetVersion recover}
+          finally {throw 'RECOVERY_PHASE_MISMATCH'}
+        }
+        if($recovery.ExitCode -ne 7){throw 'RECOVERY_EXIT_STATUS_MISMATCH'}
         Assert-SignedRuntime "$live\bin\mscqr-local-print-agent.exe" $SourceVersion $SourceRuntimeSha256
-        foreach($file in $before.Keys){if((Get-FileHash $file).Hash -cne $before[$file]){throw 'Actual recovery changed retained state.'}}
+        Assert-NativeRetainedFiles $before $stateFile $environment $startup RECOVERY
+        & {
+          . "$targetPayload\connector-upgrade-transaction.ps1"
+          try {
+            Assert-MscqrPrivatePath (Join-Path $stateRoot 'maintenance-fence.json')
+            if((Read-MscqrJson (Join-Path $stateRoot 'maintenance-fence.json')).state -cne 'FENCED'){throw 'Invalid fence'}
+          } catch {throw 'RECOVERY_FENCE_MISMATCH'}
+          try {Assert-MscqrDispatchJournalLive $restored.dispatchJournal}
+          catch {throw 'RECOVERY_JOURNAL_MISMATCH'}
+          try {
+            $actual=Get-MscqrUninstallSnapshot $live|Sort-Object name|ConvertTo-Json -Depth 20 -Compress
+            $expected=$restored.uninstall|Sort-Object name|ConvertTo-Json -Depth 20 -Compress
+            if($actual -cne $expected){throw 'Invalid registry'}
+          } catch {throw 'RECOVERY_REGISTRY_MISMATCH'}
+        }
         $recoveryReceipt=@{phase=$restored.phase;runtimeSha256=$restored.binding.sourceSha256;
           sourceRuntimeSha256=$restored.binding.sourceSha256;targetRuntimeSha256=$restored.binding.targetSha256;
           actualInstaller=$true;processesSimulated=$false;installerExitCode=$recovery.ExitCode;physicalSubmissions=0}
@@ -147,14 +218,22 @@ function Test-ActualInstallerPath {
       } finally {if(!$recovery.HasExited){$recovery.Kill($true)};$recovery.Dispose()}
     }
     Invoke-MscqrQualificationStep upgrade-and-verify-installed-runtime 270 {
-      $upgrade=Start-MscqrQualificationProcess $TargetInstaller $arguments
+      try {$upgrade=Start-MscqrQualificationProcess $TargetInstaller $arguments}
+      catch {throw 'UPGRADE_LAUNCH_FAILED'}
       try {
-        if(!$upgrade.WaitForExit(240000) -or $upgrade.ExitCode -ne 0){throw 'Actual signed installer upgrade failed.'}
-        $completed=Get-Content $transaction -Raw|ConvertFrom-Json
-        if($completed.phase -cne 'COMMITTED'){throw 'Actual installer did not commit.'}
+        if(!$upgrade.WaitForExit(240000)){throw 'UPGRADE_TIMEOUT'}
+        [Console]::WriteLine("MSCQR DIAG exit upgrade $($upgrade.ExitCode)")
+        $completed=Read-NativeTransaction $transaction
+        if($upgrade.ExitCode -ne 0){throw 'UPGRADE_EXIT_STATUS_MISMATCH'}
+        if($completed.phase -cne 'COMMITTED'){throw 'UPGRADE_COMMIT_PHASE_MISMATCH'}
         Assert-SignedRuntime "$live\bin\mscqr-local-print-agent.exe" $TargetVersion $TargetRuntimeSha256
-        foreach($file in $before.Keys){if((Get-FileHash $file).Hash -cne $before[$file]){throw 'Actual upgrade changed retained state.'}}
-        if((Get-ItemProperty $registry).DisplayVersion -cne $TargetVersion){throw 'Installer registration was not updated.'}
+        Assert-NativeRetainedFiles $before $stateFile $environment $startup UPGRADE
+        & {
+          . "$targetPayload\connector-upgrade-transaction.ps1"
+          try {Assert-MscqrDispatchJournalLive $completed.dispatchJournal}
+          catch {throw 'UPGRADE_JOURNAL_MISMATCH'}
+        }
+        if((Get-ItemProperty $registry).DisplayVersion -cne $TargetVersion){throw 'UPGRADE_REGISTRY_MISMATCH'}
         $upgradeReceipt=@{phase=$completed.phase;runtimeSha256=$completed.binding.targetSha256;
           sourceRuntimeSha256=$completed.binding.sourceSha256;targetRuntimeSha256=$completed.binding.targetSha256;
           actualInstaller=$true;processesSimulated=$false;installerExitCode=0;physicalSubmissions=0}
@@ -184,6 +263,10 @@ if($CleanupOnly) {
   exit 0
 }
 Invoke-MscqrQualificationStep native-preflight 30 {
+  # shortcut: reject these proven-broken bytes until the inputs name a corrected higher signed build.
+  if((Get-FileHash -LiteralPath $TargetInstaller).Hash.ToLowerInvariant() -ceq '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){
+    throw 'RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD'
+  }
 foreach($existing in @((Split-Path $live),$stateRoot,(Join-Path $env:USERPROFILE '.authenticqr'),$startup,$registry)) {
   if(Test-Path -LiteralPath $existing) {throw 'Native qualification requires an empty disposable installation.'}
 }
@@ -216,8 +299,18 @@ try {
   }
   Test-ActualInstallerPath
   Invoke-MscqrQualificationStep verify-native-receipts 15 {
-  if(!(Test-Path (Join-Path $EvidenceDirectory 'upgrade.json')) -or !(Test-Path (Join-Path $EvidenceDirectory 'recovery.json'))) {
-    throw 'Native upgrade/recovery receipts are missing.'
+  foreach($name in @('upgrade','recovery')) {
+    $file=Join-Path $EvidenceDirectory ($name+'.json')
+    if(!(Test-Path -LiteralPath $file)){throw 'RECEIPT_MISSING'}
+    try {$receipt=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json}
+    catch {throw 'RECEIPT_INVALID'}
+    $phase=if($name -eq 'upgrade'){'COMMITTED'}else{'RESTORATION_VERIFIED'}
+    $exitCode=if($name -eq 'upgrade'){0}else{7}
+    $runtime=if($name -eq 'upgrade'){$TargetRuntimeSha256}else{$SourceRuntimeSha256}
+    if($receipt.phase -cne $phase -or $receipt.installerExitCode -ne $exitCode -or $receipt.actualInstaller -ne $true -or
+       $receipt.processesSimulated -ne $false -or $receipt.physicalSubmissions -ne 0 -or
+       $receipt.runtimeSha256 -cne $runtime -or $receipt.sourceRuntimeSha256 -cne $SourceRuntimeSha256 -or
+       $receipt.targetRuntimeSha256 -cne $TargetRuntimeSha256){throw 'RECEIPT_BINDING_MISMATCH'}
   }
   }
 } finally {

@@ -78,6 +78,9 @@ jobs:
       - name: Test noninteractive qualification TLS and cleanup
         shell: pwsh
         run: ./backend/tests/windowsConnectorQualification.test.ps1
+      - name: Verify registry restoration under PowerShell 7
+        shell: pwsh
+        run: ./backend/tests/windowsConnectorTransaction.test.ps1
       - name: Test Windows runtime discovery and diagnostic replay protection
         run: |
           node backend/tests/localPrintAgentWindows.test.js
@@ -90,3 +93,33 @@ jobs:
       - name: Test dispatch journal preservation
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1
+
+      - name: Install the existing pinned Inno Setup compiler
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - name: Build non-installable development payload from corrected source
+        timeout-minutes: 15
+        env:
+          WEB_APP_BASE_URL: http://127.0.0.1:5173
+          WINDOWS_CONNECTOR_PKG_TARGET: node24-win-x64
+        run: npm --prefix backend run connector:windows:build-installer
+      - name: Verify corrected staged helpers and execute compiled development runtime
+        timeout-minutes: 2
+        run: node backend/tests/windowsConnectorInstallerScript.test.js --staged-root backend/.connector-build/windows-installer-development/staging
+      - name: Verify development installer refuses installation
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          . ./backend/tests/helpers/windowsConnectorQualification.ps1
+          $installers=@(Get-ChildItem backend/.connector-build/windows-installer-development/output/*DEVELOPMENT-unsigned.exe)
+          if($installers.Count -ne 1){throw 'Expected exactly one development installer.'}
+          $version=[regex]::Match((Get-Content backend/src/local-print-agent/version.ts -Raw),'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
+          $info=$installers[0].VersionInfo
+          $actualVersion=@($info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart) -join '.'
+          if($actualVersion -cne $version){throw "Development installer version mismatch: expected=$version actual=$actualVersion"}
+          $setup=Start-MscqrQualificationProcess $installers[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+          try {
+            if(!$setup.WaitForExit(60000) -or $setup.ExitCode -ne 7){throw 'Development installer did not refuse installation.'}
+          } finally {if(!$setup.HasExited){$setup.Kill($true)};$setup.Dispose()}
+          if(Test-Path "$env:LOCALAPPDATA/MSCQR/local-print-agent"){throw 'Development installer created a live installation.'}
+          Write-Host 'PASS source merge validation only; protected signed installer qualification remains required.'
