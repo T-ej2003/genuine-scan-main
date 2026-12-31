@@ -173,7 +173,7 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mscqr-transaction-test-'+[guid
 Protect-MscqrDirectory $fixture
 $nativeOriginalUserProfile=$env:USERPROFILE
 try {
-  $scenarios = @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','legacy-rollback','legacy-interrupted','offline-success','offline-interrupted','offline-missing-startup','authorization','stage','backup-flush','extra-startup','stop','start','locked','locked-helper','journal-full','verify','partial-unverified','restore-verify','interrupted','interrupted-activated','corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher','concurrent')
+  $scenarios = @('success','commit-after-pending-deletion','commit-restart-failure','legacy-success','legacy-rollback','legacy-interrupted','offline-success','offline-interrupted','offline-missing-startup','missing-backend','mismatched-backend','authorization','stage','backup-flush','extra-startup','stop','start','locked','locked-helper','journal-full','verify','partial-unverified','restore-verify','interrupted','interrupted-activated','corrupt','tampered-manifest','duplicate-record','changed-identity','tampered-launcher','concurrent')
   if($nativePair) {$scenarios=@('success','interrupted-activated')}
   foreach ($scenario in $scenarios) {
     $offline=$scenario -like 'offline-*'
@@ -238,12 +238,19 @@ try {
     $binding=[pscustomobject]@{ targetVersion=$script:targetVersion;sourceVersion=$script:sourceVersion;attemptId=[guid]::NewGuid().ToString();agentId='synthetic';deviceFingerprint='synthetic-device';sourceSha256=(Get-FileHash $runtime).Hash;targetSha256=(Get-FileHash "$payload\bin\mscqr-local-print-agent.exe").Hash;installerSha256=(Get-FileHash $installer).Hash;stateSha256=(Get-FileHash $state).Hash;configurationSha256=(Get-FileHash "$live\agent.env").Hash;startupSha256=(Get-FileHash $startup).Hash;wrapperSha256=(Get-FileHash "$live\bin\start-local-print-agent.cmd").Hash }
     if($nativePair) {
       $stateValue=Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+      $stateValue.backendUrl='https://isolated.example.invalid'
       $stateValue.selectedPrinterId='synthetic-printer'
       [IO.File]::WriteAllText($state,($stateValue|ConvertTo-Json -Depth 30))
       $binding.stateSha256=(Get-FileHash $state).Hash
       $binding.agentId=$identity.agentId
       $binding.deviceFingerprint=$identity.deviceFingerprint
       $binding | Add-Member publicKeySha256 $identity.publicKeySha256
+    }
+    if($scenario -in @('missing-backend','mismatched-backend')) {
+      $stateValue=Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+      $stateValue.backendUrl=if($scenario -eq 'missing-backend') {$null} else {'https://unrelated.example.invalid'}
+      [IO.File]::WriteAllText($state,($stateValue|ConvertTo-Json -Depth 30))
+      $binding.stateSha256=(Get-FileHash $state).Hash
     }
     if($offline) {
       $binding | Add-Member upgradeMode 'OFFLINE_EXISTING_INSTALL'
@@ -273,8 +280,12 @@ try {
       Protect-MscqrDirectory "$case\connector-upgrade"
       $operationLock=[IO.File]::Open("$case\connector-upgrade\operation.lock",[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     }
-    try { Invoke-MscqrUpgradeTransaction -Phase Prepare @args } catch { $failed=$true; if($scenario -notin @('authorization','stage','backup-flush','extra-startup','concurrent','offline-missing-startup')){throw} } finally {if($operationLock){$operationLock.Dispose()}}
-    if($scenario -in @('authorization','stage','backup-flush','extra-startup','concurrent','offline-missing-startup')) {
+    try { Invoke-MscqrUpgradeTransaction -Phase Prepare @args } catch {
+      $failed=$true
+      if($scenario -in @('missing-backend','mismatched-backend') -and $_.Exception.Message -cne 'Maintenance authority does not match the paired backend.') {throw}
+      if($scenario -notin @('authorization','stage','backup-flush','extra-startup','concurrent','offline-missing-startup','missing-backend','mismatched-backend')){throw}
+    } finally {if($operationLock){$operationLock.Dispose()}}
+    if($scenario -in @('authorization','stage','backup-flush','extra-startup','concurrent','offline-missing-startup','missing-backend','mismatched-backend')) {
       if(-not $failed -or (Get-FileHash $runtime).Hash -ne $binding.sourceSha256 -or $script:processes -ne $(if($offline){0}else{1})) {throw 'preflight mutated active installation'}
       if($scenario -eq 'backup-flush') {
         $phase=(Get-Content -LiteralPath "$case\connector-upgrade\transaction.json" -Raw|ConvertFrom-Json).phase
@@ -440,6 +451,17 @@ try {
     if($attack -in @('browser-credentials','wrong-origin','legacy-endpoint') -and $script:wireCalls -ne $callsBefore){throw 'Invalid authority reached the transport'}
     Write-Host "PASS maintenance client $attack rejection (transport simulated)"
   }
+  # The actual-installer runner uses loopback TLS for the unchanged production-pinned authority.
+  Invoke-Expression $wire.Extent.Text.Replace('function Invoke-MscqrMaintenance','function Invoke-MscqrProductionMaintenanceFixture').Replace('__MSCQR_MAINTENANCE_API_ORIGIN__','https://mscqr.com')
+  $wireAuth=[pscustomobject]@{endpoint='https://mscqr.com/api/connector-upgrade/handoff';token='synthetic'}
+  $script:wireReply=[pscustomobject]@{success=$true;data=[pscustomobject]@{authorized=$true;dispatchFenced=$true;binding=$wireBinding}}
+  Invoke-MscqrProductionMaintenanceFixture $wireAuth 'verify' $wireBinding
+  $callsBefore=$script:wireCalls
+  $wireAuth.endpoint='https://isolated.example.invalid/api/connector-upgrade/handoff'
+  try {Invoke-MscqrProductionMaintenanceFixture $wireAuth 'verify' $wireBinding;throw 'Production origin accepted isolated authority'}
+  catch {if($_.Exception.Message -cne 'Invalid authenticated maintenance endpoint.'){throw}}
+  if($script:wireCalls -ne $callsBefore){throw 'Wrong production authority reached the transport'}
+  Write-Host 'PASS production-pinned maintenance authority (transport simulated)'
 } finally {
   $env:USERPROFILE=$nativeOriginalUserProfile
   $resolved=[IO.Path]::GetFullPath($fixture)

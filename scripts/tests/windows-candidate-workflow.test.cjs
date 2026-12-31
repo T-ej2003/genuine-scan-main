@@ -388,3 +388,36 @@ test('certified upgrade packaging is protected, read-only and separate from sign
   assert.equal(upload.with.name, 'mscqr-upgrade-distribution-${{ steps.package.outputs.version }}');
   assert.equal(upload.with.path, '${{ runner.temp }}/upgrade-distribution/');
 });
+
+test('native initialization restores authority before binding the final state without replacing identity', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mscqr-native-state-'));
+  try {
+    const script = String.raw`
+$ErrorActionPreference='Stop'
+$state=Join-Path $env:MSCQR_NATIVE_STATE_FIXTURE 'state.json'
+$original=[pscustomobject]@{agentId=[guid]::NewGuid().ToString();deviceFingerprint=[guid]::NewGuid().ToString();publicKeyPem='synthetic public key';privateKeyPem='synthetic private key';backendUrl=$null;selectedPrinterId=$null;calibrationProfiles=@{retained=$true}}
+[IO.File]::WriteAllText($state,($original|ConvertTo-Json -Depth 30))
+$identity=[pscustomobject]@{agentId=$original.agentId;deviceFingerprint=$original.deviceFingerprint;publicKeySha256=('a'*64)}
+$binding=[pscustomobject]@{agentId='unset';deviceFingerprint='unset';stateSha256='unset'}
+$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'backend/tests/windowsConnectorTransaction.test.ps1'),[ref]$null,[ref]$errors)
+if($errors){throw 'Transaction fixture did not parse'}
+$branch=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$nativePair' -and $n.Extent.Text.Contains('$stateValue.selectedPrinterId=')},$true))
+if($branch.Count -ne 1){throw 'Native initialization branch is ambiguous'}
+$nativePair=$true
+. ([scriptblock]::Create($branch[0].Extent.Text))
+$actual=Get-Content -LiteralPath $state -Raw|ConvertFrom-Json
+if($actual.backendUrl -cne 'https://isolated.example.invalid' -or $actual.selectedPrinterId -cne 'synthetic-printer'){throw 'Initialized authority or printer missing'}
+if($binding.stateSha256 -cne (Get-FileHash $state).Hash -or $binding.agentId -cne $original.agentId -or $binding.deviceFingerprint -cne $original.deviceFingerprint -or $binding.publicKeySha256 -cne $identity.publicKeySha256){throw 'Final serialized state binding mismatch'}
+$original.backendUrl=$actual.backendUrl;$original.selectedPrinterId=$actual.selectedPrinterId
+if(($actual|ConvertTo-Json -Depth 30) -cne ($original|ConvertTo-Json -Depth 30)){throw 'Initialization replaced retained identity or configuration'}
+`;
+    execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, MSCQR_NATIVE_STATE_FIXTURE: directory }, stdio: 'pipe',
+    });
+    const nativeRunner = fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1', 'utf8');
+    assert.match(nativeRunner, /\$identity\.backendUrl='https:\/\/mscqr\.com'/);
+    assert.match(nativeRunner, /127\.0\.0\.1 mscqr\.com www\.mscqr\.com/);
+    assert.match(nativeRunner, /RESTORATION_VERIFIED/);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
