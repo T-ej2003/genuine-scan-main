@@ -15,7 +15,7 @@
   "deploymentModel": "clean-room-blue-green",
   "targetEnvironment": "certification",
   "deploymentId": "cert",
-  "sourceContractSha256": "6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0",
+  "sourceContractSha256": "b4aa4c0da7c4cc0b4ba2ebf49a5c0758b88fb86ec634a22102826ab8446d03c5",
   "migrationSetDigest": "44d992d15d512f410966173b42298d299c34692a874b9cb0eda6fca707d620a5",
   "sourceContractInputs": [
     {
@@ -212,7 +212,7 @@
     },
     {
       "path": "backend/tests/qrSystemPostgres18.test.js",
-      "sha256": "b0782eea35481e4fab4fe33b9efe0f009d465a4acb65c12d3c714409af5906ba"
+      "sha256": "0af5a770d7c886b1ea32a2dc4c82a0d26257a193cfdd2a7acbd16f1120d7969d"
     },
     {
       "path": "documents/security/rls-program/staging-full-rls-executor-contract.json",
@@ -516,7 +516,7 @@
     "operator": "mscqr_rls_cert_operator",
     "migration": "mscqr_rls_cert_migration"
   },
-  "roleMarker": "mscqr-full-rls-clean-room:certification:6a8809097c0778c3bca28a1ca743bf02ca2f33b1882c7c60ee02cb0c08b3d8c0",
+  "roleMarker": "mscqr-full-rls-clean-room:certification:b4aa4c0da7c4cc0b4ba2ebf49a5c0758b88fb86ec634a22102826ab8446d03c5",
   "administrativeExecutor": {
     "role": "certification-administrator",
     "brokered": true,
