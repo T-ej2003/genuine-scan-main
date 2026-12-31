@@ -11,6 +11,7 @@ on:
       - 'backend/src/services/connectorReleaseService.ts'
       - 'backend/tests/windowsConnector*test.ps1'
       - 'backend/tests/helpers/windowsConnectorNetworkFence.ps1'
+      - 'backend/tests/helpers/windowsConnectorQualification.ps1'
       - 'backend/tests/windowsOrdinaryLifecycle.test.js'
       - 'backend/tests/windowsLegacyClearanceNative.test.js'
       - 'backend/tests/windowsBoundedClearanceNative.test.js'
@@ -74,6 +75,9 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm --prefix backend ci
       - run: npm --prefix backend run build
+      - name: Test noninteractive qualification TLS and cleanup
+        shell: pwsh
+        run: ./backend/tests/windowsConnectorQualification.test.ps1
       - name: Test Windows runtime discovery and diagnostic replay protection
         run: |
           node backend/tests/localPrintAgentWindows.test.js

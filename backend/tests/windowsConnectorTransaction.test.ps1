@@ -463,8 +463,16 @@ try {
   if($script:wireCalls -ne $callsBefore){throw 'Wrong production authority reached the transport'}
   Write-Host 'PASS production-pinned maintenance authority (transport simulated)'
 } finally {
+  $cleanupClock=[Diagnostics.Stopwatch]::StartNew()
+  if($nativePair){[Console]::WriteLine("MSCQR START remove-transaction-fixtures 45s $([DateTime]::UtcNow.ToString('o'))")}
   $env:USERPROFILE=$nativeOriginalUserProfile
   $resolved=[IO.Path]::GetFullPath($fixture)
   if(-not $resolved.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){throw 'unsafe fixture cleanup'}
-  Remove-Item -LiteralPath $resolved -Recurse -Force
+  try {
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+    if($nativePair){[Console]::WriteLine("MSCQR PASS remove-transaction-fixtures $($cleanupClock.ElapsedMilliseconds)ms $([DateTime]::UtcNow.ToString('o'))")}
+  } catch {
+    if($nativePair){[Console]::WriteLine("MSCQR FAIL remove-transaction-fixtures $($cleanupClock.ElapsedMilliseconds)ms $($_.Exception.GetType().Name) $([DateTime]::UtcNow.ToString('o'))")}
+    throw
+  }
 }
