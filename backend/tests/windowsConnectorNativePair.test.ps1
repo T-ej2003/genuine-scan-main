@@ -7,8 +7,7 @@ param(
   [Parameter(Mandatory=$true)][string]$TargetRuntimeSha256,
   [Parameter(Mandatory=$true)][string]$EvidenceDirectory,
   [Parameter(Mandatory=$true)][string]$FixtureId,
-  [switch]$CleanupOnly,
-  [switch]$UpgradeOnly
+  [switch]$CleanupOnly
 )
 $ErrorActionPreference='Stop'
 # This test changes the disposable runner's installation. Never run it on an operator/customer machine.
@@ -115,7 +114,6 @@ function Test-ActualInstallerPath {
       Start-MscqrQualificationAuthority $EvidenceDirectory $config
     }
     $arguments=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
-    if(!$UpgradeOnly) {
     Invoke-MscqrQualificationStep interrupt-at-activated 330 {
       [IO.File]::WriteAllText($interrupt,'interrupt after real replacement')
       $installer=Start-MscqrQualificationProcess $TargetInstaller $arguments
@@ -219,7 +217,6 @@ function Test-ActualInstallerPath {
         [IO.File]::WriteAllText((Join-Path $EvidenceDirectory 'recovery.json'),($recoveryReceipt|ConvertTo-Json -Compress))
       } finally {if(!$recovery.HasExited){$recovery.Kill($true)};$recovery.Dispose()}
     }
-    }
     Invoke-MscqrQualificationStep upgrade-and-verify-installed-runtime 270 {
       try {$upgrade=Start-MscqrQualificationProcess $TargetInstaller $arguments}
       catch {throw 'UPGRADE_LAUNCH_FAILED'}
@@ -302,7 +299,7 @@ try {
   }
   Test-ActualInstallerPath
   Invoke-MscqrQualificationStep verify-native-receipts 15 {
-  foreach($name in $(if($UpgradeOnly){@('upgrade')}else{@('upgrade','recovery')})) {
+  foreach($name in @('upgrade','recovery')) {
     $file=Join-Path $EvidenceDirectory ($name+'.json')
     if(!(Test-Path -LiteralPath $file)){throw 'RECEIPT_MISSING'}
     try {$receipt=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json}

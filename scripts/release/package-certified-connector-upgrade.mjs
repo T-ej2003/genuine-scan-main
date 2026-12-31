@@ -5,13 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { authenticateBridgeCandidate, matchQualifiedCandidate, parseConnectorReleaseBinding } from './stage-connector-bridge-candidate.mjs';
-import { bindCertifiedUpgradeManifest, verifyUpgradeAcceptanceEvidence } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
+import { assertConnectorUpgradeTargetSupported, bindCertifiedUpgradeManifest, verifyUpgradeAcceptanceEvidence } from '../../backend/scripts/verify-fresh-install-distribution.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 export function createUpgradeCertification(candidate, binding, workflowSourceSha, proofs) {
+  assertConnectorUpgradeTargetSupported(candidate.version);
   assert.equal(proofs.length, candidate.sources.length, 'Native qualification is required for every source');
   assert.equal(binding.qualification.length, proofs.length);
   const sources = proofs.map((proof, index) => {

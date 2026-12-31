@@ -6,8 +6,15 @@ import path from "node:path";
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
+// This signed release cannot complete registry restoration after interruption.
+export const assertConnectorUpgradeTargetSupported = (version) => {
+  if (version === "2026.12.10.1") throw new Error("Connector 2026.12.10.1 is permanently rejected for upgrade publication.");
+  return version;
+};
+
 export function bindCertifiedUpgradeManifest(manifest, certification) {
   const { targetVersion, targetSourceSha, targetInstallerSha256, targetRuntimeSha256, apiOrigin, uiOrigin, sources } = certification;
+  assertConnectorUpgradeTargetSupported(targetVersion);
   assert.equal(manifest.latestVersion, targetVersion);
   const matches = manifest.releases.filter(release => release.version === targetVersion);
   assert.equal(matches.length, 1);
@@ -59,6 +66,7 @@ export function verifyUpgradeAcceptanceEvidence(evidence, source, target) {
 
 export function verifyFreshInstallDistribution(sourceRoot, distributionRoot, artifact, run, contract) {
   const upgrade = contract.scope === "certified-upgrade";
+  if (upgrade) assertConnectorUpgradeTargetSupported(contract.version);
   const packagingSha = upgrade ? contract.workflowSourceSha : contract.sourceSha;
   assert.equal(artifact.id, contract.artifactId);
   assert.equal(artifact.name, `mscqr-${upgrade ? "upgrade" : "fresh-install"}-distribution-${contract.version}`);

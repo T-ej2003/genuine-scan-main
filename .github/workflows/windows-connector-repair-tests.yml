@@ -94,71 +94,30 @@ jobs:
         shell: powershell
         run: ./backend/tests/windowsConnectorJournalBackup.test.ps1
 
-  signed-native-pair:
-    name: Historical signed installers on isolated Windows
-    runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [sequential, upgrade-only]
-    permissions:
-      contents: read
-      actions: read
-    env:
-      TARGET_INSTALLER_SHA256: 6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5
-    steps:
-      - name: Reject the proven recovery-defective target before downloading or executing it
-        shell: pwsh
-        run: |
-          if($env:TARGET_INSTALLER_SHA256 -ceq '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){
-            throw 'RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD: 53033456794 reproduced registry restoration failure; a higher signed target is required.'
-          }
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm --prefix backend ci --ignore-scripts
-      - run: npm --prefix backend run build
-      - name: Download checksum-pinned historical signed installers
-        shell: pwsh
+      - name: Install the existing pinned Inno Setup compiler
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - name: Build non-installable development payload from corrected source
+        timeout-minutes: 15
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference='Stop'
-          gh run download 47718946061 --repo T-ej2003/genuine-scan-main --name mscqr-windows-candidate-2026.12.6.1-8e06bcd91aa0d905ec67c59108d3cfddc561aa9b --dir "$env:RUNNER_TEMP/native-source"
-          if($LASTEXITCODE -ne 0){throw 'Signed source artifact download failed.'}
-          gh run download 48591948073 --repo T-ej2003/genuine-scan-main --name mscqr-windows-historical-production-candidate-2026.12.10.1-b6a490d82db698c16a20ab6f4fb7870f249575f8 --dir "$env:RUNNER_TEMP/native-target"
-          if($LASTEXITCODE -ne 0){throw 'Signed target artifact download failed.'}
-          $source="$env:RUNNER_TEMP/native-source/MSCQR-Connector-Windows-2026.12.6.1.exe"
-          $target="$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe"
-          if((Get-FileHash $source).Hash.ToLowerInvariant() -cne 'b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8' -or
-             (Get-FileHash $target).Hash.ToLowerInvariant() -cne $env:TARGET_INSTALLER_SHA256){throw 'Historical signed installer checksum mismatch.'}
-      - name: Verify independent authorization, journal and no-replay contracts
-        shell: pwsh
-        run: |
-          node --test backend/tests/connectorInstallerAuthority.test.js
-          if($LASTEXITCODE -ne 0){throw 'Installer authority contracts failed.'}
-          foreach($test in @('connectorUpgradeDeviceProof','connectorMaintenanceAuthority','connectorMaintenanceJournalEvidence')){
-            node "backend/tests/$test.test.js"
-            if($LASTEXITCODE -ne 0){throw 'Device, maintenance or journal contracts failed.'}
-          }
-      - name: Execute real installers, interrupted recovery and final activation without release authority
+          WEB_APP_BASE_URL: http://127.0.0.1:5173
+          WINDOWS_CONNECTOR_PKG_TARGET: node24-win-x64
+        run: npm --prefix backend run connector:windows:build-installer
+      - name: Verify corrected staged helpers and execute compiled development runtime
+        timeout-minutes: 2
+        run: node backend/tests/windowsConnectorInstallerScript.test.js --staged-root backend/.connector-build/windows-installer-development/staging
+      - name: Verify development installer refuses installation
+        timeout-minutes: 2
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           . ./backend/tests/helpers/windowsConnectorQualification.ps1
-          $nativeTest=(Resolve-Path ./backend/tests/windowsConnectorNativePair.test.ps1).Path
-          $nativeArgs=@('-SourceInstaller', "$env:RUNNER_TEMP/native-source/MSCQR-Connector-Windows-2026.12.6.1.exe",
-            '-TargetInstaller', "$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe",
-            '-SourceVersion', '2026.12.6.1', '-TargetVersion', '2026.12.10.1',
-            '-SourceRuntimeSha256', '3f3fe5962572cd9d9fefadbc69c8da04a6f6e16d192e3105473e2bd84ad0a539',
-            '-TargetRuntimeSha256', '172b06781ee0fb01e92bbf4a9a91496e72a1b18b7fa99291843a1358c73123c1',
-            '-EvidenceDirectory', "$env:RUNNER_TEMP/pr-native-acceptance", '-FixtureId', [guid]::NewGuid().ToString('N'))
-          if('${{ matrix.scenario }}' -eq 'upgrade-only'){$nativeArgs+='-UpgradeOnly'}
-          try {Invoke-MscqrQualificationScript $nativeTest $nativeArgs}
-          finally {Invoke-MscqrQualificationScript $nativeTest ($nativeArgs+'-CleanupOnly') -MaxSeconds 90}
-          # PR receipts remain private to this disposable runner and cannot certify a release.
+          $installers=@(Get-ChildItem backend/.connector-build/windows-installer-development/output/*DEVELOPMENT-unsigned.exe)
+          if($installers.Count -ne 1){throw 'Expected exactly one development installer.'}
+          $version=[regex]::Match((Get-Content backend/src/local-print-agent/version.ts -Raw),'LOCAL_PRINT_AGENT_SOURCE_VERSION\s*=\s*"([^"]+)"').Groups[1].Value
+          if($installers[0].VersionInfo.FileVersion -cne $version){throw 'Development installer version metadata differs from source.'}
+          $setup=Start-MscqrQualificationProcess $installers[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+          try {
+            if(!$setup.WaitForExit(60000) -or $setup.ExitCode -ne 7){throw 'Development installer did not refuse installation.'}
+          } finally {if(!$setup.HasExited){$setup.Kill($true)};$setup.Dispose()}
+          if(Test-Path "$env:LOCALAPPDATA/MSCQR/local-print-agent"){throw 'Development installer created a live installation.'}
+          Write-Host 'PASS source merge validation only; protected signed installer qualification remains required.'

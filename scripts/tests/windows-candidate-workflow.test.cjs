@@ -7,27 +7,19 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/windows-connector-signed-release.yml'), 'utf8'));
 
-test('PR native installer execution has read-only artifacts and no release authority', () => {
+test('source merge validation cannot sign, publish or substitute for signed acceptance', () => {
   const fixtures=yaml.load(fs.readFileSync('.github/workflows/windows-connector-repair-tests.yml','utf8'));
-  const job=fixtures.jobs['signed-native-pair'];
-  assert.deepEqual(job.permissions,{contents:'read',actions:'read'});
+  assert.deepEqual(fixtures.permissions,{contents:'read'});
+  assert.equal(fixtures.jobs['signed-native-pair'],undefined);
+  const job=fixtures.jobs['windows-fixtures'];
   assert.equal(job.environment,undefined);
-  assert.equal(job.strategy['fail-fast'],false);
-  assert.deepEqual(job.strategy.matrix.scenario,['sequential','upgrade-only']);
-  assert.equal(job.steps.find(step=>step.uses?.startsWith('actions/checkout@')).with['persist-credentials'],false);
-  assert.match(job.steps[0].run,/RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD/);
-  assert.equal(job.env.TARGET_INSTALLER_SHA256,'6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5');
-  const text=JSON.stringify(job);
-  assert.doesNotMatch(text,/secrets\.|upload-artifact|id-token|production-signing|attest@/);
-  const execute=job.steps.find(step=>step.name?.startsWith('Execute real installers'));
-  assert.equal(execute.env,undefined,'Installer execution must not inherit the artifact reader token');
-  assert.match(execute.run,/Invoke-MscqrQualificationScript \$nativeTest \$nativeArgs/);
-  assert.match(execute.run,/finally.*CleanupOnly/);
-  assert.match(execute.run,/pr-native-acceptance/);
-  assert.match(execute.run,/matrix.scenario.*upgrade-only/);
+  assert.doesNotMatch(JSON.stringify(job),/secrets\.|GH_TOKEN|upload-artifact|id-token|attest@|prepare-signed-candidate/);
+  assert(job.steps.some(step=>step.run?.includes('connector:windows:build-installer')));
+  assert(job.steps.some(step=>step.run?.includes('--staged-root')));
+  assert(job.steps.some(step=>step.run?.includes('development installer refuses') || step.name==='Verify development installer refuses installation'));
   const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
-  assert.doesNotMatch(runner,/WriteAllText\(\$fence/);
-  assert.match(runner,/Assert-MscqrPrivatePath \$fence/);
+  assert.match(runner,/RUNTIME_RECOVERY_DEFECT_REQUIRES_NEW_SIGNED_BUILD/);
+  assert.doesNotMatch(runner,/UpgradeOnly/);
 });
 
 test('candidate signing requires protected environment and cannot publish release files', () => {
@@ -480,8 +472,8 @@ test('protected qualification retains the mandatory sequential native scenario',
   const run=workflow.jobs['upgrade-qualification'].steps.find(step=>step.name==='Execute signed version-pair native Windows acceptance').run;
   assert.doesNotMatch(run,/UpgradeOnly|matrix.scenario/);
   const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
-  assert.match(runner,/if\(!\$UpgradeOnly\) \{/);
-  assert.match(runner,/if\(\$UpgradeOnly\)\{@\('upgrade'\)\}else\{@\('upgrade','recovery'\)\}/);
+  assert.doesNotMatch(runner,/UpgradeOnly/);
+  assert.match(runner,/foreach\(\$name in @\('upgrade','recovery'\)\)/);
   assert.match(runner,/finally \{throw 'RECOVERY_PHASE_MISMATCH'\}/);
   assert.match(runner,/\$recovery.ExitCode -ne 7/);
 });

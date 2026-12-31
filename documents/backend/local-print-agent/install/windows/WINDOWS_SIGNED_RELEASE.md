@@ -10,6 +10,75 @@ npm run connector:windows:build-installer
 
 This explicitly selects --mode=development. It builds the runtime and stages an unsigned fixture under .connector-build/windows-installer-development, outside the publication tree. Inno Setup is optional for scaffolding. The compiled filename includes DEVELOPMENT-unsigned. The generated installer refuses installation before copying files, contains no maintenance API origin, and cannot compile with MSCQR_SIGNED_RELEASE. It is a development fixture, not a customer installer or Windows policy certification artifact. Do not publish it or use it to replace an installed connector.
 
+## Source merge and corrected 2026.12.31.1 release
+
+2026.12.10.1 is permanently rejected as an upgrade target: its signed registry
+restoration uses a read-only handle. Preserve those historical bytes as negative
+evidence; never qualify or package them as a replacement. 2026.12.6.1 remains
+the supported source candidate. 2026.12.31.1 is pending, not publicly eligible.
+
+PR Windows validation executes the corrected transaction source against real
+files and the disposable runner's HKCU registry, including ACTIVATED interruption,
+verified restoration, and a new authorized attempt through COMMITTED. Signature,
+backend and runtime-process boundaries are explicitly simulated there. It also
+builds the actual source runtime, compares every rendered installer helper and
+Inno project, exercises runtime identity initialization/validation, compiles the
+development installer and verifies its installation refusal. This job has no
+production credentials, release receipts or publication authority. These checks
+permit source review; they do not certify a signed installer.
+
+After source merge, use the following existing operations in order. Resolve every
+placeholder from immutable outputs; never substitute old qualification receipts.
+No customer/device certification permit is involved.
+
+1. Reconfirm protected main and required checks. Dispatch the existing signed
+   release workflow, with protected signing approval:
+
+   ```sh
+   gh workflow run windows-connector-signed-release.yml --ref main \
+     -f execution_mode=build_verify_only -f connector_release_version=2026.12.31.1 \
+     -f production_build_source_sha=<merged-source-sha> -f qualification_only=false \
+     -f maintenance_api_origin=https://mscqr.com -f web_app_base_url=https://mscqr.com
+   ```
+
+   The explicit production source selects the existing source-bound production
+   candidate attestation path. Verify the new run, artifact archive hash,
+   publisher/timestamp chain, installer/runtime SHA256 and embedded signed helper
+   bytes. Do not reuse 2026.12.10.1's signing run or binaries.
+2. Dispatch `qualify_upgrade` on main with the same production origins and
+   `production_build_source_sha`, plus `signed_candidate_run_id`,
+   `signed_candidate_source_sha`, `signed_installer_sha256`,
+   `signed_runtime_sha256` from step 1; set `upgrade_source_version=2026.12.6.1`,
+   `upgrade_source_run_id=47718946061`, and
+   `upgrade_source_installer_sha256=b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8`.
+   Require actual signed installation, interrupted restoration, subsequent upgrade,
+   preserved identity/configuration/journal and both authenticated native receipts.
+3. Dispatch `package_certified_upgrade` on main using production origins and
+   `connector_release_binding`: the exact backend source, connector source,
+   signing artifact/run/archive digest and successful new qualification
+   artifact/run/archive digest. Require certified distribution manifest, native
+   receipt hashes and supported source pairing. Fresh installation and upgrades
+   are published together only after this succeeds.
+4. Dispatch `production-green-backend-image-publish.yml` on main with
+   `release_sha=<approved-backend-source>`, `connector_upgrade_distribution=true`,
+   the same `connector_release_binding`, `connector_distribution_artifact_id`,
+   `connector_distribution_run_id`, `connector_distribution_archive_sha256` and
+   `connector_installer_sha256`. Verify immutable image digest, signature,
+   provenance and distribution bytes.
+5. Under separate production rollout authority, read the serving ECS backend task
+   definition and compatible fallback; retain roles, secrets, commands, resources
+   and networking. Register the existing definition with only the approved
+   digest-pinned image replaced using `aws ecs register-task-definition`; update
+   only the backend via `aws ecs update-service`, then `aws ecs wait services-stable`.
+   Verify targets, database/Redis readiness, public catalogue, installer SHA256,
+   fresh-install and 2026.12.6.1 upgrade eligibility. No database migration or
+   frontend/worker change is part of this connector release.
+
+Merging source starts the normal deployment route workflow; its actual pinned
+production job requires `production-normal-deploy` environment approval. Do not
+approve that unrelated deployment to substitute for the connector sequence above.
+Signing requires dispatch/tag and its independent protected environment approval.
+
 ## Governed signed candidate
 
 Use the existing windows-connector-signed-release.yml workflow, only with authorization for its protected Azure signing identity. Candidate-only mode cannot publish or tag. The publication blocker remains effective pending certification. The workflow calls:
