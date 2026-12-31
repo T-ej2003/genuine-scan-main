@@ -102,7 +102,27 @@ function Test-ActualInstallerPath {
       try {
         $deadline=[DateTime]::UtcNow.AddMinutes(5)
         while($true) {
-          if($installer.HasExited -or [DateTime]::UtcNow -gt $deadline){throw 'Actual installer did not reach the interruptible replacement checkpoint.'}
+          if($installer.HasExited){
+            [Console]::WriteLine("MSCQR DIAG installer-exit $($installer.ExitCode)")
+            foreach($resultFile in @(
+              (Join-Path (Split-Path $live) 'lifecycle\installer-result.json'),
+              (Join-Path (Split-Path $live) 'connector-upgrade\lifecycle-result.json')
+            )) {
+              if(Test-Path -LiteralPath $resultFile){
+                $stage=(Get-Content -LiteralPath $resultFile -Raw|ConvertFrom-Json).stage
+                if($stage -cin @('signature','classify','repair','recover','prepare','Classify','Acquire','Prepare','Activate','Commit','Recover')){
+                  [Console]::WriteLine("MSCQR DIAG installer-stage $stage")
+                }
+              }
+            }
+            if(!(Test-Path -LiteralPath $transaction)){
+              Invoke-MscqrQualificationStep diagnose-signed-preflight 100 {
+                Invoke-MscqrQualificationInstallerDiagnostic $targetPayload $live $TargetInstaller $TargetVersion
+              }
+            }
+            throw 'Actual installer exited before the interruptible replacement checkpoint.'
+          }
+          if([DateTime]::UtcNow -gt $deadline){throw 'Actual installer did not reach the interruptible replacement checkpoint.'}
           if((Test-Path $transaction) -and (Get-Content $transaction -Raw|ConvertFrom-Json).phase -eq 'ACTIVATED'){break}
           Start-Sleep -Milliseconds 100
         }
