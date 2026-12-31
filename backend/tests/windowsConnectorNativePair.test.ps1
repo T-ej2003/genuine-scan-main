@@ -22,8 +22,9 @@ foreach($existing in @((Split-Path $live),$stateRoot,(Join-Path $env:USERPROFILE
 if(@(Get-CimInstance Win32_Process | Where-Object Name -eq 'mscqr-local-print-agent.exe').Count) {throw 'Existing runtime found.'}
 New-Item -ItemType Directory -Path $EvidenceDirectory | Out-Null
 $networkFence='mscqr-native-pair-'+[guid]::NewGuid().ToString('N')
+$networkFenceActive=$false
 # Signed production-origin bytes stay unchanged; the disposable runtime cannot contact production.
-New-NetFirewallRule -DisplayName $networkFence -Direction Outbound -Program (Join-Path $live 'bin\mscqr-local-print-agent.exe') -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0') -Action Block | Out-Null
+. "$PSScriptRoot\helpers\windowsConnectorNetworkFence.ps1"
 function Assert-SignedRuntime($Runtime,$Version,$Digest) {
   $signature=Get-AuthenticodeSignature -LiteralPath $Runtime
   if($signature.Status -cne 'Valid' -or !$signature.TimeStamperCertificate -or
@@ -146,6 +147,8 @@ function Test-ActualInstallerPath {
 $previousAgentVersion=$env:PRINT_AGENT_VERSION
 $previousBuildVersion=$env:PRINT_AGENT_BUILD_VERSION
 try {
+  Add-MscqrQualificationNetworkFence $networkFence (Join-Path $live 'bin\mscqr-local-print-agent.exe')
+  $networkFenceActive=$true
   $env:PRINT_AGENT_VERSION='';$env:PRINT_AGENT_BUILD_VERSION=''
   # Extract using the real signed installer; retain every generated file as private runner evidence.
   Install-SignedPayload $TargetInstaller $TargetVersion $TargetRuntimeSha256
@@ -167,5 +170,5 @@ try {
 } finally {
   $env:PRINT_AGENT_VERSION=$previousAgentVersion
   $env:PRINT_AGENT_BUILD_VERSION=$previousBuildVersion
-  try {Stop-DisposableRuntime} finally {Remove-NetFirewallRule -DisplayName $networkFence}
+  try {Stop-DisposableRuntime} finally {if($networkFenceActive){Remove-MscqrQualificationNetworkFence $networkFence (Join-Path $live 'bin\mscqr-local-print-agent.exe')}}
 }
