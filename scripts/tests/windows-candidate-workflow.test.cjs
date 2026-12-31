@@ -12,6 +12,8 @@ test('PR native installer execution has read-only artifacts and no release autho
   const job=fixtures.jobs['signed-native-pair'];
   assert.deepEqual(job.permissions,{contents:'read',actions:'read'});
   assert.equal(job.environment,undefined);
+  assert.equal(job.strategy['fail-fast'],false);
+  assert.deepEqual(job.strategy.matrix.scenario,['sequential','upgrade-only']);
   assert.equal(job.steps[0].with['persist-credentials'],false);
   const text=JSON.stringify(job);
   assert.doesNotMatch(text,/secrets\.|upload-artifact|id-token|production-signing|attest@/);
@@ -20,6 +22,7 @@ test('PR native installer execution has read-only artifacts and no release autho
   assert.match(execute.run,/Invoke-MscqrQualificationScript \$nativeTest \$nativeArgs/);
   assert.match(execute.run,/finally.*CleanupOnly/);
   assert.match(execute.run,/pr-native-acceptance/);
+  assert.match(execute.run,/matrix.scenario.*upgrade-only/);
   const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
   assert.doesNotMatch(runner,/WriteAllText\(\$fence/);
   assert.match(runner,/Assert-MscqrPrivatePath \$fence/);
@@ -440,4 +443,89 @@ if(($actual|ConvertTo-Json -Depth 30) -cne ($original|ConvertTo-Json -Depth 30))
     assert.match(qualification, /127\.0\.0\.1 mscqr\.com www\.mscqr\.com/);
     assert.match(nativeRunner, /RESTORATION_VERIFIED/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('native failure diagnostics retain safe categories and phases without private output', (t) => {
+  const probe=spawnSync('pwsh',['-NoProfile','-Command','$PSVersionTable.PSVersion'],{encoding:'utf8'});
+  if(probe.error?.code==='ENOENT')return t.skip('PowerShell is unavailable');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-diagnostic-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const child=path.join(dir,'child.ps1'), parent=path.join(dir,'parent.ps1');
+  fs.writeFileSync(child, String.raw`param($Helper)
+. $Helper
+Invoke-MscqrQualificationStep fixture-recovery 10 {
+  [Console]::WriteLine('MSCQR DIAG phase RESTORED')
+  [Console]::WriteLine('MSCQR DIAG exit recovery 7')
+  [Console]::WriteLine('MSCQR DIAG phase do-not-forward-private-fixture-data')
+  [Console]::WriteLine('do-not-forward-private-fixture-data')
+  throw 'RECOVERY_CONFIGURATION_MISMATCH'
+}`);
+  fs.writeFileSync(parent,String.raw`param($Helper,$Child)
+. $Helper
+try {Invoke-MscqrQualificationScript $Child @('-Helper',$Helper);throw 'Failure unexpectedly passed'}
+catch {if($_.Exception.Message -notmatch '^Qualification failed at '){throw}}
+`);
+  const result=spawnSync('pwsh',['-NoProfile','-NonInteractive','-File',parent,
+    '-Helper',path.resolve('backend/tests/helpers/windowsConnectorQualification.ps1'),'-Child',child],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/MSCQR DIAG phase RESTORED/);
+  assert.match(result.stdout,/MSCQR DIAG exit recovery 7/);
+  assert.match(result.stdout,/MSCQR DIAG check RECOVERY_CONFIGURATION_MISMATCH/);
+  assert.doesNotMatch(result.stdout,/do-not-forward-private-fixture-data/);
+});
+
+test('protected qualification retains the mandatory sequential native scenario',()=>{
+  const run=workflow.jobs['upgrade-qualification'].steps.find(step=>step.name==='Execute signed version-pair native Windows acceptance').run;
+  assert.doesNotMatch(run,/UpgradeOnly|matrix.scenario/);
+  const runner=fs.readFileSync('backend/tests/windowsConnectorNativePair.test.ps1','utf8');
+  assert.match(runner,/if\(!\$UpgradeOnly\) \{/);
+  assert.match(runner,/if\(\$UpgradeOnly\)\{@\('upgrade'\)\}else\{@\('upgrade','recovery'\)\}/);
+  assert.match(runner,/finally \{throw 'RECOVERY_PHASE_MISMATCH'\}/);
+  assert.match(runner,/\$recovery.ExitCode -ne 7/);
+});
+
+test('native recovery phase and retained-file checks distinguish every protected field', (t) => {
+  const probe=spawnSync('pwsh',['-NoProfile','-Command','$PSVersionTable.PSVersion'],{encoding:'utf8'});
+  if(probe.error?.code==='ENOENT')return t.skip('PowerShell is unavailable');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'native-retained-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const script=path.join(dir,'probe.ps1');
+  fs.writeFileSync(script,String.raw`param($Native,$Directory)
+$ErrorActionPreference='Stop'
+$ast=[Management.Automation.Language.Parser]::ParseFile($Native,[ref]$null,[ref]$null)
+foreach($name in @('Read-NativeTransaction','Assert-NativeRetainedFiles')){
+  $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+  . ([scriptblock]::Create($function.Extent.Text))
+}
+$transaction=Join-Path $Directory 'transaction.json'
+try {Read-NativeTransaction $transaction;throw 'Missing transaction passed'}
+catch {if($_.Exception.Message -cne 'TRANSACTION_MISSING'){throw}}
+[IO.File]::WriteAllText($transaction,'invalid-json')
+try {Read-NativeTransaction $transaction;throw 'Invalid transaction passed'}
+catch {if($_.Exception.Message -cne 'TRANSACTION_INVALID'){throw}}
+[IO.File]::WriteAllText($transaction,'{"phase":"do-not-forward-private-fixture-data"}')
+$unknown=Read-NativeTransaction $transaction
+[IO.File]::WriteAllText($transaction,'{"phase":"RESTORATION_VERIFIED"}')
+if((Read-NativeTransaction $transaction).phase -cne 'RESTORATION_VERIFIED'){throw 'Valid phase failed'}
+$files=@{};$before=@{}
+foreach($kind in @('identity','configuration','startup','journal')){
+  $files[$kind]=Join-Path $Directory ($kind+'.txt')
+  [IO.File]::WriteAllText($files[$kind],'original')
+  $before[$files[$kind]]=(Get-FileHash $files[$kind]).Hash
+}
+Assert-NativeRetainedFiles $before $files.identity $files.configuration $files.startup RECOVERY
+foreach($stage in @('RECOVERY','UPGRADE')){
+  foreach($kind in $files.Keys){
+    [IO.File]::WriteAllText($files[$kind],'changed')
+    try {Assert-NativeRetainedFiles $before $files.identity $files.configuration $files.startup $stage;throw 'Changed field passed'}
+    catch {if($_.Exception.Message -cne ($stage+'_'+$kind.ToUpperInvariant()+'_MISMATCH')){throw}}
+    [IO.File]::WriteAllText($files[$kind],'original')
+  }
+}
+`);
+  const result=spawnSync('pwsh',['-NoProfile','-NonInteractive','-File',script,
+    '-Native',path.resolve('backend/tests/windowsConnectorNativePair.test.ps1'),'-Directory',dir],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  for(const phase of ['MISSING','INVALID','UNKNOWN','RESTORATION_VERIFIED'])assert.match(result.stdout,new RegExp(`MSCQR DIAG phase ${phase}`));
+  assert.doesNotMatch(result.stdout,/do-not-forward-private-fixture-data/);
 });

@@ -94,6 +94,10 @@ jobs:
   signed-native-pair:
     name: Historical signed installers on isolated Windows
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [sequential, upgrade-only]
     permissions:
       contents: read
       actions: read
@@ -122,6 +126,15 @@ jobs:
           $target="$env:RUNNER_TEMP/native-target/MSCQR-Connector-Windows-2026.12.10.1.exe"
           if((Get-FileHash $source).Hash.ToLowerInvariant() -cne 'b20ebb67544f563b52c3ca339eaaa94a8d117fc6999a91ba55cc7dc95845a1f8' -or
              (Get-FileHash $target).Hash.ToLowerInvariant() -cne '6c8c50bc66dddf4d311ba751c0a6abc950ff4d7bcc21ab6384b772240abd37b5'){throw 'Historical signed installer checksum mismatch.'}
+      - name: Verify independent authorization, journal and no-replay contracts
+        shell: pwsh
+        run: |
+          node --test backend/tests/connectorInstallerAuthority.test.js
+          if($LASTEXITCODE -ne 0){throw 'Installer authority contracts failed.'}
+          foreach($test in @('connectorUpgradeDeviceProof','connectorMaintenanceAuthority','connectorMaintenanceJournalEvidence')){
+            node "backend/tests/$test.test.js"
+            if($LASTEXITCODE -ne 0){throw 'Device, maintenance or journal contracts failed.'}
+          }
       - name: Execute real installers, interrupted recovery and final activation without release authority
         shell: pwsh
         run: |
@@ -134,6 +147,7 @@ jobs:
             '-SourceRuntimeSha256', '3f3fe5962572cd9d9fefadbc69c8da04a6f6e16d192e3105473e2bd84ad0a539',
             '-TargetRuntimeSha256', '172b06781ee0fb01e92bbf4a9a91496e72a1b18b7fa99291843a1358c73123c1',
             '-EvidenceDirectory', "$env:RUNNER_TEMP/pr-native-acceptance", '-FixtureId', [guid]::NewGuid().ToString('N'))
+          if('${{ matrix.scenario }}' -eq 'upgrade-only'){$nativeArgs+='-UpgradeOnly'}
           try {Invoke-MscqrQualificationScript $nativeTest $nativeArgs}
           finally {Invoke-MscqrQualificationScript $nativeTest ($nativeArgs+'-CleanupOnly') -MaxSeconds 90}
           # PR receipts remain private to this disposable runner and cannot certify a release.
